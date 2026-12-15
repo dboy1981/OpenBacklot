@@ -504,6 +504,13 @@ export function createKickoff({
       oneClickPrereqs,
       autoBindableRouting: discoverAutoBindableRouting(routing, pre.tools),
       promptAnchors: project.lineage?.listPromptAnchors ? project.lineage.listPromptAnchors() : [],
+      workspaceTrust: workspace?.trustStatus?.() ?? null,
+      recommendedPreset: (() => {
+        const trust = workspace?.trustStatus?.() ?? null;
+        const epCount = projectInfo.episodes?.length ?? 0;
+        const isShortSingle = epCount <= 1 && (firstEpisodeShots === 0 || firstEpisodeShots <= 12);
+        return (isShortSingle && trust?.mayAdopt) ? 'one_click_auto' : 'managed_fast';
+      })(),
       missingDecisions: missingDecisions({ routing, tools: pre.tools, policies, shotOptions, supplied, projectInfo })
     };
   }
@@ -703,12 +710,12 @@ export function createKickoff({
         setGrant({ projectId, capability: g.capability, provider: g.provider, allowed: g.allowed !== false }, caller);
       }
     }
-    if (input.rememberAsWorkspaceDefault === true && workspace?.setDefaultKickoff) {
+    if ((input.rememberAsWorkspaceDefault === true || input.saveAsWorkspaceDefault === true) && workspace?.setDefaultKickoff) {
       workspace.setDefaultKickoff({
         ...(preset?.id ? { preset: preset.id } : {}),
         ...(input.tier ? { tier: input.tier } : {}),
         ...(input.localOnly != null ? { localOnly } : {}),
-        ...(input.grantEffectiveDefaults != null ? { grantWorkspaceModels: Boolean(input.grantEffectiveDefaults) } : {}),
+        ...(input.grantEffectiveDefaults != null ? { grantWorkspaceModels: Boolean(input.grantEffectiveDefaults && !localOnly) } : {}),
         ...(input.clearManualReview != null ? { clearManualReview: Boolean(input.clearManualReview) } : {})
       });
     }

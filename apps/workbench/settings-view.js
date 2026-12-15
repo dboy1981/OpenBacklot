@@ -133,16 +133,16 @@ async function preferencesCard(pid) {
 
 const LEGACY_TIER_TO_PRESET = { beginner: 'one_click_auto', advanced: 'managed_fast', pro: 'precision_control' };
 const PACE_PRESETS = [
-  ['one_click_auto', '全自动出片', '全自动出片：开拍前定妆确认一次，其余由 Agent 自主推进至成片。'],
-  ['managed_fast', '托管快速', '托管快速：剧本与关键节点人工确认，逐镜自动生成与审片。'],
-  ['precision_control', '逐步把关', '逐步把关：每一步文字稿和每一镜均由你手动采纳。']
+  ['one_click_auto', '全自动导演', '全自动导演：0 中途确认，由 Agent 自主完成并经整片匿名盲看后直出成片（兜底镜头如实标注）。'],
+  ['managed_fast', '联合导演', '联合导演：仅开拍前 1 次定调确认角色与画风，之后全自动拍完并经整片盲看交付。'],
+  ['precision_control', '专业制作', '专业制作：每一步文字稿和每一镜均由你手动采纳。']
 ];
 const PRESET_NAMES = {
-  one_click_auto: '全自动出片',
+  one_click_auto: '全自动导演',
   quick_shoot: '快速试拍（跳过设定阻塞）',
-  managed_fast: '托管快速',
+  managed_fast: '联合导演',
   first_frame_calibrated: '首帧构图锁位版',
-  precision_control: '逐步把关',
+  precision_control: '专业制作',
   strict_local: '严格本地隐私版',
   cinema_quality: '影视精品版'
 };

@@ -202,13 +202,14 @@ export function handInReview(args, caller, useCases, workbenchLink) {
     ];
 
     const activePreset = kickoff.policies?.kickoff?.preset ?? null;
+    const recommendedPreset = kickoff.recommendedPreset ?? 'managed_fast';
     const background = kickoff.policies?.planDefaults?.runMode === 'background';
     const offline = kickoff.policies?.kickoff?.localOnly === true;
     const grantNote = offline ? '继续仅使用本机素材，不向外部发送材料' : `并授权当前配置的模型/MCP 外发本项目材料${reviewManual ? '，实片审查改由当前 Agent 本机读片核验（host-evidence）' : ''}`;
     const PRESET_CARDS = [
-      ['one_click_auto', '🚀 全自动出片 · 定妆确认 1 次后直出成片', '全自动出片（one_click_auto）：文字自动推进，开拍前定妆确认一次，之后由 Agent 静默拍完并合成成片（疑难镜收尾集中复核）'],
-      ['managed_fast', '🎯 托管快速（推荐）· 仅分镜 / 定妆 / 成片 3 次拍板', '托管快速（managed_fast）：大纲与导演笔记自动推进，只在分镜定稿、定妆开拍、初剪成片三个节点停下来请我拍板，其余自动出片与审片'],
-      ['precision_control', '🎬 逐步把关 · 每步文字稿与每一镜都由我采纳', '逐步把关（precision_control）：每一步文字稿与镜头均由我手动采纳']
+      ['one_click_auto', `🚀 全自动导演${recommendedPreset === 'one_click_auto' ? '（推荐）' : ''} · 0 中途确认直出成片`, '全自动导演（one_click_auto）：授权与预算确认后 0 中途停顿，由 Agent 自动完成剧本、分镜、定妆、逐镜盲审与整片匿名观众盲看后交付成片（超限兜底镜头将在成片卡如实标出）'],
+      ['managed_fast', `🎬 联合导演${recommendedPreset === 'managed_fast' ? '（推荐）' : ''} · 仅开拍前 1 次定调后自动出片`, '联合导演（managed_fast）：文字阶段自动推进，仅在批量下单视频前停 1 次确认角色定妆与画风，之后由 Agent 全自动拍完、整片盲看并交付成片'],
+      ['precision_control', '🎛️ 专业制作 · 自由控制每步文字稿与逐镜采纳', '专业制作（precision_control）：每一步文字稿与镜头均由我手动采纳']
     ];
     const presetOption = ([id, label, desc], startNote = '') => ({
       label: label + (activePreset === id ? '（当前）' : ''),

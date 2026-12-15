@@ -271,11 +271,48 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
   const syncOneClickBoards = (project, info = {}) => {
     try { content.syncStoryboardTags?.(project, { actor: info.actor || 'agent:one-click-auto' }); } catch {}
   };
+  const recordWorkspaceTrustFromDecision = (project, info = {}) => {
+    try {
+      const m = info.media;
+      const verdict = info.verdict;
+      if (!m || !['accepted', 'rejected'].includes(verdict) || typeof workspace.recordTrustPair !== 'function') return;
+      const slot = parseSlot(m.slot);
+      if (!slot) return;
+      const isShotVideo = slot.scope === 'shot' && slot.use === 'video';
+      const isEpisodeFilm = slot.scope === 'episode' && ['final', 'preview'].includes(slot.use);
+      if (!isShotVideo && !isEpisodeFilm) return;
+      const reviews = project.media.reviewsFor([m.id]).filter(r => r.outcome === 'pass' || r.outcome === 'fail');
+      const lastReview = reviews.at(-1);
+      if (!lastReview) return;
+      const self = lastReview.outcome === 'pass' ? 'ok' : 'no';
+      const userVerdict = verdict === 'accepted' ? 'ok' : 'no';
+      // 整集采纳按单集去重记 1 组，避免一集多镜虚刷一致率；显式单镜或退回按 mediaId 记录。
+      const source = isShotVideo ? 'shot_decision' : (verdict === 'accepted' ? 'episode_accept' : 'episode_reject');
+      const key = source === 'episode_accept'
+        ? `${project.manifest.projectId}:ep:${slot.episode}:accept`
+        : `${project.manifest.projectId}:${m.id}`;
+      workspace.recordTrustPair({
+        key,
+        projectId: project.manifest.projectId,
+        mediaId: m.id,
+        episode: slot.episode ?? null,
+        source,
+        self,
+        verdict: userVerdict,
+        reviewAt: lastReview.created,
+        at: m.decision?.created ?? new Date(now()).toISOString()
+      });
+    } catch {}
+  };
   const mergedMediaHooks = {
     ...mediaHooks,
     onAssetMediaAccepted: (project, info) => {
       syncOneClickBoards(project, info);
       mediaHooks.onAssetMediaAccepted?.(project, info);
+    },
+    onUserMediaDecision: (project, info) => {
+      recordWorkspaceTrustFromDecision(project, info);
+      mediaHooks.onUserMediaDecision?.(project, info);
     }
   };
   const media = createMedia({
@@ -297,6 +334,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     notifyRunner: () => runner?.wake?.(),
     resolveLibraryItem: id => library.resolveItem(id),
     listLibraryItems: opts => library.list(opts)?.items ?? [],
+    workspaceTrustLog: () => workspace.trustLog?.() ?? [],
     now,
     hooks: mergedMediaHooks
   });
@@ -790,8 +828,39 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           }
         : null;
       const handoff = slot.episode && slot.shotId ? shotCardHandoff(project, slot.episode) : null;
-      const shotTrafficLight = slot.episode && ['final', 'preview', 'trial'].includes(slot.use)
+      const isEpisodeFilm = Boolean(slot.episode && ['final', 'preview', 'trial'].includes(slot.use));
+      const shotTrafficLight = isEpisodeFilm
         ? delivery.getShotTrafficLight?.(project, slot.episode) ?? null
+        : null;
+      const relatedPlan = isEpisodeFilm
+        ? (m.inputs?.planId
+            ? (() => { try { return project.plans.plan(m.inputs.planId); } catch { return null; } })()
+            : project.plans.plans().find(p => p.template === 'delivery' && p.spec?.episode === slot.episode) ?? null)
+        : null;
+      const degradedShots = isEpisodeFilm
+        ? (() => {
+            const merged = new Map();
+            for (const d of relatedPlan?.spec?.degradedShots ?? []) {
+              if (d?.shotId) merged.set(d.shotId, { seq: d.seq, shotId: d.shotId, mediaId: d.mediaId, number: d.number, reason: d.reason, ...(d.score != null ? { score: d.score } : {}), ...(d.message ? { message: d.message } : {}) });
+            }
+            for (const d of shotTrafficLight?.degradedShots ?? []) {
+              const prev = merged.get(d.shotId) ?? {};
+              merged.set(d.shotId, { ...prev, seq: d.seq, shotId: d.shotId, mediaId: d.mediaId, number: d.number ?? prev.number, reason: d.fallbackReason ?? prev.reason ?? 'limit_exhausted', detail: d.reason, ...(d.failedItems ? { failedItems: d.failedItems } : {}), ...(d.score != null ? { score: d.score } : {}) });
+            }
+            return [...merged.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0));
+          })()
+        : [];
+      const audienceSummary = isEpisodeFilm ? delivery.readAudienceSummary?.(project, m) ?? null : null;
+      const budgetSummary = relatedPlan
+        ? (() => {
+            const epPrefix = `shot/E${String(slot.episode).padStart(3, '0')}/`;
+            const gens = project.media.listGenerations?.(epPrefix) ?? [];
+            const usedCalls = gens.filter(g => g.state !== 'released').length;
+            const maxInitial = Number(relatedPlan.spec?.maxInitial ?? 0);
+            const maxRetakes = Number(relatedPlan.spec?.maxRetakes ?? 0);
+            const maxCalls = Number(relatedPlan.spec?.episodeMaxCalls ?? (maxInitial + maxRetakes)) || null;
+            return { planId: relatedPlan.id, usedCalls, ...(maxCalls ? { maxCalls } : {}), maxInitial, maxRetakes };
+          })()
         : null;
       return {
         ...(handoff && { handoff }),
@@ -799,6 +868,9 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           slot.name, label].filter(Boolean).join(' · '), state: m.state, expectedCurrent: slotList.accepted ?? null,
         number: m.number, reviewNote: m.decision?.note,
         ...(shotTrafficLight ? { shotTrafficLight } : {}),
+        ...(degradedShots.length ? { degradedShots } : {}),
+        ...(audienceSummary ? { audienceSummary } : {}),
+        ...(budgetSummary ? { budgetSummary } : {}),
         ...(aestheticSummary ? { aestheticSummary } : {}),
         ...(aestheticTelemetry ? { aestheticTelemetry } : {}),
         ...(audioWarnings.length ? { audioWarnings } : {}),

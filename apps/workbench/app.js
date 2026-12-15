@@ -394,9 +394,9 @@ async function quickStartDialog() {
     { name: 'title', label: '自定义片名（可留空自动提取）' },
     { name: 'preset', label: '协作节奏', type: 'select', value: '', options: [
       ['', '建好后再选'],
-      ['one_click_auto', '全自动出片：开拍前定妆确认一次，其余自主完成'],
-      ['managed_fast', '托管快速（推荐）：关键节点确认，逐镜自动出片'],
-      ['precision_control', '逐步把关：每一步文字稿和每一镜均由我采纳']
+      ['one_click_auto', '全自动导演：0 中途确认，整片盲看后直出成片'],
+      ['managed_fast', '联合导演（推荐）：仅开拍前 1 次定调，之后自动出片'],
+      ['precision_control', '专业制作：每一步文字稿和每一镜均由我采纳']
     ] }
   ], '立即建项并开始');
   if (!form?.prompt?.trim()) return;

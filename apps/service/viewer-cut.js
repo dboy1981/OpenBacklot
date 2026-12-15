@@ -205,3 +205,105 @@ export async function viewerCut(project,input,repair,{measured,readCutPlan,conte
   project.media.saveMeasurement(m.digest,key,{...plan,fingerprint:state.fingerprint});
   return { ...base,...plan };
 }
+
+export function readAudienceSummary(project, m) {
+  if (!project || !m) return null;
+  const saved = project.media.measurement(m.digest, cacheKey(m, 'plan'));
+  const comparison = project.media.measurement(m.digest, cacheKey(m, 'latest-comparison'));
+  if (!saved && !comparison) return null;
+  const issues = Array.isArray(saved?.issues)
+    ? saved.issues.map(i => ({
+        kind: i.kind,
+        start: i.start,
+        end: i.end,
+        note: i.evidence ?? i.note ?? i.reason ?? '',
+        preview: Boolean(i.preview),
+        shots: [...new Set((i.focus ?? []).map(f => f.seq).filter(n => n != null))]
+      }))
+    : [];
+  const unresolvedIssues = issues.filter(i => !i.preview);
+  return {
+    watched: saved?.watched ?? (comparison ? 'full' : null),
+    story: saved?.story ?? null,
+    emotion: saved?.emotion ?? null,
+    issueCount: issues.length,
+    cutCount: Array.isArray(saved?.cuts) ? saved.cuts.length : 0,
+    ...(issues.length ? { issues } : {}),
+    ...(unresolvedIssues.length ? { unresolvedIssues } : {}),
+    ...(comparison ? { comparison: { prefer: comparison.prefer, evidence: comparison.evidence } } : {})
+  };
+}
+
+export function evaluateAudienceGate(project, m, { plan = null } = {}) {
+  const pd = project.policy?.('planDefaults') ?? {};
+  const mode = plan?.spec?.audienceGate ?? pd.audienceGate ?? (pd.oneClickAuto ? 'required' : 'advisory');
+  const summary = readAudienceSummary(project, m);
+  if (mode !== 'required') {
+    return { required: false, ready: true, mode, ...(summary ? { summary } : {}) };
+  }
+  const slot = parseSlot(m.slot);
+  if (!slot || slot.scope !== 'episode' || m.kind !== 'video' || m.inputs?.animatic) {
+    return { required: false, ready: true, mode, ...(summary ? { summary } : {}) };
+  }
+  const saved = project.media.measurement(m.digest, cacheKey(m, 'plan'));
+  const comparison = project.media.measurement(m.digest, cacheKey(m, 'latest-comparison'));
+  if (m.inputs?.viewerPlan && (comparison || saved?.watched === 'full')) {
+    return { required: true, ready: true, mode, repaired: true, ...(summary ? { summary } : {}) };
+  }
+  if (!saved) {
+    return {
+      required: true,
+      ready: false,
+      mode,
+      reason: 'audience_review_required',
+      step: 'view',
+      message: '整集成片交付前必须先完成一次匿名观众完整看片（evidence="audience"），防止每镜合格但整片节奏或叙事不过关。'
+    };
+  }
+  if (saved.watched !== 'full') {
+    return {
+      required: true,
+      ready: false,
+      mode,
+      reason: 'audience_incomplete',
+      step: 'view',
+      ...(summary ? { summary } : {}),
+      message: '观众盲看目前仅为抽查（samples），整集交付前须完整观看并提交 watched="full"。'
+    };
+  }
+  if (Array.isArray(saved.cuts) && saved.cuts.length > 0 && !m.inputs?.viewerPlan && !comparison) {
+    const previewTarget = episodeSlot(slot.episode, 'preview');
+    const prior = project.media.findByInput(previewTarget, 'viewerPlan', saved.planKey);
+    if (!prior) {
+      return {
+        required: true,
+        ready: false,
+        mode,
+        reason: 'audience_cut_available',
+        step: 'viewer_cut',
+        planKey: saved.planKey,
+        cuts: saved.cuts,
+        ...(summary ? { summary } : {}),
+        message: `匿名观众盲看发现 ${saved.cuts.length} 处可安全剪除的拖沓片段，请先零视频费试剪（audience.mode="preview"）并做 A/B 匿名对照。`
+      };
+    }
+    return {
+      required: true,
+      ready: false,
+      mode,
+      reason: 'audience_compare_required',
+      step: 'compare',
+      planKey: saved.planKey,
+      previewMediaId: prior.id,
+      ...(summary ? { summary } : {}),
+      message: '盲看试剪版已生成，请调用 inspect_review_media(evidence="audience", compareMediaId=...) 完成 A/B 匿名对照择优后再交付。'
+    };
+  }
+  return {
+    required: true,
+    ready: true,
+    mode,
+    ...(summary ? { summary } : {}),
+    ...(summary?.unresolvedIssues?.length ? { unresolvedIssues: summary.unresolvedIssues } : {})
+  };
+}

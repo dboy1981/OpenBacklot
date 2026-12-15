@@ -248,10 +248,19 @@ export async function finalTab(r) {
   })() : null;
 
   const tl = d.shotTrafficLight ?? null;
+  const degradedList = Array.isArray(d.degradedShots) ? d.degradedShots : (tl?.degradedShots ?? []);
+  const audienceStrip = d.audienceSummary ? h('section', { class: 'card flat stack' },
+    h('div', { class: 'row between' },
+      h('b', { class: 'small', text: '👁️ 整片匿名观众盲看摘要' }),
+      h('span', { class: 'badge ' + (d.audienceSummary.unresolvedIssues?.length ? 'warn' : 'ok'), text: d.audienceSummary.watched === 'full' ? '完整盲看' : '抽查' })),
+    d.audienceSummary.story ? h('div', { class: 'small', text: '故事理解：' + d.audienceSummary.story }) : null,
+    d.audienceSummary.emotion ? h('div', { class: 'small muted', text: '情绪落点：' + d.audienceSummary.emotion }) : null,
+    d.audienceSummary.unresolvedIssues?.length ? h('div', { class: 'why warn small', text: `遗留观众意见（${d.audienceSummary.unresolvedIssues.length} 项）：` + d.audienceSummary.unresolvedIssues.slice(0, 4).map(i => `${i.kind}${i.shots?.length ? `(第${i.shots.join('/')}镜)` : ''}: ${i.note || ''}`).join('；') }) : null) : null;
   const trafficStrip = tl ? h('section', { class: 'card flat stack traffic-strip' },
     h('div', { class: 'row between' },
       h('div', { class: 'row' },
         h('span', { class: 'badge ' + ((tl.yellowCount + tl.redCount) ? 'warn' : 'ok'), text: (tl.yellowCount + tl.redCount) ? `🟡 ${tl.yellowCount + tl.redCount} 镜待复核` : `🟢 全部通过` }),
+        degradedList.length ? h('span', { class: 'badge warn', text: `⚠️ ${degradedList.length} 镜超限兜底` }) : null,
         h('b', { class: 'small', text: tl.summaryLine })),
       h('a', { class: 'small', href: `#/p/${pid}/board/${r.episode}`, text: '前往分镜总览 →' })),
     tl.yellowShots?.length ? h('div', { class: 'traffic-chips' },
@@ -259,7 +268,7 @@ export async function finalTab(r) {
         h('a', {
           href: `#/p/${pid}/board/${r.episode}`,
           title: `查看第 ${item.seq} 镜：${item.reason}`,
-          text: `${item.status === 'red' ? '🔴' : '🟡'} 第 ${item.seq} 镜 · ${item.reason}`,
+          text: `${item.status === 'red' ? '🔴' : (item.degraded ? '⚠️' : '🟡')} 第 ${item.seq} 镜 · ${item.reason}`,
           onclick: () => { S.boardDetailSeq = item.seq; S.boardDetailMode = 'media'; }
         }),
         S.quickDirectorNote ? h('button', {
@@ -296,6 +305,7 @@ export async function finalTab(r) {
         text: `第 ${d.previewNotice.candidates.slice(0, 8).join('、')} 镜${d.previewNotice.candidates.length > 8 ? '等' : ''}将使用候选视频预览。预览不会采纳素材，正式成片仍需按原规则采纳。` }) : null,
     toolsNote,
     trafficStrip,
+    audienceStrip,
     tastesBar,
     cutPlanBanner,
     scorePanel(pid, r.episode),

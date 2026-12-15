@@ -3,7 +3,7 @@ import { actionGap, gapMessage } from './action-gap.js';
 // 离线成片 (phase 3): machine review, review records, local voice, and composing an episode from adopted versions.
 // Everything here runs on this computer with FFmpeg / ffprobe / macOS say; nothing is sent anywhere and nothing costs money.
 import { shotIdOf } from './content.js';
-import { audienceView, viewerCut } from './viewer-cut.js';
+import { audienceView, evaluateAudienceGate, readAudienceSummary, viewerCut } from './viewer-cut.js';
 import { reviewFootage, focusFor } from './take-rescue.js';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -139,7 +139,7 @@ export function cutBatchCues(batch, ranges) {
   return { plannedDuration: Number(elapsed.toFixed(3)), cues };
 }
 
-export function createDelivery({ handle, content, routing = null, resolveReviewRoute = null, notifyRunner = null, resolveLibraryItem = null, listLibraryItems = null, now = () => Date.now(), hooks = {} }) {
+export function createDelivery({ handle, content, routing = null, resolveReviewRoute = null, notifyRunner = null, resolveLibraryItem = null, listLibraryItems = null, workspaceTrustLog = () => [], now = () => Date.now(), hooks = {} }) {
   const free = hooks.freeBytes ?? diskFree;
   const jobs = new Map(); // renderId -> { controller, promise }
   const accepted = (project, slot) => { const l = project.media.listSlot(slot); return l.versions.find(v => v.id === l.accepted) ?? null; };
@@ -1238,14 +1238,27 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     return { checks: out, overrides: Object.keys(waived).length ? waived : null, outcome, reasons };
   }
 
+  function collectEpisodeDegradedMap(project, episode) {
+    const byShot = new Map();
+    const plans = (project.plans?.plans?.() ?? []).filter(p => p.spec?.episode === episode && Array.isArray(p.spec?.degradedShots));
+    for (const p of plans) {
+      for (const d of p.spec.degradedShots) {
+        if (d?.shotId) byShot.set(d.shotId, d);
+      }
+    }
+    return byShot;
+  }
+
   function summarizeShotTrafficLight(project, episode) {
     let board = null;
     try { board = storyboard(project, episode); } catch { board = null; }
     const shots = board?.shots ?? [];
     if (!shots.length) return null;
+    const degradedMap = collectEpisodeDegradedMap(project, episode);
     const IN_FLIGHT_FAIL = new Set(['unknown', 'failed']);
     const yellowShots = [];
     const redShots = [];
+    const degradedShots = [];
     let greenCount = 0;
     for (let i = 0; i < shots.length; i++) {
       const shot = shots[i];
@@ -1259,8 +1272,24 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       if (acceptedVer) {
         const rev = project.media.reviewsFor([acceptedVer.id]).at(-1) ?? null;
         const stale = board.revision && acceptedVer.inputs?.storyboardRevision && acceptedVer.inputs.storyboardRevision !== board.revision;
+        const planDegraded = degradedMap.get(shot.id);
+        const isFallback = acceptedVer.decision?.actor === 'agent:one-click-fallback'
+          || (planDegraded && planDegraded.mediaId === acceptedVer.id);
         if (stale) {
           yellowShots.push({ seq, shotId: shot.id, mediaId: acceptedVer.id, status: 'yellow', reason: '分镜已更新，建议确认是否重拍' });
+        } else if (isFallback) {
+          const failedItems = Object.entries(rev?.checks ?? {}).filter(([, c]) => c?.conclusion === 'fail').map(([k]) => k);
+          const fallbackReason = planDegraded?.reason ?? 'limit_exhausted';
+          const detailReason = `超限择优兜底（${fallbackReason}，第 ${acceptedVer.number} 版${failedItems.length ? `，未通过：${failedItems.join('、')}` : (rev?.note ? `，${rev.note}` : '')}）`;
+          const entry = {
+            seq, shotId: shot.id, mediaId: acceptedVer.id, number: acceptedVer.number,
+            status: 'yellow', degraded: true, fallbackReason,
+            ...(planDegraded?.score != null ? { score: planDegraded.score } : {}),
+            ...(failedItems.length ? { failedItems } : {}),
+            reason: detailReason
+          };
+          yellowShots.push(entry);
+          degradedShots.push(entry);
         } else if (rev?.outcome === 'fail') {
           yellowShots.push({ seq, shotId: shot.id, mediaId: acceptedVer.id, status: 'yellow', reason: rev.note || '审片有待复核项' });
         } else {
@@ -1286,14 +1315,17 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     const total = shots.length;
     const attention = [...redShots, ...yellowShots];
     const seqText = attention.slice(0, 6).map(s => `第 ${s.seq} 镜`).join('、') + (attention.length > 6 ? ` 等 ${attention.length} 镜` : '');
+    const degradedNote = degradedShots.length ? `（其中 ${degradedShots.length} 镜为超限择优兜底）` : '';
     const summaryLine = attention.length === 0
       ? `共 ${total} 镜全部通过（绿灯 ${greenCount}/${total}）`
-      : `共 ${total} 镜：${greenCount} 镜已通过，仅 ${seqText} 建议导演复核`;
+      : `共 ${total} 镜：${greenCount} 镜已通过，仅 ${seqText} 建议导演复核${degradedNote}`;
     return {
       total,
       greenCount,
       yellowCount: yellowShots.length,
       redCount: redShots.length,
+      degradedCount: degradedShots.length,
+      ...(degradedShots.length ? { degradedShots } : {}),
       yellowShots: attention,
       summaryLine
     };
@@ -1968,12 +2000,41 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           decisionCall: {tool:'get_shot_media', args:{projectId:project.manifest.projectId, episode:slot.episode, shot:slot.shotId}} };
       }
       if (settled.outcome === 'pass' && m.state === 'candidate') {
-        const runningDelivery = slot.scope === 'shot'
+        const runningDelivery = (slot.scope === 'shot' || slot.scope === 'episode')
           ? project.plans.plans().find(p => p.state === 'running' && p.template === 'delivery' && p.spec?.episode === slot.episode)
           : null;
         const oneClick = Boolean(project.policy?.('planDefaults')?.oneClickAuto);
         const isSampleShot = !oneClick && Boolean(runningDelivery?.spec?.sampleShot && runningDelivery.spec.sampleShot === slot.shotId && runningDelivery.spec.sampleConfirmed !== m.id);
         if (oneClick && !isSampleShot) {
+          if (slot.scope === 'episode' && slot.use === 'final') {
+            const audienceGate = evaluateAudienceGate(project, m, { plan: runningDelivery });
+            if (!audienceGate.ready) {
+              const decisionCall = audienceGate.step === 'viewer_cut'
+                ? { tool: 'compose_episode', args: { projectId: project.manifest.projectId, episode: slot.episode, action: 'viewer_cut', mediaId: m.id, audience: { mode: 'preview', planKey: audienceGate.planKey } } }
+                : audienceGate.step === 'compare'
+                ? { tool: 'inspect_review_media', args: { projectId: project.manifest.projectId, episode: slot.episode, mediaId: m.id, compareMediaId: audienceGate.previewMediaId, evidence: 'audience' } }
+                : { tool: 'inspect_review_media', args: { projectId: project.manifest.projectId, episode: slot.episode, mediaId: m.id, evidence: 'audience' } };
+              return {
+                projectId: project.manifest.projectId,
+                media: m,
+                review,
+                autoAdopted: false,
+                audienceGate,
+                decisionCall,
+                next: audienceGate.message
+              };
+            }
+            project.media.decide(m.id, 'accepted', { actor: 'agent:one-click-auto', note: '一键成片已授权：常规审片与整片匿名观众盲看均通过，自动采纳交付' });
+            m = project.media.getMedia(m.id);
+            return {
+              projectId: project.manifest.projectId,
+              media: m,
+              review,
+              autoAdopted: true,
+              ...(audienceGate.summary ? { audienceSummary: audienceGate.summary } : {}),
+              next: '整集成片已通过常规审片与匿名观众盲看，并自动采纳交付。'
+            };
+          }
           project.media.decide(m.id, 'accepted', { actor: 'agent:one-click-auto', note: '一键成片已授权：审片通过自动采纳' });
           m = project.media.getMedia(m.id);
           if (slot.scope === 'asset' && ['portrait', 'sheet'].includes(slot.use)) {
@@ -1983,7 +2044,33 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             next: slot.scope === 'episode' ? '整集成片已通过审片并自动采纳交付。' : '审片通过并已自动采纳，继续制作单或下一环节。' };
         }
         if (slot.scope === 'shot' && slot.use === 'video' && project.automationOptions().autoAdopt && !isSampleShot) {
-          const ag = agreement({ log: project.media.agreementLog() });
+          const projectLog = project.media.agreementLog();
+          const wsLog = typeof workspaceTrustLog === 'function' ? (workspaceTrustLog() ?? []) : [];
+          // 合并工作区级历史对照与当前项目对照（按 mediaId 去重，避免重复计数）。
+          const seenMedia = new Set(projectLog.map(e => e.mediaId).filter(Boolean));
+          const merged = [];
+          let seqNo = 0;
+          const pushPairs = (rows, skipSeen) => {
+            const grouped = new Map();
+            for (const e of rows) {
+              const k = `${e.project}:${e.seq}`;
+              if (!grouped.has(k)) grouped.set(k, {});
+              const pair = grouped.get(k);
+              if (e.self) pair.self = e;
+              if (e.verdict) pair.verdict = e;
+            }
+            for (const pair of grouped.values()) {
+              if (!pair.self || !pair.verdict) continue;
+              const mid = pair.self.mediaId || pair.verdict.mediaId;
+              if (skipSeen && mid && seenMedia.has(mid)) continue;
+              seqNo++;
+              merged.push({ project: 1, seq: seqNo, at: pair.self.at, self: pair.self.self });
+              merged.push({ project: 1, seq: seqNo, at: pair.verdict.at, verdict: pair.verdict.verdict });
+            }
+          };
+          pushPairs(wsLog, true);
+          pushPairs(projectLog, false);
+          const ag = agreement({ log: merged });
           if (ag.mayAdopt) {
             project.media.decide(m.id, 'accepted', { actor: 'agent:autonomy', note: `一致率 ${ag.rate}%（${ag.agreed}/${ag.pairs}），达到自主采纳标准并自动采纳` });
             m = project.media.getMedia(m.id);
@@ -2395,6 +2482,10 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const implicitDirectorTastes = summarizeImplicitDirectorTastes(project);
       let cutChecks = [];
       try { cutChecks = cutProblems(project, episode, storyboard(project, episode)); } catch {}
+      const delivered = slots.final.accepted ? slots.final.versions.find(v => v.id === slots.final.accepted) : null;
+      const audienceTarget = delivered ?? slots.final.versions.at(-1) ?? slots.preview.versions.at(-1) ?? null;
+      const audienceSummary = audienceTarget ? readAudienceSummary(project, audienceTarget) : null;
+      const degradedShots = shotTrafficLight?.degradedShots ?? [];
       return { projectId: project.manifest.projectId, episode, slots,
         ...(cutChecks.length ? { cutChecks } : {}),
         ...(previewNotice ? { previewNotice } : {}),
@@ -2406,12 +2497,17 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         deliveryProfiles: listDeliveryProfiles(),
         qcReceipts: receipts.slice(0, 12),
         ...(shotTrafficLight ? { shotTrafficLight } : {}),
+        ...(degradedShots.length ? { degradedShots } : {}),
+        ...(audienceSummary ? { audienceSummary } : {}),
         ...(implicitDirectorTastes.length ? { implicitDirectorTastes } : {}),
         folder: `04-交付/E${String(episode).padStart(3, '0')}`,
-        delivered: slots.final.accepted ? slots.final.versions.find(v => v.id === slots.final.accepted) : null };
+        delivered };
     },
     getShotTrafficLight(project, episode) {
       return summarizeShotTrafficLight(project, episode);
+    },
+    readAudienceSummary(project, media) {
+      return readAudienceSummary(project, media);
     },
     async verifyDelivery(input, caller = null) {
       const project = handle(input.projectId);

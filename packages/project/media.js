@@ -773,19 +773,22 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
   }
   function agreementLog() {
     const rows = db.prepare(`
-      SELECT r.outcome, r.created AS review_at, d.verdict, d.created AS decision_at
+      SELECT d.media AS media_id, r.outcome, r.created AS review_at, d.verdict, d.created AS decision_at
       FROM media_decisions d
       JOIN media_reviews r ON r.media = d.media
-      WHERE d.verdict IN ('accepted', 'rejected') AND (d.actor IS NULL OR d.actor != 'agent:autonomy')
+      WHERE d.verdict IN ('accepted', 'rejected')
+        AND (d.actor IS NULL OR d.actor NOT IN ('agent:autonomy', 'agent:one-click-auto', 'agent:one-click-fallback', 'agent:autoadvance'))
         AND r.outcome IN ('pass', 'fail')
-        AND r.rowid = (SELECT MAX(r2.rowid) FROM media_reviews r2 WHERE r2.media = d.media AND r2.outcome IN ('pass', 'fail'))
+        AND r.created <= d.created
+        AND r.rowid = (SELECT MAX(r2.rowid) FROM media_reviews r2 WHERE r2.media = d.media AND r2.outcome IN ('pass', 'fail') AND r2.created <= d.created)
+        AND d.seq = (SELECT MAX(d2.seq) FROM media_decisions d2 WHERE d2.media = d.media AND d2.verdict IN ('accepted', 'rejected') AND (d2.actor IS NULL OR d2.actor NOT IN ('agent:autonomy', 'agent:one-click-auto', 'agent:one-click-fallback', 'agent:autoadvance')))
       ORDER BY d.seq ASC
     `).all();
     const log = [];
     rows.forEach((row, i) => {
       const seq = i + 1;
-      log.push({ project: 1, seq, at: row.review_at, self: row.outcome === 'pass' ? 'ok' : 'no' });
-      log.push({ project: 1, seq, at: row.decision_at, verdict: row.verdict === 'accepted' ? 'ok' : 'no' });
+      log.push({ project: 1, seq, mediaId: row.media_id, at: row.review_at, self: row.outcome === 'pass' ? 'ok' : 'no' });
+      log.push({ project: 1, seq, mediaId: row.media_id, at: row.decision_at, verdict: row.verdict === 'accepted' ? 'ok' : 'no' });
     });
     return log;
   }
