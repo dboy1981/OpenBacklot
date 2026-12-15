@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 168">
+  <defs>
+    <linearGradient id="night" x2="0" y2="1"><stop stop-color="#102f4e"/><stop offset=".52" stop-color="#42798e"/><stop offset="1" stop-color="#191e36"/></linearGradient>
+    <linearGradient id="glass" x2="0" y2="1"><stop stop-color="#ef793f"/><stop offset="1" stop-color="#ffe4a3"/></linearGradient>
+    <radialGradient id="light"><stop stop-color="#ffcf81" stop-opacity=".75"/><stop offset="1" stop-color="#ffcf81" stop-opacity="0"/></radialGradient>
+    <pattern id="rain" width="17" height="14" patternUnits="userSpaceOnUse"><path d="m5 2-2 6m13-1-1 4" stroke="#fff" stroke-width=".5" opacity=".22"/></pattern>
+  </defs>
+  <path fill="url(#night)" d="M0 0h120v168H0z"/>
+  <circle cx="77" cy="34" r="16" fill="#d5e8db"/>
+  <path d="M0 66h20V41h11v26h6V55h37V44h20v19h26v51H0z" fill="#20516a"/>
+  <path d="M0 15h12v28h9v26h9v19h55V62h12V31h23v82H0Z" fill="#132a41"/>
+  <path stroke="#edba72" stroke-width="4" stroke-dasharray="6 6" d="M7 33v25m8 4v12m90-31v28m9-18v16"/>
+  <path stroke="#0d2132" fill="none" stroke-width="1.4" d="M0 7l53 51 67-46M0 44l120 16M67 77 44 47 27 66l23 15M10 114V61q0-8 12-8"/>
+  <circle cx="23" cy="55" r="26" fill="url(#light)"/><circle cx="23" cy="55" r="3" fill="#ffe0a3"/>
+  <path fill="#152338" d="m0 128 120-13v53H0z"/>
+  <path fill="#70a7a6" d="m2 168 53-56 2 2-49 54zm84 0-12-53h2l16 53Z"/>
+  <path fill="#0c2033" d="m19 116 18-45q3-8 13-8h27q12 0 12 12v51H35z"/>
+  <rect x="36" y="66" width="51" height="57" rx="7" fill="#cb653d"/>
+  <path fill="#edab68" d="M36 96h51v11H36z"/>
+  <path fill="url(#glass)" stroke="#203040" stroke-width="2" d="M40 76h20v19H40zm23 0h20v19H63zM33 79l-8 15v14l8-10z"/>
+  <rect x="52" y="68" width="19" height="5" rx="1" fill="#fbd996"/>
+  <path d="M58 95v-2q0-3-5-4a3 3 0 1 0-4 0q-6 2-6 6z" fill="#362f36"/>
+  <path d="M42 116h40" stroke="#732f2b" stroke-width="3"/>
+  <circle cx="61" cy="106" r="35" fill="url(#light)"/><circle cx="61" cy="106" r="5" fill="#fff6be"/>
+  <path fill="#ffab64" opacity=".8" d="m58 129 9 1-6 3 10 1-17 2 10 1-7 2 17 1-27 3 14 2-4 3 15 1-26 3 13 3-19 4 25-3-8-3 24-3-16-5 13-1-8-5 6-4-7-7z"/>
+  <path fill="url(#rain)" d="M0 0h120v168H0z"/>
+</svg>

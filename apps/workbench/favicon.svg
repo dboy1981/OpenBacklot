@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="1024" height="1024">
+  <title>OpenBacklot 开放片场</title>
+  <rect width="100" height="100" rx="22" fill="#075953"/>
+  <path fill="#ffc364" transform="translate(17 40) rotate(-13)"
+        d="M0 0v-9a6 6 0 0 1 6-6h9l10 15Z M23-15h15l10 15H33Z M46-15h17a6 6 0 0 1 6 6v9H56Z"/>
+  <path fill="#fffaec" d="M16 46h15.67a20 20 0 1 0 36.66 0H84v8a34 34 0 0 1-68 0Z"/>
+  <path fill="#fffaec" d="M42 45.5Q42 41.8 45.3 43.7L61.5 53.2Q64.6 55 61.5 56.8L45.3 66.3Q42 68.2 42 64.5Z"/>
+</svg>

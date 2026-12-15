@@ -1,0 +1,1964 @@
+{
+  "schemaVersion": 3,
+  "minCindyVersion": "0.1.157",
+  "id": "openbacklot",
+  "name": "OpenBacklot 开放片场",
+  "description": "本机短剧工坊：领取工作台发起的任务，读写分镜候选，生成一次性链接在网页工作台审阅与采纳。作品保存在你选择的本地文件夹。",
+  "whenToUse": "用户提到 OpenBacklot、OB、开放片场、短剧工坊，智能歌词卡点、逐词歌词动效、纯剪辑项目、直接剪辑用户提供的本机视频和图片，在聊天中用数字人主播复刻授权音色、同步口型、生成双人问答，精剪口播、删停顿和重录、插入配图，智能剪辑短剧、预览剪辑建议、调整镜头节奏、对白混音、为分镜本地配乐、试听换曲和合成背景音乐，或要领取片场任务、写或修改某集分镜、提交分镜候选、读回已采纳分镜、查看待采纳内容、打开分镜工作台，或查询、修改工作区和单部作品的出图、出片、配音、审片模型与默认外发授权时",
+  "icon": "assets/icon.png",
+  "readme": {
+    "en": "README.md",
+    "zh-CN": "README.zh-CN.md"
+  },
+  "locales": {
+    "en": "locales/en.json",
+    "zh-CN": "locales/zh-CN.json",
+    "ja": "locales/ja.json",
+    "ko": "locales/ko.json"
+  },
+  "version": "0.40.55",
+  "releaseNotes": "新增 DeepSeek Harness 安装包和通用 MCP 浏览器审核入口。Cindy 插件与 DeepSeek 插件现统一从 dboy1981/OpenBacklot 获取更新，支持在同一工作区接续制作。",
+  "entry": "main.js",
+  "command": "openbacklot",
+  "agent": {
+    "tasks": true,
+    "targets": true
+  },
+  "settingsHtml": "settings.html",
+  "cindy": {
+    "image": [
+      "generate",
+      "edit"
+    ],
+    "video": [
+      "generate",
+      "edit"
+    ]
+  },
+  "tools": [
+    {
+      "name": "approve_version",
+      "description": "Explicit user confirmation only. Include expectedCurrent.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "media",
+              "content"
+            ]
+          },
+          "versionId": {
+            "type": "string"
+          },
+          "verdict": {
+            "enum": [
+              "approve",
+              "reject",
+              "clear"
+            ]
+          },
+          "expectedCurrent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "waiveChecks": {
+            "type": "boolean"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "userConfirmation": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "type",
+          "versionId",
+          "userConfirmation",
+          "operationId"
+        ]
+      }
+    },
+    {
+      "name": "manage_project",
+      "description": "create mode=edit. repair_tools set_path/install require userConfirmation + operationId.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "open",
+              "create",
+              "routing",
+              "set_routing",
+              "originals",
+              "kickoff_inspect",
+              "kickoff_apply",
+              "repair_tools",
+              "grant_routing",
+              "set_own_assets",
+              "set_autonomy",
+              "remember_preference",
+              "confirm_suggestions",
+              "inherit_assets",
+              "set_checkpoint",
+              "move",
+              "delete",
+              "analyze_song"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "localOnly": {
+            "type": "boolean"
+          },
+          "deliveryProfile": {
+            "type": "string"
+          },
+          "choice": {
+            "enum": [
+              "ai",
+              "own",
+              "mixed",
+              "ask"
+            ]
+          },
+          "mode": {
+            "type": "string"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "includeCatalogs": {
+            "type": "boolean"
+          },
+          "routing": {
+            "type": "object"
+          },
+          "policies": {
+            "type": "object"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "preference": {
+            "type": "object"
+          },
+          "options": {
+            "type": "object"
+          },
+          "repairAction": {
+            "enum": [
+              "inspect",
+              "rescan",
+              "set_path",
+              "install"
+            ]
+          },
+          "tool": {
+            "enum": [
+              "ffmpeg",
+              "ffprobe",
+              "blender",
+              "whisper",
+              "avatar"
+            ]
+          },
+          "method": {
+            "type": "string"
+          },
+          "customPath": {
+            "type": "string"
+          },
+          "userConfirmation": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "lyrics": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "get_plan",
+      "description": "Progress/resume.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "resume": {
+            "type": "boolean"
+          },
+          "knownShotContext": {
+            "type": "string"
+          },
+          "includeOverview": {
+            "type": "boolean"
+          },
+          "includeSteps": {
+            "type": "boolean"
+          },
+          "knownRevisions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "projectId"
+        ]
+      }
+    },
+    {
+      "name": "get_writing_guide",
+      "description": "Reuse knownGuideDigest.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "director",
+              "outline",
+              "assets",
+              "episode",
+              "story_state",
+              "blocking",
+              "storyboard",
+              "shot_prompt",
+              "shot_expression"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "full",
+              "repair",
+              "delta"
+            ]
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "revisionId": {
+            "type": "string"
+          },
+          "knownGuideDigest": {
+            "type": "string"
+          },
+          "knownDirectorKey": {
+            "type": "string"
+          },
+          "includeStatic": {
+            "type": "boolean"
+          },
+          "includeSchema": {
+            "type": "boolean"
+          },
+          "includeExample": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      }
+    },
+    {
+      "name": "get_content",
+      "description": "Drafts or slices.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "director",
+              "outline",
+              "assets",
+              "episode",
+              "story_state",
+              "blocking",
+              "storyboard",
+              "board",
+              "revision"
+            ]
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "revisionId": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "full",
+              "slice",
+              "digest"
+            ]
+          },
+          "knownRevisionId": {
+            "type": "string"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "shots": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          },
+          "range": {
+            "type": "string"
+          },
+          "assetNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "includeChecks": {
+            "type": "boolean"
+          },
+          "includeWarnings": {
+            "type": "boolean"
+          },
+          "includeAllRevisions": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId"
+        ]
+      }
+    },
+    {
+      "name": "save_content",
+      "description": "Drafts, patches, shot trial.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "director",
+              "outline",
+              "assets",
+              "episode",
+              "story_state",
+              "blocking",
+              "storyboard",
+              "trial"
+            ]
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "value": {},
+          "text": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "patch": {
+            "type": "object"
+          },
+          "patches": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "replacements": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "asset": {
+            "type": "object"
+          },
+          "includeWarnings": {
+            "type": "boolean"
+          },
+          "expectedBase": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "kind",
+          "expectedBase",
+          "operationId"
+        ]
+      }
+    },
+    {
+      "name": "edit_storyboard",
+      "description": "Submit via complete_task.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "patch",
+              "batch_patch",
+              "prompt",
+              "expression",
+              "create",
+              "delete",
+              "reorder"
+            ]
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "patch": {
+            "type": "object"
+          },
+          "patches": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "prompts": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "shots": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "after": {
+            "type": "integer"
+          },
+          "order": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "includeWarnings": {
+            "type": "boolean"
+          },
+          "expectedBase": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "operationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "action",
+          "episode",
+          "expectedBase",
+          "operationId"
+        ]
+      }
+    },
+    {
+      "name": "inspect_stage",
+      "description": "Check or resolve warnings.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "director",
+              "outline",
+              "assets",
+              "episode",
+              "story_state",
+              "blocking",
+              "storyboard",
+              "prompt",
+              "gate"
+            ]
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "revisionId": {
+            "type": "string"
+          },
+          "assetsRevisionId": {
+            "type": "string"
+          },
+          "seq": {
+            "type": "integer"
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "warningResolutions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "warningId": {
+                  "type": "string"
+                },
+                "evidence": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "warningId",
+                "evidence"
+              ]
+            }
+          },
+          "gateChecks": {
+            "type": "object"
+          },
+          "machineOverrides": {
+            "type": "object"
+          },
+          "note": {
+            "type": "string"
+          },
+          "includeFacts": {
+            "type": "boolean"
+          },
+          "includeWarnings": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "kind"
+        ]
+      }
+    },
+    {
+      "name": "manage_tasks",
+      "description": "Task leases.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "enum": [
+              "list",
+              "claim",
+              "renew",
+              "release"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "all",
+              "open"
+            ]
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "leaseToken": {
+            "type": "string"
+          },
+          "leaseSeconds": {
+            "type": "integer"
+          },
+          "takeover": {
+            "type": "boolean"
+          },
+          "knownRevisions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "contextMode": {
+            "enum": [
+              "manifest",
+              "full"
+            ]
+          }
+        },
+        "required": [
+          "action"
+        ]
+      },
+      "exposure": "startup"
+    },
+    {
+      "name": "complete_task",
+      "description": "Cards. chat_edit: episode, instruction, sessionId.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "submit_for_review",
+              "show_choices",
+              "confirm_image",
+              "confirm_plan",
+              "ask_own_assets",
+              "chat_edit"
+            ]
+          },
+          "allowWarnings": {
+            "type": "boolean"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "use": {
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "video",
+              "voice",
+              "portrait",
+              "sheet",
+              "voice_sample"
+            ]
+          },
+          "asset": {
+            "type": "string"
+          },
+          "repairMediaId": {
+            "type": "string"
+          },
+          "repairMaskId": {
+            "type": "string"
+          },
+          "assetsRevisionId": {
+            "type": "string"
+          },
+          "override": {
+            "type": "object"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "planId": {
+            "type": "string"
+          },
+          "type": {
+            "enum": [
+              "content",
+              "media"
+            ]
+          },
+          "versionId": {
+            "type": "string"
+          },
+          "versionIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "reissue": {
+            "type": "boolean"
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "leaseToken": {
+            "type": "string"
+          },
+          "inputBase": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "type": "string"
+          },
+          "patchOps": {
+            "type": "object"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "instruction": {
+            "type": "string"
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "projectId"
+        ]
+      },
+      "exposure": "startup"
+    },
+    {
+      "name": "get_media",
+      "description": "Media, audit, trace.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "includeDetails": {
+            "type": "boolean"
+          },
+          "scope": {
+            "enum": [
+              "shot",
+              "episode",
+              "asset"
+            ]
+          },
+          "generationId": {
+            "type": "string"
+          },
+          "query": {
+            "type": "string"
+          },
+          "audit": {
+            "type": "boolean"
+          },
+          "packet": {
+            "type": "boolean"
+          },
+          "assetNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "planId": {
+            "type": "string"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "assetsRevisionId": {
+            "type": "string"
+          },
+          "includePrevizKit": {
+            "type": "boolean"
+          },
+          "includePrevizSource": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "scope"
+        ]
+      }
+    },
+    {
+      "name": "prepare_generation",
+      "description": "use=next. Authorized autoReserve.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "usePrevizVideo": {
+            "type": "boolean"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "use": {
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "video",
+              "voice",
+              "portrait",
+              "sheet",
+              "voice_sample",
+              "next"
+            ]
+          },
+          "asset": {
+            "type": "string"
+          },
+          "repairMediaId": {
+            "type": "string"
+          },
+          "repairMaskId": {
+            "type": "string"
+          },
+          "repairFocus": {
+            "type": "string"
+          },
+          "assetsRevisionId": {
+            "type": "string"
+          },
+          "override": {
+            "type": "object"
+          },
+          "knownPreferenceKey": {
+            "type": "string"
+          },
+          "director": {
+            "type": "object"
+          },
+          "requestKey": {
+            "type": "string"
+          },
+          "includeDetails": {
+            "type": "boolean"
+          },
+          "autoReserve": {
+            "type": "boolean"
+          },
+          "autonomous": {
+            "type": "boolean"
+          },
+          "operationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "use"
+        ]
+      }
+    },
+    {
+      "name": "record_generation",
+      "description": "generationId + jobId.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "includeDetails": {
+            "type": "boolean"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "reserve",
+              "submitted",
+              "failed",
+              "unknown",
+              "release",
+              "usage",
+              "receipt"
+            ]
+          },
+          "director": {
+            "type": "object"
+          },
+          "requestKey": {
+            "type": "string"
+          },
+          "submission": {
+            "type": "object"
+          },
+          "preferenceKey": {
+            "type": "string"
+          },
+          "generationId": {
+            "type": "string"
+          },
+          "usePrevizVideo": {
+            "type": "boolean"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "use": {
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "video",
+              "voice",
+              "portrait",
+              "sheet",
+              "voice_sample"
+            ]
+          },
+          "asset": {
+            "type": "string"
+          },
+          "repairMediaId": {
+            "type": "string"
+          },
+          "repairMaskId": {
+            "type": "string"
+          },
+          "repairFocus": {
+            "type": "string"
+          },
+          "assetsRevisionId": {
+            "type": "string"
+          },
+          "override": {
+            "type": "object"
+          },
+          "autonomous": {
+            "type": "boolean"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "reportedModel": {
+            "type": "string"
+          },
+          "tokenReceipt": {
+            "type": "object"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "retryable": {
+            "type": "boolean"
+          },
+          "providerFailed": {
+            "type": "boolean"
+          },
+          "operationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "attach_media",
+      "description": "File + jobId. Authorized dispatchPerception.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "includeDetails": {
+            "type": "boolean"
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "generationId": {
+            "type": "string"
+          },
+          "jobId": {
+            "type": "string"
+          },
+          "reportedModel": {
+            "type": "string"
+          },
+          "submission": {
+            "type": "object"
+          },
+          "tokenReceipt": {
+            "type": "object"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "use": {
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "video",
+              "voice",
+              "portrait",
+              "sheet",
+              "voice_sample",
+              "previz_still",
+              "previz_video"
+            ]
+          },
+          "legend": {
+            "type": "string"
+          },
+          "expectedPreviz": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "detach": {
+            "type": "boolean"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "asset": {
+            "type": "string"
+          },
+          "assetsRevisionId": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "base64": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "repairFromMediaId": {
+            "type": "string"
+          },
+          "localRepair": {
+            "type": "object",
+            "description": "{autoTrim?,headCut?,tailCut?,cutRanges?,speed?,zoomEnd?,colorAnchor?,spliceTakes?,spliceProposal?,static25d?,sliceGrid?}"
+          },
+          "static25d": {
+            "type": "object"
+          },
+          "sliceGrid": {
+            "type": "object"
+          },
+          "webMotion": {
+            "type": "object",
+            "description": "{template,title?,subtitle?,lines?,html?,theme?,duration?}"
+          },
+          "inspect": {
+            "type": "boolean"
+          },
+          "dispatchPerception": {
+            "type": "boolean"
+          },
+          "compactFrames": {
+            "type": "boolean"
+          },
+          "includeGuidelines": {
+            "type": "boolean"
+          },
+          "operationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId"
+        ]
+      }
+    },
+    {
+      "name": "inspect_review_media",
+      "description": "Frames, A/B. qc/pair/seam.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "mediaId": {
+            "type": "string"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "use": {
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "video",
+              "voice",
+              "portrait",
+              "sheet",
+              "voice_sample"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "preview",
+              "trial",
+              "final"
+            ]
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "frameCount": {
+            "type": "integer"
+          },
+          "denseFrames": {
+            "type": "boolean"
+          },
+          "compactFrames": {
+            "type": "boolean"
+          },
+          "denseStart": {
+            "type": "integer"
+          },
+          "crop": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "window": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "forceFrames": {
+            "type": "boolean"
+          },
+          "dispatchPerception": {
+            "type": "boolean"
+          },
+          "compareFindingId": {
+            "type": "string"
+          },
+          "compareMediaId": {
+            "type": "string"
+          },
+          "mediaIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12
+          },
+          "offsetSeconds": {
+            "type": "number"
+          },
+          "intervalOffset": {
+            "type": "integer"
+          },
+          "evidence": {
+            "enum": [
+              "blind",
+              "followup",
+              "sound",
+              "tail",
+              "audience",
+              "reuse",
+              "qc",
+              "pair",
+              "seam"
+            ]
+          },
+          "includeDetails": {
+            "type": "boolean"
+          },
+          "transcribe": {
+            "type": "boolean"
+          },
+          "transcriptText": {
+            "type": "string"
+          },
+          "includeRubric": {
+            "type": "boolean"
+          },
+          "includeGuidelines": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId"
+        ]
+      }
+    },
+    {
+      "name": "record_review",
+      "description": "Checks or usage receipt.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "includeDetails": {
+            "type": "boolean"
+          },
+          "reviewId": {
+            "type": "string"
+          },
+          "tokenReceipt": {
+            "type": "object"
+          },
+          "baseReviewId": {
+            "type": "string"
+          },
+          "mediaId": {
+            "type": "string"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "use": {
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "video",
+              "voice",
+              "portrait",
+              "sheet",
+              "voice_sample"
+            ]
+          },
+          "mode": {
+            "enum": [
+              "preview",
+              "trial",
+              "final"
+            ]
+          },
+          "checks": {
+            "type": "object"
+          },
+          "highlights": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "type": "object",
+              "required": [
+                "start",
+                "end",
+                "evidence"
+              ],
+              "properties": {
+                "start": {
+                  "type": "number"
+                },
+                "end": {
+                  "type": "number"
+                },
+                "evidence": {
+                  "type": "string",
+                  "maxLength": 240
+                }
+              }
+            }
+          },
+          "aestheticScores": {
+            "type": "object"
+          },
+          "machineOverrides": {
+            "type": "object"
+          },
+          "method": {
+            "type": "string"
+          },
+          "reviewerModelId": {
+            "type": "string"
+          },
+          "observedAction": {
+            "type": "string"
+          },
+          "heardLine": {
+            "type": "string"
+          },
+          "tailState": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "returnNext": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId"
+        ]
+      }
+    },
+    {
+      "name": "compose_episode",
+      "description": "edit: cutPlan.op=auto + brief, lyrics. qc/batch_qc/pair/trace/seam/repair/patch. Render/export.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "compose",
+              "verify",
+              "status",
+              "voice",
+              "plan_cut",
+              "save_cut_plan",
+              "score",
+              "oral_cut",
+              "avatar",
+              "viewer_cut",
+              "edit"
+            ]
+          },
+          "includeDetails": {
+            "type": "boolean"
+          },
+          "audience": {
+            "type": "object",
+            "description": "mode=plan|read|preview|compare."
+          },
+          "avatar": {
+            "type": "object"
+          },
+          "oral": {
+            "type": "object"
+          },
+          "score": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "enum": [
+                  "get",
+                  "generate",
+                  "select"
+                ]
+              },
+              "style": {
+                "enum": [
+                  "auto",
+                  "funk",
+                  "lofi",
+                  "suspense",
+                  "cinematic",
+                  "electronic"
+                ]
+              },
+              "bpm": {
+                "type": "number"
+              },
+              "duration": {
+                "type": "number"
+              },
+              "seed": {
+                "type": "integer"
+              },
+              "id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "expectedSelectedId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "volume": {
+                "type": "number"
+              }
+            }
+          },
+          "sessionId": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "save": {
+            "type": "boolean"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "planId": {
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "preview",
+              "trial",
+              "final"
+            ]
+          },
+          "mediaId": {
+            "type": "string"
+          },
+          "channelProfile": {
+            "type": "string"
+          },
+          "shots": {
+            "type": "array",
+            "items": {
+              "type": [
+                "string",
+                "integer"
+              ]
+            }
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "voice": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          },
+          "exportNle": {
+            "enum": [
+              "fcpxml",
+              "otio",
+              "jianying"
+            ]
+          },
+          "voiceMix": {
+            "enum": [
+              "replace",
+              "duck",
+              "keep_ambient"
+            ]
+          },
+          "bgm": {
+            "type": "string"
+          },
+          "bgmVolume": {
+            "type": "number"
+          },
+          "subtitleMode": {
+            "enum": [
+              "soft_srt",
+              "burn_in",
+              "srt_only",
+              "none"
+            ]
+          },
+          "animatic": {
+            "type": "boolean"
+          },
+          "autoMix": {
+            "type": "boolean"
+          },
+          "cutPlan": {
+            "type": "object"
+          },
+          "wait": {
+            "type": "number"
+          },
+          "force": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "projectId",
+          "episode"
+        ]
+      }
+    },
+    {
+      "name": "production_plan",
+      "description": "Manage plans. waiveChecks needs explicit consent for that revisionId.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "propose",
+              "status",
+              "pause",
+              "reopen",
+              "bind_board",
+              "confirm"
+            ]
+          },
+          "controlAction": {
+            "enum": [
+              "start",
+              "resume",
+              "limits",
+              "cancel",
+              "confirm_sample",
+              "reject_sample",
+              "grant_shot",
+              "retry_runner"
+            ]
+          },
+          "waiveChecks": {
+            "type": "boolean"
+          },
+          "runner": {
+            "enum": [
+              "chat",
+              "cindy",
+              "manual"
+            ]
+          },
+          "planId": {
+            "type": "string"
+          },
+          "template": {
+            "enum": [
+              "prepare",
+              "episode",
+              "shots",
+              "delivery"
+            ]
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "revisionId": {
+            "type": "string"
+          },
+          "assetsRevisionId": {
+            "type": "string"
+          },
+          "mediaId": {
+            "type": "string"
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "extra": {
+            "type": "integer"
+          },
+          "sampleSeq": {
+            "type": "integer"
+          },
+          "fromSeq": {
+            "type": "integer"
+          },
+          "throughSeq": {
+            "type": "integer"
+          },
+          "maxInitial": {
+            "type": "integer"
+          },
+          "maxRetakes": {
+            "type": "integer"
+          },
+          "directorPilot": {
+            "type": "boolean"
+          },
+          "maxCalls": {
+            "type": "integer"
+          },
+          "userConfirmation": {
+            "type": "string"
+          },
+          "operationId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "action"
+        ]
+      }
+    },
+    {
+      "name": "open_workbench",
+      "description": "Review & annotate.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "enum": [
+              "open",
+              "review",
+              "compare",
+              "focus",
+              "add_note"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "episode": {
+            "type": "integer"
+          },
+          "tab": {
+            "enum": [
+              "settings",
+              "import",
+              "kickoff"
+            ]
+          },
+          "type": {
+            "enum": [
+              "content",
+              "media",
+              "render"
+            ]
+          },
+          "versionId": {
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "full",
+              "review_only"
+            ]
+          },
+          "shot": {
+            "type": [
+              "string",
+              "integer"
+            ]
+          },
+          "use": {
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "video",
+              "voice",
+              "portrait",
+              "sheet",
+              "voice_sample"
+            ]
+          },
+          "mediaId": {
+            "type": "string"
+          },
+          "a": {
+            "type": "string"
+          },
+          "b": {
+            "type": "string"
+          },
+          "at": {
+            "type": "number"
+          },
+          "start": {
+            "type": "number"
+          },
+          "end": {
+            "type": "number"
+          },
+          "text": {
+            "type": "string"
+          },
+          "cardAction": {
+            "enum": [
+              "refresh",
+              "preview",
+              "inline_preview",
+              "link",
+              "approve",
+              "reject",
+              "confirm_image",
+              "ack_choice",
+              "chat_edit"
+            ],
+            "description": "仅结果卡页面使用"
+          },
+          "editAction": {
+            "enum": [
+              "refresh",
+              "select",
+              "revise",
+              "preview",
+              "poll",
+              "play",
+              "apply",
+              "undo",
+              "redo"
+            ]
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "selected": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "instruction": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "side": {
+            "enum": [
+              "before",
+              "after"
+            ]
+          },
+          "choiceId": {
+            "type": "string"
+          },
+          "choicePhase": {
+            "enum": [
+              "check",
+              "sent"
+            ]
+          },
+          "cardKey": {
+            "type": "string",
+            "maxLength": 6000,
+            "description": "页面私有的版本引用"
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "textOffset": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "service_status",
+      "description": "Local status.",
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    }
+  ],
+  "manual": {
+    "items": [
+      {
+        "dir": "manual/workflow",
+        "name": "workflow",
+        "description": "纯剪辑项目、匿名看片与跨版本拼镜、数字人主播建档与生成、口播精剪、领取任务、写分镜、交回回执、等待采纳与读回的完整流程，以及冲突、租约过期和凭据撤销的处理"
+      },
+      {
+        "dir": "manual/guide-script",
+        "name": "guide-script",
+        "description": "大纲（outline）、分集剧本（episode）与剧情状态（story_state）的静态写作规范、输出结构与范例"
+      },
+      {
+        "dir": "manual/guide-director",
+        "name": "guide-director",
+        "description": "导演阐述（director）、角色场景设定（assets）与全场调度（blocking）的静态写作规范、输出结构与范例"
+      },
+      {
+        "dir": "manual/guide-storyboard",
+        "name": "guide-storyboard",
+        "description": "分镜（storyboard）、镜头提示词（shot_prompt）与表现力四栏（shot_expression）的静态写作规范、输出结构与范例"
+      },
+      {
+        "dir": "manual/craft-knowledge",
+        "name": "craft-knowledge",
+        "description": "专业创作建议条目（悬疑揭示、对白反应与停顿、配乐让位于关键音效）的适用条件、两种做法、出处和验证状态；建议已随写作指南送出，想核对依据时再读"
+      },
+      {
+        "dir": "manual/review-rubric",
+        "name": "review-rubric",
+        "description": "审片五项检查标准、秒数证据规范与机器阻断项（machineOverrides）手册"
+      }
+    ]
+  },
+  "node": {
+    "entry": "node/worker.cjs",
+    "protocol": "mcp-stdio",
+    "lifecycle": "resident"
+  },
+  "skill": {
+    "items": [
+      {
+        "dir": "skills/openbacklot-preferences",
+        "name": "openbacklot-preferences",
+        "description": "在开放片场制作、返修或准备生成素材时应用创作偏好，或按用户明确要求记住某部作品或本机各作品的创作约定。"
+      },
+      {
+        "dir": "skills/openbacklot-shot-worker",
+        "name": "openbacklot-shot-worker",
+        "description": "在开放片场（OpenBacklot）制作短片、出图、出片、审片或返修时，优先把长流程、单图盲审和逐镜执行交给独立子 Agent，以精简回执续拍。"
+      },
+      {
+        "dir": "skills/openbacklot-blind-reviewer",
+        "name": "openbacklot-blind-reviewer",
+        "description": "在开放片场（OpenBacklot）进行镜头成片或角色定妆照审片时，在干净独立上下文中按客观标准盲审，消除生图提示词自辩偏见并隔离审片帧带来的上下文膨胀。"
+      }
+    ]
+  },
+  "library": true,
+  "mcpApps": {
+    "ui": {
+      "resources": [
+        {
+          "uri": "ui://openbacklot/result",
+          "file": "ui/result.html",
+          "prefersBorder": true,
+          "initialHeight": 200,
+          "csp": {
+            "connectDomains": [],
+            "resourceDomains": []
+          }
+        }
+      ],
+      "tools": {
+        "complete_task": {
+          "resourceUri": "ui://openbacklot/result",
+          "visibility": [
+            "model"
+          ]
+        },
+        "open_workbench": {
+          "visibility": [
+            "model",
+            "app"
+          ]
+        }
+      }
+    }
+  },
+  "githubRelease": "dboy1981/OpenBacklot",
+  "sessionContext": true,
+  "launch": "resident",
+  "subscribe": {
+    "topics": [
+      "turn"
+    ]
+  }
+}

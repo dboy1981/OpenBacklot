@@ -1,0 +1,26 @@
+{
+  "name": "openbacklot",
+  "version": "0.40.55",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dboy1981/OpenBacklot.git"
+  },
+  "bugs": "https://github.com/dboy1981/OpenBacklot/issues",
+  "homepage": "https://github.com/dboy1981/OpenBacklot#readme",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node bin/openbacklot.js",
+    "serve": "node --no-warnings bin/openbacklot.js serve",
+    "test": "node --test",
+    "build:cindy": "node --no-warnings distribution/build-cindy-plugin.mjs",
+    "build:deepseek": "node distribution/build-deepseek-plugin.mjs",
+    "release:patch": "node --no-warnings distribution/build-cindy-plugin.mjs --bump patch",
+    "release:minor": "node --no-warnings distribution/build-cindy-plugin.mjs --bump minor",
+    "release:github": "node --no-warnings distribution/publish-github-release.mjs"
+  }
+}

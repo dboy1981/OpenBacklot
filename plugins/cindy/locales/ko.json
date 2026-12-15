@@ -1,0 +1,75 @@
+{
+  "name": "OpenBacklot",
+  "description": "로컬 숏드라마 스튜디오: 워크벤치에서 시작된 작업을 수주하고 스토리보드 후보를 읽고 제출하며, 일회성 링크로 웹 워크벤치에서 검수·채택합니다. 작품은 사용자가 지정한 로컬 폴더에 저장됩니다.",
+  "whenToUse": "사용자가 말하기 영상의 무음 및 반복 편집, OpenBacklot, OB, 숏드라마 스튜디오, 스튜디오 작업 수주, 에피소드 스토리보드 작성·수정, 후보 제출·재조회, 로컬 작곡 및 배경 음악 미리 듣기와 선택, 워크벤치 열기, 또는 이미지·영상·음성에 사용할 모델 확인을 요청할 때 사용합니다.",
+  "tools": {
+    "approve_version": {
+      "description": "사용자가 명시적으로 승인·반려한 뒤에만 채택/반려/초기화(media 전용)를 반영합니다. expectedCurrent(없으면 null)와 userConfirmation 원문을 전달하며 자체 승인은 불가합니다."
+    },
+    "manage_project": {
+      "description": "작품 설정, 킥오프, repair_tools, 체크포인트, 선호, 권한, 스냅샷, 에셋 상속, 이동/삭제."
+    },
+    "get_plan": {
+      "description": "진행 요약. includeSteps=true로 전체 단계, resume=true로 권한과 주문, 현재 컷을 확인합니다."
+    },
+    "get_writing_guide": {
+      "description": "지정 단계의 작성 규칙, 스키마, 예시, 작품 정책을 조회합니다. knownGuideDigest로 미변경 규칙을 건너뛸 수 있습니다."
+    },
+    "get_content": {
+      "description": "텍스트 원고 및 스토리보드 조회; knownRevisionId 건너뛰기와 mode=slice|digest 지원."
+    },
+    "save_content": {
+      "description": "원고 저장과 부분 수정. 새 작품의 한 컷은 kind=trial로 초안 네 개를 저장합니다."
+    },
+    "edit_storyboard": {
+      "description": "스토리보드 부분 편집(patch|prompt|expression|create|delete|reorder)으로 새 후보를 저장합니다."
+    },
+    "inspect_stage": {
+      "description": "단계 검사, 텍스트 게이트 제출 또는 스토리보드 경고별 근거 기록."
+    },
+    "manage_tasks": {
+      "description": "워크벤치 작업 관리: list(status=open), claim(takeover=true, knownRevisions), renew, release."
+    },
+    "complete_task": {
+      "description": "대화형 카드 표시(턴당 1회) 또는 수주 작업 납품(chat_edit / confirm_plan / ask_own_assets / confirm_image / show_choices / submit_for_review). 새 창은 reissue=true."
+    },
+    "get_media": {
+      "description": "scope=shot 및 generationId로 요청 기록 조회. 미디어 상태 조회: scope=shot(外部编辑 자동 등록), episode 또는 asset."
+    },
+    "prepare_generation": {
+      "description": "use=next로 한 컷의 다음 단계를 확인합니다. 승인된 경우에만 autoReserve를 사용합니다. director.prompt로 원문 사용."
+    },
+    "record_generation": {
+      "description": "submission으로 전송 내용 기록. 생성 원장: reserve -> submitted(jobId) -> attach_media | failed | unknown(조회 전용) | release."
+    },
+    "attach_media": {
+      "description": "생성 파일, webMotion, localRepair, 프리비즈를 등록합니다. 동기 결과는 jobId와 함께 등록할 수 있습니다.",
+      "parameters": {
+        "/properties/localRepair": {
+          "description": "무료 로컬 FFmpeg 미세 보수 사양: {headCut?, tailCut?, zoomStart?, zoomEnd?, focusX?, focusY?, colorAnchor?, sharpen?}"
+        },
+        "/properties/webMotion": {
+          "description": "로컬 Web/코드 모션 사양"
+        }
+      }
+    },
+    "inspect_review_media": {
+      "description": "익명 시사는 evidence=audience. record_review 전 FFmpeg 사전 검사, 추출 프레임 및 5개 검수 기준을 반환합니다."
+    },
+    "record_review": {
+      "description": "초 단위 근거와 검수 결과를 기록합니다. tokenReceipt는 함께 제출하거나 reviewId로 추가합니다."
+    },
+    "compose_episode": {
+      "description": "익명 시사는 action=viewer_cut. 디지털 진행자는 action=avatar. 말하기 영상 편집은 action=oral_cut (workflow 참고). action=score로 로컬 음악 생성 및 선택. FFmpeg 로컬 합성(preview/trial/final): 음성 믹싱, BGM, 자막, 라우드니스 정규화 지원."
+    },
+    "production_plan": {
+      "description": "제작 계획 제안(propose), 상태(status), bind_board, 일시정지, 재개, 확인(confirm)을 수행합니다."
+    },
+    "open_workbench": {
+      "description": "브라우저에서 작품을 여는 일회성 URL을 생성합니다(tab=kickoff|import 지원)."
+    },
+    "service_status": {
+      "description": "로컬 서비스 주소, 설정 폴더, 인증 파일, Node 버전을 표시합니다(미실행 시 시작)."
+    }
+  }
+}

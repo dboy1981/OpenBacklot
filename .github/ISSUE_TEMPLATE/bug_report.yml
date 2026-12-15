@@ -1,0 +1,58 @@
+name: Bug report
+description: Report a reproducible OpenBacklot problem.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Redact credentials, workbench tickets, account names, and personal file paths. Use synthetic media or a small example you can share. Report security vulnerabilities privately to the maintainers.
+  - type: input
+    id: version
+    attributes:
+      label: OpenBacklot version or commit
+      placeholder: e.g. 0.40.55
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Where did you encounter the problem?
+      options:
+        - Cindy
+        - DeepSeek Harness
+        - Another MCP client
+        - Browser workbench
+        - Command line or source build
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system, client name and version
+      description: For source builds, include the Node.js version. For rendering issues, include the FFmpeg version if available.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start from a new project or describe the existing project state. Include the smallest example that reproduces the problem.
+      placeholder: |
+        1. Create an editing project.
+        2. Import a five-second clip.
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+      description: Include the exact error and any sanitized logs or screenshots that help explain the issue.
+    validations:
+      required: true

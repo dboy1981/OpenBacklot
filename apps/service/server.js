@@ -1,0 +1,769 @@
+// One loopback service: the web workbench over same-origin HTTP, hosts over MCP.
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createUseCases } from './usecases.js';
+import { handleMcp } from './mcp.js';
+import { openWorkspace } from './workspace.js';
+import { APP_VERSION } from '../../packages/project/version.js';
+
+const staticRoot = fileURLToPath(new URL('../workbench/', import.meta.url));
+const staticFiles = {
+  '/': ['index.html', 'text/html; charset=utf-8'],
+  '/edit-lyrics.js': ['edit-lyrics.js', 'text/javascript; charset=utf-8'],
+  '/lyric-motion.js': ['lyric-motion.js', 'text/javascript; charset=utf-8'],
+  '/engine-setup.js': ['engine-setup.js', 'text/javascript; charset=utf-8'],
+  '/edit-script.js': ['edit-script.js', 'text/javascript; charset=utf-8'],
+  '/edit-picture.js': ['edit-picture.js', 'text/javascript; charset=utf-8'],
+  '/edit-repair.js': ['edit-repair.js', 'text/javascript; charset=utf-8'],
+  '/edit-project.js': ['edit-project.js', 'text/javascript; charset=utf-8'],
+  '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
+  '/stage-direction-panel.js': ['stage-direction-panel.js', 'text/javascript; charset=utf-8'],
+  '/stage-direction.js': ['../../packages/production/stage-direction.js', 'text/javascript; charset=utf-8'],
+  '/mask-tracker.js': ['mask-tracker.js', 'text/javascript; charset=utf-8'],
+  '/director-pilot.js': ['director-pilot.js', 'text/javascript; charset=utf-8'],
+  '/director-advisor.js': ['director-advisor.js', 'text/javascript; charset=utf-8'],
+  '/episode-direction.js': ['episode-direction.js', 'text/javascript; charset=utf-8'],
+  '/stage-math.js': ['../../packages/production/stage-math.js', 'text/javascript; charset=utf-8'],
+  '/studio-drafts.js': ['studio-drafts.js', 'text/javascript; charset=utf-8'],
+  '/episode-timeline.js': ['episode-timeline.js', 'text/javascript; charset=utf-8'],
+  '/episode-edit-model.js': ['episode-edit-model.js', 'text/javascript; charset=utf-8'],
+  '/director-studio-panes.js': ['director-studio-panes.js', 'text/javascript; charset=utf-8'],
+  '/stage-editor.js': ['stage-editor.js', 'text/javascript; charset=utf-8'],
+  '/media-panel.js': ['media-panel.js', 'text/javascript; charset=utf-8'],
+  '/production-report.js': ['production-report.js', 'text/javascript; charset=utf-8'],
+  '/plan-view.js': ['plan-view.js', 'text/javascript; charset=utf-8'],
+  '/settings-view.js': ['settings-view.js', 'text/javascript; charset=utf-8'],
+  '/delivery-view.js': ['delivery-view.js', 'text/javascript; charset=utf-8'],
+  '/score-panel.js': ['score-panel.js', 'text/javascript; charset=utf-8'],
+  '/director-view.js': ['director-view.js', 'text/javascript; charset=utf-8'],
+  '/import-wizard.js': ['import-wizard.js', 'text/javascript; charset=utf-8'],
+  '/batch-upload.js': ['batch-upload.js', 'text/javascript; charset=utf-8'],
+  '/kickoff-wizard.js': ['kickoff-wizard.js', 'text/javascript; charset=utf-8'],
+  '/app.js': ['app.js', 'text/javascript; charset=utf-8'],
+  '/style.css': ['style.css', 'text/css; charset=utf-8'],
+  '/theme-boot.js': ['theme-boot.js', 'text/javascript; charset=utf-8'],
+  '/backlot.svg': ['backlot.svg', 'image/svg+xml'],
+  '/last-tram.svg': ['last-tram.svg', 'image/svg+xml'],
+  '/next-door.svg': ['next-door.svg', 'image/svg+xml'],
+  '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+  '/favicon.ico': ['favicon.svg', 'image/svg+xml']
+};
+const statusOf = { PLAN_NOT_RUNNING: 409, PLAN_CURSOR: 409, PLAN_QUOTA: 409, COMPOSE_BLOCKED: 409, DISK_FULL: 507, TOOL_MISSING: 501, INVALID: 400, UNAUTHORIZED: 401, FORBIDDEN: 403, LEASE_INVALID: 403, NOT_FOUND: 404, PROJECT_MISSING: 404,
+  CONFLICT: 409, OPERATION_REUSED: 409, TASK_TAKEN: 409, TASK_CLOSED: 409, LEASE_EXPIRED: 409,
+  RESULT_UNKNOWN: 409, AUTONOMY_EXHAUSTED: 409, PREFLIGHT_FAILED: 409, ROUTE_MISSING: 409, ROUTE_UNVERIFIED: 409, ROUTE_UNAVAILABLE: 409, PRIVACY_BLOCKED: 409, ROUTE_OTHER_HOST: 409,
+  UNAVAILABLE: 503, FETCH_FAILED: 502 };
+const TICKET_TTL = 5 * 60_000;
+const SESSION_TTL = 12 * 3600_000;
+
+class HttpError extends Error {
+  constructor(code, message) { super(message); this.code = code; }
+}
+
+const same = (a, b) => {
+  const x = Buffer.from(String(a)), y = Buffer.from(String(b));
+  return x.length === y.length && timingSafeEqual(x, y);
+};
+
+async function readRaw(req, limit = 200 * 1024 * 1024) {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > limit) throw new HttpError('INVALID', '上传文件过大（上限 200 MB）');
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks);
+}
+
+async function readJson(req, limit = 4 * 1024 * 1024) {
+  const buf = await readRaw(req, limit);
+  if (!buf.length) return {};
+  try { return JSON.parse(buf.toString('utf8')); }
+  catch { throw new HttpError('INVALID', '请求体不是有效的 JSON'); }
+}
+
+function send(res, status, body, headers = {}) {
+  const data = body === undefined ? '' : JSON.stringify(body);
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(data);
+}
+
+function cookies(req) {
+  const out = {};
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0) out[part.slice(0, at).trim()] = part.slice(at + 1).trim();
+  }
+  return out;
+}
+
+// Serve one registered media file; supports a single Range so <video> can seek.
+function sendFile(req, res, { path: file, mime, size }) {
+  const headers = { 'content-type': mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  if (range && (range[1] || range[2])) {
+    let start = range[1] ? Number(range[1]) : size - Number(range[2]);
+    let end = range[1] && range[2] ? Number(range[2]) : size - 1;
+    if (start < 0) start = 0;
+    if (start >= size || end < start) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+    end = Math.min(end, size - 1);
+    res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
+    return fs.createReadStream(file, { start, end }).pipe(res);
+  }
+  res.writeHead(200, { ...headers, 'content-length': size });
+  fs.createReadStream(file).pipe(res);
+}
+
+// “打开作品文件夹 / 显示当前版本”: the platform's file manager, never a shell.
+function reveal(file, select) {
+  if (process.platform === 'darwin') execFile('open', select ? ['-R', file] : [file], () => {});
+  else if (process.platform === 'win32') execFile('explorer.exe', select ? ['/select,', file] : [file], () => {});
+  else execFile('xdg-open', [select ? path.dirname(file) : file], () => {});
+}
+
+function ipPriority(name, address) {
+  let score = 0;
+  if (/^(en|eth|wlan|wl)\d*/i.test(name)) score += 100;
+  else if (/^(bridge|utun|tun|tap|awdl|llw|vmnet|docker|veth)/i.test(name)) score -= 50;
+  if (address.startsWith('192.168.')) score += 40;
+  else if (address.startsWith('10.')) score += 30;
+  else if (/^172\.(1[6-9]|2\d|3[01])\./.test(address)) score += 20;
+  else if (/^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(address)) score += 10;
+  return score;
+}
+
+/** Detect non-loopback local IPv4 addresses ordered with physical LAN interfaces first. */
+export function detectLanIps(interfaces = os.networkInterfaces()) {
+  const candidates = [];
+  for (const [name, entries] of Object.entries(interfaces ?? {})) {
+    for (const entry of entries ?? []) {
+      if (!entry || entry.internal) continue;
+      if (entry.family !== 'IPv4' && entry.family !== 4) continue;
+      if (!entry.address || entry.address.startsWith('169.254.')) continue;
+      candidates.push({ name, address: entry.address, score: ipPriority(name, entry.address) });
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name) || a.address.localeCompare(b.address));
+  return [...new Set(candidates.map(c => c.address))];
+}
+
+export async function startService({
+  home,
+  port = 4870,
+  lan = process.env.OPENBACKLOT_LAN === '1' || process.env.OPENBACKLOT_LAN === 'true',
+  host = process.env.OPENBACKLOT_BIND || (lan ? '0.0.0.0' : '127.0.0.1'),
+  publicOrigin = process.env.OPENBACKLOT_PUBLIC_ORIGIN || null,
+  allowedHosts = [],
+  lanIpsProvider = detectLanIps,
+  adminKey = randomBytes(24).toString('base64url'),
+  pollMs = 500,
+  presenceMs,
+  now,
+  staleReserveMs,
+  mediaHooks
+} = {}) {
+  const publicUrl = publicOrigin ? new URL(publicOrigin) : null;
+  if (publicUrl && !['http:', 'https:'].includes(publicUrl.protocol)) {
+    throw new HttpError('INVALID', 'publicOrigin 须为 http 或 https 地址');
+  }
+  const lanMode = Boolean(lan);
+  const lanAccess = actualPort => {
+    const portStr = String(actualPort);
+    const dynamicHosts = [];
+    const dynamicOrigins = [];
+    if (lanMode) {
+      for (const ip of lanIpsProvider()) {
+        dynamicHosts.push(`${ip}:${portStr}`);
+        dynamicOrigins.push(`http://${ip}:${portStr}`);
+      }
+    }
+    const primaryRemote = publicUrl ? publicUrl.origin : (dynamicOrigins[0] ?? null);
+    return { dynamicHosts, dynamicOrigins, primaryRemote };
+  };
+  const workspace = openWorkspace(home);
+  const useCases = createUseCases(workspace, { presenceMs, now, staleReserveMs, mediaHooks });
+  const tickets = new Map();   // ticket -> { expires, next }
+  const streams = new Set();
+  let origin = null;
+  // Cookies are shared by every port on 127.0.0.1; name the session after this service's port so two services never log each other out.
+  const cookieName = () => 'ob_session_' + new URL(origin).port;
+
+  function mintTicket({ projectId, episode, type, versionId, tab, localOnly, scope = 'full' } = {}) {
+    if (projectId != null) useCases.getProject({ projectId });
+    const ticketScope = scope === 'review_only' ? 'review_only' : 'full';
+    if (scope != null && !['full', 'review_only'].includes(scope)) throw new HttpError('INVALID', 'scope 须为 full 或 review_only');
+    const now = Date.now();
+    for (const [key, entry] of tickets) {
+      if (entry.expires >= now) break;
+      tickets.delete(key);
+    }
+    const ticket = randomBytes(24).toString('base64url');
+    const next = new URLSearchParams();
+    if (projectId) next.set('project', projectId);
+    else if (ticketScope === 'full' && tab === 'settings') next.set('view', 'routing');
+    if (projectId && ticketScope === 'full' && ['settings','import','kickoff'].includes(tab)) next.set('tab', tab);
+    if (versionId != null) {
+      useCases.resultCard({ projectId, type, versionId });
+      next.set('type', type); next.set('version', versionId);
+    }
+    if (episode != null) next.set('episode', String(Number(episode)));
+    tickets.set(ticket, { expires: Date.now() + TICKET_TTL, next: next.toString(), scope: ticketScope });
+    const { primaryRemote } = lanAccess(new URL(origin).port);
+    const includeRemote = Boolean(primaryRemote && !localOnly);
+    return {
+      url: `${origin}/?ticket=${ticket}`,
+      ...(includeRemote ? { remoteUrl: `${primaryRemote}/?ticket=${ticket}` } : {}),
+      ...(ticketScope !== 'full' ? { scope: ticketScope } : {}),
+      expiresInSeconds: TICKET_TTL / 1000,
+      note: ticketScope === 'review_only'
+        ? '一次性只读审片链接（仅可看片与添加批注），打开后失效'
+        : (includeRemote ? '一次性链接（含局域网访问地址），打开后失效' : '一次性本机链接，打开后失效')
+    };
+  }
+
+  function caller(req) {
+    const auth = req.headers.authorization ?? '';
+    if (auth.startsWith('Bearer ')) {
+      const token = auth.slice(7).trim();
+      if (same(token, adminKey)) return { kind: 'admin', actor: 'launcher', canApprove: false };
+      const host = workspace.verifyHost(token);
+      if (!host) throw new HttpError('UNAUTHORIZED', '宿主凭据无效或已撤销');
+      const who = { kind: 'host', actor: 'agent:' + host, canApprove: false };
+      useCases.seen(who);
+      return who;
+    }
+    // Any OpenBacklot session cookie this service issued counts, so a restart on another port keeps the page signed in.
+    const matchedSession = Object.entries(cookies(req))
+      .filter(([k]) => k.startsWith('ob_session'))
+      .map(([, v]) => workspace.sessionInfo(v))
+      .find(Boolean);
+    if (matchedSession) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        // Cookie writes must come from our own page (local or configured remote origin).
+        const { dynamicOrigins } = lanAccess(new URL(origin).port);
+        const allowedOrigins = new Set([origin, ...(publicUrl ? [publicUrl.origin] : []), ...dynamicOrigins]);
+        if (!allowedOrigins.has(req.headers.origin) && req.headers['sec-fetch-site'] !== 'same-origin') {
+          throw new HttpError('FORBIDDEN', '拒绝跨站请求');
+        }
+      }
+      if (matchedSession.scope === 'review_only') {
+        return { kind: 'user', actor: 'user:reviewer', canApprove: false, reviewOnly: true };
+      }
+      return { kind: 'user', actor: 'user:web', canApprove: true };
+    }
+    throw new HttpError('UNAUTHORIZED', '请使用 openbacklot web 或宿主给出的一次性链接打开工作台');
+  }
+
+  function streamEvents(req, res, url, who) {
+    const projectId = decodeURIComponent(url.pathname.split('/')[3]);
+    const rawAfter = req.headers['last-event-id'] ?? url.searchParams.get('after');
+    useCases.getProject({ projectId }, who);
+    let after = rawAfter === 'latest' ? useCases.latestEventSeq(projectId) : Number(rawAfter ?? 0);
+    if (!Number.isSafeInteger(after) || after < 0) after = 0;
+    res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' });
+    res.write(rawAfter === 'latest' && after > 0 ? `retry: 2000\nid: ${after}\n\n` : 'retry: 2000\n\n');
+    // A workbench page names itself so hosts can ask it to show something (show_review / show_compare / focus).
+    const pageId = url.searchParams.get('page');
+    const unbind = who.kind === 'user' && pageId && /^[\w-]{8,64}$/.test(pageId)
+      ? useCases.uiBind(projectId, pageId, command => res.write(`event: command\ndata: ${JSON.stringify(command)}\n\n`)) : () => {};
+    const pump = () => {
+      try {
+        for (const event of useCases.events({ projectId, after })) {
+          after = event.seq;
+          res.write(`id: ${event.seq}\nevent: change\ndata: ${JSON.stringify(event)}\n\n`);
+        }
+      } catch (error) {
+        res.write(`event: failure\ndata: ${JSON.stringify({ message: error.message })}\n\n`);
+      }
+    };
+    pump();
+    const timer = setInterval(pump, pollMs);
+    const stream = { res, timer };
+    streams.add(stream);
+    req.on('close', () => { clearInterval(timer); streams.delete(stream); unbind(); });
+  }
+
+  async function route(req, res) {
+    const url = new URL(req.url, origin);
+    const actualPort = new URL(origin).port;
+    const { dynamicHosts } = lanAccess(actualPort);
+    const validHosts = new Set([
+      new URL(origin).host,
+      'localhost:' + actualPort,
+      '127.0.0.1:' + actualPort,
+      ...(publicUrl ? [publicUrl.host] : []),
+      ...dynamicHosts,
+      ...(Array.isArray(allowedHosts) ? allowedHosts : [])
+    ]);
+    if (!validHosts.has(req.headers.host)) throw new HttpError('FORBIDDEN', '仅接受本机或已授权远程地址访问');
+    const { pathname } = url;
+
+    if (req.method === 'GET' && pathname === '/api/health') return send(res, 200, { ok: true, name: 'openbacklot', version: APP_VERSION, pid: process.pid });
+
+    if (req.method === 'GET' && Object.hasOwn(staticFiles, pathname)) {
+      const ticket = url.searchParams.get('ticket');
+      if (pathname === '/' && ticket) {
+        const entry = tickets.get(ticket);
+        tickets.delete(ticket);
+        if (!entry || entry.expires < Date.now()) {
+          res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+          return res.end('链接已失效。请重新运行 openbacklot web，或让宿主重新生成链接。');
+        }
+        const session = workspace.createSession(SESSION_TTL, { scope: entry.scope });
+        const sameSite = (publicUrl || lanMode) ? 'Lax' : 'Strict';
+        res.writeHead(303, {
+          location: '/' + (entry.next ? '?' + entry.next : ''),
+          'set-cookie': `${cookieName()}=${session}; HttpOnly; SameSite=${sameSite}; Path=/; Max-Age=${SESSION_TTL / 1000}`,
+          'cache-control': 'no-store'
+        });
+        return res.end();
+      }
+      const [file, type] = staticFiles[pathname];
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store',
+        'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+      return res.end(fs.readFileSync(path.join(staticRoot, file)));
+    }
+
+    if (pathname === '/mcp') {
+      if (req.method !== 'POST') return send(res, 405, { error: { code: 'METHOD', message: '仅支持 POST' } }, { allow: 'POST' });
+      const who = caller(req);
+      if (who.kind !== 'host') throw new HttpError('FORBIDDEN', 'MCP 仅接受宿主凭据');
+      const message = await readJson(req);
+      const reply = await handleMcp(message, { useCases, caller: who, workbenchLink: mintTicket });
+      if (!reply) { res.writeHead(202); return res.end(); }
+      return send(res, 200, reply);
+    }
+
+    if (!pathname.startsWith('/api/')) throw new HttpError('NOT_FOUND', '没有这个地址');
+    const who = caller(req);
+    if (who.reviewOnly && req.method !== 'GET' && req.method !== 'HEAD') {
+      const reviewNoteWrite = req.method === 'POST' && /^\/api\/projects\/[^/]+\/media\/[^/]+\/notes$/.test(pathname);
+      const uiAckWrite = req.method === 'POST' && pathname === '/api/ui/ack';
+      if (!reviewNoteWrite && !uiAckWrite) {
+        throw new HttpError('FORBIDDEN', '只读审片链接仅支持查看与添加批注');
+      }
+    }
+
+    if (req.method === 'POST' && pathname === '/api/tickets') {
+      if (who.kind === 'user') throw new HttpError('FORBIDDEN', '网页会话不能签发链接');
+      return send(res, 200, mintTicket(await readJson(req)));
+    }
+    if (who.kind === 'admin') throw new HttpError('FORBIDDEN', '启动器凭据只能签发链接');
+    if (req.method === 'GET' && pathname === '/api/whoami') return send(res, 200, { actor: who.actor, canApprove: who.canApprove, reviewOnly: Boolean(who.reviewOnly), hostsOnline: useCases.hostsOnline(), platform: process.platform, lan: lanMode || Boolean(publicUrl) });
+    if (req.method === 'GET' && pathname.startsWith('/api/writing-guide/')) {
+      return send(res, 200, useCases.getWritingGuide({ kind: decodeURIComponent(pathname.split('/')[3]), projectId: url.searchParams.get('projectId') || undefined }));
+    }
+    if (req.method === 'GET' && pathname === '/api/hosts') {
+      if (who.kind !== 'user') throw new HttpError('FORBIDDEN', '仅工作台可查看宿主列表');
+      return send(res, 200, { hosts: useCases.listHosts(), online: useCases.hostsOnline() });
+    }
+    if (pathname === '/api/shot-options' && req.method === 'POST')
+      return send(res, 200, useCases.setShotOption(await readJson(req), who));
+    if (pathname === '/api/routing') {
+      if (req.method === 'GET') return send(res, 200, useCases.getRouting({ projectId: url.searchParams.get('projectId') || null }, who));
+      if (req.method === 'POST') {
+        const body = await readJson(req);
+        if (body?.mcpCapabilities != null && body.capability == null) {
+          return send(res, 200, useCases.syncMcpCapabilities(body, who));
+        }
+        return send(res, 200, useCases.setRouting(body, who));
+      }
+    }
+    if (pathname === '/api/routing/recommend' && req.method === 'POST') {
+      return send(res, 200, useCases.recommendWorkspaceRouting(await readJson(req), who));
+    }
+    if (pathname === '/api/routing/voice-catalog' && req.method === 'GET') {
+      return send(res, 200, await useCases.voiceCatalog());
+    }
+    if (pathname === '/api/perception/models' && req.method === 'POST') {
+      return send(res, 200, useCases.reportAgentModels(await readJson(req), who));
+    }
+    if (pathname === '/api/perception/job' && req.method === 'GET') {
+      return send(res, 200, useCases.getPerceptionJob({
+        key: url.searchParams.get('key') || null,
+        projectId: url.searchParams.get('projectId') || null,
+        mediaId: url.searchParams.get('mediaId') || null
+      }));
+    }
+    if (pathname === '/api/workspace/defaults' && req.method === 'POST') {
+      return send(res, 200, useCases.setDefaultKickoff(await readJson(req), who));
+    }
+    if (pathname === '/api/tools/engine' && req.method === 'GET')
+      return send(res,200,useCases.getEngineStatus(url.searchParams.get('tool')));
+    if (pathname === '/api/tools' && req.method === 'GET') {
+      return send(res, 200, await useCases.getToolsStatus());
+    }
+    if (pathname === '/api/tools/repair' && req.method === 'POST') {
+      return send(res, 200, await useCases.repairLocalTool(await readJson(req), who));
+    }
+    if (pathname === '/api/cindy-runner' && req.method === 'POST') {
+      if (who.actor !== 'agent:cindy') throw new HttpError('FORBIDDEN', '仅接受 Cindy 插件回执');
+      const body = await readJson(req);
+      if (body.action === 'ack') return send(res, 200, useCases.ackRunner(body));
+      if (body.action === 'poll') return send(res, 200, await useCases.pollRunner(body));
+      if (body.action === 'turn_usage') return send(res, 200, useCases.recordTurnUsage(body));
+      if (body.action === 'session') return send(res, 200, useCases.noteRunnerSession(body));
+      throw new HttpError('INVALID', '未知的续跑操作');
+    }
+    if (pathname === '/api/workspace') {
+      if (req.method === 'GET') return send(res, 200, useCases.getWorkspace());
+      if (req.method === 'POST') return send(res, 200, useCases.setProjectsRoot(await readJson(req), who));
+    }
+    if (pathname === '/api/kickoff/preflight' && req.method === 'GET') return send(res, 200, useCases.kickoffPreflight());
+    if (pathname === '/api/templates' && req.method === 'GET') return send(res, 200, useCases.listTemplates());
+    if (req.method === 'GET' && pathname === '/api/tasks') return send(res, 200, useCases.listTasks({ status: url.searchParams.get('status') ?? 'all' }, who));
+
+    const parts = pathname.split('/').slice(2).map(decodeURIComponent); // after /api/
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'score' && parts.length === 5) {
+      return sendFile(req, res, useCases.scoreFile({ projectId: parts[1], episode: parts[3], id: parts[4] }));
+    }
+    // Media files: streamed with Range so the browser can seek and play two takes side by side.
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && parts[4] === 'file' && parts.length === 5) {
+      return sendFile(req, res, useCases.mediaFile({ projectId: parts[1], mediaId: parts[3] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && parts[4] === 'inline' && parts.length === 5) {
+      return send(res, 200, await useCases.inlinePreviewFile({ projectId: parts[1], mediaId: parts[3] }));
+    }
+    // A delivery's subtitle file, saved next to the video.
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && ['srt','vtt'].includes(parts[4]) && parts.length === 5) {
+      const file = useCases.mediaFile({ projectId: parts[1], mediaId: parts[3] }).path.replace(/\.mp4$/, '.srt');
+      if (!file.endsWith('.srt') || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new HttpError('NOT_FOUND', '这一版没有字幕');
+      if (parts[4] === 'vtt') {
+        const cues = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r/g, '')
+          .replace(/^(\d+:\d{2}:\d{2}),(\d{3}) --> (\d+:\d{2}:\d{2}),(\d{3})/gm, '$1.$2 --> $3.$4');
+        res.writeHead(200, { 'content-type': 'text/vtt; charset=utf-8', 'cache-control': 'no-store' });
+        return res.end('WEBVTT\n\n' + cues);
+      }
+      return sendFile(req, res, { path: file, mime: 'application/x-subrip; charset=utf-8', size: fs.statSync(file).size });
+    }
+    // Review frames (PNG, extracted on demand), filmstrip sprite strips, and visual note overlays.
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && parts[4] === 'frames' && parts.length === 6) {
+      return sendFile(req, res, await useCases.frameFile({ projectId: parts[1], mediaId: parts[3], time: parts[5] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && parts[4] === 'filmstrip' && parts.length === 5) {
+      return send(res, 200, await useCases.filmstripInfo({ projectId: parts[1], mediaId: parts[3], count: url.searchParams.get('count') }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && parts[4] === 'filmstrip.jpg' && parts.length === 5) {
+      return sendFile(req, res, await useCases.filmstripFile({ projectId: parts[1], mediaId: parts[3], count: url.searchParams.get('count') }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'notes' && parts[4] === 'overlay' && parts.length === 5) {
+      return sendFile(req, res, useCases.noteOverlayFile({ projectId: parts[1], noteId: parts[3] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'templates' && parts[2] === 'media' && parts.length === 4) {
+      return sendFile(req, res, useCases.templateMediaFile({ templateId: parts[1], fileKey: parts[3] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'assets' && parts[3] === 'export' && parts.length === 4) {
+      const file = useCases.exportAssetLibrary({ projectId: parts[1], revisionId: url.searchParams.get('revision'), format: url.searchParams.get('format') });
+      res.writeHead(200, {
+        'content-type': file.mime,
+        'content-length': file.bytes.length,
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(file.filename)}`,
+        'cache-control': 'no-store'
+      });
+      return res.end(file.bytes);
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'delivery' && parts[4] === 'nle' && parts.length === 5) {
+      const pkg = await useCases.exportNle({
+        projectId: parts[1],
+        episode: parts[3],
+        format: url.searchParams.get('format') || 'fcpxml',
+        mode: url.searchParams.get('mode') || 'preview'
+      });
+      res.writeHead(200, {
+        'content-type': pkg.mime,
+        'content-length': pkg.bytes.length,
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(pkg.filename)}`,
+        'cache-control': 'no-store'
+      });
+      return res.end(pkg.bytes);
+    }
+    if (req.method === 'GET' && parts[0] === 'library' && parts[1] === 'items' && parts[3] === 'file' && parts.length === 4) {
+      return sendFile(req, res, useCases.libraryItemFile({ itemId: parts[2] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'library' && parts.length === 1) {
+      return send(res, 200, useCases.listLibrary({ category: url.searchParams.get('category') || null, q: url.searchParams.get('q') || '' }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && parts[3] === 'zip-stage' && parts.length === 6) {
+      return sendFile(req, res, useCases.getZipStageFile({ projectId: parts[1], zipId: parts[4], entryKey: parts[5] }));
+    }
+    if (req.method === 'POST' && parts[0] === 'projects' && parts[2] === 'media' && parts[3] === 'attach-raw' && parts.length === 4) {
+      const buffer = await readRaw(req);
+      const sp = url.searchParams;
+      return send(res, 200, await useCases.attachMedia({
+        projectId: parts[1],
+        ...(sp.get('asset') ? { asset: sp.get('asset') } : {}),
+        ...(sp.get('episode') ? { episode: Number(sp.get('episode')) } : {}),
+        ...(sp.get('shot') ? { shot: sp.get('shot') } : {}),
+        use: sp.get('use') || undefined,
+        ...(sp.get('assetsRevisionId') ? { assetsRevisionId: sp.get('assetsRevisionId') } : {}),
+        filename: sp.get('filename') || 'upload.bin',
+        operationId: sp.get('operationId') || undefined,
+        buffer
+      }, who));
+    }
+    if (req.method === 'POST' && parts[0] === 'projects' && parts[2] === 'media' && parts[3] === 'unpack-zip' && parts.length === 4) {
+      const buffer = await readRaw(req);
+      return send(res, 200, await useCases.unpackMediaZip({
+        projectId: parts[1],
+        filename: url.searchParams.get('filename') || 'upload.zip',
+        buffer
+      }, who));
+    }
+    if(parts[0]==='projects' && parts[2]==='edit'){
+      const projectId=parts[1];
+      if(req.method==='GET' && parts.length===4)return sendFile(req,res,useCases.editFile({projectId,id:parts[3]}));
+      if(req.method==='POST' && parts[3]==='upload' && parts.length===4){
+        return send(res,200,await useCases.uploadEdit({projectId,revision:Number(url.searchParams.get('revision')),cutPlan:{op:'import'}},who,
+          {name:url.searchParams.get('name')||'素材',stream:req}));
+      }
+      if(parts.length===3 && ['GET','POST'].includes(req.method)){
+        const body=req.method==='POST'?await readJson(req):{};
+        return send(res,200,await useCases.composeEpisode({...body,projectId,action:'edit'},who));
+      }
+    }
+    if (req.method === 'POST' && parts[0] === 'projects' && parts[2] === 'imports-raw' && parts.length === 3) {
+      const buffer = await readRaw(req);
+      return send(res, 200, await useCases.storeSuppliedMedia({
+        projectId: parts[1],
+        name: url.searchParams.get('name') || 'upload.bin',
+        buffer
+      }, who));
+    }
+    const uploading = req.method === 'POST' && (
+      (parts[0] === 'library' && parts[1] === 'items') ||
+      (parts[0] === 'projects' && (
+        (parts[2] === 'media' && (parts[3] === 'attach' || parts[3] === 'unpack-zip' || parts[4] === 'notes' || parts[4] === 'mask-track' || parts[4] === 'mask')) ||
+        (parts[2] === 'episodes' && parts[6] === 'stage') ||
+        ['originals','imports','kickoff','delivery'].includes(parts[2])
+      ))
+    );
+    const body = req.method === 'POST' ? await readJson(req, uploading ? 32 * 1024 * 1024 : undefined) : {};
+    const call = async (name, input) => send(res, 200, await useCases[name](input, who));
+    if (req.method === 'POST' && pathname === '/api/ui/ack') return call('uiAck', body);
+    if (parts[0] === 'library') {
+      if (parts.length === 2 && parts[1] === 'items' && req.method === 'POST') return call('saveToLibrary', body);
+      if (parts.length === 4 && parts[1] === 'items' && parts[3] === 'delete' && req.method === 'POST') return call('removeLibraryItem', { itemId: parts[2] });
+      if (parts.length === 2 && parts[1] === 'mounts' && req.method === 'POST') return call('addLibraryMount', body);
+      if (parts.length === 4 && parts[1] === 'mounts' && parts[3] === 'delete' && req.method === 'POST') return call('removeLibraryMount', { mountId: parts[2] });
+    }
+    if (parts[0] === 'templates') {
+      if (parts.length === 2 && parts[1] === 'from-project' && req.method === 'POST') return call('saveProjectAsTemplate', body);
+      if (parts.length === 3 && parts[2] === 'delete' && req.method === 'POST') return call('deleteTemplate', { templateId: parts[1] });
+    }
+
+    if (parts[0] === 'projects') {
+      if (parts.length === 1 && req.method === 'GET') return call('listProjects', {});
+      if (parts.length === 2 && req.method === 'POST' && parts[1] === 'open') return call('openProject', body);
+      if (parts.length === 2 && req.method === 'POST' && parts[1] === 'create') return call('createProject', body);
+      if (parts.length === 2 && req.method === 'POST' && parts[1] === 'quick-create') return call('quickCreateProject', body);
+      if (parts.length === 2 && req.method === 'POST' && parts[1] === 'remix') return call('remixProject', body);
+      const projectId = parts[1];
+      if (parts.length === 4 && parts[2] === 'score' && ['GET', 'POST'].includes(req.method)) {
+        return call('localScore', { ...(req.method === 'GET' ? { mode: 'get' } : body), projectId, episode: parts[3] });
+      }
+      if (parts.length === 3 && parts[2] === 'chat-edit' && req.method === 'POST') {
+        if (who.actor !== 'agent:cindy') throw new HttpError('FORBIDDEN', '请通过 Cindy 聊天剪辑卡操作。');
+        return call('chatEditAction', { ...body, projectId });
+      }
+      if (parts.length === 3 && parts[2] === 'kickoff') return call(req.method === 'POST' ? 'applyKickoff' : 'getKickoff', { ...body, projectId });
+      if (parts.length === 4 && parts[2] === 'kickoff' && parts[3] === 'scan' && req.method === 'POST') return call('scanKickoffDir', { ...body, projectId });
+      if (parts.length === 4 && parts[2] === 'kickoff' && parts[3] === 'parse-script' && req.method === 'POST') return call('parseKickoffScript', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'calibrate' && req.method === 'POST') return call('calibrateProject', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'policies' && req.method === 'POST') return call('setPolicies', { policies: body, projectId });
+      if (parts.length === 3 && parts[2] === 'confirm-image' && req.method === 'POST') return call('confirmImage', { ...body, projectId });
+      if (parts.length === 2 && req.method === 'GET') return call('getProject', { projectId });
+      if (parts.length === 3 && parts[2] === 'move' && req.method === 'POST') return call('moveProject', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'delete' && req.method === 'POST') return call('deleteProject', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'pending' && req.method === 'GET') return call('listPending', { projectId });
+      if (parts.length === 3 && parts[2] === 'events' && req.method === 'GET') {
+        if ((req.headers.accept ?? '').includes('text/event-stream')) return streamEvents(req, res, url, who);
+        return call('events', { projectId, after: url.searchParams.get('after') ?? 0 });
+      }
+      if (parts.length === 5 && parts[2] === 'episodes' && parts[4] === 'board') {
+        if (req.method === 'GET') return call('getBoard', { projectId, episode: parts[3] });
+        if (req.method === 'POST') return call('submitBoard', { ...body, projectId, episode: parts[3] });
+      }
+      if (parts.length === 6 && parts[2] === 'episodes' && parts[4] === 'board' && parts[5] === 'sync-tags' && req.method === 'POST') {
+        return call('syncStoryboardTags', { ...body, projectId, episode: parts[3] });
+      }
+      if (parts.length === 7 && parts[2] === 'episodes' && parts[4] === 'shots' && parts[6] === 'stage') {
+        if (req.method === 'GET') return call('getShotStage', { projectId, episode: parts[3], seq: parts[5] });
+        if (req.method === 'POST') return call('saveShotStage', { ...body, projectId, episode: parts[3], seq: parts[5] });
+      }
+      if (parts.length === 8 && parts[2] === 'episodes' && parts[4] === 'shots' && parts[6] === 'stage' && parts[7] === 'capture' && req.method === 'POST') {
+        return call('captureShotStage', { ...body, projectId, episode: parts[3], seq: parts[5] });
+      }
+      if (parts.length === 8 && parts[2] === 'episodes' && parts[4] === 'shots' && parts[6] === 'stage' && parts[7] === 'blender' && req.method === 'POST') {
+        return call('renderShotStageBlender', { ...body, projectId, episode: parts[3], seq: parts[5] });
+      }
+      if (parts.length === 5 && parts[2] === 'results' && parts[4] === 'batch' && req.method === 'POST') {
+        const input = { ...body, projectId, type: parts[3] };
+        return call(body.verdict ? 'reviewBatchResult' : 'resultBatchCard', input);
+      }
+      if (parts.length === 5 && parts[2] === 'results') {
+        const input = { ...body, projectId, type: parts[3], versionId: parts[4] };
+        if (req.method === 'GET') return call('resultCard', input);
+        if (req.method === 'POST') return call('reviewResult', input);
+      }
+      if (parts.length === 3 && parts[2] === 'grants' && req.method === 'POST') return call('setGrant', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'media-tools' && req.method === 'GET') return call('listMediaTools', {});
+      if (parts.length === 4 && parts[2] === 'preferences' && parts[3] === 'suggestions') {
+        if (req.method === 'GET') return call('preferenceSuggestions', { projectId });
+        if (req.method === 'POST') return call('preferenceSuggestions', { ...body, projectId });
+      }
+      if (parts.length === 3 && parts[2] === 'preferences') {
+        if (req.method === 'GET') return call('listPreferences', { projectId });
+        if (req.method === 'POST' && who.kind === 'user') return call('savePreference', { ...body, projectId });
+      }
+      if (parts.length === 3 && parts[2] === 'local-voices' && req.method === 'GET') return call('localVoices', {});
+      if (parts.length === 5 && parts[2] === 'assets' && parts[4] === 'voice-audition' && req.method === 'POST') {
+        return call('auditionCharacterVoice', { ...body, projectId, asset: parts[3] });
+      }
+      if (parts.length === 3 && parts[2] === 'review' && req.method === 'POST') return call(body.record ? 'recordReview' : 'inspectReviewMedia', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'voice' && req.method === 'POST') return call('synthesizeVoice', { ...body, projectId });
+      if (parts[2] === 'delivery' && parts.length === 4) {
+        if (req.method === 'GET') return call('getDelivery', { projectId, episode: parts[3] });
+        if (req.method === 'POST') return call('composeEpisode', { ...body, projectId, episode: parts[3] });
+      }
+      if (parts[2] === 'delivery' && parts.length === 5 && parts[4] === 'subtitles' && req.method === 'POST') {
+        return call('patchDeliverySubtitles', { ...body, projectId, episode: parts[3] });
+      }
+      if (parts[2] === 'delivery' && parts.length === 5 && parts[4] === 'verify' && req.method === 'POST') {
+        return call('verifyDelivery', { ...body, projectId, episode: parts[3] });
+      }
+      if (parts[2] === 'delivery' && parts.length === 5 && parts[4] === 'cut-plan') {
+        if (req.method === 'GET') return call('getCutPlan', { projectId, episode: parts[3], timeline: url.searchParams.get('timeline') === '1', alignSeq: url.searchParams.get('alignSeq') });
+        if (req.method === 'POST') return call(body.auto ? 'planCut' : 'saveCutPlan', { ...body, projectId, episode: parts[3] });
+      }
+      if (parts.length === 5 && parts[2] === 'renders' && parts[4] === 'cancel' && req.method === 'POST') return call('cancelRender', { projectId, renderId: parts[3] });
+      if (parts[2] === 'media') {
+        if (parts.length === 5 && parts[3] === 'episodes' && req.method === 'GET') return call('getEpisodeMedia', { projectId, episode: parts[4] });
+        if (parts.length === 7 && parts[3] === 'episodes' && parts[5] === 'shots' && req.method === 'GET') return call('getShotMedia', { projectId, episode: parts[4], shot: parts[6] });
+        if (parts.length === 4 && parts[3] === 'assets' && req.method === 'GET') return call('getAssetMedia', { projectId });
+        if (parts.length === 4 && req.method === 'POST') {
+          const action = { attach: 'attachMedia', prepare: 'prepareGeneration', dispatch: 'dispatchMedia', grant: 'grantShot', external: 'registerExternalEdits', 'web-motion': 'renderWebMotion', 'from-library': 'importFromLibrary', 'commit-zip': 'commitMediaZip' }[parts[3]];
+          if (action) return call(action, { ...body, projectId });
+        }
+        if (parts.length === 5 && parts[4] === 'decide' && req.method === 'POST') return call('decideMedia', { ...body, projectId, mediaId: parts[3] });
+        if (parts.length === 5 && parts[4] === 'repair-local' && req.method === 'POST') return call('repairLocal', { ...body, projectId, mediaId: parts[3] });
+        if (parts.length === 5 && parts[4] === 'usable-ranges' && req.method === 'POST') return call('setUsableRanges', { ...body, projectId, mediaId: parts[3] });
+        if (parts.length === 5 && parts[4] === 'notes') return call(req.method === 'POST' ? 'addNote' : 'listNotes', { ...body, projectId, mediaId: parts[3] });
+        if (parts.length === 5 && parts[4] === 'mask-track' && req.method === 'POST') return call('trackMediaMask', { ...body, projectId, mediaId: parts[3] });
+        if (parts.length === 5 && parts[4] === 'mask' && req.method === 'GET') return call('getMaskFrames', { projectId, mediaId: parts[3], at: url.searchParams.get('at') });
+        if (parts.length === 5 && parts[4] === 'mask' && req.method === 'POST') return call('saveMediaMaskOrVectors', { ...body, projectId, mediaId: parts[3] });
+      }
+      if (parts.length === 5 && parts[2] === 'notes' && parts[4] === 'resolve' && req.method === 'POST') return call('resolveNote', { projectId, noteId: parts[3] });
+      if (parts.length === 5 && parts[2] === 'reviews' && parts[4] === 'usage' && req.method === 'POST') return call('recordReview', { projectId, reviewId: parts[3], tokenReceipt: body.tokenReceipt });
+      if (parts.length === 5 && parts[2] === 'generations' && parts[4] === 'usage' && req.method === 'POST') return call('recordGeneration', { projectId, generationId: parts[3], action: 'usage', tokenReceipt: body.tokenReceipt, operationId: body.operationId });
+      if (parts.length === 5 && parts[2] === 'generations' && parts[4] === 'settle' && req.method === 'POST') return call('settleGeneration', { ...body, projectId, generationId: parts[3] });
+      if (parts.length === 3 && parts[2] === 'reveal' && req.method === 'POST') {
+        if (who.kind !== 'user') throw new HttpError('FORBIDDEN', '仅工作台可打开文件夹');
+        const project = useCases.getProject({ projectId });
+        const file = body.mediaId ? useCases.mediaFile({ projectId, mediaId: body.mediaId }).path : project.path;
+        reveal(file, Boolean(body.mediaId));
+        return send(res, 200, { ok: true, path: file });
+      }
+      if (parts.length === 3 && parts[2] === 'director-advice') {
+        if (req.method === 'POST') return call('requestDirectorAdvice', { ...body, projectId });
+        if (req.method === 'GET') return call('getDirectorAdvice', { projectId, key: url.searchParams.get('key') });
+      }
+      if (parts.length === 3 && parts[2] === 'director-note' && req.method === 'POST') return call('dispatchDirectorNote', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'plan' && req.method === 'GET') return call('getPlan', { projectId, ...(url.searchParams.get('resume') === 'true' && { resume: true }) });
+      if (parts.length === 3 && parts[2] === 'token-usage' && req.method === 'GET') return call('getProjectTokenUsage', { projectId });
+      if (parts[2] === 'production-report') {
+        if (parts.length === 3 && req.method === 'GET') return call('getProductionReport', { projectId });
+        if (parts.length === 4 && req.method === 'POST') return call('saveTrialObservation', { projectId, planId: parts[3], revision: body.revision, data: body.data, mediaId: body.mediaId });
+      }
+      if (parts[2] === 'plans') {
+        if (parts.length === 3 && req.method === 'GET') return call('planStatus', { projectId, all: url.searchParams.get('all') === '1' });
+        if (parts.length === 3 && req.method === 'POST') return call('proposePlan', { ...body, projectId });
+        if (parts.length === 4 && req.method === 'GET') return call('planStatus', { projectId, planId: parts[3] });
+        if (parts.length === 5 && parts[4] === 'control' && req.method === 'POST') return call('controlPlan', { ...body, projectId, planId: parts[3] });
+        if (parts.length === 5 && parts[4] === 'grant' && req.method === 'POST') return call('grantPlanShot', { ...body, projectId, planId: parts[3] });
+      }
+      if (parts.length === 3 && parts[2] === 'imports' && req.method === 'POST') return call('storeSuppliedMedia', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'originals') return call(req.method === 'POST' ? 'importOriginal' : 'listOriginals', { ...body, projectId });
+      if (parts.length === 4 && parts[2] === 'content') {
+        const input = { ...body, projectId, kind: parts[3], episode: url.searchParams.get('episode') ?? body.episode };
+        return call(req.method === 'POST' ? 'submitContent' : 'getContent', input);
+      }
+      if (parts.length === 4 && parts[2] === 'inspect' && req.method === 'GET') return call('inspectStage', { projectId, kind: parts[3], episode: url.searchParams.get('episode'), revisionId: url.searchParams.get('revisionId') || undefined });
+      if (parts.length === 6 && parts[2] === 'episodes' && parts[4] === 'shots' && req.method === 'POST') {
+        return call('updateShot', { ...body, projectId, episode: parts[3], seq: Number(parts[5]) });
+      }
+      if (parts.length === 5 && parts[2] === 'revisions' && parts[4] === 'reject' && req.method === 'POST') return call('rejectRevision', { ...body, projectId, revisionId: parts[3] });
+      if (parts.length === 3 && parts[2] === 'resolve' && req.method === 'POST') return call('resolveRoute', { ...body, projectId });
+      if (parts.length === 5 && parts[2] === 'runs' && parts[4] === 'cancel' && req.method === 'POST') return call('cancelRun', { projectId, runId: parts[3] });
+      if (parts[2] === 'tasks') {
+        if (parts.length === 3 && req.method === 'GET') return call('listTasks', { projectId, status: url.searchParams.get('status') ?? 'all' });
+        if (parts.length === 3 && req.method === 'POST') return call('createTask', { ...body, projectId });
+        const taskId = parts[3];
+        if (parts.length === 4 && req.method === 'GET') return call('getTask', { projectId, taskId });
+        const action = { dispatch: 'dispatchTask', claim: 'claimTask', renew: 'renewTask', release: 'releaseTask', complete: 'completeTask', cancel: 'cancelTask' }[parts[4]];
+        if (parts.length === 5 && req.method === 'POST' && action) return call(action, { ...body, projectId, taskId });
+      }
+      if (parts.length === 4 && parts[2] === 'revisions' && req.method === 'GET') return call('getRevision', { projectId, revisionId: parts[3] });
+      if (parts.length === 5 && parts[2] === 'revisions' && parts[4] === 'approve' && req.method === 'POST') {
+        return call('approveRevision', { ...body, projectId, revisionId: parts[3] });
+      }
+    }
+    throw new HttpError('NOT_FOUND', '没有这个接口');
+  }
+
+  const server = http.createServer((req, res) => {
+    route(req, res).catch(error => {
+      if (res.headersSent) return res.destroy();
+      const status = statusOf[error.code] ?? 500;
+      send(res, status, { error: { code: error.code && statusOf[error.code] ? error.code : 'FAILED', message: error.message, ...(error.details ? { details: error.details } : {}) } });
+    });
+  });
+
+  const isLoopbackPortFree = targetPort => new Promise(resolve => {
+    const probe = net.createServer();
+    probe.once('error', () => resolve(false));
+    probe.listen(targetPort, '127.0.0.1', () => probe.close(() => resolve(true)));
+  });
+
+  if (port !== 0 && (host === '0.0.0.0' || host === '::') && !(await isLoopbackPortFree(port))) {
+    port = 0;
+  }
+
+  await new Promise((resolve, reject) => {
+    const onError = error => {
+      if (error.code === 'EADDRINUSE' && port !== 0) { port = 0; server.listen(0, host); return; }
+      reject(error);
+    };
+    server.on('error', onError);
+    server.listen(port, host, () => { server.off('error', onError); resolve(); });
+  });
+  const localHost = (host === '0.0.0.0' || host === '::') ? '127.0.0.1' : host;
+  const actualPort = server.address().port;
+  origin = `http://${localHost}:${actualPort}`;
+  const { primaryRemote } = lanAccess(actualPort);
+
+  return {
+    url: origin,
+    lan: lanMode || Boolean(publicUrl),
+    ...(primaryRemote ? { remoteUrl: primaryRemote } : {}),
+    getRemoteUrl: () => lanAccess(actualPort).primaryRemote,
+    adminKey,
+    workspace,
+    mintTicket,
+    async close() {
+      for (const { res, timer } of streams) { clearInterval(timer); res.end(); }
+      streams.clear();
+      useCases.abortRunnerWaiters?.();
+      const closed = new Promise(resolve => server.close(resolve));
+      server.closeAllConnections?.();
+      await closed;
+      useCases.close();
+    }
+  };
+}

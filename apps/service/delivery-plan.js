@@ -1,0 +1,341 @@
+import { pilotRepair } from './director-pilot.js';
+import { reviewHandoffInstruction } from './review-handoff.js';
+// One bounded action per runner turn. All decisions are reconstructed from the project ledger.
+import { episodeSlot } from '../../packages/project/index.js';
+import { locate } from '../../packages/media/tools.js';
+import { cutScopeMatches, cutSlot, selectBestDegradedCandidate } from './cut-selection.js';
+import { shotNeedsFirstFrame, shotNeedsTailFrame } from './plan-storyboard.js';
+import { shotInputs } from '../../packages/production/shot-inputs.js';
+import { fingerprint } from '../../packages/production/frame-verdict.js';
+import { buildExceptionBatchSummary } from '../../packages/production/autonomy.js';
+
+function reviewWork(media, history, label, details = {}) {
+  const latest = history.at(-1);
+  if (latest?.outcome === 'fail' || (latest?.outcome === 'pending' && history.length >= 3)) {
+    return { blocked: { reason: 'review', message: label + '需要返修或补充审片证据', mediaId: media.id, review: latest } };
+  }
+  const missingReasons = latest?.outcome === 'pending' && latest.reasons?.length ? `（上次待补充：${latest.reasons.join('；')}）` : '';
+  return { action: 'review', key: 'review:' + media.id + ':' + history.length, mediaId: media.id, auditorIsolation: true, ...details,
+    instruction: '按 next.route 核验' + label + '，读取本版素材，复用已交接的本版初检；缺失时调用 inspect_review_media，待补证用 evidence=followup，按时间点核验所缺画面或声音，再用 record_review 记录实际证据（独立盲审，不带创作记忆先入为主，并填写 observedAction、heardLine、tailState）。' + missingReasons + 'host-evidence 仅使用会话已有的本机读片能力。无法看到或听到的项标为 unverified，不能凭机器读数推断。' };
+}
+
+export function deliveryState(project, plan, rows, { board, used, gate, cutManifest, prepare, reviewRoute, readOnly = false }) {
+  const episode = plan.spec.episode;
+  const view = { plan, used: { ...used, maxInitial: plan.spec.maxInitial, maxRetakes: plan.spec.maxRetakes }, steps: [], next: null, blockers: [] };
+  const blocked = (reason, message) => ({ kind: 'blocked', reason, message });
+  const routeBlock = route => ({
+    ...blocked(route.code, route.reason),
+    ...(route.code === 'PRIVACY_BLOCKED' && {
+      capability: route.capability, provider: route.provider, localOnly: Boolean(route.localOnly)
+    })
+  });
+  const settings = locate();
+  if (plan.template !== 'delivery' && !cutScopeMatches(project, plan, board)) view.blockers.push(blocked('scope', '镜头范围已改变，请重新确认整集制作单'));
+  if (!settings.ffmpeg || !settings.ffprobe) view.blockers.push(blocked('tools', '本机缺少 FFmpeg 或 ffprobe'));
+  // Without a configured reviewer the user can delegate evidence collection to the current
+  // Agent in the start dialog, unless the project disabled host-evidence fallback.
+  const allowHostEvidence = project.policy?.('planDefaults')?.allowHostEvidenceReview !== false;
+  if (reviewRoute.code === 'ROUTE_MISSING' && !reviewRoute.route && allowHostEvidence) reviewRoute = { ok: true, method: 'host-evidence', localOnly: true };
+  if (!reviewRoute.ok) view.blockers.push(routeBlock(reviewRoute));
+  else if (reviewRoute.route?.method === 'manual') view.blockers.push(blocked('manual_review', '作品指定人工复核。整集托管需先选定可看画面和听声音的审片模型'));
+  const oneClick = Boolean(project.policy?.('planDefaults')?.oneClickAuto);
+  const fallbackOnExhaust = Boolean(project.policy?.('retryPolicy')?.fallbackToBestOnExhaust || oneClick);
+  const globalBlock = view.blockers.length > 0;
+  const allowSample = Boolean(plan.spec.sampleShot && (!oneClick || plan.spec.calibratedSample === true));
+  const sample = allowSample && board.find(s => s.id === plan.spec.sampleShot);
+  const sampleTake = sample && cutSlot(project, episode, sample, 'video', plan).selected;
+  const awaitingSample = Boolean(sample && (!sampleTake || sampleTake.id !== plan.spec.sampleConfirmed));
+  if (awaitingSample && sampleTake) view.blockers.push({ reason: 'sample_review', message: '请看片确认第 ' + sample.seq + ' 镜，再继续整集制作',
+    seq: sample.seq, mediaId: sampleTake.id });
+  const refOutcome = (step, e, keepFullPrep) => {
+    const prep = e.details?.preparation;
+    if (prep?.owner === 'agent') {
+      return {
+        action: 'prepare_reference',
+        key: 'ref:' + step.key.slice(5) + ':' + (prep.stepKey || prep.asset || prep.tool || 'prep'),
+        asset: prep.asset ?? null, tool: prep.tool ?? null, args: prep.args ?? null,
+        generationId: prep.generationId ?? null, jobId: prep.jobId ?? null,
+        preparation: prep, instruction: `${step.label}缺少前置参考：${prep.message}`
+      };
+    }
+    const slimPrep = prep ? (keepFullPrep ? prep : { owner: prep.owner, ...(prep.asset && { asset: prep.asset }) }) : null;
+    return { blocked: { ...blocked(e.code, e.message), ...(slimPrep && { preparation: slimPrep }) } };
+  };
+  const recordDegradedShot = (shot, best, reason, message) => {
+    project.media.decide(best.media.id, 'accepted', {
+      actor: 'agent:one-click-fallback',
+      note: `单镜/预算达到上限（${reason}），自动择优采纳第 ${best.media.number} 版（得分 ${best.score}）以保持零中断`
+    });
+    const list = Array.isArray(plan.spec.degradedShots) ? plan.spec.degradedShots.filter(d => d.shotId !== shot.id) : [];
+    const entry = { episode, seq: shot.seq, shotId: shot.id, mediaId: best.media.id, number: best.media.number, reason, score: best.score, message };
+    plan = project.plans.setPlan(plan.id, { spec: { ...plan.spec, degradedShots: [...list, entry] } }, { event: 'shot-degraded-fallback', detail: entry });
+    view.plan = plan;
+    return entry;
+  };
+  const DEGRADABLE_LIMITS = new Set(['quota_retake', 'needs_grant', 'episode_budget', 'total_budget', 'quota_initial']);
+  const previzPolicy = project.policy?.('previzPolicy') ?? { videoMode: 'on_failure', spatialFailThreshold: 2 };
+  const frameOrder = project.policy?.('firstFramePolicy')?.frameOrder ?? 'tail_first';
+  const animaticGate = plan.spec.directorPilot ? 'before_video' : (project.policy?.('planDefaults')?.animaticGate ?? 'off');
+  const boardRev = plan.spec.boardRevision ?? null;
+  const previewSlot = animaticGate === 'before_video' ? project.media.listSlot(episodeSlot(episode, 'preview')) : null;
+  const matchingAnimatic = previewSlot
+    ? previewSlot.versions.slice().reverse().find(v =>
+      (!boardRev || v.inputs?.storyboardRevision === boardRev)
+      && (v.inputs?.animatic || v.inputs?.animaticMotion)
+      && (plan.spec.directorPilot || v.state !== 'rejected')
+    ) ?? null
+    : null;
+  const animaticAccepted = animaticGate !== 'before_video'
+    || Boolean(plan.spec.animaticConfirmed && (!boardRev || plan.spec.animaticConfirmed === boardRev))
+    || Boolean(matchingAnimatic && (matchingAnimatic.id === previewSlot.accepted || (oneClick && matchingAnimatic.state !== 'rejected')));
+  const holdVideoForAnimatic = plan.state === 'running' && animaticGate === 'before_video' && !animaticAccepted;
+  let hasPendingVideoShot = false;
+  const pd = project.policy?.('planDefaults') ?? {};
+  const visualLockPending = Boolean(
+    plan.state === 'running'
+    && plan.template === 'delivery'
+    && (plan.spec.calibrationMode ?? pd.calibrationMode) === 'visual_lock'
+    && !pd.calibratedAt
+  );
+  let hasVisualLockVideoShot = false;
+  let next = null;
+  for (const row of rows) {
+    const shot = board.find(s => s.id === row.id);
+    const shotHash = fingerprint(shotInputs(shot)).slice(0, 8);
+    let video = cutSlot(project, episode, shot, 'video', plan);
+    const voice = cutSlot(project, episode, shot, 'voice');
+    const needsFirstFrame = shotNeedsFirstFrame(project, shot);
+    const needsLastFrame = shotNeedsTailFrame(project, shot);
+    const firstFrame = !video.selected && needsFirstFrame ? cutSlot(project, episode, shot, 'first_frame', plan) : { selected: true };
+    const lastFrame = !video.selected && needsLastFrame && frameOrder !== 'first_only' ? cutSlot(project, episode, shot, 'last_frame', plan) : { selected: true };
+    const needsVoice = plan.spec.voiceMode === 'local' && shot.line?.trim() && !voice.selected;
+    const step = { seq: row.seq, key: 'shot:' + row.id, kind: 'shot', label: '第 ' + row.seq + ' 镜', orders: row.planOrders,
+      budget: row.budget, state: video.selected && !needsVoice ? 'done' : 'pending', video: video.selected?.id, videoBasis: video.basis,
+      voice: voice.selected?.id, voiceBasis: voice.basis };
+    view.steps.push(step);
+    if (step.state === 'done' || (awaitingSample && (sampleTake || shot.id !== sample.id))) continue;
+    let work;
+    const pendingLast = needsLastFrame && frameOrder !== 'first_only' && !lastFrame.selected;
+    const pendingFirst = needsFirstFrame && !firstFrame.selected;
+    const framePick = frameOrder === 'tail_first'
+      ? (pendingLast ? { use: 'last_frame', track: lastFrame } : pendingFirst ? { use: 'first_frame', track: firstFrame } : null)
+      : (pendingFirst ? { use: 'first_frame', track: firstFrame } : pendingLast ? { use: 'last_frame', track: lastFrame } : null);
+    const track = video.selected ? voice : (framePick?.track ?? video);
+    const trackUse = video.selected ? 'voice' : (framePick?.use ?? 'video');
+    if (holdVideoForAnimatic && trackUse === 'video' && !video.selected && !(plan.spec.directorPilot && (video.pending || video.pendingApproval || row.order || row.staleReserved))) {
+      hasPendingVideoShot = true;
+      continue;
+    }
+    if (track.pending) {
+      const useLabel = trackUse === 'last_frame' ? '尾帧' : trackUse === 'first_frame' ? '首帧' : '';
+      work = reviewWork(track.pending.media, project.media.reviewsFor([track.pending.media.id]), step.label + useLabel, { use: trackUse });
+    } else if (video.pendingApproval) {
+      work = { blocked: { kind: 'waiting_author', reason: 'manual_step_confirm', mediaId: video.pendingApproval.id,
+        message: `手动逐镜模式：${step.label}已通过审片，等你确认采纳后再继续下一镜` } };
+    } else if (video.selected) {
+      if (voice.failed || !settings.say) work = { blocked: blocked('voice', step.label + '需要提供配音或修订本机配音') };
+      else work = { action: 'voice', key: 'voice:' + row.id, instruction: '用 synthesize_voice 带 planId 和本镜台词生成本机配音。' };
+    } else if (trackUse === 'last_frame' || trackUse === 'first_frame') {
+      const isLast = trackUse === 'last_frame';
+      const frameLabel = isLast ? '尾帧' : '首帧';
+      const stale = isLast ? row.lastFrameStale : row.firstFrameStale;
+      const order = isLast ? row.lastFrameOrder : row.firstFrameOrder;
+      const orders = isLast ? (row.lastFrameOrders ?? 0) : (row.firstFrameOrders ?? 0);
+      const failed = (isLast ? lastFrame.failed : firstFrame.failed) ?? null;
+      if (stale) {
+        work = { action: 'reconcile', stale: true, key: 'stale:' + stale.id, generationId: stale.id, jobId: null,
+          instruction: `${step.label}${frameLabel}有超时未提交的预留（${stale.id}）。核对后补记 jobId 或用 record_generation(action="release") 释放。` };
+      } else if (order) {
+        work = { action: 'reconcile', key: 'order:' + order.id, generationId: order.id, jobId: order.jobId ?? null,
+          instruction: order.jobId
+            ? `查询已登记的原${frameLabel}任务，等候并登记结果；结果未知时保留原单。`
+            : `${step.label}${frameLabel}有未登记任务号的订单（${order.id}）。核对后补记 jobId 或标记 failed。` };
+      } else {
+        try {
+          const request = prepare(shot, trackUse);
+          if (!request.route.ok) work = { blocked: routeBlock(request.route) };
+        } catch (e) {
+          work = refOutcome(step, e, !view.blockers.some(b => b.preparation?.route || b.preparation?.options));
+        }
+        work ??= { action: 'generate', key: `generate:${row.id}:${trackUse}:${orders}:${shotHash}`, use: trackUse, feedback: failed,
+          instruction: isLast
+            ? '按本项目首尾帧策略先生成本镜尾帧定格图（供倒推/首尾帧衔接）。prepare_generation 和 record_generation(reserve) 均传 use="last_frame" 与 planId，登记、交回并审片。'
+            : '按本项目首帧策略先生成本镜首帧图。prepare_generation 和 record_generation(reserve) 均传 use="first_frame" 与 planId，登记、交回并审片。' };
+      }
+    } else if (row.staleReserved) {
+      work = { action: 'reconcile', stale: true, key: 'stale:' + row.staleReserved.id, generationId: row.staleReserved.id, jobId: null,
+        instruction: `${step.label}有超时未提交的预留（${row.staleReserved.id}）。先核对会话与外部工具近期记录：确认已下单则用 record_generation(submitted) 补记 jobId；确认未下单则直接用 record_generation(action="release", generationId="${row.staleReserved.id}") 释放预留并退回额度。` };
+    } else if (row.order) {
+      work = { action: 'reconcile', key: 'order:' + row.order.id, generationId: row.order.id, jobId: row.order.jobId ?? null,
+        instruction: row.order.jobId
+          ? '只查询已登记的原任务，等候并登记结果；结果未知时保留原单。'
+          : `${step.label}有未登记任务号的订单（${row.order.id}）。先核对原会话与外部工具记录：找到则补记 jobId 或交回结果；确认未下单或失效则用 record_generation(action="failed") 结算。` };
+    } else if (row.latestCandidate?.submitted && row.latestReview?.outcome === 'fail') {
+      work = { blocked: { kind: 'blocked', reason: 'waiting_author', mediaId: row.latestCandidate.id,
+        message: step.label + '这一版审片未过但已送审，等你定夺：采纳就用它，退回再重拍' } };
+    } else if ((work = pilotRepair(project, plan, video.failed))) {
+      step.repair = work.mediaId;
+    } else {
+      const limit = gate(row);
+      if (limit) {
+        if (fallbackOnExhaust && !readOnly && DEGRADABLE_LIMITS.has(limit.reason)) {
+          const best = selectBestDegradedCandidate(project, episode, shot, 'video', plan);
+          if (best) {
+            const degraded = recordDegradedShot(shot, best, limit.reason, limit.message);
+            step.video = best.media.id;
+            step.videoBasis = 'accepted';
+            step.degraded = degraded;
+            if (!needsVoice) {
+              step.state = 'done';
+              continue;
+            }
+            if (voice.pending) work = reviewWork(voice.pending.media, project.media.reviewsFor([voice.pending.media.id]), step.label, { use: 'voice' });
+            else if (voice.failed || !settings.say) work = { blocked: blocked('voice', step.label + '需要提供配音或修订本机配音') };
+            else work = { action: 'voice', key: 'voice:' + row.id, instruction: '用 synthesize_voice 带 planId 和本镜台词生成本机配音。' };
+          } else {
+            work = { blocked: limit };
+          }
+        } else {
+          work = { blocked: limit };
+        }
+      } else {
+        try {
+          const request = prepare(shot);
+          if (request.request?.directorCue) step.directorCue = request.request.directorCue;
+          if (!request.route.ok) work = { blocked: routeBlock(request.route) };
+          else if (request.request.previousTail?.missing) work = { blocked: blocked('reference', step.label + '等待上一镜的尾帧') };
+        } catch (e) {
+          work = refOutcome(step, e, !view.blockers.some(b => b.preparation?.route || b.preparation?.options));
+        }
+        const needsPreviz = (previzPolicy.videoMode === 'always' || (previzPolicy.videoMode === 'complex_shots' && row.complexShot)) && !row.hasPrevizVideo;
+        const videoInstruction = previzPolicy.videoMode === 'disabled'
+          ? '本项目已关闭白模视频，直接按分镜出片。按审片退回证据修订。prepare_generation 和 record_generation(reserve) 都带 planId。按指定路由提交、登记 jobId、查回并 attach_media。'
+          : needsPreviz
+            ? '按本项目白模策略，本镜需先调 get_media(scope="shot", includePrevizKit=true) 用本地 Blender 预演并挂载等长 MP4，再 prepare_generation 与 record_generation(reserve) 带 planId 出片。'
+            : '先按本镜动作与运镜判断是否需要白模视频，需要时在本地预演并挂载。按审片退回证据修订。prepare_generation 和 record_generation(reserve) 都带 planId。按指定路由提交、登记 jobId、查回并 attach_media。';
+        work ??= { action: 'generate', key: 'generate:' + row.id + ':' + row.planOrders + ':' + shotHash, use: 'video', ...(needsPreviz && { needsPreviz: true }), feedback: video.failed ?? null, sampleNote: shot.id === sample?.id ? plan.spec.sampleNote : null,
+          instruction: (step.directorCue ? '使用 prepare_generation 返回的本镜走位和机位参考，保留分镜原意。' : '') + videoInstruction };
+        if (visualLockPending && work.action === 'generate' && work.use === 'video') {
+          hasVisualLockVideoShot = true;
+          continue;
+        }
+      }
+    }
+    if (work.blocked) view.blockers.push({ ...work.blocked, shot: row.id, seq: row.seq });
+    else if (!next) next = { ...work, shot: row.id, seq: row.seq };
+  }
+  if (plan.spec.directorPilot) {
+    view.pilot = {
+      previewId: matchingAnimatic?.id ?? null,
+      previewAccepted: animaticAccepted,
+      total: view.steps.length,
+      ready: view.steps.filter(step => step.state === 'done').length
+    };
+  }
+  if (plan.state !== 'running') {
+    view.status = { kind: plan.state, message: { draft: '确认额度后，可用审片通过的素材完成整集', paused: '整集制作已暂停', completed: '整集成片已通过审片', cancelled: '整集制作已取消' }[plan.state] };
+    return view;
+  }
+  if (visualLockPending && hasVisualLockVideoShot && !view.blockers.length && !next) {
+    view.status = {
+      kind: 'waiting_author',
+      reason: 'calibration_required',
+      calibrationMode: 'visual_lock',
+      message: '角色定妆照、场景主图与导演视听总纲已就绪，请先看一眼角色脸型与画风，确认后全自动拍完本集及后续全集',
+      nextStep: '在对话确认卡看定妆照并点「角色和画风满意，全自动开拍」，或打开工作台微调'
+    };
+    return view;
+  }
+  if (holdVideoForAnimatic && hasPendingVideoShot && !view.blockers.length && !next) {
+    const runningPreview = project.media.listRenders(episode).find(r => r.mode === 'preview' && r.state === 'running');
+    if (runningPreview) {
+      view.status = { kind: 'in_progress', message: '正在合成 0 成本动态故事板预演（Animatic）…', renderId: runningPreview.id };
+      return view;
+    }
+    if (plan.spec.directorPilot && matchingAnimatic?.state === 'rejected') {
+      view.blockers.push({
+        kind: 'waiting_author', reason: 'animatic_rejected', mediaId: matchingAnimatic.id,
+        message: '这版预演已退回。请调整分镜或镜头素材后重新预演，原版不会自动重新送审。'
+      });
+    } else if (matchingAnimatic) {
+      view.blockers.push({
+        kind: 'waiting_author',
+        reason: 'animatic_review',
+        mediaId: matchingAnimatic.id,
+        message: '0 成本动态故事板预演（Animatic）已生成，请先看片确认全集节奏与台词时长，采纳后自动开始付费拍视频'
+      });
+    } else {
+      next = {
+        action: 'animatic',
+        key: 'animatic:' + (boardRev || episode) + ':' + (previewSlot?.versions?.length ?? 0),
+        instruction: `开拍付费视频前，先调用 compose_episode(episode=${episode}, planId="${plan.id}", mode="preview", animatic=true, wait=120) 免费生成整集 0 成本动态故事板预演（含首帧运镜/分镜场记卡+免费临时配音+字幕），完成后立即送审让用户确认节奏再开拍。`
+      };
+    }
+  }
+  if (!view.blockers.length && !next) {
+    const { digest } = cutManifest(project, plan);
+    const final = project.media.findByInput(episodeSlot(episode, 'final'), 'manifestDigest', digest);
+    if (!final) {
+      const runningRender = project.media.listRenders(episode).find(r => r.digest === digest && r.state === 'running');
+      if (runningRender) {
+        view.status = { kind: 'in_progress', message: '正在合成整集成片…', renderId: runningRender.id };
+        return view;
+      }
+      const failedRender = project.media.listRenders(episode).find(r => r.digest === digest && r.state === 'failed');
+      const shotMatch = failedRender?.error?.step?.match(/^shot:(\d+)$/);
+      const hint = shotMatch
+        ? `上次合成停在第 ${shotMatch[1]} 镜（${failedRender.error.message ?? ''}），先核对第 ${shotMatch[1]} 镜视频与配音，再`
+        : '';
+      next = { action: 'compose', key: 'compose:' + digest + (failedRender ? ':' + failedRender.id : ''), ...(shotMatch && { failedShot: Number(shotMatch[1]) }),
+        instruction: hint + (plan.spec.directorPilot ? '沿用已保存的剪辑方案；没有方案时自动粗剪和混音，不额外传 cutPlan。' : '') + '调用 compose_episode，带 planId、episode、mode=final，等待完成或用 get_delivery 查询原渲染。' };
+    } else {
+      const history = project.media.reviewsFor([final.id]);
+      if (history.at(-1)?.outcome === 'pass' && final.state !== 'rejected') {
+        if (!readOnly && oneClick && final.state === 'candidate') {
+          project.media.decide(final.id, 'accepted', { actor: 'agent:one-click-auto', note: '一键成片：整集成片审片通过，自动采纳交付' });
+        }
+        view.plan = readOnly ? { ...plan, state: 'completed', spec: { ...plan.spec, deliveryId: final.id } }
+          : project.plans.setPlan(plan.id, { state: 'completed', spec: { ...plan.spec, deliveryId: final.id } }, { event: 'completed', detail: { mediaId: final.id } });
+        view.status = { kind: 'done', message: '整集已通过审片，成片在交付页', mediaId: final.id };
+        return view;
+      }
+      const work = reviewWork(final, history, '整集成片');
+      if (final.state === 'rejected') view.blockers.push(blocked('review', '本版成片已退回，请修订对应镜头'));
+      else if (work.blocked) view.blockers.push(work.blocked);
+      else next = work;
+    }
+  }
+  const manualBlock = view.blockers.find(b => b.reason === 'manual_step_confirm');
+  if (next && !globalBlock && !manualBlock) {
+    next = reviewHandoffInstruction(project, next);
+    const manualPrefix = (plan.spec.runnerMode === 'manual' && ['generate', 'review', 'voice'].includes(next.action))
+      ? '【手动逐镜模式】仅推进当前这一镜，审片通过后即停下等待用户确认采纳，严禁未经确认擅自拍下一镜。'
+      : '';
+    view.next = {
+      ...next,
+      ...(manualPrefix ? { manualMode: true, instruction: manualPrefix + next.instruction } : {}),
+      episode,
+      planId: plan.id,
+      ...(next.action === 'review' ? { route: reviewRoute } : {})
+    };
+    view.cursor = next.shot ? { id: next.shot, seq: next.seq } : null;
+    view.status = { kind: 'waiting_claim', message: (next.seq ? '第 ' + next.seq + ' 镜 · ' : '') + view.next.instruction };
+  } else {
+    const parkedShots = view.blockers.filter(b => b.seq != null);
+    if (parkedShots.length > 0) {
+      view.exceptionBatchSummary = buildExceptionBatchSummary(parkedShots.map(b => ({
+        seq: b.seq,
+        shotId: b.shot ?? null,
+        mediaId: b.mediaId ?? null,
+        reason: b.message ?? b.reason ?? '',
+        recommendedAction: b.reason === 'needs_grant' || b.reason === 'quota_retake' ? 'grant_or_adopt_best' : 'adopt_best_or_regen'
+      })));
+    }
+    view.status = {
+      ...view.blockers[0],
+      kind: view.blockers[0]?.kind || 'blocked',
+      ...(view.exceptionBatchSummary?.count > 1 ? { batchSummary: view.exceptionBatchSummary.summary } : {})
+    };
+  }
+  return view;
+}

@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OpenBacklot",
+    "description": "Write scripts, storyboard shots, compare takes and edit local footage in DeepSeek Harness. Review drafts in the browser workbench. Rendering needs FFmpeg and ffprobe. External media generation requires a separate provider."
+  }
+}

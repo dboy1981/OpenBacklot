@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: zh-CN
+tone_instructions: "用简体中文。先说明受影响的实际场景，再给出代码位置、复现条件和最小修复建议。区分已验证结果与推测，省略纯风格意见。"
+reviews:
+  profile: assertive
+  high_level_summary: true
+  changed_files_summary: true
+  poem: false
+  request_changes_workflow: false
+  auto_approvals:
+    enabled: false
+    allow_author_approval: false
+  auto_review:
+    enabled: true
+    drafts: false
+    auto_incremental_review: true
+  path_instructions:
+    - path: "apps/**"
+      instructions: "核对 MCP 与网页端的身份、票据、版本采纳和路径权限。确认非 Cindy 客户端能通过工作台链接继续操作。"
+    - path: "packages/project/**"
+      instructions: "重点检查旧作品兼容、并发写入、版本冲突、幂等重试与文件和数据库的一致性。"
+    - path: "packages/production/**"
+      instructions: "跟踪预留、提交、回执丢失、暂停与重试，排查重复下单、预算越界和未经授权的素材外发。"
+    - path: "packages/media/**"
+      instructions: "检查原片保护、音画和字幕同步、媒体路径处理、子进程异常与临时文件回收。"
+    - path: "plugins/**"
+      instructions: "核对 Cindy 和 DeepSeek 的清单、工具参数、语言资源、凭据撤销和实际入口。区分平台专属能力与共用 MCP 行为。"
+    - path: "distribution/**"
+      instructions: "核对两种包的内容、版本、更新地址和安装入口，检查私有文档、本地路径和凭据是否混入包内。"
+    - path: ".github/workflows/**"
+      instructions: "检查外部 PR 的权限、输入引用和凭据隔离，核对发布标签、已验证产物来源与写权限范围。"
+    - path: "test/**"
+      instructions: "确认测试能复现对应回归、清理临时数据，检查是否意外调用真实模型或依赖作者的本机环境。"
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - "AGENTS.md"

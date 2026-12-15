@@ -1,0 +1,819 @@
+// Read-only instructions attached to a tool receipt. Never dispatch a second tool here.
+import { pendingWarnings, warningGuidance, WARNING_REPAIR } from './board-warnings.js';
+import { parseSlot } from '../../packages/project/index.js';
+import { currentVideo, shotStateOf, deliveryStateOf } from './production-state.js';
+export { currentVideo };
+import { handoffBlocked } from '../../packages/production/video-retry.js';
+const agent = (message, tool) => ({ owner: 'agent', message, ...(tool && { tool }) });
+const user = (message, button) => ({ owner: 'user', message, ...(button && { button }) });
+const finished = message => ({ owner: 'done', message });
+const projectStep = () => agent('制作单可查当前进度和待决定事项。', 'get_plan');
+const inspectMedia = () => agent('检查这份素材的画面或声音，按实际证据登记审片结论。', 'inspect_review_media');
+
+function call(message, tool, args) { return { ...agent(message, tool), args }; }
+function compactPrep(prep) {
+  if (!prep || typeof prep !== 'object') return prep;
+  return {
+    owner: prep.owner,
+    message: prep.message,
+    ...(prep.tool && { tool: prep.tool }),
+    ...(prep.args && { args: prep.args }),
+    ...(prep.decisionCall && { decisionCall: prep.decisionCall })
+  };
+}
+
+export function candidateGuidance(scope, item) {
+  const { projectId } = scope;
+  const mediaId = item.id;
+  const outcome = item.reviews?.at(-1)?.outcome;
+  if (outcome === 'fail') {
+    if (['image', 'video'].includes(item.kind) && scope.use) return call('本版审片未通过。可沿用本版素材和审片意见准备返修。', 'prepare_generation', { ...scope, repairMediaId: mediaId });
+    return agent('这一版未通过，审片记录含失败依据。', scope.episode ? 'get_media' : undefined);
+  }
+  if (item.submitted) return user('这一版已经送审，请查看并决定采纳或退回。', {
+    label: '审核这一版', send: '请打开作品 ' + projectId + ' 的素材版本 ' + mediaId + ' 供我审核。'
+  });
+  if (outcome === 'pass') return call('这一版审片通过；若同批还有其他待审版本，请用 items=[...] 或 versionIds 合并在一次 complete_task(action="submit_for_review") 中发出，切勿同轮连弹多张卡。', 'complete_task', { projectId, action: 'submit_for_review', type: 'media', versionId: mediaId });
+  return call('检查这版素材，按实际证据登记审片结论。', 'inspect_review_media', { projectId, mediaId });
+}
+
+export function shotStep(args, r, state = shotStateOf(r)) {
+  const scope = { projectId:args.projectId, episode:args.episode, shot:r.id ?? args.shot, ...(args.planId && {planId:args.planId}) };
+  const {kind, use, orders, candidate} = state;
+  if (kind === 'reference') {
+    const prep = compactPrep(r.preparation);
+    return orders.length ? {...prep, message:prep.message + '。镜头另有原订单，按原编号核对，勿重复下单。',
+      existingOrders:orders.map(g => ({generationId:g.id,jobId:g.jobId}))} : prep;
+  }
+  if (kind === 'order') {
+    const order = orders[0];
+    return {...generation({generation:order}),generationId:order.id,jobId:order.jobId};
+  }
+  if (kind === 'accepted') return call('这一镜已有可用视频，定位本集下一镜或交付。','get_plan',{projectId:scope.projectId});
+  if (kind === 'previz' || state.optionalPreviz) {
+    const label = use === 'video' ? '视频' : '首帧';
+    const message = state.optionalPreviz
+      ? '本镜多版未通过。可按失败证据判断是否需要本地 Blender 白模预演，也可直接准备拍摄。'
+      : '本项目已开启' + label + '白模。可读取本地 Blender 工具，挂载后准备生成。';
+    if (!args.includePrevizKit) return call(message,'get_media',{...scope,scope:'shot',includePrevizKit:true});
+    if (!state.optionalPreviz) return agent(message);
+  }
+  if (candidate) return candidateGuidance({...scope,use},candidate);
+  return call('第 ' + (r.seq ?? scope.shot) + ' 镜可准备' + (use === 'video' ? '视频' : '首帧') + '，执行前核对素材和授权。','prepare_generation',{...scope,use});
+}
+
+function currentStep(r) {
+  if (r.reconcileQueue?.length) {
+    const first = r.reconcileQueue[0];
+    if (first.kind === 'generation' && ['interrupted_reserved', 'stale_reserved'].includes(first.status)) {
+      return agent(`检测到中断未提交预留（${first.generationId}），先核对是否已下单；未下单则用 record_generation(action="release") 释放额度并继续。`, 'record_generation');
+    }
+    if (first.kind === 'generation' && first.status === 'submitted' && first.slotHasResult) {
+      return agent(`这个位置在这一单（${first.jobId || first.generationId}）之后已经有交回的版本，它多半是重复下单：按原编号查一次，有结果就用原 generationId 作为另一版交回，供应商确认失败就带 providerFailed=true 登记 failed，查不到登记 unknown；不要为它再下单，也不必等它，登记后继续制作单。`, 'record_generation');
+    }
+    if (first.kind === 'generation' && ['submitted', 'unknown'].includes(first.status)) {
+      return agent(`有在途/待核对生成任务（${first.jobId || first.generationId}），先按原任务编号查询并交回，严禁重复下单。`);
+    }
+  }
+  const n = r.next;
+  if (n?.guidance) return n.guidance;
+  if (n?.kind && n?.message) {
+    const args = {projectId:r.projectId, kind:n.kind, ...(n.episode && {episode:n.episode})};
+    if (n.action === 'waiting') return call(n.message, 'manage_tasks', {action:'list', projectId:r.projectId});
+    if (n.action === 'todo' || n.action === 'draft') return call(n.message, 'get_writing_guide', args);
+  }
+  if (n?.message) return agent(n.message);
+  const plan = r.productionPlans?.find(p => ['running','paused','draft'].includes(p.state));
+  if (plan?.state === 'draft' && r.projectId) {
+    return call('已有草稿制作单「' + plan.title + '」。不要停下来等用户回复或只发工作台链接，立即在本轮调用 complete_task(action="confirm_plan") 弹出交互确认卡。', 'complete_task', { projectId: r.projectId, action: 'confirm_plan', planId: plan.id, ...(r.checkpoint && { reissue: true }) });
+  }
+  if (plan) return agent('读取当前制作计划，按其状态和授权范围继续。', 'production_plan');
+  return agent('查看目标集的交付清单，确认成片或当前缺项。', 'compose_episode');
+}
+
+function boardFollowup(r, args = {}) {
+  const remaining = pendingWarnings(r.checks, { includeAdvisory: true });
+  if (!remaining.length || r.checks.errors?.length) return null;
+  return warningGuidance(r.projectId ?? args.projectId, r.episode ?? args.episode, r.revisionId ?? r.id ?? r.accepted?.id ?? r.revision?.id, remaining, args.assetsRevisionId);
+}
+function saved(r) {
+  if (r.kind === 'trial') return r.guidance;
+  const followup = boardFollowup(r);
+  if (followup) return followup;
+  if (r.autoApproved) {
+    return call('本稿已通过规则检查并自动采纳，无需用户确认。立即读取制作单继续下一步，不要停下来问用户。', 'get_plan', { projectId: r.projectId });
+  }
+  if (r.checks?.errors?.length) return agent(r.next || '按返回的镜号和错误返修，复检通过再送审。');
+  return agent('已保存本版。仍在修订就继续保存；本轮定稿后用 complete_task 提交这一版审核（同批多项可用 items 或 versionIds 合并为一张卡，一次只弹一张卡）。');
+}
+
+function mediaWait(slot) {
+  const w = slot?.waiting;
+  if (!w) return null;
+  const message = [w.message, w.nextStep].filter(Boolean).join('。');
+  if (w.reason === 'waiting_author') return agent('核对目标素材的版本和审片证据，准备好后引导审核。', 'inspect_review_media');
+  if (['waiting_grant','waiting_config','waiting_portrait'].includes(w.reason)) return user(message);
+  return agent(message);
+}
+
+const PARK_REASONS = ['needs_grant', 'quota_retake'];
+// The shot of a running per-shot plan that ran out of attempts and waits for the user's choice.
+export function parkedShot(r) {
+  const hit = (r.blockers ?? []).find(b => PARK_REASONS.includes(b.reason) && b.shot)
+    ?? (r.status?.kind === 'blocked' && PARK_REASONS.includes(r.status.reason) && (r.status.shot ?? r.cursor?.id)
+      ? { ...r.status, shot: r.status.shot ?? r.cursor.id, seq: r.status.seq ?? r.cursor?.seq } : null);
+  if (!hit || !r.plan?.spec?.episode) return null;
+  return { seq: hit.seq, shot: hit.shot, reason: hit.reason, args: { action: 'show_choices', episode: r.plan.spec.episode, shot: hit.shot, planId: r.plan.id } };
+}
+
+// Both entry points must show the same decision, including on a fresh conversation.
+export function planDecision({ plan, status }, projectId) {
+  const planId = plan.id;
+  if (plan.state === 'paused') {
+    return { label: '继续制作', action: 'continue', guidance: user('制作单「' + plan.title + '」已暂停。回复“继续”即可恢复，已完成的镜头会保留。', {
+      label: '继续这张制作单', send: '我确认恢复制作单「' + plan.title + '」，沿用原额度和已确认的模型。请调用 production_plan(projectId="' +
+        projectId + '", planId="' + planId + '", action="confirm", controlAction="resume")，传入我的原话和新操作编号。'
+    }) };
+  }
+  if (plan.state !== 'running' || !projectId) return null;
+  if (status?.requiresDecision) return { action: 'confirm_plan', label: '确认分镜改法', guidance:
+    call('同一问题已修订两次。展示分镜问题和处理选项，等待用户决定，勿自行放行。', 'complete_task',
+      { projectId, planId, action: 'confirm_plan' }) };
+  if (status?.reason === 'sample_review' && status.mediaId) return { action: 'confirm_plan', label: '审核试拍', guidance:
+    call('在对话里展示第 ' + status.seq + ' 镜试拍卡，等待用户看片后选择继续或重拍。', 'complete_task',
+      { projectId, planId, action: 'confirm_plan' }) };
+  if (status?.mediaId && ['animatic_review', 'manual_step_confirm'].includes(status.reason)) {
+    const label = status.reason === 'animatic_review' ? '审核动态故事板预演' : '审核当前镜头';
+    return { action: 'submit_for_review', label, guidance:
+      call('在对话中请用户' + label + '。采纳后再继续制作。', 'complete_task',
+        { projectId, action: 'submit_for_review', items: [{ type: 'media', versionId: status.mediaId }] }) };
+  }
+  return null;
+}
+
+// Point to safe read/prepare calls only. Reservations still need a separate operation ID.
+export function nextPlanCall({ plan, next, status, runner }, projectId) {
+  if (!projectId || plan.state !== 'running' || !next || runner?.enabled || status?.requiresDecision ||
+      ['blocked', 'waiting_author', 'waiting_host'].includes(status?.kind)) return null;
+  const episode = next.episode ?? plan.spec?.episode;
+  const stay = runner?.mode === 'chat' ? ' 在当前对话完成后刷新制作单，继续下一步，直至需要用户决定。' : '';
+  if (plan.spec?.directorPilot && next.action === 'repair' && next.tool === 'attach_media' && next.args?.localRepair?.autoTrim)
+    return call(next.instruction + stay, 'attach_media', { ...next.args, projectId, planId: plan.id });
+  if (plan.spec?.directorPilot && ['animatic', 'compose'].includes(next.action))
+    return call(next.instruction + stay, 'compose_episode', { projectId, episode, planId: plan.id, wait: 120,
+      ...(next.action === 'animatic' ? { mode: 'preview', animatic: true } : { mode: 'final' }) });
+  if (next.action === 'gate' && next.args) return call('先核对第 ' + next.seq + ' 镜的文字检查，通过后继续。', 'inspect_stage', { ...next.args, projectId });
+  if (next.action === 'prepare_reference' && next.tool && next.args && next.preparation?.owner === 'agent')
+    return call(next.instruction + stay, next.tool, { ...next.args, projectId });
+  if (next.revisionId && (status?.reason === 'warning_review' || next.issues?.[0]?.warningId))
+    return warningGuidance(projectId, episode, next.revisionId, next.issues, next.assetsRevisionId);
+  if (status?.reason === 'pre_shoot_repair' && next.revisionId && next.seq != null) {
+    const issue = next.issues?.find(i => i.seq === next.seq);
+    return call('读取第 ' + next.seq + ' 镜，按原意修订并复检。' + (issue?.message ?? '') + stay, 'get_content',
+      { projectId, kind: 'storyboard', revisionId: next.revisionId, mode: 'slice', shot: next.shot ?? next.seq, includeChecks: true });
+  }
+  if ((next.action === 'generate' || !next.action) && episode && next.shot && ['video', 'first_frame', 'last_frame'].includes(next.use)) {
+    if (next.needsPreviz) return call('先准备第 ' + next.seq + ' 镜的白模预演，挂载后再准备出片。' + stay, 'get_media',
+      { projectId, scope: 'shot', episode, shot: next.shot, includePrevizKit: true });
+    return call('准备第 ' + next.seq + ' 镜的' + ({ video: '视频', first_frame: '首帧', last_frame: '尾帧' })[next.use] + '。' +
+      (next.instruction ?? '') + (next.sampleNote ? ' 用户的重拍意见为「' + next.sampleNote + '」。' : '') + stay, 'prepare_generation',
+      { projectId, planId: plan.id, episode, shot: next.shot, use: next.use, ...(next.repairMediaId && { repairMediaId: next.repairMediaId }) });
+  }
+  return null;
+}
+
+function planStep(r, args = {}) {
+  const pid = r.plan?.projectId || r.projectId || args.projectId;
+  if (r.chainedPlan?.id && pid) {
+    return call(`已自动接续启动下一计划「${r.chainedPlan.title}」，立即读取其状态并继续执行。`, 'production_plan', { projectId: pid, planId: r.chainedPlan.id, action: 'status' });
+  }
+  if (!r.plan) {
+    const active = r.plans?.find(p => ['running','paused','draft'].includes(p.plan?.state));
+    return active ? planStep({ ...active, projectId: active.projectId || r.projectId }, args) : projectStep();
+  }
+  if (['cancelled','completed'].includes(r.plan.state)) {
+    const degraded = r.plan.spec?.degradedShots ?? [];
+    if (r.plan.state === 'completed' && degraded.length) {
+      const seqs = degraded.map(d => d.seq).join('、');
+      return finished(`「${r.plan.title}」已完成交付。第 ${seqs} 镜因达重试或预算上限已自动择优兜底，建议交付前抽检。`);
+    }
+    return finished(r.status?.message || '本次计划已结束。');
+  }
+  if (r.plan.state === 'draft') {
+    return pid
+      ? call('制作单处于草稿待启动状态。不要停下来等用户打字回复或只发工作台链接，立即在本轮调用 complete_task(action="confirm_plan") 在对话中弹出可点击确认卡。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) })
+      : user('查看计划的试拍范围与额度，确认后在制作单开始。');
+  }
+  const decision = planDecision(r, pid);
+  if (decision) return decision.guidance;
+  const ready = nextPlanCall(r, pid);
+  if (ready && !parkedShot(r)) return ready;
+  if (r.blockers?.some(b => ['PRIVACY_BLOCKED', 'manual_review'].includes(b.reason)) && pid) {
+    return call('当前计划被外发授权或人工复核阻断。不要停下来等用户手动去设置页改配置，立即在本轮调用 complete_task(action="confirm_plan") 弹出解决卡片。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
+  }
+  if (r.status?.reason === 'calibration_required' && pid) {
+    return call('筹备已完成，等待用户做「开拍前细粒度校准」（Mivo 具体模型、角色画风音色、场景分机位等）。立即调用 complete_task(action="confirm_plan") 弹出校准卡片及工作台直达入口。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
+  }
+  if (!r.next && r.status?.preparation) return compactPrep(r.status.preparation);
+  if (r.runner?.enabled && r.runner?.error) {
+    const queuedStep = r.steps?.find(s => s.state === 'queued' && s.task?.id);
+    if (queuedStep && pid) {
+      return call(`后台自动续跑受阻（${r.runner.error}）。请勿等待原 Cindy 任务，直接在当前会话调用 manage_tasks(action="claim") 接手「${queuedStep.label}」推进下一步。`, 'manage_tasks', { action: 'claim', projectId: pid, taskId: queuedStep.task.id, takeover: true });
+    }
+    if (r.next) {
+      return agent(`后台自动续跑当前受阻（${r.runner.error}），请勿干等原 Cindy 任务，直接在当前会话按 next 指引领取或执行当前步骤即可推进。`, r.next.action === 'claim' || /claim_task|manage_tasks/i.test(r.next.instruction || '') ? 'manage_tasks' : undefined);
+    }
+    return user(`自动续跑受阻：${r.runner.error}。可在当前对话让 Agent 直接接手待办，或在工作台点击“重试当前步”。`);
+  }
+  const parked = r.plan.state === 'running' && pid ? parkedShot(r) : null;
+  if (r.next) {
+    // Run in the conversation that started it: finish this step and take the next one, here.
+    const stay = r.runner?.mode === 'chat' ? ' 本制作单就在这个对话里连续制作：做完这一步后刷新制作单接着做下一步，不要结束本轮，也不要让用户去别的对话；只在回执要求用户决定时停下。' : '';
+    const step = ready ?? agent((r.next.instruction || r.status?.nextStep || r.status?.message || '按本计划返回的 next 执行下一步。') + stay);
+    return parked ? { ...step, message: step.message + ` 另外，第 ${parked.seq} 镜的出片次数已用完并停靠：先按上面的步骤继续其他镜头，没有可继续的步骤或本轮结束前，调用一次 complete_task(action="show_choices") 请用户为它选择处理方式。`,
+      decisionCall: { tool: 'complete_task', args: { projectId: pid, ...parked.args } } } : step;
+  }
+  if (parked) return call(`第 ${parked.seq} 镜的出片次数已用完。不要只让用户去工作台处理，立即在本轮弹出选择卡（择优采纳、追加次数、改稿或先跳过）。`, 'complete_task', { projectId: pid, ...parked.args });
+  if (['blocked','waiting_author','needs_grant','waiting_config'].includes(r.status?.kind)) return user(r.status.nextStep || r.status.message);
+  return agent(r.status?.nextStep || r.status?.message || '读回本计划的状态。', 'production_plan');
+}
+
+function cardDecision(card) {
+  if (!card || card.state !== 'candidate') return projectStep();
+  if (card.items?.length > 1) {
+    return user('结果卡已合并展示全部 ' + card.items.length + ' 项（含正文、审核按钮与控制台链接）。Agent 仅用 1 句话提示在卡片审核即可，勿展开复述正文或链接。', {
+      label: '全部采纳（' + card.items.length + ' 项）',
+      send: '请采纳《' + card.projectTitle + '》' + card.title + '（版本 ' + (card.versionIds || card.items.map(i => i.versionId)).join('、') + '），并核对下一步。'
+    });
+  }
+  return user('结果卡已展示' + card.title + '（含正文、审核按钮与控制台链接）。Agent 仅用 1 句话说明要点并在卡片决定即可，勿复述正文、版本号或链接。', {
+    label: '采纳' + card.title,
+    send: '请采纳《' + card.projectTitle + '》' + card.title + '（版本 ' + card.versionId + '），并核对下一步。'
+  });
+}
+
+function generation(r, inlineCards) {
+  const g = r.generation || {};
+  if (['failed', 'released'].includes(g.state) && handoffBlocked(g.reason)) {
+    return user('这一单没有下单，也不占出片次数：卡在把参考图交给出片工具的文件授权上。需要用户在对话里允许一次。', {
+      label: '允许交接参考图并重试',
+      send: inlineCards
+        ? '我允许把这部作品已采纳的参考图交给出片工具。请用 ghost_call(grant_only=true, attachments=[本作品已采纳的参考图路径]) 一次性交接整批文件，我确认后重试这一镜；交接通过前不要下单。'
+        : '我允许把这一镜需要的已采纳参考图交给选定的出片工具。请按当前平台的授权流程交接文件，交接成功后再重试这一镜。'
+    });
+  }
+  if (g.state === 'reserved' && (r.replayed || g.replayed))
+    return agent('这是已有预留 ' + g.id + '，先核对生成工具的原订单。查清前勿下单。');
+  if (g.state === 'succeeded' && g.media)
+    return call('原订单已经交片，直接检查已有结果。','inspect_review_media',{projectId:r.projectId,mediaId:g.media});
+  switch (g.state) {
+    case 'reserved': return g.stale
+      ? agent('这次预留已超时且未登记任务编号。核对外部工具未下单后，可直接调用 record_generation(action="release", generationId="' + g.id + '") 释放预留并退回自主额度；若已下单则补记 jobId。', 'record_generation')
+      : agent(g.inputs?.requestKey
+        ? '先核对是否已下单，未提交才按选定稿生成。登记原 jobId 时附 submission，确实照发才填 asPrepared=true。'
+        : '核对本次预留是否已下单。尚未提交才调用所选生成工具；已下单则登记原任务编号。');
+    case 'unknown':
+    case 'submitted': return agent('用原生成工具查询本单' + (g.jobId ? ' ' + g.jobId : '') + '，交片或登记失败时使用原 generationId，若终态回报 tokenReceipt 一并传入。结果待核对期间不要重复下单。' +
+      (g.capability === 'image' ? 'attach_media 带 generationId，用 url 传 HTTPS 原图或 path 传作品目录、下载目录或临时目录的绝对路径，勿传媒体 URI。' : ''));
+    case 'failed': return agent('读取本单失败原因及剩余额度，按原授权决定能否修正后再试。');
+    case 'released': return finished('本次预留已释放。');
+    default: return agent('核对本单已有的文件和登记状态。');
+  }
+}
+
+export function receiptGuidance(name, args, r, { inlineCards = true } = {}) {
+  if (!inlineCards && name === 'complete_task') {
+    if (r.choiceCard) {
+      const link = r.workbench?.url ? '附上 workbench.url 一次性链接。' : '';
+      return { owner: 'user', message: '在对话中列出 choiceCard 的选项、范围与授权要求，等待用户明确选择。' + link };
+    }
+    if (r.resultCard?.state === 'candidate') {
+      const issues = (r.resultCard.items ?? [r.resultCard]).some(item => item.reviewIssues?.total);
+      const warning = issues ? '说明未通过的检查，请用户决定是否退回修订。' : '';
+      return { owner: 'user', message: warning + '简述候选内容，向用户提供 resultCard.workbench.url 一次性审核链接。等待用户决定，勿自行采纳。' };
+    }
+  }
+  const guidance = nextFor(name, args, r, inlineCards);
+  if (!guidance || guidance.owner !== 'user' || guidance.button || guidance.options?.length || guidance.decisionCall || r.choiceCard || name === 'open_workbench') return guidance;
+  const where = [args.projectId && '作品 ' + args.projectId, args.episode && '第 ' + args.episode + ' 集', args.shot && '镜头 ' + args.shot, args.asset, args.planId && '计划 ' + args.planId].filter(Boolean).join(' · ');
+  return { ...guidance, button: { label:'查看处理选项', send: '请帮我处理' + (where || '当前步骤') + '的这个问题：' + guidance.message + '。先核对可用方案，打开相应的审核或设置入口。' }};
+}
+
+function nextFor(name, args, r, inlineCards) {
+  if(r?.job?.state==='failed'&&r.job.errorCode==='ASR_UNAVAILABLE')return errorGuidance('ASR_UNAVAILABLE');
+  if(r?.seam)return finished('联看片段保留原时间顺序。请核对切点两侧的画面和实际音轨。');
+  if(r?.qcBatch&&['batch_qc','batch_status'].includes(args.cutPlan?.op)){
+    if(r.qcBatch.state==='running')return call('本机正在分批检测，按批次读取进度。','compose_episode',
+      {projectId:r.projectId,episode:1,action:'edit',cutPlan:{op:'batch_status'}});
+    return finished('批次进度与失败数见 qcBatch，未完成项可用 resumeId 续查。');
+  }
+  if(r?.qc)return finished('本机检测完成。黑场、静帧和静音区间仅供复核，未改片或登记审片结论。');
+  if(r?.pair)return finished('对照图每行左、右对应两版。rows 给出实际取帧秒数，未评判优劣。');
+  if(r?.trace)return finished('已按剪辑时间线换算原片区间，切点处可能有编码帧间偏差。');
+  if(r?.mode==='edit'){
+    const scope={projectId:r.projectId,episode:1,action:'edit'};
+    if(r.hits&&args.cutPlan?.forPicture)return finished('source 可直接作为换画来源。observed 是标注跨度，available 是从该点到原片结束的秒数。');
+    if(r.previewId){
+      if(r.state==='running')return call('正在本机渲染换画对照。','compose_episode',{...scope,cutPlan:{op:'read',previewId:r.previewId}});
+      return finished(r.state==='done'?'可对照两版进出点。选定后用 adopt 和 previewId 应用，放弃用 discard。':'试播未完成，时间线未修改。');
+    }
+    if(r.state==='estimate'&&r.preserved)return finished('已核对换画范围。使用相同 change 加 preview="window" 可局部试播。');
+    if(r.lyrics?.output?.lyrics)return finished('歌词视频已在成片栏。复用原时间轴即可换动效。');
+    if(r.lyrics?.token)return agent('用 lyrics 的 read 按需核对逐词时间，correct 修正后用最新 token 执行 render。');
+    if(r.job?.kind?.startsWith('lyric_')){
+      if(r.job.state==='running')return call('本机正在处理歌词，直接读回进度。','compose_episode',{...scope,cutPlan:{op:'read'}});
+      if(r.job.state==='failed'||r.job.state==='cancelled')return agent('歌词任务已停止，核对 job.error，不自动重试。');
+      if(r.job.kind==='lyric_align')return call('按需读取时间轴，review 表示需要核对的词。','compose_episode',
+        {...scope,revision:r.revision,cutPlan:{op:'lyrics',action:'read',id:r.activeLyrics}});
+      const lyrics=r.outputs?.find(o=>o.id===r.job.results?.[0])?.lyrics;
+      return finished('歌词视频在 outputs，按 job.results 查回本次成片。'+
+        (lyrics?.review?'有 '+lyrics.review+' 个待核对单元，可用 lyrics.correct 逐词修正。':'')+
+        (lyrics?.layout==='panels'?'原速分屏已导出，核对上下裁切和歌词描边。':lyrics?.layout==='gap-panels'?'清晰卡点已导出，演唱画面分段变速，前奏和间奏使用分屏。':lyrics?.style==='layer'?'已保持背景原速，按 '+lyrics.anchors.length+' 个匹配点移动歌词。请核对描边、原字残留及背景修补。':lyrics?.style==='original'?'已按 '+lyrics.anchors.length+' 个匹配点分段调整原视频速度，请核对连唱与间奏。':lyrics?.scan==='detected'?'已用实色歌词条覆盖原词，请检查画面遮挡。':lyrics?.scan?'未确认画面原词，未自动遮挡。':''));
+    }
+    if(r.auto){
+      const {state,jobId,token}=r.auto;
+      if(state==='running')return call('用原任务查回候选，不重复试剪。','compose_episode',
+        {...scope,revision:r.revision,cutPlan:{op:'auto',jobId}});
+      if(r.auto.sample)return agent('查看 sample.file，按从左到右、从上到下的顺序从 1 编号。用 auto 加 answer:{key,observations:[{first,last,text}]} 回填可见事实，无法判断传空数组，自动续接。');
+      if(state==='planned')return call(r.auto.suggestion?'只问建议时展示剪法。确定要试剪后再生成这一版。':'查看方案后按原要求生成候选。','compose_episode',
+        {...scope,revision:r.revision,cutPlan:args.cutPlan?.answer?{op:'auto',brief:'推荐剪法',token}:{...args.cutPlan,planOnly:false,token}});
+      if(state==='unchanged')return finished('建议保留原剪辑，说明依据即可，无需生成相同试片。');
+      if(state==='blocked'&&r.auto.next){
+        const {id,start,end}=r.auto.next;
+        return call('缺少画面依据，可在本机抽取待看区间。','compose_episode',
+          {...scope,revision:r.revision,cutPlan:{op:'vision',id,start,end}});
+      }
+      if(state==='done')return agent('核对候选与提示，选定后才应用。');
+      return agent('本次未完成。核对 notes、next 或 error，不重复提交。');
+    }
+    if(r.recut){
+      const {brief,batch,token,seam}=r.recut;
+      return call('核对选段、接点和原声说明，按同一方案试剪。原时间线保留。','compose_episode',
+        {...scope,revision:r.revision,cutPlan:{op:'recut',batch,brief,token,...(seam&&{seam:true})}});
+    }
+    if(r.story){
+      const {order,maxClips,goal,ready,token,sample,coverage}=r.story;
+      if(sample)return agent('仅根据 sample.frames 回填可见动作。用 story 加 answer:{key,observations} 自动取下一段，沿用 order、goal 和 maxClips。帧号从 1 开始，无法判断传空数组。');
+      if(ready)return call(order==='compare'?'查看去重后的开场和顺序，按整组 token 一次试剪，完成后用 compare 查看同批结果。':'按方案试剪，保留当前时间线。若要先补看画面，可改用 story 加 sampleNext。','compose_episode',
+        {...scope,revision:r.revision,cutPlan:{op:'story',order,maxClips,goal,token}});
+      if(coverage.pending)return call('只抽下一段缺标注的画面，在本机核对，不派发模型。','compose_episode',
+        {...scope,revision:r.revision,cutPlan:{op:'story',order,maxClips,goal,sampleNext:true}});
+      return agent('已核对现有素材，独立片段不足。可按 intent 调整当前剪辑，无需重复抽帧。');
+    }
+    if(r.reused&&args.cutPlan?.op==='recut')return agent('已找到相同剪法，直接查看 output。用户选定后才应用。');
+    if(r.reused&&r.comparison)return agent('已复用整组候选。'+r.comparison.reason+'。用户选定后才应用。');
+    if(r.reused&&r.output?.variant?.story)return agent('已复用同一版粗剪试片，直接查看 output，不重复导出。');
+    if(r.job?.state==='running'&&(r.job.kind==='recut'||r.job.multiStory||r.batch&&r.job.kind==='story'))return call('用原批次直接查回比较结果，不用读取整条时间线。','compose_episode',{...scope,cutPlan:{op:'compare',batch:r.job.id}});
+    if(r.batch&&['story','recut'].includes(r.job?.kind)&&r.job.state!=='done')return agent('这批试剪已停止，核对 job.error，不自动重提。');
+    if(r.job?.state==='running')return call('本机正在处理，读取原任务进度。','compose_episode',{...scope,cutPlan:{op:'read'}});
+    if(r.intent)return agent(r.intent.changed?'检查具体变化和未执行项。按同一 brief 和 token 试剪，保留原时间线。':'本次没有可执行的改动，请核对 notes，不要重复渲染。');
+    if(r.comparison?.ranks?.length>1&&r.comparison.ranks[0].version)return agent(r.comparison.reason+'。版本号按 version，不按分数。同区间声画一起换用 recut、batch 和 brief。保留原声用 recut、batch 和 change.kind=picture。');
+    if(r.comparison)return agent(r.comparison.reason+'。按 issues 的 at 秒试听或看切点，用户选定后才应用。');
+    if(r.polish)return agent('已预估节奏与重复段，移除 planOnly 即可生成试片，再用 compare 查看检查结果。');
+    if(r.job?.kind==='repair'&&r.job.state==='done'&&r.outputs?.some(o=>o.batch===r.job.id&&o.revision===r.revision))
+      return finished('修复前后两版见 job.results，原时间线未改动。选定修复版后可用 adopt。');
+    if(r.job?.reason&&r.job.state==='done'&&r.outputs?.some(o=>o.batch===r.job.id&&o.revision===r.revision))return agent(r.job.reason+'。用 compare 查看同批候选和问题时间点。');
+    if(r.scan)return agent('已按原片时间列出镜头与观察区间，未标注的区间可按 id、start、end 直接用 vision 核对。');
+    if(r.library)return agent('素材库结果按原片时间返回，可用 assemble 指定原片区间或按动作顺序组接。');
+    if(r.assembly)return agent('已核对步骤与原片区间，沿用步骤和 token，移除 planOnly 即可生成组接候选。');
+    if(r.vision)return agent(r.vision.frames?'核对帧图后按原范围和 key 回填 observations，帧号从 1 开始，无法确认就留空。':r.vision.phase&&r.vision.phase!=='done'?'用 visionStatus 和原 key 查询，不重复派发。':'用 find 搜索已标注的画面或对白。');
+    if(r.hits)return agent('按 from、to 核对成片区间，用 highlight 和相同查询生成单段候选。画面边界为抽帧估算。');
+    if(r.variants)return agent('已按句选出方案。移除 planOnly 后生成候选试片，原时间线保持不变。');
+    if(r.job?.kind==='variants'&&r.job?.state==='done'&&r.outputs?.some(o=>o.variant&&o.revision===r.revision))return agent('核对候选时长和保留句，用户选定后才用 adopt 应用编号。');
+    if(r.lines)return agent(r.total?'按句子编号选择要删的内容，用 cutLines 传 lines 和当前 revision。重点复核 review 标记。':r.asr?.available?'可用 transcribe 离线识别原声，或导入 SRT。':'请导入带时间码的 SRT。');
+    if(r.lineEdit)return agent('已按句剪掉对应音画，句子编号已更新。可试播或撤销。');
+    if(r.cues)return agent('这是当前成片的字幕时间，按 offset 分页查看。');
+    if(r.pauses)return agent(r.pauses.applied?'已缩短停顿，可试播或撤销。':r.pauses.count?'检测到原声静音，确认需要缩短后沿用当前 revision 和阈值，设 apply=true。':'没有符合条件的内部停顿，时间线未改动。');
+    if(r.clips&&r.at!=null)return agent('已定位成片时间和原素材时间，可按片段序号或成片秒数提交 patch。');
+    if(r.sample)return agent('按本机画面和时间码核对取舍，按当前时间线保存。');
+    if(!r.plan)return call('纯剪辑已就绪。按 workflow/references/edit.md 导入用户素材，不走剧本或生成。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});
+    if(!r.plan.clips.length)return agent('添加用户提供的视频或图片。无需剧本、分镜和拍摄授权。','compose_episode');
+    return agent('一句话试剪用 cutPlan:{op:"auto",brief:用户要求}。未指定剪法时用“推荐剪法”先看建议，时间线不变。','compose_episode');
+  }
+  switch (name) {
+    case 'get_plan': return currentStep(r);
+    case 'list_projects': return (Array.isArray(r) ? r : r.items || []).some(p => p.available)
+      ? agent('按用户提到的作品或最近活跃断点匹配项目，用 get_plan(resume=true) 定位续拍现场；仅在重名时请用户选择。','get_plan')
+      : user('指定已有作品文件夹，或给新作品起一个名字。');
+    case 'approve_version':
+      if (args.planId && r.boardWaived) return call('已采纳并放行这版分镜。按原制作单和原额度继续。', 'production_plan',
+        { projectId: args.projectId, action: 'status', planId: args.planId });
+      return r.kind === 'storyboard' && r.episode
+      ? agent('已采纳这版分镜。制作单可查缺少的参考图和已有订单。', 'get_plan') : projectStep();
+    case 'create_project':
+      if (r.trial && r.quickCreated) return call(r.next, 'save_content', { projectId: r.projectId, kind: 'trial', expectedBase: null });
+      if (r.quickCreated && r.projectId) {
+        const setupHint = r.readiness?.needUserSetup
+          ? '（写稿阶段无需等待模型授权或 FFmpeg；出片前你再用 1–2 句自然语言告知模型并征得用户同意后直接调 kickoff_apply，不要先弹开局问卷卡）'
+          : '（模型与授权已就绪）';
+        return call(`作品已极速创建并落盘创意简述${setupHint}。可按作品目标与已有材料开始写作。`, 'get_writing_guide', { projectId: r.projectId, kind: 'outline' });
+      }
+      return r.projectId
+        ? agent('作品已创建。直接结合用户意图推进写稿或了解需求；涉及云端外发授权或协作节奏时，由你用 1–2 句自然语言简短对齐并拿到用户同意后直接调用 manage_project(action="kickoff_apply", userConfirmation=...)，不必弹出多按钮开局问卷卡。', 'get_writing_guide')
+        : projectStep();
+    case 'open_project':
+      if (r.kickoffCompleted === false && r.overview?.outline === 'todo' && !r.overview?.originals && r.projectId) {
+        return call('该作品尚未完成开局规划，先核对工具、审片方式与外发授权，再进入创作。', 'manage_project', { projectId: r.projectId, action: 'kickoff_inspect' });
+      }
+      return projectStep();
+    case 'get_content':
+      if (boardFollowup(r, args)) return agent(WARNING_REPAIR);
+      if (args.kind === 'storyboard' && args.revisionId && args.mode === 'slice' && args.shot != null && args.includeChecks) {
+        return agent('已定位到指定版本的镜头。若是对照请求，展示分镜、原句和差异并等待用户决定。若正在返修，按原意只改有问题的镜头并复检。不要重复查询制作单或自行采纳。');
+      }
+      return projectStep();
+    case 'originals': return (args.action === 'import' || (args.name && (args.text != null || args.base64 != null)))
+      ? projectStep()
+      : agent('根据本次写作范围读取写作说明，有原稿时逐字核对引用。','get_writing_guide');
+    case 'manage_project': {
+      if (args.action === 'list') return nextFor('list_projects', args, r);
+      if (args.action === 'open') return nextFor('open_project', args, r);
+      if (args.action === 'create') return nextFor('create_project', args, r);
+      if (args.action === 'set_routing') return finished('已保存设置。向用户说明生效范围和当前选择，已领取的任务沿用原设置。');
+      if (args.action === 'routing') return r.ok === false ? user(r.nextStep || r.reason) : agent('核对当前工具与权限。修改前用 routing(includeCatalogs=true) 查目录。仅按用户明确指示调用 manage_project(action="set_routing",routing={scope:workspace或project,capability,value},userConfirmation=用户原话,operationId=新编号)，项目级另传 projectId。清空用 null。更换模型不授权外发。');
+      if (args.action === 'originals') return nextFor('originals', { ...args, action: args.subAction ?? (args.text != null || args.base64 != null ? 'import' : 'list') }, r);
+      if (args.action === 'delete') return finished('作品移除操作已完成。');
+      if (args.action === 'set_own_assets' && r.guidance) return r.guidance;
+      if (args.action === 'kickoff_inspect') {
+        const hasBlocker = r.missingDecisions?.some(d => ['grant', 'review_manual'].includes(d.kind) || d.severity === 'blocker');
+        if (hasBlocker && r.projectId) {
+          return user('体检发现尚未完成云端外发授权或审片配置。请直接用 1–2 句自然语言结合当前作品进度说明将使用的模型，征得用户同意后直接调用 manage_project(action="kickoff_apply", preset="managed_fast", grantEffectiveDefaults=true, clearManualReview=true, userConfirmation=...) 生效（无需弹出多按钮开局问卷卡）。');
+        }
+        if (!r.policies?.kickoff?.preset && r.policies?.kickoff?.completed !== true && r.projectId) {
+          return agent('这部作品尚未锁定协作节奏。请根据用户意图直接推荐默认「托管快速」（或由用户口头指定全自动/逐步把关/离线），拿到确认后直接调用 manage_project(action="kickoff_apply", userConfirmation=...)，不必弹开局问卷卡。', 'get_plan');
+        }
+        return r.missingDecisions?.some(d => d.severity !== 'info')
+          ? agent('用一两句话告诉用户体检里需要留意的项，然后按制作单继续；用户想改设置时用 open_workbench(tab="kickoff")。', 'get_plan')
+          : projectStep();
+      }
+      if (args.action === 'repair_tools') {
+        if (['whisper','avatar'].includes(r.tool)) {
+          if(r.state==='running')return call(r.message+'，查询同一次安装进度。','manage_project',
+            {action:'repair_tools',repairAction:'inspect',tool:r.tool,options:{wait:true}});
+          if(r.targetModel&&r.state==='failed')return user(r.message);
+          if(r.state==='manual')return user(r.message);
+          if(r.state==='failed'&&!r.canInstall)return user(r.message);
+          if(!r.present||r.state==='failed')return user(r.message+' '+r.consent,{
+            label:'配置'+r.label,send:'我同意为 OB 配置'+r.label+'。'+r.consent+' 请用这条原话作为 userConfirmation 和新 operationId，调用 manage_project(action="repair_tools",repairAction="install",tool="'+r.tool+'")，检查完成后继续原任务。'
+          });
+          if(!r.ffmpegReady)return call('引擎已找到，继续检查 FFmpeg 和 ffprobe。','manage_project',{action:'repair_tools',repairAction:'inspect'});
+          return finished(r.label+' · '+r.message+' 请继续原任务。');
+        }
+        const report = r.repair ?? r;
+        if (report.tool === 'blender' && report.action !== 'rescan') return report.ok ? finished(report.message) : user(report.message);
+        if (report.method === 'temporary') return agent(report.message + ' 配置须带用户原话 userConfirmation 和新 operationId。', 'manage_project');
+        if (report.ffmpegReady) return args.projectId ? projectStep() : finished('FFmpeg 与 ffprobe 已就绪，可继续原任务。');
+        const reason = report.message || '本机尚未配齐 FFmpeg 与 ffprobe。';
+        return user(reason + ' 已获授权时直接调用 manage_project(action="repair_tools")，带用户原话 userConfirmation 和新 operationId。已知可信路径用 repairAction="set_path"、customPath 传 bin 目录或 exe，否则用 repairAction="install"、method="auto"。无需浏览器。', {
+          label: '自动配置 FFmpeg',
+          send: '我同意为本机 OB 自动配置 FFmpeg 和 ffprobe。优先复用已确认来源的工具，缺少时自动安装。请将本条原话作为 userConfirmation，生成 operationId，配置后检查 ffmpegReady，再继续原任务。'
+        });
+      }
+      if (args.action === 'kickoff_apply' && r.createdPlan?.plan?.state === 'running') {
+        return call(`开局配置已生效并启动「${r.createdPlan.plan.title}」。就在这个对话里连续制作：立即读取计划状态，按返回的下一步一步步做下去，不要结束本轮，也不要另开任务。`, 'production_plan', { projectId: r.projectId, planId: r.createdPlan.plan.id, action: 'status' });
+      }
+      if (args.action === 'kickoff_apply' && r.chainedPlan?.id && r.projectId) {
+        return call(`开拍前确认已生效，已自动启动「${r.chainedPlan.title}」。就在这个对话里连续制作：立即读取计划状态，按返回的下一步一步步做下去，不要结束本轮。`, 'production_plan', { projectId: r.projectId, planId: r.chainedPlan.id, action: 'status' });
+      }
+      if (args.action === 'kickoff_apply' && (args.preset || args.tier || args.localOnly != null) && r.projectId) {
+        return call('开局配置已生效。就在这个对话里接着做：读取制作单，按它给出的下一步继续。', 'get_plan', { projectId: r.projectId });
+      }
+      return projectStep();
+    }
+    case 'list_originals': return agent('根据本次写作范围读取写作说明，有原稿时逐字核对引用。','get_writing_guide');
+    case 'get_writing_guide': return agent('按这次返回的结构、创作偏好和原稿完成当前稿件；已领取任务沿用原租约交稿。');
+    case 'save_content': case 'edit_storyboard':
+    case 'submit_board': case 'update_outline': case 'save_assets': case 'update_episode': case 'save_story_state':
+    case 'save_blocking': case 'save_storyboard': case 'update_shot': case 'set_shot_prompt':
+    case 'set_shot_expression': case 'create_asset': case 'update_asset': case 'create_shots':
+    case 'reorder_shots': case 'delete_shot': return saved(r);
+    case 'inspect_stage':
+      if (boardFollowup(r, args)) return agent(WARNING_REPAIR + '本次检查已列出待处理项，直接修订或补交对应依据，勿空转复检。');
+      if (r.kind === 'gate') {
+        if (r.verdict === 'pass') return agent('文字关已提交通过，可继续 prepare_generation / record_generation。');
+        if (r.verdict === 'fail') return agent('文字关未通过，按未过项修改分镜/提示词后重检；若仅缺上一镜文字镜尾且上一镜已有视频，直接 inspect_review_media 核对尾帧后重提。');
+        if (Array.isArray(r.checks)) {
+          const t2 = r.checks.find(c => c.id === 'T2' && !c.previousTail && c.previousMediaId);
+          if (t2) return call('T2 尚未记录文字镜尾，但上一镜已有视频：先调用 inspect_review_media 查看上一镜尾帧亲自核对，再带 fingerprint 与 gateChecks 提交文字关。', 'inspect_review_media', { projectId: args.projectId, mediaId: t2.previousMediaId, evidence: 'tail' });
+          return agent('按 checks 清单逐项填写 gateChecks（{result, seen}）并带 fingerprint 调 inspect_stage 提交文字关。');
+        }
+      }
+      return !r.checks ? agent('先读取这一步的写作要求，准备待检查版本。','get_writing_guide')
+        : (r.checks.errors?.length ?? 0) ? agent('按错误位置返修，保存后复检同一集。')
+        : agent('检查通过。交付范围内的最终候选可送审，已采纳版本继续下一道工序。', r.state === 'accepted' ? 'get_plan' : undefined);
+    case 'manage_tasks': {
+      const action = args.action ?? 'list';
+      if (action === 'claim') return r.task ? agent(r.context?.guide || r.next) : projectStep();
+      if (action === 'renew') return agent('继续原任务，并用同一租约交回最终稿。','complete_task');
+      if (action === 'release') return projectStep();
+      return r.tasks?.some(t => t.status === 'queued') ? agent('在当前授权范围内选择匹配的任务，用 manage_tasks(action="claim") 领取。','manage_tasks')
+        : r.tasks?.some(t => t.status === 'claimed') ? agent('查看已领取任务的宿主与租约，继续自己持有的任务，或传 takeover=true 跨会话接管。') : args.projectId ? projectStep() : finished('当前列表没有待领取任务。');
+    }
+    case 'complete_task':
+      if (boardFollowup(r, args)) return boardFollowup(r, args);
+      if (r.autoApproved) {
+        return r.planId
+          ? call('本步已通过规则检查并自动采纳，无需用户确认。就在这个对话里继续：立即刷新制作单状态并执行下一步，不要停下来问用户。', 'production_plan', { projectId: r.projectId || args.projectId, planId: r.planId, action: 'status' })
+          : call('本步已通过规则检查并自动采纳，无需用户确认。就在这个对话里继续：立即读取制作单并执行下一步，不要停下来问用户。', 'get_plan', { projectId: r.projectId || args.projectId });
+      }
+      if (r.checksFailed) {
+        return agent('本步按当前协作节奏应自动推进，但规则检查有报错未能自动采纳。不要打扰用户：立即按 checks.errors 用 save_content 修复保存（修复通过后会自动采纳并推进下一步）。', 'save_content');
+      }
+      return r.choiceCard && r.mayContinueWriting
+      ? { owner: 'user', message: '开局确认卡已发出，用 1 句话提示用户点选，勿复述选项或链接。等用户点选期间可以继续写大纲、剧本这类不花钱的文字工作；用户点选前不要出图、出片或应用开局规划。' }
+      : r.choiceCard
+      ? { owner: 'user', message: r.workbench?.url
+        ? '确认卡已发出（含选项与备用控制台入口），等待用户点选。Agent 仅用 1 句话提示点选即可，勿复述选项列表、范围明细或链接。'
+        : '选择已在卡片中显示，请等待用户点选（仅用 1 句话提示，勿重复选项）。' }
+      : r.guidance || cardDecision(r.resultCard);
+    case 'get_media': {
+      if (r.audit) {
+        const {orders,accepted} = r.audit;
+        if (orders.unknown || orders.inFlight || orders.reserved) return finished('仍有未结订单，先核对原单，不重提。');
+        if (accepted.unlinked) return finished('部分采纳版缺少原单或本机修剪来源，不能据版本数推算重拍成本或复用率。');
+        return finished('复盘只计已登记的视频订单。整轮用量和逐单回执可能重叠，分开查看。');
+      }
+      if (r.footageSearch) {
+        const hit = r.footageSearch.hits[0];
+        if (!hit) return finished('本集没有匹配的画面记录。可缩短关键词或先核对未审素材。');
+        return call('核对最匹配的实拍画面及动作接点，未通过版本仅参考标出的区间。',
+          'inspect_review_media',{projectId:args.projectId,mediaId:hit.mediaId,
+            ...(hit.start != null && {window:[hit.start,hit.end]})});
+      }
+      if (r.videoTrace) {
+        const receipt=r.videoTrace.submitted;
+        if (!receipt) return finished('尚无本单实际提交回执，不能从分镜或预留稿推定。');
+        const differences=receipt.differences ?? [];
+        return finished((differences.length ? '优先核对提交差异 ' + differences.join('、') + '。' : '已回报且可比对的内容一致。') +
+          '缺失参数仍属未知。需要逐字核对时加 includeDetails=true。');
+      }
+      const scope = args.scope ?? (args.shot != null ? 'shot' : args.episode != null ? 'episode' : 'asset');
+      if (scope === 'shot') return r.workerPacket ? r.guidance : shotStep(args, r);
+      if (scope === 'episode') {
+        if (r.shots?.length) {
+          const shot = r.shots.find(s => !currentVideo(s));
+          if (shot) return call('检查第 ' + (shot.seq ?? shot.id) + ' 镜的试拍条件。', 'get_media', { ...args, scope: 'shot', shot: shot.id });
+          return call('镜头视频已齐，查看本集成片及可执行的合成选项。','get_plan',{ projectId: args.projectId });
+        }
+        return projectStep();
+      }
+      for (const asset of r.assets || []) {
+        for (const slot of Object.values(asset.uses || {})) {
+          const order = slot.generations?.find(g => ['unknown','reserved','submitted'].includes(g.state));
+          if (order) return { ...generation({generation:order}), generationId:order.id, jobId:order.jobId };
+          const candidate = slot.versions?.filter(v => v.state === 'candidate' && v.current !== false).at(-1);
+          if (candidate) return candidateGuidance({projectId:args.projectId,asset:asset.name,use:slot.use,...(r.assetsRevisionId && {assetsRevisionId:r.assetsRevisionId})},candidate);
+        }
+        if (asset.suppliedMatches) {
+          for (const [use, filePath] of Object.entries(asset.suppliedMatches)) {
+            if (!asset.uses?.[use]?.accepted && !asset.uses?.[use]?.versions?.length) {
+              return call(`自带素材库已有「${asset.name}」的匹配文件，核对后直接登记为候选。`, 'attach_media',
+                { projectId: args.projectId, asset: asset.name, use, path: filePath, ...(r.assetsRevisionId && { assetsRevisionId: r.assetsRevisionId }) });
+            }
+          }
+        }
+      }
+      return projectStep();
+    }
+    case 'prepare_generation':
+      if (r.workerPacket) {
+        const order = r.activeOrders?.find(g=>g.state==='unknown') ?? r.activeOrders?.find(g=>g.jobId) ?? r.activeOrders?.[0];
+        return order ? resumeOrder({...order,generationId:order.id}) : r.guidance;
+      }
+      if (r.warningReview) return r.warningReview.guidance;
+      if (r.reservation?.generation) return generation(r.reservation);
+      if (r.reserveError) return errorGuidance(r.reserveError.code,r.reserveError.details);
+      if (r.activeOrders?.length) {
+        const active = r.activeOrders.find(g=>g.state==='unknown') ?? r.activeOrders.find(g=>g.sameRequest) ?? r.activeOrders[0];
+        return resumeOrder(active);
+      }
+      if (r.gateRequired?.enforced) return gateStep(r.gateRequired);
+      if (r.route?.localOnly && !r.route.ok) return user(r.route.nextStep);
+      if (r.route?.code === 'PRIVACY_BLOCKED' && !r.permission && !r.ownAssets && r.route.provider) {
+        const grant = { capability: r.route.capability, provider: r.route.provider, allowed: true };
+        return user(r.route.reason + '。回复“允许”即可继续，或改用已有素材。', {
+          label: '允许本作品' + r.route.label + '使用该工具',
+          send: '我同意将本作品的' + r.route.label + '材料发给 ' + r.route.provider +
+            '。请用 manage_project(action="grant_routing", projectId=' + JSON.stringify(args.projectId) +
+            ', grants=' + JSON.stringify([grant]) + ') 授权后继续原任务。'
+        });
+      }
+      if (r.ownAssets?.decisionCall) return { ...agent(r.ownAssets.message + '先不要预留或下单，立即弹出选择卡。', r.ownAssets.decisionCall.tool), args: r.ownAssets.decisionCall.args };
+      if (r.permission && (!r.waiting || r.waiting.reason === 'waiting_config')) {
+        const p = r.permission;
+        if (p.confirmed && r.route.ok) return { ...agent('本单材料已确认，使用固定操作编号预留一次。','record_generation'),
+          args: { ...p.address, action: 'reserve', operationId: p.id, preferenceKey: r.preferenceKey } };
+        if (!p.confirmed) return { ...agent('在聊天中展示本单材料与接收模型，请用户选择。','complete_task'),
+          args: { ...p.address, action: 'confirm_image' } };
+      }
+      if (r.waiting?.reason === 'waiting_config' || r.waiting?.reason === 'waiting_grant') {
+        const subject = [args.projectId, args.episode && '第 ' + args.episode + ' 集', args.shot && '镜头 ' + args.shot, args.asset, r.label].filter(Boolean).join(' · ');
+        return { owner:'user', message:[r.waiting.message,r.waiting.nextStep].filter(Boolean).join('。'), options:[
+          {label:r.waiting.reason === 'waiting_grant' ? '查看本镜额度' : '查看模型与权限',send:'请打开 ' + subject + ' 的对应设置，供我确认。'},
+          {label:'使用已有素材',send:'请打开 ' + subject + ' 的本地素材导入向导。'}
+        ]};
+      }
+      if (r.modelChoice) return agent(r.modelChoice.message);
+      if (args.use === 'next' && !r.waiting && r.route?.ok && !r.handoffPreflight) {
+        if (r.localRenderCall?.ready) return call('已有可用首帧，可先在本机生成低动态候选，未预留外部订单。',
+          r.localRenderCall.tool,{...r.localRenderCall.args,...(args.planId && {planId:args.planId})});
+        if (r.localRepairFirst) return agent('本镜可本地处理，未预留。补拍时可指定 use 和 repairMediaId。');
+      }
+      return mediaWait(r) || (r.route?.ok
+        ? agent((r.handoffPreflight?.message ? r.handoffPreflight.message + ' ' : '') + (r.previzDecision?.instruction || '') +
+          (args.planId ? '制作单已授权本次生成：直接预留一次，再按返回的工具提交，不要再向用户确认。' : '确认本次生成已获授权后预留一次，再按返回的工具提交。'), 'record_generation')
+        : user(r.route?.nextStep || r.next));
+    case 'record_generation':
+      if (args.action === 'receipt') return finished('已关联原订单的实际提交回执。');
+      if (r.submissionError) return agent('订单已登记，勿重提。核对原请求，用 receipt 补记参数，按原 jobId 查单。','record_generation');
+      return args.action === 'usage' ? finished('用量已记入本次生成。') : generation(r, inlineCards);
+    case 'attach_media':
+      if (r.submissionError) return call('原任务及素材已保存。核实后只补交实际提交回执，勿重新下单。',
+        'record_generation',{projectId:args.projectId,generationId:args.generationId,jobId:r.jobId,action:'receipt'});
+      if (r.inspection?.perception?.jobKey)
+        return call('已交片并派发隔离审片。完成后读取结果，无需重复派发。','inspect_review_media',
+          {projectId:args.projectId,mediaId:r.media.id});
+      if (r.inspection && !r.autoApproved && r.media?.state !== 'accepted' && r.media?.id) {
+        return call(r.media.kind === 'image' ? '看图后填写 checks.image 的 conclusion 和 evidence。' : '已挂接并完成初检抽帧，结合机器检查与实际画面或声音，按秒数填写 checks 并登记结论。', 'record_review', { projectId: args.projectId, mediaId: r.media.id });
+      }
+      return r.guidance || (r.autoApproved || r.media?.state === 'accepted' ? projectStep() : r.media?.id ? candidateGuidance(args, r.media) : inspectMedia());
+    case 'open_workbench':
+      if (args.action === 'add_note') return finished('批注已记录。');
+      if (['review', 'compare', 'focus'].includes(args.action)) return finished('工作台已定位，可在页面查看指定内容。');
+      return user(args.tab === 'kickoff'
+      ? '打开开局规划引导，完成剧本素材上传与重拍、首帧、白模、外发授权配置。'
+      : args.tab === 'import' ? '打开导入向导，选择文件或粘贴剧本，然后确认每份材料的用途。' : '使用这次返回的本机链接打开指定作品或版本。');
+    case 'inspect_review_media':
+      if (r.perception?.jobKey) return agent('本版隔离审片正在进行，完成后读取原版证据，无需重复派发。');
+      if (r.audience) return agent(r.files.length === 2
+        ? '独立看完 A 和 B，先写下偏好与具体依据。用 viewer_cut 的 compare 登记后揭晓版本。'
+        : '只把匿名文件交给未读过剧本的看片人。先复述故事、情绪和问题秒数，再用 viewer_cut 的 plan 对照分镜。抽查须标 samples。','compose_episode');
+      if (r.evidence === 'reuse') {
+        const joins = r.comparison?.joins ?? [];
+        const focus = joins.filter(j=>j.flags?.length).map(j=>j.at+' 秒'+j.side+'的'+j.flags.join('、'));
+        const notes = [];
+        if (r.frames?.some(f=>f.error) || !r.frames?.length) notes.push('局部抽帧不完整。');
+        if (joins.some(j=>j.unknown)) notes.push('有接点无法核对。');
+        if (r.comparison?.preview) notes.push('对照图每行按时间排列，左两帧在接点前，右两帧在接点后。');
+        if (focus.length) notes.push('优先看'+focus.join('和')+'。');
+        notes.push('核实动作与声音，不凭局部帧登记整镜审核。');
+        return agent(notes.join(''));
+      }
+      if (args.evidence === 'tail') return agent('核对本版实际镜尾后，继续原镜头的接戏检查。');
+      if (r.evidence === 'sound') {
+        const pending = args.evidence === 'followup' && r.reviews?.at(-1);
+        return call('听取本版音轨或核对转写，按实际秒数登记声音证据。', 'record_review', {
+          projectId: args.projectId, mediaId: r.media.id, ...(pending?.outcome === 'pending' && { baseReviewId: pending.id })
+        });
+      }
+      if (r.denseCoverage?.incompletePage != null) return agent('本页存在缺帧；按具体时间补查或实际播放核验节奏，证据不足保留未核验。');
+      if (r.denseCoverage?.nextStart != null) return call('查看本页后继续取下一页密集帧。', 'inspect_review_media',
+        { projectId: args.projectId, mediaId: r.media.id, denseStart: r.denseCoverage.nextStart, ...(args.evidence && { evidence: args.evidence }) });
+      return call(r.media?.kind === 'image' ? '看图后填写 checks.image 的 conclusion 和 evidence。' : '结合机器检查与实际画面或声音，按秒数填写 checks 并登记结论。','record_review',{projectId:args.projectId, mediaId:r.media?.id ?? args.mediaId});
+    case 'record_review':
+      if (r.reviewUsage) return finished('本次审片用量已记录。');
+      if (r.replayed) return finished('已登记过本次审片与用量。');
+      if (r.askUser && r.decisionCall) return { ...agent(r.next, r.decisionCall.tool), args: r.decisionCall.args };
+      if (r.autoAdopted) {
+        if (r.nextStep?.nextShot?.id && r.nextStep.episode && !r.nextStep.planId && !r.media?.inputs?.planId && !args.planId)
+          return call('本版已采纳，核对下一镜已有素材和订单。','prepare_generation',{
+            projectId:args.projectId, episode:r.nextStep.episode, shot:r.nextStep.nextShot.id, use:'next'
+          });
+        if (r.nextStep?.step?.shot && r.nextStep?.step?.use && (r.nextStep.episode ?? args.episode) &&
+            r.nextStep.planState === 'running' && ['current','ready'].includes(r.nextStep.step.state)) {
+          return call('审片通过并已自动采纳，直接准备下一镜生成。', 'prepare_generation', {
+            projectId: args.projectId,
+            ...(r.nextStep.planId && { planId: r.nextStep.planId }),
+            episode: r.nextStep.episode ?? args.episode,
+            shot: r.nextStep.step.shot,
+            use: r.nextStep.step.use,
+            autoReserve: true
+          });
+        }
+        if (r.media?.inputs?.planId || args.planId) {
+          return call('审片通过并已自动采纳，立即推进制作计划下一步。', 'production_plan', { projectId: args.projectId, planId: r.media?.inputs?.planId || args.planId, action: 'status' });
+        }
+        return projectStep();
+      }
+      if (r.media?.inputs?.planId || args.planId) return call('审片结论已登记，继续原制作计划。','production_plan',{projectId: args.projectId, planId: r.media?.inputs?.planId || args.planId, action:'status'});
+      if (r.decisionCall) return { ...agent(r.next, r.decisionCall.tool), args: r.decisionCall.args };
+      if (r.activeOrders?.length) {
+        const order=r.activeOrders.find(g=>g.state==='unknown') ?? r.activeOrders.find(g=>g.jobId) ?? r.activeOrders[0];
+        return resumeOrder({...order,generationId:order.id});
+      }
+      if (r.guidance) return r.guidance;
+      if (r.review?.outcome === 'fail' && r.review.highlights?.length && r.media?.inputs?.shotId) {
+        const episode = parseSlot(r.media.slot)?.episode;
+        if (episode) return call('先核对同镜素材能否拼出完整动作。','get_media',
+          { projectId:args.projectId, scope:'shot', episode, shot:r.media.inputs.shotId, packet:true });
+      }
+      if (r.repair) return { ...agent('立即准备这一版的返修并按返回的指引继续。需要许可时在当前对话展示确认卡。','prepare_generation'), args: r.repair };
+      if (r.media?.state === 'candidate') return candidateGuidance({projectId:args.projectId}, { ...r.media, reviews:[r.review] });
+      return r.review?.outcome === 'pass'
+      ? agent('复用这版审片结论。托管任务继续原计划，单独交付的最终候选提交审核。')
+      : agent(r.review?.outcome === 'fail' ? '根据失败项及对应时间点返修，再检查修订版。' : '补查未核实的项目和时间点，再登记审片结论。');
+    case 'compose_episode': {
+      // Render failures are returned as receipts, including when polled after an asynchronous start.
+      const render = r.render ?? (['status', 'delivery'].includes(args.action) &&
+        !r.renders?.some(item => item.state === 'running') ? r.renders?.[0] : null);
+      if (render?.state === 'failed' && render.upToDate !== false &&
+          render.error?.code === 'TOOL_MISSING' && render.error.step === 'check_tools')
+        return call('先重新扫描并验证 FFmpeg 和 ffprobe。仍缺少时请用户授权自动配置，确认 ffmpegReady=true 后沿用原素材、配乐和参数重试本次合成。',
+          'manage_project', { action: 'repair_tools', repairAction: 'rescan' });
+      if (args.action === 'viewer_cut') {
+        if (r.comparison && args.audience?.mode === 'compare') return finished('两版偏好已记录，仍需按正式流程审片与采纳。');
+        const preview = r.media?.id ?? r.previewMediaId;
+        const scope = { projectId:args.projectId,episode:args.episode,mediaId:args.mediaId };
+        if (preview && r.comparison && Object.values(r.comparison.versions).includes(preview))
+          return agent('已对照两版，按记录核对选中版本并正式审片。','inspect_review_media');
+        if (preview) return call('匿名对照原版和试剪，先记录观感再揭晓。','inspect_review_media',
+          {...scope,evidence:'audience',compareMediaId:preview});
+        if (r.stale) return call('依据有更新，重新看片。','inspect_review_media',{ ...scope,evidence:'audience' });
+        if (r.cuts?.length) return call('仅将已标出的安全区间剪成预览候选。','compose_episode',
+          {...scope,action:'viewer_cut',audience:{mode:'preview',planKey:r.planKey}});
+        return agent('保留原版，按看片记录核对需要处理的具体镜头。');
+      }
+      if (args.action === 'avatar') {
+        if (r.state === 'running') return call('沿用本次数字人任务查询进度。','compose_episode',
+          {projectId:args.projectId,episode:args.episode,action:'avatar',avatar:{mode:'status'},wait:10});
+        if (r.output) return finished('已写入交付栏。核对口型、音色和字幕。仅供个人或研究用途。');
+        return finished(r.error?.message || r.usage || '请核对数字人档案。');
+      }
+      if (args.action === 'oral_cut') {
+        if (r.state === 'running') return call('沿用本次口播任务查询进度，无需重新转写。', 'compose_episode',
+          { projectId: args.projectId, episode: args.episode, action: 'oral_cut', sessionId: r.sessionId, oral: { mode: 'status' }, wait: 12 });
+        if (r.output) return finished('本版已放入本集交付栏。按需查看 MP4 和字幕，再决定是否继续修改。');
+        return agent(r.next || '核对口播时间点和语义，沿用 sessionId 与 revision 继续。', 'compose_episode');
+      }
+      if (args.action === 'score') {
+        if (r.trackConflict) return agent('本集已有时间轴配乐，合成时优先使用原轨。可展示本地试听，勿直接覆盖原轨。');
+        if (args.score?.mode === 'generate') return agent('展示 item.file 供试听。若用户已要求用于本集，继续用 score.mode=select，带 item.id 和当前 expectedSelectedId（即 selectedId）。', 'compose_episode');
+        if (args.score?.mode === 'select') return agent(r.selectedId ? '本集已选用配乐，下次合成生效。按用户要求继续预览或合成。' : '已取消本集选曲，历史版本可继续试听。');
+        return agent('根据分镜建议和用户要求生成本机配乐，或复用已有版本。', 'compose_episode');
+      }
+      if (r.editCard) return user('请在聊天剪辑卡里勾选、预览，确认后再保存。后续修改沿用同一 sessionId，无需重建方案。');
+      if (args.action === 'voice') return r.media?.id ? candidateGuidance(args, r.media) : inspectMedia();
+      if ((!args.action || args.action === 'compose') && r.media?.inputs?.mode === 'preview' &&
+          !r.reused && !r.media.inputs.animatic && !r.media.inputs.planId && !r.media.inputs.viewerPlan)
+        return call('初剪完成。先独立看片记录观感，继续正式审片时再核对分镜。','inspect_review_media',
+          { projectId:args.projectId, episode:args.episode, mediaId:r.media.id, evidence:'audience' });
+      if (args.action && args.action !== 'status' && args.action !== 'delivery') {
+        return r.render?.state === 'running' ? agent('查询同一次合成的进度。','compose_episode')
+          : r.media ? call('检查这版合成的音画并登记结论。','inspect_review_media',{projectId:args.projectId, mediaId:r.media.id ?? r.media}) : agent(r.message || '查看本次合成失败的位置，处理后再续作。','compose_episode');
+      }
+      if (!args.action) {
+        return r.render?.state === 'running' ? agent('查询同一次合成的进度。','compose_episode')
+          : r.media ? call('检查这版合成的音画并登记结论。','inspect_review_media',{projectId:args.projectId, mediaId:r.media.id ?? r.media}) : agent(r.message || '查看本次合成失败的位置，处理后再续作。','compose_episode');
+      }
+      const delivery = deliveryStateOf(r);
+      if (delivery.kind === 'rendering') return call('等待本次合成完成，查询同一集的交付清单。','compose_episode',{projectId: args.projectId, episode: args.episode});
+      if (delivery.candidate) return candidateGuidance({projectId:args.projectId},delivery.candidate);
+      if (delivery.kind === 'delivered') return finished('本集已有已采纳交付版。');
+      if (delivery.kind === 'interrupted') {
+        const {last} = delivery;
+        return agent('合成中断：' + (last.error?.stepLabel || last.stepLabel || '') + ' ' + (last.error?.message || '') + '。修复后可续作。');
+      }
+      return call('核对本集镜头视频、配音及缺项，再决定试剪或合成。','get_media',{projectId: args.projectId, scope: 'episode', episode: args.episode});
+    }
+    case 'production_plan': {
+      const step = planStep(r, args);
+      return r.handoffPreflight && step ? { ...step, message: r.handoffPreflight.message + ' ' + (step.message ?? '') } : step;
+    }
+    case 'report_host': return finished('本机能力已核对。');
+  }
+}
+
+function gateStep(gate) {
+  return call('先核对第 ' + gate.seq + ' 镜，提交文字检查通过后再预留。', 'inspect_stage', gate.args);
+}
+
+function resumeOrder({generationId,jobId,state}) {
+  return agent(jobId
+    ? '沿用生成记录 ' + generationId + ' 查询原任务 ' + jobId + '。未新建订单，勿重复提交。'
+    : '先核对已有' + (state==='reserved' ? '预留 ' : '订单 ') + generationId + ' 是否已下单。查清前不要重提。','record_generation');
+}
+
+export function errorGuidance(code, details) {
+  if(code==='TOOL_FAILED'&&details?.tool==='avatar')
+    return call('重新验证数字人引擎，检查失败时提供修复选项。','manage_project',
+      {action:'repair_tools',repairAction:'rescan',tool:'avatar'});
+  if(code==='ASR_UNAVAILABLE'||(code==='TOOL_MISSING'&&details?.tool==='avatar'))
+    return call('检查本机环境，若缺少依赖，向用户展示对应的安装选项。','manage_project',
+      {action:'repair_tools',repairAction:'inspect',tool:code==='ASR_UNAVAILABLE'?'whisper':'avatar'});
+  if (code === 'TOOL_MISSING' && ['ffmpeg', 'ffprobe'].includes(details?.tool))
+    return call('先检查本机媒体工具。用户已同意配置时直接复用可信路径或自动安装，完成后继续原任务。', 'manage_project', { action: 'repair_tools', repairAction: 'inspect' });
+  if (code === 'ORDER_IN_PROGRESS' && details?.generationId) return resumeOrder(details);
+  if (details?.gateRequired?.enforced) return gateStep(details.gateRequired);
+  if (code === 'PRIVACY_BLOCKED' && details?.localOnly) return user(details.nextStep || '这部作品仅用本机素材。请导入已有素材，或明确确认关闭仅本机模式。');
+  if (details?.preparation) return details.preparation;
+  if (code === 'RESULT_UNKNOWN') return agent('按原任务编号查询生成工具；查清前保留原预留。');
+  if (code === 'STORYBOARD_REPAIR_REQUIRED' && details?.warnings?.length) return details.guidance || agent(WARNING_REPAIR);
+  if (code === 'STORYBOARD_REPAIR_REQUIRED') return agent('按镜号和差异修订后复检。连续两版仍未通过或涉及改动原意时，用 allowWarnings=true 展示带问题的送审卡。送审不等于放行，只有用户明确同意后才能对该版设置 waiveChecks=true。');
+  if (code === 'PRIVACY_BLOCKED') return user('用 1 句话在对话里告知用户需要授权的模型/MCP，拿到用户口头确认后直接调用 manage_project(action="grant_routing", grants=[{capability, provider, allowed:true}], userConfirmation="...") 一步放行，不要把用户赶去网页手动翻设置页。');
+  if (details?.nextStep) return user(details.nextStep);
+  if (code === 'CONFLICT' || code === 'OPERATION_REUSED') return agent('先读回当前版本和该操作已有的回执，再判断是否需要重新提交。');
+  if (code.startsWith('LEASE_') || code === 'TASK_CLOSED') return agent('查询任务与租约的当前状态，核对是否已有回执。','manage_tasks');
+  if (code === 'INVALID') return agent('按具体错误核对字段、格式和输入版本，修正后再调用。');
+  if (code === 'FORBIDDEN') return user('核对这次操作需要的权限或用户确认。');
+  return agent('根据返回的错误原因核实当前状态，先确认前次操作是否生效。');
+}

@@ -1,0 +1,832 @@
+// Independent, local edits. The source bin, timeline snapshots and exports move
+// together with the project. No storyboard, generation slot or model is involved.
+import fs from 'node:fs';
+import path from 'node:path';
+import {createHash,randomUUID} from 'node:crypto';
+import {pipeline} from 'node:stream/promises';
+import {ProjectError} from '../../packages/project/index.js';
+import {detectMedia, MEDIA_TYPES} from '../../packages/production/media-format.js';
+import {probe,run,frameAt,measure} from '../../packages/media/tools.js';
+import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
+import {allowedRoots} from './media.js';
+import {startBatch,batchPage,runBatch} from './edit-batch.js';
+import {localQC,localPair,localSeam} from './video-tools.js';
+import {effectsFor,effectGraph} from './edit-effects.js';
+import {traceRange,outputPlan} from './edit-trace.js';
+import {seamOptions} from './edit-seams.js';
+import {prioritize,compactFrames} from './edit-priority.js';
+import {lyricOperation,trackList} from './edit-lyrics.js';
+import {autoEdit} from './edit-auto.js';
+import {removePictureFiles,pictureOperation,pictureInfo,pictureReceipt,pictureSearch,pictureHits,runningPicture} from './edit-picture-preview.js';
+import {normalizeOverrides,windowPlan} from './edit-picture.js';
+import {recutPlan} from './edit-recut.js';
+import {storyPlan} from './edit-story.js';
+import {intentPlan} from './edit-intent.js';
+import {polishPlans,inspectCut,compareCuts} from './edit-decisions.js';
+import {nextShot,scanShots,searchLibrary,assemble} from './edit-assembly.js';
+import {sheetKey,observationSheet,evidence,storeVisual,observations,timelineIndex,searchIndex,highlight} from './edit-vision.js';
+import {selectPerceptionAgentRoute} from './perception-router.js';
+import {planVariants,voiceRanges} from './edit-variants.js';
+import {scriptLines,scriptPage,selectLines,recognizeTimeline} from './edit-script.js';
+import {Readable} from 'node:stream';
+import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport} from './edit-sound.js';
+import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
+
+const need=(ok,msg,code='INVALID')=>{if(!ok)throw new ProjectError(code,msg)};
+const round=n=>Math.round(n*1000)/1000;
+const number=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max;
+const base='剪辑';
+const manifest=base+'/时间线.json';
+const newPlan=()=>({clips:[],ratio:'auto',music:null,volume:.18,subtitle:null});
+function folder(p,part=''){
+  const root=path.join(p.root,base);
+  for(const d of [root,...(part?[path.join(root,part)]:[])]) {
+    if(!fs.existsSync(d)) fs.mkdirSync(d);
+    need(fs.lstatSync(d).isDirectory(),'剪辑目录已被替换','CONFLICT');
+  }
+  return path.join(root,part);
+}
+function load(p){
+  need(p.manifest.mode==='edit','请在纯剪辑项目中使用此操作');
+  const f=path.join(folder(p),'时间线.json');
+  if(!fs.existsSync(f)) return {projectId:p.manifest.projectId,mode:'edit',revision:0,assets:[],plan:newPlan(),history:[],outputs:[]};
+  need(fs.lstatSync(f).isFile(),'剪辑记录已被替换','CONFLICT');
+  const state=JSON.parse(fs.readFileSync(f,'utf8'));
+  need(state.projectId===p.manifest.projectId,'剪辑记录与项目不符','CONFLICT');
+  return state;
+}
+const persist=(p,s)=>p.writeDerived(manifest,JSON.stringify(s));
+function mediaFile(p,state,id){
+  const a=[...state.assets,...state.outputs,...(state.picturePreview?.files??[])].find(a=>a.id===id);
+  need(a && /^[a-f0-9-]{36}$/.test(id),'找不到剪辑素材','NOT_FOUND');
+  const ext=a.ext;
+  need(Object.hasOwn(MEDIA_TYPES,ext)||ext==='.srt','素材格式无效');
+  const file=path.join(folder(p,a.kind==='preview'?'试剪':a.kind==='output'?'导出':'素材'),id+ext);
+  const stat=fs.lstatSync(file,{throwIfNoEntry:false});
+  need(stat?.isFile()&&stat.nlink===1,'素材不存在或已被替换','CONFLICT');
+  return {path:file,size:stat.size,mime:MEDIA_TYPES[ext]?.mime??'application/x-subrip'};
+}
+function validate(plan,assets){
+  need(plan&&Array.isArray(plan.clips)&&plan.clips.length<=500,'时间线须为数组，最多 500 段');
+  const clips=plan.clips.map((c,i)=>{
+    const item=assets.find(a=>a.id===c?.id);
+    need(['video','image'].includes(item?.kind),'片段 '+(i+1)+' 缺少视频或图片');
+    const {start=0,end=item.duration,speed=1,volume=1}=c;
+    need(number(start,0,86400)&&number(end,start+.04,item.kind==='image'?3600:item.duration)&&
+      number(speed,.5,2)&&number(volume,0,2),'第 '+(i+1)+' 段的入点、出点、速度或音量无效');
+    need(c.picture==null||item.kind==='video'&&assets.some(a=>a.kind==='image'&&a.id===c.picture),'画中画必须使用素材库图片和视频片段');
+    const {fit='pad',focusX=.5,focusY=.5}=c;
+    need(['pad','crop','blur'].includes(fit)&&number(focusX,0,1)&&number(focusY,0,1),'第 '+(i+1)+' 段的画面适配或取景位置无效');
+    const framing=fit==='crop'?{fit,focusX,focusY}:fit==='blur'?{fit}:{};
+    return {id:c.id,start,end,speed,volume,...framing,...normalizeOverrides({...c,start,end,speed},assets),...effectsFor(c,item,assets),...(c.picture&&{picture:c.picture}),...fadeFields(c,item,(end-start)/speed),anchor:c.anchor};
+  });
+  const {music=null,subtitle=null,volume=.18,ratio='auto'}=plan;
+  need(!music||assets.some(a=>a.id===music&&a.kind==='audio'),'音乐素材无效');
+  need(!subtitle||assets.some(a=>a.id===subtitle&&a.kind==='subtitle'),'字幕素材无效');
+  need(number(volume,0,1)&&['auto','16:9','9:16','1:1'].includes(ratio),'音量或画幅无效');
+  need(plan.burnCaptions===undefined||typeof plan.burnCaptions==='boolean','字幕烧录选项无效');
+  const subtitleMode=subtitle?(plan.subtitleMode??'fixed'):'fixed';
+  const grade=plan.grade??'none';
+  need(['none','cold_noir','warm_cinema','natural_film'].includes(grade),'未知的剪辑调色选项');
+  const ducking=plan.ducking??'auto';
+  need(['auto','speech','off'].includes(ducking),'配乐避让模式无效');
+  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})})};
+}
+const seconds=plan=>round(plan.clips.reduce((n,c)=>n+(c.end-c.start)/c.speed,0));
+// Allocate a common cap while keeping short shots whole. Within each clip
+// prefer a continuous section away from measured black or frozen frames.
+async function roughCut(p,s,target){
+  const plans=s.plan.clips;
+  need(plans.length && number(target,.1,seconds(s.plan)),'目标时长应在 0.1 秒与当前时长之间');
+  const lens=plans.map(c=>(c.end-c.start)/c.speed);
+  let remaining=target,cap=0;
+  for(const [i,len] of [...lens].sort((a,b)=>a-b).entries()){
+    cap=remaining/(lens.length-i);
+    if(len>=cap)break;
+    remaining-=len;
+  }
+  need(cap>=.1,'目标太短，请先移除部分片段');
+  const clips=[];
+  for(const [i,c] of plans.entries()){
+    if(lens[i]<=cap){clips.push(c);continue}
+    const a=s.assets.find(x=>x.id===c.id),length=cap*c.speed;
+    let start=c.start;
+    if(a.kind==='video'){
+      const cache='edit-analysis-v1';
+      let report=p.media.measurement(a.digest,cache);
+      if(!report){
+        const {video}=await measure(mediaFile(p,s,a.id).path);
+        report={black:video.blackIntervals,freeze:video.freezeIntervals,scenes:video.sceneChanges};
+        p.media.saveMeasurement(a.digest,cache,report);
+      }
+      const center=c.start+(c.end-c.start-length)/2;
+      const points=[center,c.start,c.end-length,...report.black.map(r=>r[1]),...report.freeze.map(r=>r[1]),...report.scenes];
+      let best=Infinity;
+      for(const t of points){
+        if(t<c.start||t+length>c.end+.00001)continue;
+        const overlap=r=>Math.max(0,Math.min(t+length,r[1])-Math.max(t,r[0]));
+        const cost=report.black.reduce((v,r)=>v+3*overlap(r),0)+report.freeze.reduce((v,r)=>v+overlap(r),0)+
+          Math.abs(t-center)*.001+report.scenes.filter(x=>x>t+.05&&x<t+length-.05).length*.15;
+        if(cost<best){best=cost;start=t}
+      }
+    }
+    clips.push({...c,start:round(start),end:Math.min(c.end,round(start+length))});
+  }
+  return {...s.plan,clips};
+}
+
+function commit(p,s,plan,travel=false){
+  const next=validate(plan,s.assets);
+  if(!travel){
+    const nav=navigation(s);
+    s.navigation={undo:[...nav.undo,s.revision],redo:[]};
+  }
+  s.plan=next;
+  s.history.push({revision:++s.revision,plan:s.plan});
+  const stale=s.picturePreview;
+  delete s.picturePreview;
+  persist(p,s);
+  if(stale)removePictureFiles(folder(p,'试剪'),stale.files);
+}
+async function ingest(p,s,name,stream){
+  const id=randomUUID(), dir=folder(p,'素材'), tmp=path.join(dir,id+'.part');
+  const hash=createHash('sha256');
+  try {
+    await pipeline(stream,async function*(chunks){for await(const chunk of chunks){hash.update(chunk);yield chunk}},
+      fs.createWriteStream(tmp,{flags:'wx',mode:0o600}));
+    const digest=hash.digest('hex');
+    if(s.assets.some(a=>a.digest===digest))return null;
+    const size=fs.statSync(tmp).size;
+    need(size>0,'不能导入空文件');
+    const entry={id,digest,name:path.basename(name).slice(0,200)};
+    if(/\.srt$/i.test(name)){
+      need(size<4*1024**2,'字幕文件过大');
+      const cues=parseSrtCues(fs.readFileSync(tmp,'utf8'));
+      need(cues.length>0&&cues.length<=120,'请导入含 1–120 条有效字幕的 UTF-8 SRT');
+      Object.assign(entry,{kind:'subtitle',ext:'.srt',count:cues.length});
+    }else{
+      const head=Buffer.alloc(Math.min(size,4096)),fd=fs.openSync(tmp,'r');
+      try{fs.readSync(fd,head,0,head.length,0)}finally{fs.closeSync(fd)}
+      const type=detectMedia(head) ?? (size<=64*1024**2?detectMedia(fs.readFileSync(tmp)):null);
+      need(type,'无法识别素材 '+entry.name);
+      const info=await probe(tmp);
+      const kind=type.kind==='video'&&!info.video&&info.audio?'audio':type.kind;
+      const duration=kind==='image'?3:round((kind==='video'?info.video:info.audio)?.duration??info.duration);
+      need((kind==='audio'?info.audio:info.video)&&number(duration,.04,86400),'无法读取有效画面或音频 '+entry.name);
+      Object.assign(entry,{kind,ext:kind==='audio'&&type.kind==='video'?'.m4a':type.ext,duration,
+        ...(kind!=='audio'&&{width:info.video.width,height:info.video.height}),hasAudio:!!info.audio});
+    }
+    fs.renameSync(tmp,path.join(dir,id+entry.ext));
+    s.assets.push(entry);
+    return entry;
+  } finally {fs.rmSync(tmp,{force:true})}
+}
+
+function rawCues(p,s){
+  if(!s.plan.subtitle)return [];
+  const src=mediaFile(p,s,s.plan.subtitle).path;
+  return parseSrtCues(fs.readFileSync(src,'utf8'));
+}
+function captions(p,s){return mappedCues(s.plan,rawCues(p,s))}
+
+
+async function transcribe(p,s,job,language){
+  const cues=await recognizeTimeline(p,s,id=>mediaFile(p,s,id).path,job,language);
+  const bytes=Buffer.from(toSrt(cues));
+  const created=await ingest(p,s,'原声转写 V'+s.revision+'.srt',Readable.from([bytes]));
+  try{
+    job.controller.signal.throwIfAborted();
+    const digest=createHash('sha256').update(bytes).digest('hex');
+    const src=created??s.assets.find(a=>a.kind==='subtitle'&&a.digest===digest);
+    need(src,'无法保存转写文稿');
+    const clips=s.plan.clips.map(({anchor,...clip})=>clip);
+    commit(p,s,{...s.plan,clips,subtitle:src.id,subtitleMode:'follow',burnCaptions:false});
+  }catch(e){
+    if(created)fs.rmSync(path.join(folder(p,'素材'),created.id+created.ext),{force:true});
+    throw e;
+  }
+}
+
+// Crop anchors are fractions of available overflow, not guessed subject locations.
+// The original pad graph remains the default for saved projects.
+function frameGraph(c,width,height,fx){
+  const source='setpts=PTS-STARTPTS,'+fx.before;
+  const tempo='setpts=(PTS-STARTPTS)/'+c.speed+',fps=30,';
+  const input=source+tempo;
+  const fit='scale='+width+':'+height+':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1';
+  const fill='scale='+width+':'+height+':force_original_aspect_ratio=increase:force_divisible_by=2,setsar=1,crop='+width+':'+height;
+  if(fx.crop)return source+fill+':'+fx.crop+','+tempo+'format=yuv420p';
+  if(c.fit==='crop')return input+fill+':(iw-ow)*'+c.focusX+':(ih-oh)*'+c.focusY+',format=yuv420p';
+  if(c.fit==='blur')return input+'split[bg][fg];[bg]'+fill+',gblur=sigma='+Math.round(Math.min(width,height)/20)+
+    ',eq=brightness=-0.12[back];[fg]'+fit+'[front];[back][front]overlay=(W-w)/2:(H-h)/2,format=yuv420p';
+  return input+fit+',pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2,format=yuv420p';
+}
+
+// Inputs 0 and 1 remain the base picture and its uninterrupted soundtrack.
+// The replacement clock is aligned to the output frame grid, before the photo layer.
+async function videoInputs(c,baseFilter,width,height,asset,file,signal){
+  if(!c.picture&&!c.visualOverrides)return ['-map','0:v:0','-vf',baseFilter];
+  const inputs=[],graph=['[0:v]'+baseFilter+'[base]'];
+  let label='base',index=2;
+  for(const o of c.visualOverrides??[]){
+    const first=Math.ceil((o.from-c.start)/c.speed*30-1e-6),last=Math.ceil((o.to-c.start)/c.speed*30-1e-6);
+    if(last<=first)continue;
+    const fx=await effectGraph(o,asset,file,signal);
+    const filter=frameGraph(o,width,height,fx).replace(/\[(\w+)\]/g,'[layer'+index+'_$1]');
+    inputs.push('-ss',String(o.start),'-t',String(o.end-o.start),'-i',file(o.id));
+    graph.push('['+index+':v]'+filter+',setpts=PTS-STARTPTS+'+first+'[insert'+index+']');
+    graph.push("["+label+"][insert"+index+"]overlay=0:0:enable='gte(n,"+first+")*lt(n,"+last+")':eof_action=repeat[layer"+index+"]");
+    label='layer'+index++;
+  }
+  if(c.picture){
+    inputs.push('-i',file(c.picture));
+    graph.push('['+index+':v]scale='+Math.floor(width*.36)+':'+Math.floor(height*.35)+
+      ':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[photo];['+label+'][photo]overlay=W-w-W*0.045:H*0.06:repeatlast=1[v]');
+    label='v';
+  }
+  return [...inputs,'-filter_complex',graph.join(';'),'-map','['+label+']'];
+}
+
+async function render(p,s,mode,job,variant=null){
+  const {signal}=job.controller;
+  const full=validate(variant?.plan??s.plan,s.assets);
+  const w=variant?.window;
+  const {plan,audio:clock}=w?windowPlan(full,w,x=>validate(x,s.assets)):{plan:full};
+  need(plan.clips.length,'请先添加视频或图片');
+  const asset=id=>s.assets.find(a=>a.id===id);
+  const file=id=>mediaFile(p,s,id).path;
+  const first=asset(full.clips[0].id);
+  const ratio=plan.ratio==='auto'?(first.width===first.height?'1:1':first.width>first.height?'16:9':'9:16'):plan.ratio;
+  const scale=mode==='preview'?360:1080;
+  const width=ratio==='16:9'?scale*16/9:scale,height=ratio==='9:16'?scale*16/9:scale;
+  const format={width,height,fps:30,crf:mode==='preview'?26:18,preset:'veryfast'};
+  const dir=fs.mkdtempSync(path.join(folder(p),'render-'));
+  const target=path.join(folder(p,w?'试剪':'导出'),job.id+'.mp4');
+  try{
+    const parts=[];
+    for(const [i,c] of plan.clips.entries()){
+      job.step=(variant?.label??'')+'处理片段 '+(i+1)+' / '+plan.clips.length;
+      const a=asset(c.id),duration=(c.end-c.start)/c.speed;
+      const input=a.kind==='image'?['-loop','1','-framerate','30']:['-ss',String(c.start)];
+      const part='part-'+i+'.mp4';
+      // Seek sound separately. On a shared input, tempo + padding can wait
+      // indefinitely for video packets when the audio track ends first.
+      const audioClock=clock?.[i];
+      const startAudio=audioClock&&(c.speed!==1||c.fx?.denoise||c.fx?.voice)?audioClock.clip.start:c.start;
+      const sound=a.hasAudio?['-ss',String(startAudio),'-i',file(c.id)]:['-f','lavfi','-i','anullsrc=r=48000:cl=stereo'];
+      const fx=await effectGraph(clock?.[i].clip??c,asset,file,signal);
+      const audio=['-map','1:a:0',...(a.hasAudio?['-af',audioChain(audioClock?.clip??c,duration,fx.audio,audioClock,startAudio!==c.start)]:[])];
+      const baseFilter=frameGraph(c,width,height,fx);
+      const video=await videoInputs(c,baseFilter,width,height,asset,file,signal);
+      await run('ffmpeg',['-v','error',...input,'-i',file(c.id),...sound,...video,...audio,
+        '-t',String(duration),'-c:v','libx264','-preset','veryfast','-crf',mode==='preview'?'26':'18','-c:a','aac','-ac','2','-ar','48000','-b:a','160k',path.join(dir,part)],{signal});
+      parts.push('file '+part+'\nduration '+duration.toFixed(6));
+    }
+    job.step='合并画面与声音';
+    const list=path.join(dir,'list.txt'),joined=path.join(dir,'joined.mp4');
+    fs.writeFileSync(list,parts.join('\n')+'\n');
+    await run('ffmpeg',['-v','error','-f','concat','-safe','1','-i',list,'-c','copy','-movflags','+faststart',joined],{signal});
+    const result=path.join(dir,'done.mp4');
+    const timed=full.burnCaptions!==false||full.ducking==='speech'?captions(p,{...s,plan:full}):[];
+    const cues=full.burnCaptions===false?[]:!w?timed:timed.filter(q=>q.start<w.end&&q.end>w.start)
+      .map(q=>({...q,start:round(Math.max(q.start,w.start)-w.start),end:round(Math.min(q.end,w.end)-w.start)}));
+    const ranges=full.ducking==='speech'?voiceRanges(full,timed,s.assets):[];
+    const ducking=plan.ducking==='speech'&&!ranges.length?'auto':plan.ducking??'auto';
+    const burnSrt=cues.length?path.join(dir,'timeline.srt'):null;
+    if(burnSrt)fs.writeFileSync(burnSrt,toSrt(cues));
+    else need(w||plan.burnCaptions===false||!plan.subtitle||plan.subtitleMode==='follow','字幕均超出成片时长');
+    await postProcessEpisode({input:joined,output:result,format,duration:seconds(plan),signal,
+      bgm:plan.music&&plan.volume?file(plan.music):null,bgmVolume:plan.volume,burnSrt,
+      colorGradePreset:plan.grade??'none',bgmSidechain:ducking==='auto',bgmSpeech:ranges,bgmWindow:w&&{offset:w.start,duration:seconds(full)}});
+    const info=await probe(result,{signal});
+    need(info.video&&info.audio&&info.duration>0,'输出音视频校验失败');
+    const output={id:job.id,kind:'output',ext:'.mp4',mode,revision:s.revision,duration:info.duration,
+      subtitleCount:cues.length,...(plan.music&&{ducking:plan.volume?ducking:'muted'}),
+      ...(variant&&{variant:{...(variant.repair&&{repair:variant.repair}),targets:variant.targets,lines:variant.lines,pictures:variant.pictures,...(variant.match&&{match:variant.match}),...(variant.assembly&&{assembly:variant.assembly}),...(variant.polish&&{polish:variant.polish}),...(variant.recut&&{recut:variant.recut}),...(variant.story&&{story:variant.story}),...(variant.intent&&{intent:variant.intent})}}),width:info.video.width,height:info.video.height,file:path.relative(p.root,target)};
+    signal.throwIfAborted();
+    fs.renameSync(result,target);
+    if(!variant){s.outputs.push(output);persist(p,s)}
+    return output;
+  } finally {fs.rmSync(dir,{recursive:true,force:true})}
+}
+
+async function renderVariants(p,s,variants,job){
+  const finished=[];
+  try{
+    for(const [i,v] of variants.entries()){
+      job.controller.signal.throwIfAborted();
+      if(v.reuse)continue;
+      const id=randomUUID();
+      const child={id,controller:job.controller,set step(value){job.step='候选 '+(i+1)+' / '+variants.length+' · '+value}};
+      const output=await render(p,s,'preview',child,v);
+      finished.push(output);
+      output.batch=job.id;
+      job.step='检查候选切点 '+(i+1)+' / '+variants.length;
+      output.check=await inspectCut(path.join(p.root,output.file),v.plan,rawCues(p,{...s,plan:v.plan}),job.controller.signal,v.polish?.pace);
+      (s.drafts??={})[id]=v.plan;
+    }
+    job.controller.signal.throwIfAborted();
+    const {recommended,reason,ranks,goal,goalLabel,missing}=variants[0]?.repair
+      ?{recommended:null,reason:'同一时间线的原版与修复版，剪辑未改动。'}
+      :variants[0]?.recut?{recommended:null,reason:(variants[0].recut.seam?.notes??variants[0].recut.notes).join('。')}:compareCuts(finished);
+    for(const output of finished){
+      output.recommended=output.id===recommended;
+      if(output.variant.story?.groupToken){
+        const {score,reasons}=ranks.find(r=>r.id===output.id);
+        output.storyReview={score,reasons,reason,goal,goalLabel,missing};
+      }
+    }
+    job.recommended=recommended;
+    job.reason=reason;
+    const pendingIds=finished.map(o=>o.id);
+    job.results=variants.map(v=>v.reuse?.id??pendingIds.shift());
+    if(variants[0]?.recut?.seam)for(const output of finished)output.recutResults=job.results;
+    s.outputs.push(...finished);
+    persist(p,s);
+  }catch(e){
+    for(const o of finished)fs.rmSync(path.join(folder(p,'导出'),o.id+'.mp4'),{force:true});
+    throw e;
+  }
+}
+
+export function createEditStudio(handle,{routing,resolveReview,notify}={}){
+  const jobs=new Map(),busy=new Set(),preparing=new Map();
+  const view=(s)=>{
+    const job=jobs.get(s.projectId);
+    const {navigation:internal,drafts,qcBatch,lyricTracks,picturePreview,pictureAdoption,...state}=s;
+    if(picturePreview?.revision===s.revision)state.picturePreview=pictureInfo(picturePreview);
+    if(lyricTracks)state.lyrics=trackList(s);
+    if(qcBatch)state.qcBatch=batchPage(qcBatch,job?.kind==='batch_qc'&&job.state==='running');
+    const nav=navigation(s);
+    return {...state,canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,assets:s.assets.map(({digest,...a})=>a),duration:seconds(s.plan),
+      history:s.history.map(h=>h.revision),...(job&&{job:{id:job.id,kind:job.kind,...(job.multiStory&&{multiStory:true}),results:job.results,recommended:job.recommended,reason:job.reason,state:job.state,step:job.step,error:job.error,errorCode:job.errorCode}})};
+  };
+  return {
+    busy:id=>busy.has(id),close(){for(const j of jobs.values())j.controller.abort()},
+    file({projectId,id}){const p=handle(projectId);return mediaFile(p,load(p),id)},
+    read(projectId){return view(load(handle(projectId)))},
+    edit:async function edit({projectId,revision,cutPlan:spec={},mode='preview'},caller,upload){
+      const p=handle(projectId), s=load(p);
+      need(spec&&typeof spec==='object'&&!Array.isArray(spec),'剪辑指令应为对象');
+      const op=spec.op??'read';
+      const host=caller?.kind==='host';
+      if('previewId' in spec){
+        need(typeof spec.previewId==='string'&&spec.previewId&&['read','adopt','discard'].includes(op)&&
+          Object.keys(spec).every(k=>['op','previewId'].includes(k)),'请单独指定 previewId，不能同时传入 id 或其他剪辑参数');
+        if(op==='read')return pictureReceipt(p,s,spec.previewId,jobs.get(projectId),host);
+      }
+      need(!('change' in spec)||op==='recut','换画请使用 recut');
+      if(op==='auto'){
+        need(!caller?.reviewOnly&&!upload,'仅可在可编辑项目中试剪','FORBIDDEN');
+        return autoEdit({s,spec,revision,current:()=>jobs.get(projectId),reload:()=>load(p),
+          invoke:cutPlan=>edit({projectId,revision:s.revision,cutPlan},caller)});
+      }
+      if(op==='read' && spec.at!=null){
+        const times=clipTimes(s.plan.clips);
+        const index=times.findIndex(t=>spec.at>=t.from&&spec.at<t.to);
+        const count=spec.count??3;
+        need(Number.isFinite(spec.at)&&index>=0&&Number.isInteger(count)&&count>=1&&count<=20,'请选择成片时间范围内的秒数，返回 1–20 段');
+        const first=Math.max(0,Math.min(index-Math.floor(count/2),times.length-count));
+        const clips=times.slice(first,first+count).map(t=>{
+          const c=s.plan.clips[t.clip-1];
+          return {...t,...c,name:s.assets.find(a=>a.id===c.id)?.name};
+        });
+        return {projectId,mode:'edit',revision:s.revision,duration:seconds(s.plan),at:spec.at,
+          clip:index+1,sourceTime:round(s.plan.clips[index].start+(spec.at-times[index].from)*s.plan.clips[index].speed),clips};
+      }
+      if(op==='read')return view(s);
+      if(op==='compare'){
+        const active=jobs.get(projectId);
+        if(spec.batch&&active?.id===spec.batch&&['story','recut'].includes(active.kind)&&active.state!=='done'){
+          const {id,kind,state,step,error}=active;
+          return {mode:'edit',projectId,revision:s.revision,batch:id,job:{id,kind,state,step,error}};
+        }
+        const current=s.outputs.filter(o=>o.variant&&o.check&&o.revision===s.revision);
+        const batch=spec.batch??current.at(-1)?.batch;
+        const group=current.filter(o=>o.batch===batch);
+        const pair=group[0]?.recutResults;
+        if(pair){
+          const rows=pair.map(id=>current.find(o=>o.id===id));
+          need(rows.every(Boolean),'返剪候选已变化，请重新核对','CONFLICT');
+          const comparison=compareCuts(rows,spec.target);
+          comparison.recommended=null;
+          comparison.reason=group[0].variant.recut.seam.notes.join('。');
+          for(const rank of comparison.ranks)rank.edition=pair.indexOf(rank.id)===0?'strict':'smart';
+          return {mode:'edit',projectId,revision:s.revision,batch,comparison};
+        }
+        return {mode:'edit',projectId,revision:s.revision,batch,comparison:compareCuts(group,spec.target,spec.goal)};
+      }
+      if(op==='find'&&spec.scope==='library'){
+        return {mode:'edit',projectId,revision:s.revision,library:true,...pictureHits(s,spec,searchLibrary(s,observations(p,s),pictureSearch(spec)))};
+      }
+      if(op==='find'){
+        const cues=spec.scope==='visual'?[]:captions(p,s);
+        return {mode:'edit',projectId,revision:s.revision,...pictureHits(s,spec,searchIndex(s,observations(p,s),cues,pictureSearch(spec)))};
+      }
+      if(op==='visionStatus'){
+        const j=routing?.perception.getJob(spec.key);
+        need(j&&j.projectId===projectId&&j.packet.operation==='edit-vision','未找到素材标注任务');
+        return {mode:'edit',projectId,revision:s.revision,vision:{key:j.key,phase:j.phase,error:j.error,count:j.result?.count}};
+      }
+      if(op==='script'){
+        const duration=seconds(s.plan);
+        const lines=scriptLines(captions(p,s),duration);
+        return {mode:'edit',projectId,revision:s.revision,duration,...scriptPage(lines,spec)};
+      }
+      if(op==='captions'){
+        const cues=captions(p,s);
+        const {offset=0,count=12}=spec;
+        need(Number.isInteger(offset)&&offset>=0&&Number.isInteger(count)&&count>=1&&count<=120,'字幕分页范围无效');
+        return {mode:'edit',projectId,revision:s.revision,subtitleMode:s.plan.subtitleMode??'fixed',
+          total:cues.length,cues:cues.slice(offset,offset+count)};
+      }
+      if(op==='batch_status')return {mode:'edit',projectId,revision:s.revision,
+        qcBatch:batchPage(s.qcBatch,jobs.get(projectId)?.kind==='batch_qc'&&jobs.get(projectId)?.state==='running',spec)};
+      if(op==='seam'){
+        need(typeof spec.id==='string','请选择已导出的版本');
+        const {plan}=outputPlan(s,spec.id);
+        const times=clipTimes(plan.clips);
+        need(Number.isInteger(spec.clip)&&spec.clip>=1&&spec.clip<times.length,'clip 应为切点左侧片段的序号');
+        const at=times[spec.clip-1].to,radius=spec.radius??1.5;
+        need(number(radius,.1,6),'切点两侧各取 0.1–6 秒');
+        const start=round(Math.max(0,at-radius)),end=round(Math.min(times.at(-1).to,at+radius));
+        const trace=traceRange(s,{id:spec.id,start,end,count:40});
+        const file=mediaFile(p,s,spec.id).path;
+        const seam=caller?.kind==='user'?{start,end}:await localSeam(p,{file,kind:'output'},start,end);
+        return {mode:'edit',projectId,revision:s.revision,seam:{...seam,at,cutInPreview:round(at-start),clip:spec.clip,
+          total:times.length-1,parts:trace.parts,...(trace.nextOffset&&{nextOffset:trace.nextOffset})}};
+      }
+      if(['trace','qc','pair'].includes(op)){
+        const base={projectId,mode:'edit',revision:s.revision};
+        if(op==='trace'){
+          if(spec.id==null&&revision!=null)need(revision===s.revision,'时间线已变化，请重新读取','CONFLICT');
+          return {...base,trace:traceRange(s,spec)};
+        }
+        const resolve=id=>{
+          const info=mediaFile(p,s,id);
+          const item=[...s.assets,...s.outputs].find(a=>a.id===id);
+          return {...item,file:info.path};
+        };
+        if(op==='pair')return {...base,...await localPair(p,spec.id,spec.compareId,resolve,spec,caller?.kind==='user')};
+        need(!(spec.ids!=null&&spec.id!=null),'请选择单个编号或一组编号');
+        const ids=spec.ids??[spec.id];
+        const result=await localQC(p,ids,resolve,{offset:spec.offset,count:spec.count});
+        for(const item of result.qc.items){
+          const output=s.outputs.find(o=>o.id===item.id);
+          if(!output||item.error)continue;
+          item.outputRevision=output.revision;
+          for(const interval of item.intervals){
+            const trace=traceRange(s,{id:item.id,start:interval.from,end:interval.to,count:3},true);
+            if(trace?.parts.length){
+              interval.sources=trace.parts.map(({id,clip,sourceStart,sourceEnd})=>({id,clip,sourceStart,sourceEnd}));
+              if(trace.total>trace.parts.length)interval.sourceCount=trace.total;
+            }
+          }
+        }
+        return {...base,...result};
+      }
+      if(op==='sample'){
+        const a=[...s.assets,...s.outputs].find(x=>x.id===spec.id);
+        need(a&&['image','video','output'].includes(a.kind),'请选择视频、图片或导出版本');
+        const file=mediaFile(p,s,a.id).path;
+        if(a.kind==='image')return {projectId,mode:'edit',sample:{id:a.id,file}};
+        const times=spec.times??[.1,.5,.9].map(n=>round(n*a.duration));
+        need(Array.isArray(times)&&times.length>0&&times.length<=12&&times.every(t=>number(t,0,a.duration-.001)),'请选择有效时间点，最多 12 帧');
+        const frames=[];
+        for(const time of times){
+          const out=path.join(folder(p,'抽帧'),a.id+'-'+Math.round(time*1000)+'.png');
+          const actual=await frameAt(file,time,out,{timestamp:true,width:480});
+          frames.push({time:actual,file:out});
+        }
+        return {projectId,mode:'edit',sample:{id:a.id,frames}};
+      }
+      need(!caller?.reviewOnly,'审片会话不能修改剪辑','FORBIDDEN');
+      if(op==='cancel'){
+        const job=jobs.get(projectId);
+        need(job?.state==='running'&&job.id===spec.id,'剪辑任务已变化','CONFLICT');
+        job.controller.abort(); return view(s);
+      }
+      const picture=op==='recut'&&'change' in spec;
+      if(op==='adopt'&&spec.previewId&&s.pictureAdoption?.id===spec.previewId&&s.pictureAdoption.revision===s.revision&&
+          (revision===s.revision-1||revision===s.revision))return {...view(s),reused:true};
+      if(picture&&revision===s.revision){
+        const waiting=preparing.get(projectId);
+        if(waiting?.key===JSON.stringify(spec)){
+          const result=await waiting.promise;
+          return {...(result.previewId?pictureReceipt(p,load(p),result.previewId,jobs.get(projectId),host):result),reused:true};
+        }
+        const active=jobs.get(projectId);
+        if(runningPicture(active,s,spec))return {...pictureReceipt(p,s,active.id,active,host),reused:true};
+      }
+      need(!busy.has(projectId),'剪辑项目正在处理任务，请稍后再试','CONFLICT');
+      need(revision===s.revision,'剪辑已变化，请重新读取当前版本','CONFLICT');
+      busy.add(projectId);
+      let pending=false;
+      try{
+        if(picture||spec.previewId){
+          const promise=pictureOperation({p,s,spec,host,validate:plan=>validate(plan,s.assets),file:id=>mediaFile(p,s,id).path,
+            dir:()=>folder(p,'试剪'),save:()=>persist(p,s),commit:plan=>commit(p,s,plan),reload:()=>load(p),
+            render:(child,variant)=>render(p,s,'preview',child,variant),
+            start:(job,work)=>{
+              jobs.set(projectId,job);
+              pending=true;
+              job.completion=work().then(()=>{job.state='done';job.step='换画试片已就绪'},e=>{
+                job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
+              }).finally(()=>busy.delete(projectId));
+            }});
+          if(picture)preparing.set(projectId,{key:JSON.stringify(spec),promise});
+          try{
+            const result=await promise;
+            if(!result&&jobs.get(projectId)?.kind==='picture')jobs.delete(projectId);
+            return result??view(s);
+          }finally{preparing.delete(projectId)}
+        }
+        if(op==='lyrics'){
+          return lyricOperation({s,spec,media:p.media,file:id=>mediaFile(p,s,id).path,dest:folder(p,'导出'),save:()=>persist(p,s),
+            start:(kind,work)=>{
+              const tmp=fs.mkdtempSync(path.join(folder(p),'lyrics-'));
+              const job={id:randomUUID(),kind,state:'running',step:'准备歌词',controller:new AbortController()};
+              jobs.set(projectId,job);
+              pending=true;
+              job.completion=work(job,tmp).then(()=>{
+                job.state='done';job.step=kind==='lyric_align'?'对齐完成':'歌词视频已导出';
+              },e=>{
+                job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
+              }).finally(()=>{busy.delete(projectId);fs.rmSync(tmp,{recursive:true,force:true,maxRetries:2})});
+              return view(s);
+            }});
+        }
+        if(op==='batch_qc'){
+          const batch=startBatch(s,spec);
+          const job={id:batch.id,kind:op,state:'running',step:'准备本机检查',controller:new AbortController()};
+          jobs.set(projectId,job);
+          s.qcBatch=batch;
+          pending=true;
+          const resolve=id=>({...(s.assets.find(a=>a.id===id)??s.outputs.find(a=>a.id===id)),file:mediaFile(p,s,id).path});
+          runBatch(p,batch,job,resolve,()=>persist(p,s)).then(()=>{
+            job.state='done';job.step='已检查 '+batch.items.length+' 份';
+          },e=>{
+            job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
+          }).finally(()=>busy.delete(projectId));
+        }else if(op==='scenes'){
+          const a=s.assets.find(a=>a.id===spec.id&&a.kind==='video');
+          need(a,'请选择素材库中的视频');
+          return {mode:'edit',projectId,revision,scan:await scanShots(p,a,mediaFile(p,s,a.id).path,spec)};
+        }else if(op==='vision'){
+          const a=s.assets.find(a=>a.id===spec.id&&['image','video'].includes(a.kind));
+          need(a,'请选择项目中的视频或图片');
+          need(!(spec.dispatch&&spec.observations),'不能同时派发任务和写入标注');
+          const data=await evidence(p,a,mediaFile(p,s,a.id).path,folder(p,'观察帧'),spec);
+          const reply=vision=>({mode:'edit',projectId,revision,vision:{id:a.id,...vision}});
+          if(data.cached)return reply(data);
+          const packet={operation:'edit-vision',slot:'edit/'+a.id,mediaId:a.id,mediaSha256:a.digest,
+            cacheKey:data.key,coverage:{start:data.start,end:data.end},decomposed:{frames:data.frames}};
+          if(spec.observations!==undefined){
+            need(spec.key===data.key,'取样范围已变化，请使用本次抽帧的 key','CONFLICT');
+            return reply({key:data.key,...storeVisual(p,packet,spec,'agent')});
+          }
+          if(spec.dispatch===true){
+            need(p.policy?.('kickoff')?.localOnly!==true,'仅本机项目不能派发素材标注','FORBIDDEN');
+            const review=resolveReview(p);
+            need(review?.ok&&['agent-auto','agent-route'].includes(review.route?.method),'请启用宿主自动选模或指定审片模型，也可直接核对本机抽帧');
+            const selection=selectPerceptionAgentRoute({modality:'visual',catalogModels:routing.agentModels(),configuredRoute:review.route});
+            const job=routing.perception.enqueue({project:p,packet,selection,notify});
+            return reply({key:job.key,phase:job.phase,model:selection.label});
+          }
+          return reply({...data,frames:data.frames.map(({path,time},i)=>({frame:i+1,time,path}))});
+        }else if(op==='adopt'){
+          const o=s.outputs.find(o=>o.id===spec.id&&o.variant);
+          need(o&&s.drafts?.[o.id]&&!o.variant.repair?.original,'找不到可应用的候选剪辑');
+          need(o.revision===s.revision,'候选来自旧版本，请重新生成后再应用','CONFLICT');
+          commit(p,s,s.drafts[o.id]);
+        }else if(op==='cutLines'){
+          const duration=seconds(s.plan);
+          const lines=scriptLines(captions(p,s),duration);
+          const {changes,removed,count}=selectLines(lines,spec.lines,duration);
+          const base=validate({...s.plan,subtitleMode:'follow'},s.assets);
+          const plan=patchPlan(base,changes,plan=>validate(plan,s.assets));
+          commit(p,s,plan);
+          return {...view(s),lineEdit:{count,removed}};
+        }else if(op==='pauses'){
+          const report=await pauseReport(p,s,spec,id=>mediaFile(p,s,id).path);
+          const {cuts,removed,min,keep}=report;
+          const summary={count:cuts.length,removed,min,keep,applied:false,ranges:cuts.slice(0,10)};
+          if(!spec.apply)return {mode:'edit',projectId,revision:s.revision,duration:seconds(s.plan),pauses:summary};
+          if(cuts.length){
+            need(cuts.length<=100,'超过 100 处停顿，请提高停顿阈值后重试');
+            const changes=cuts.reverse().map(r=>({op:'cut',...r}));
+            const plan=patchPlan(s.plan,changes,plan=>validate(plan,s.assets));
+            commit(p,s,plan);
+            summary.applied=true;
+          }
+          return {...view(s),pauses:summary};
+        }else if(op==='import'){
+          const sources=upload?[upload.name]:spec.sources;
+          need(Array.isArray(sources)&&sources.length>0,'请提供本机素材路径');
+          const plan=structuredClone(s.plan),before=s.assets.length;
+          try{
+            for(const src of sources){
+              let stream=upload?.stream;
+              if(!stream){
+                need(caller?.kind==='host'&&typeof src==='string'&&path.isAbsolute(src),'请用本机 Agent 导入文件或在工作台选择素材','FORBIDDEN');
+                const real=fs.realpathSync(src);
+                need(allowedRoots(p).some(root=>real.startsWith(root+path.sep))&&fs.statSync(real).isFile(),'文件不在可导入的目录内','FORBIDDEN');
+                stream=fs.createReadStream(real);
+              }
+              const a=await ingest(p,s,src,stream);
+              if(!a)continue;
+              if(a.kind==='audio') plan.music??=a.id;
+              else if(a.kind==='subtitle'){
+                if(!plan.subtitle){plan.subtitle=a.id;plan.subtitleMode='follow'}
+              }
+              else plan.clips.push({id:a.id});
+            }
+            if(s.assets.length!==before)commit(p,s,plan);
+          } catch(error){
+            for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
+            throw error;
+          }
+        }else if(op==='undo'||op==='redo'){
+          commit(p,s,navigate(s,op,newPlan),true);
+        }else if(op==='patch'){
+          const plan=patchPlan(s.plan,spec.changes,plan=>validate(plan,s.assets));
+          if(JSON.stringify(plan)!==JSON.stringify(s.plan))commit(p,s,plan);
+        }else if(op==='rough')commit(p,s,await roughCut(p,s,spec.seconds));
+        else if(op==='save'){
+          need(spec.plan&&typeof spec.plan==='object'&&!Array.isArray(spec.plan),'缺少剪辑方案');
+          const plan={...s.plan,...spec.plan};
+          if(plan.subtitle!==s.plan.subtitle){
+            plan.subtitleMode=spec.plan.subtitleMode??'follow';
+            if(Array.isArray(plan.clips))plan.clips=plan.clips.map(c=>({...c,anchor:undefined}));
+          }
+          commit(p,s,plan);
+        }
+        else if(op==='restore'){
+          const old=s.history.find(h=>h.revision===spec.revision);
+          need(old,'未找到历史版本');commit(p,s,old.plan);
+        }else if(op==='repair'||op==='render'||op==='transcribe'||op==='variants'||op==='highlight'||op==='assemble'||op==='polish'||op==='intent'||op==='story'||op==='recut'){
+          let variants;
+          if(op==='repair'){
+            const c=s.plan.clips[spec.clip-1];
+            need(Number.isSafeInteger(spec.clip)&&c,'请选择要修复的片段，序号从 1 开始');
+            const fx=spec.fx??{...c.fx,enhance:true,...(s.assets.find(a=>a.id===c.id).hasAudio&&{denoise:true})};
+            const after=patchPlan(s.plan,[{op:'set',clip:spec.clip,fx,...(fx.follow&&{fit:'crop'})}],plan=>validate(plan,s.assets));
+            need(JSON.stringify(after)!==JSON.stringify(s.plan),'该片段已采用相同设置');
+            const prior=s.outputs.findLast(o=>o.revision===revision&&o.variant?.repair?.original===false&&
+              o.variant.repair.clip===spec.clip&&JSON.stringify(s.drafts?.[o.id])===JSON.stringify(after));
+            const original=prior&&s.outputs.find(o=>o.batch===prior.batch&&o.variant?.repair?.original);
+            if(original&&[original,prior].every(o=>fs.existsSync(path.join(p.root,o.file)))){
+              return {...view(s),reused:true,output:prior,job:{id:prior.batch,kind:op,state:'done',results:[original.id,prior.id]}};
+            }
+            variants=[s.plan,after].map((plan,i)=>({plan,label:i?'修复版':'修复前',targets:[seconds(plan)],lines:[],pictures:[],
+              repair:{clip:spec.clip,original:i===0,...(i&&{fx})}}));
+          }
+          if(op==='recut'){
+            const base=validate({...s.plan,subtitleMode:'follow'},s.assets);
+            const raw=rawCues(p,s),file=id=>mediaFile(p,s,id).path,check=plan=>validate(plan,s.assets);
+            need(spec.seam===undefined||typeof spec.seam==='boolean','seam 须为布尔值');
+            const v=await recutPlan(p,s,base,raw,spec.seam?{...spec,token:undefined}:spec,file,check);
+            variants=spec.seam?await seamOptions(p,s,v,spec,raw,file,check):[v];
+            const {recut}=variants[0];
+            const matches=variants.map(item=>s.outputs.findLast(o=>o.revision===revision&&o.variant&&s.drafts?.[o.id]&&
+              JSON.stringify(s.drafts[o.id])===JSON.stringify(item.plan)&&fs.existsSync(path.join(p.root,o.file))));
+            const existing=matches.every(Boolean)?matches[0]:null;
+            if(!spec.token||spec.planOnly===true)return {mode:'edit',projectId,revision,duration:v.duration,
+              recut:{...recut,...(existing&&{reuseId:existing.id})}};
+            if(existing)return {...view(s),reused:true,output:existing,recutResults:matches.map(o=>o.id)};
+            for(const [i,item] of variants.entries())if(matches[i])item.reuse=matches[i];
+          }
+          if(op==='story'){
+            need(s.plan.clips.length,'请先将素材放入时间线');
+            const base=validate({...s.plan,subtitleMode:'follow'},s.assets);
+            const raw=rawCues(p,s);
+            let v=storyPlan(p,s,base,raw,spec);
+            const suggest=spec.order==='suggest';
+            const windowFor=async next=>{
+              const a=s.assets.find(a=>a.id===next.id);
+              const file=mediaFile(p,s,a.id).path;
+              const pick=suggest?await prioritize(p,s,a,file,base,raw,next):{window:next};
+              const window=suggest?await nextShot(p,a,file,pick.window,pick.focus):next;
+              const data=await evidence(p,a,file,folder(p,'观察帧'),window,pick.focus);
+              const priority=pick.priority;
+              if(priority&&data.frames?.length>2){
+                const kept=compactFrames(data.frames,pick.focus);
+                if(kept.length<data.frames.length)priority.collapsed=data.frames.length-kept.length;
+                data.frames=kept;
+              }
+              return {a,window,data,priority};
+            };
+            if(spec.answer!==undefined){
+              need(!spec.token&&spec.answer?.key&&Array.isArray(spec.answer.observations),'请用本轮抽帧 key 和 observations 回填，不要同时提交试剪');
+              const next=v.story.coverage.next;
+              need(next,'待看片段已变化，请重新获取','CONFLICT');
+              const {a,window,data}=await windowFor(next);
+              need(!data.cached&&spec.answer.key===(suggest?sheetKey(s,data):data.key)&&load(p).revision===revision,
+                '待看片段已变化，请使用最新抽帧','CONFLICT');
+              storeVisual(p,{mediaSha256:a.digest,cacheKey:data.key,coverage:window,decomposed:{frames:data.frames}},spec.answer,
+                caller?.kind==='user'?'user':'agent');
+              v=storyPlan(p,s,base,raw,spec);
+            }
+            const {story,duration}=v;
+            if(story.ready)for(const item of v.variants??[v])item.plan=validate(item.plan,s.assets);
+            // A plan is read-only unless its exact token comes back.
+            if(!spec.token||spec.planOnly===true||spec.sampleNext===true){
+              const next=story.coverage.next;
+              const missing=!story.ready&&!story.suggestion&&story.steps?.length<2;
+              if(next&&(suggest?missing:spec.sampleNext===true||spec.answer&&spec.sampleNext!==false)){
+                const {a,window,data,priority}=await windowFor(next);
+                if(!data.cached&&suggest){
+                  story.sample=await observationSheet(p,s,a,data,folder(p,'观察帧'),caller?.kind==='user');
+                  if(priority)story.sample.priority=priority;
+                  story.coverage.next=window;
+                }else if(!data.cached)story.sample={id:a.id,start:data.start,end:data.end,key:data.key,
+                  frames:data.frames.map(({path,time},i)=>({frame:i+1,time,path}))};
+              }
+              return {mode:'edit',projectId,revision,duration,story};
+            }
+            if(v.variants){
+              const matches=s.outputs.filter(o=>o.revision===revision&&o.variant?.story?.groupToken===story.token);
+              const group=matches.filter(o=>o.batch===matches.at(-1)?.batch);
+              if(group.length===v.variants.length&&group.every(o=>fs.existsSync(path.join(p.root,o.file)))){
+                const comparison=compareCuts(group);
+                const output=group.find(o=>o.id===comparison.recommended)??group[0];
+                return {...view(s),reused:true,output,batch:output.batch,comparison};
+              }
+              variants=v.variants;
+            }else{
+              const prior=s.outputs.findLast(o=>o.revision===revision&&o.variant?.story?.token===story.token);
+              if(prior&&fs.existsSync(path.join(p.root,prior.file)))return {...view(s),output:prior,reused:true};
+              variants=[v];
+            }
+          }
+          if(op==='intent'){
+            const v=await intentPlan(p,s,spec,rawCues(p,s),observations(p,s),
+              id=>mediaFile(p,s,id).path,plan=>validate(plan,s.assets));
+            if(spec.planOnly===true||!v.intent.changed)return {mode:'edit',projectId,revision,duration:v.duration,intent:v.intent};
+            const prior=s.outputs.findLast(o=>o.revision===revision&&o.variant?.intent?.token===v.intent.token);
+            if(prior&&fs.existsSync(path.join(p.root,prior.file)))return {...view(s),output:prior,reused:true};
+            variants=[v];
+          }
+          if(op==='polish'){
+            variants=await polishPlans(p,s,spec,rawCues(p,s),id=>mediaFile(p,s,id).path,plan=>validate(plan,s.assets));
+            if(spec.planOnly===true)return {mode:'edit',projectId,revision,polish:variants.map(({duration,polish})=>({duration,...polish}))};
+            const prior=s.outputs.findLast(o=>o.revision===revision&&o.variant?.polish?.pace===variants[0].polish.pace);
+            if(prior){
+              const group=s.outputs.filter(o=>o.batch===prior.batch);
+              if(group.length===variants.length&&group.every((o,i)=>fs.existsSync(path.join(p.root,o.file))&&
+                JSON.stringify(s.drafts?.[o.id])===JSON.stringify(variants[i].plan)&&
+                JSON.stringify(o.variant.polish)===JSON.stringify(variants[i].polish)))
+                return {...view(s),output:prior,reused:true,batch:prior.batch,comparison:compareCuts(group)};
+            }
+          }
+          if(op==='assemble'){
+            const base=validate({...s.plan,subtitleMode:'follow'},s.assets);
+            const v=await assemble(p,s,base,observations(p,s),spec,id=>mediaFile(p,s,id).path);
+            v.plan=validate(v.plan,s.assets);
+            if(spec.planOnly===true)return {mode:'edit',projectId,revision,duration:v.duration,assembly:v.assembly};
+            variants=[v];
+          }
+          if(op==='highlight'){
+            need(typeof spec.query==='string'&&(spec.query.trim()||spec.expected),'请提供画面或对白关键词');
+            const offset=spec.offset??0;
+            const {hits}=searchIndex(s,observations(p,s),spec.scope==='visual'?[]:captions(p,s),{...spec,offset,count:1});
+            need(hits.length,'找不到对应的片段');
+            if(spec.expected)need(hits[0].from===spec.expected.from&&hits[0].to===spec.expected.to&&hits[0].text===spec.expected.text,'标注已更新，请重新搜索','CONFLICT');
+            const base=validate({...s.plan,subtitleMode:'follow'},s.assets);
+            variants=[highlight(base,spec.query,hits[0])];
+            variants[0].plan=validate(variants[0].plan,s.assets);
+          }
+          if(op==='variants'){
+            const lines=scriptLines(captions(p,s),seconds(s.plan));
+            const base=validate({...s.plan,subtitleMode:'follow'},s.assets);
+            const index=observations(p,s),visual=timelineIndex(s,index);
+            const labels=Object.fromEntries(s.assets.filter(a=>a.kind==='image'&&index.get(a.id)?.length)
+              .map(a=>[a.id,[a.name.replace(/\.[^.]+$/,''),...index.get(a.id).flatMap(r=>r.tags)].join(' ').slice(0,120)]));
+            const enriched=lines.map(q=>({...q,visual:visual.filter(v=>v.to>q.start&&v.from<q.end).map(v=>[v.text,...v.tags].join(' ')).join(' ')}));
+            variants=planVariants(base,s.assets,enriched,{...spec,labels:{...labels,...spec.labels}});
+            for(const v of variants)v.plan=validate(v.plan,s.assets);
+            if(spec.planOnly===true)return {mode:'edit',projectId,revision,variants:variants.map(({plan,...info})=>info)};
+          }
+          const asr=op==='transcribe',language=spec.language??'zh';
+          if(asr){
+            need(!s.plan.subtitle,'已有文稿，请直接使用或先在成片设置中停用字幕');
+            need(typeof language==='string'&&/^(?:[a-z]{2,3}|auto)$/i.test(language),'转写语言代码无效');
+            need(s.plan.clips.some(c=>c.volume&&s.assets.some(a=>a.id===c.id&&a.hasAudio)),'请先添加有原声的视频');
+          }
+          need(['preview','final'].includes(mode)&&(s.plan.clips.length||op==='assemble'),'请添加视频或图片，并选择预览或正式导出');
+          const existing=op==='render'&&s.outputs.findLast(o=>!o.variant&&o.revision===revision&&o.mode===mode);
+          if(existing&&fs.existsSync(path.join(p.root,existing.file)))return {...view(s),output:existing};
+          const job={id:randomUUID(),kind:op,state:'running',step:asr?'准备本机转写':'准备导出',controller:new AbortController()};
+          if(variants?.[0]?.story?.groupToken)job.multiStory=true;
+          jobs.set(projectId,job);
+          pending=true;
+          const task=variants?renderVariants(p,s,variants,job):asr?transcribe(p,s,job,language):render(p,s,mode,job);
+          job.completion=task.then(()=>{job.state='done';job.step=asr?'转写完成':'导出完成'},e=>{
+            job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
+          }).finally(()=>busy.delete(projectId));
+        }else throw new ProjectError('INVALID','未知剪辑操作');
+        return view(s);
+      } finally {if(!pending)busy.delete(projectId)}
+    }
+  };
+}

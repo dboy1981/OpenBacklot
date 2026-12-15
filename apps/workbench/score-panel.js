@@ -1,0 +1,116 @@
+// Per-episode local score. Previewing a take never changes the selected mix.
+import { h, api } from './dom.js';
+
+const styles = {
+  auto: '跟随分镜', funk: '律动放克', lofi: '舒缓 Lo-Fi', suspense: '悬疑',
+  cinematic: '电影感', electronic: '电子舞曲'
+};
+const label = (text, input) => h('label', { class: 'field' }, text, input);
+
+export function scorePanel(projectId, episode, request = api) {
+  const path = `/projects/${projectId}/score/${episode}`;
+  let state, busy = false;
+  const badge = h('span', { class: 'badge', hidden: true });
+  const suggestion = h('p', { class: 'muted small' });
+  const status = h('p', { class: 'small', role: 'status' });
+  const refresh = h('button', { class: 'small', text: '刷新配乐列表', hidden: true, onclick: () => load() });
+  const style = h('select', { name: 'style' }, Object.entries(styles).map(([value, text]) => h('option', { value, text })));
+  const bpm = h('input', { name: 'bpm', type: 'number', inputmode: 'numeric', min: 50, max: 200, step: 1 });
+  const duration = h('input', { name: 'duration', type: 'number', inputmode: 'decimal', min: 1, max: 600, step: 'any' });
+  const generate = h('button', { type: 'submit', class: 'primary', text: '生成试听' });
+  const form = h('form', { class: 'score-form', onsubmit: e => {
+    e.preventDefault();
+    if (!state || busy || !form.reportValidity()) return;
+    return load({ mode: 'generate', style: style.value,
+      ...(bpm.value ? { bpm: Number(bpm.value) } : {}),
+      ...(duration.value ? { duration: Number(duration.value) } : {}) });
+  } }, label('风格', style), label('速度 · BPM', bpm), label('时长 · 秒', duration), generate);
+
+  const history = h('select', { 'aria-label': '试听版本', onchange: () => {
+    updatePlayer();
+    status.hidden = true;
+  } });
+  const audio = h('audio', { controls: true, preload: 'none', 'aria-label': '配乐试听' });
+  const download = h('a', { class: 'btn', text: '下载 WAV' });
+  const level = h('span');
+  const volume = h('input', { type: 'range', min: 2, max: 100, step: 1, oninput: updateActions });
+  const select = id => load({ mode: 'select', id, expectedSelectedId: state.selectedId,
+    volume: id ? Number(volume.value) / 100 : state.volume });
+  const apply = h('button', { class: 'primary', onclick: () => select(history.value) });
+  const clear = h('button', { text: '取消使用', onclick: () => select(null) });
+  const player = h('div', { class: 'score-player stack', hidden: true },
+    h('div', { class: 'score-listen' }, history, audio, download),
+    h('div', { class: 'row score-mix' }, h('label', {}, '合成音量', volume, level), apply, clear));
+  const note = h('p', { class: 'small muted' });
+  const controls = h('fieldset', { class: 'score-controls stack', hidden: true, 'aria-label': '本地配乐' },
+    suggestion, form, player, note);
+  const panel = h('section', { class: 'card flat stack score-panel' },
+    h('div', { class: 'row' }, h('h2', { text: '本地配乐' }), badge),
+    controls, status, refresh);
+
+  function updateActions() {
+    const active = Boolean(state.selectedId) && history.value === state.selectedId;
+    level.textContent = volume.value + '%';
+    apply.textContent = active ? '保存音量' : '用于本集';
+    apply.disabled = active && Number(volume.value) === Math.round(state.volume * 100);
+    clear.hidden = !active;
+  }
+
+  function updatePlayer() {
+    const item = state.items.find(x => x.id === history.value);
+    audio.pause();
+    player.hidden = !item;
+    if (!item) return;
+    audio.src = item.url;
+    download.href = item.url;
+    download.download = `第${episode}集-${item.name}-${item.bpm}BPM.wav`;
+    updateActions();
+  }
+
+  function show(data, previewId) {
+    state = data;
+    const { items, selectedId, suggestion: s } = data;
+    const selected = items.find(x => x.id === selectedId);
+    controls.hidden = badge.hidden = false;
+    badge.className = 'badge' + (selected ? data.trackConflict || data.stale ? ' warn' : ' ok' : '');
+    badge.textContent = selected ? `本集已选 · ${selected.name} · ${Math.round(data.volume * 100)}%` : '未选用';
+    suggestion.textContent = `分镜建议 · ${styles[s.style] ?? s.style} · ${s.bpm} BPM · ${s.duration} 秒` + (s.reason ? '　' + s.reason : '');
+    bpm.placeholder = '自动 ' + s.bpm;
+    duration.placeholder = '自动 ' + s.duration;
+    generate.textContent = items.length ? '换一版' : '生成试听';
+    generate.className = items.length ? '' : 'primary';
+    history.replaceChildren(...items.map((item, i) => h('option', { value: item.id,
+      text: `${item.id === selectedId ? '已选 · ' : ''}${i + 1}. ${item.name} · ${item.bpm} BPM · ${item.duration} 秒` })));
+    history.value = items.find(x => x.id === previewId)?.id ?? selected?.id ?? items[0]?.id ?? '';
+    volume.value = String(Math.round(data.volume * 100));
+    updatePlayer();
+    note.textContent = [
+      data.trackConflict ? '时间轴音乐优先，本集选曲暂不生效。' : '',
+      data.stale ? '分镜或剪辑时长有变，建议重新配乐。' : '',
+      s.hasDialogue ? '本集有对白，建议调低合成音量。' : '',
+      data.trackConflict ? '可先试听并保存选曲。' : '速度和时长留空可跟随分镜。选用后在下次合成时生效，已有成片保持不变。'
+    ].filter(Boolean).join(' ');
+  }
+
+  async function load(body) {
+    if (busy) return;
+    busy = controls.disabled = refresh.hidden = true;
+    status.hidden = false;
+    status.textContent = !body ? '正在读取配乐…' : body.mode === 'generate' ? '正在本机生成配乐…' : '正在保存…';
+    try {
+      const data = await request(path, body ? { method: 'POST', body } : undefined);
+      show(data, body?.mode === 'generate' ? data.item.id : body?.mode === 'select' ? history.value : null);
+      status.hidden = !body;
+      status.textContent = !body ? '' : body.mode === 'generate' ? '新版本可试听，本集设置未变。'
+        : body.id ? '已保存本集配乐。' : '已取消使用，试听版本已保留。';
+    } catch (err) {
+      status.textContent = '配乐操作未完成。' + err.message;
+      refresh.hidden = false;
+    } finally {
+      busy = controls.disabled = false;
+    }
+  }
+
+  load();
+  return panel;
+}

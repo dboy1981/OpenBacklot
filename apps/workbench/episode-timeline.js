@@ -1,0 +1,604 @@
+// 整集时间轴。画布只画可见区，交互、保存和组接共享同一份片段表。
+import { h, api, S, act, toast, showError } from './dom.js';
+import { buildEpisodeEdit, layoutEpisode, timelinePayload, sourceTime, splitClip, moveClip, trimClip, clamp, round } from './episode-edit-model.js';
+
+import { planEpisodeDirection, dialogueTargets } from './episode-direction.js';
+import { askDirector } from './director-advisor.js';
+
+const transitions = [['none', '硬切'], ['dissolve', '叠化'], ['fadeblack', '淡黑'], ['fade', '淡化'], ['wipeleft', '向左擦除'], ['smoothleft', '向左滑动'], ['wipeup', '向上擦除']];
+const clock = t => String(Math.floor(t / 60)).padStart(2, '0') + ':' + (t % 60).toFixed(2).padStart(5, '0');
+const box = (...kids) => h('div', { class: 'et-row' }, kids);
+const btn = (text, onclick, title = text, cls = '') => h('button', { type: 'button', text, title, class: cls, onclick });
+const label = (text, child) => h('label', { class: 'et-field' }, h('span', { text }), child);
+const choice = (options, value, change) => h('select', { onchange: e => change(e.target.value) },
+  options.map(([id, title]) => h('option', { value: id, selected: String(id) === String(value), text: title })));
+const numeric = (value, min, max, change, step = 0.01) => h('input', { type: 'number', min, max, step, value: round(value),
+  onchange(e) {
+    const n = e.target.valueAsNumber;
+    if (!Number.isFinite(n)) { e.target.value = value; return; }
+    change(round(clamp(n, min, max)));
+  } });
+
+export async function openEpisodeTimeline({ projectId, episode, seq = null }) {
+  const base = '/projects/' + encodeURIComponent(projectId);
+  const route = base + '/delivery/' + episode;
+  const media = id => '/api' + base + '/media/' + encodeURIComponent(id) + '/file';
+  const [data, lib] = await Promise.all([api(route + '/cut-plan?timeline=1'), api('/library').catch(() => ({}))]);
+  if (!data.sources?.length) throw new Error('本集还没有可剪的镜头，请先采纳分镜。');
+  const sources = new Map(data.sources.map(s => [s.id, s]));
+  const audio = (lib.items || []).filter(it => it.kind === 'audio' && it.available !== false);
+  const source = c => sources.get(c.shotId);
+  const dialog = h('dialog', { class: 'et-dialog', 'aria-label': '第 ' + episode + ' 集时间轴' });
+  let plan = buildEpisodeEdit(data), rows = layoutEpisode(plan);
+  let selected = Math.max(0, plan.shots.findIndex(c => c.seq === Number(seq)));
+  let playhead = rows[selected].start, at = 0, zoom = 1, drag = null, playing = false, timer = 0, last = 0;
+  let saved = JSON.stringify(plan), digest = data.planDigest, busy = false, pendingRender = null, renderTimer;
+  const history = [], future = [];
+  const dirty = () => saved !== JSON.stringify(plan);
+  const total = () => rows.at(-1).end;
+  const rowAt = t => Math.max(0, rows.findLastIndex(r => r.start <= t + 0.00001));
+  const video = h('video', { playsInline: true, preload: 'metadata' });
+  const voice = h('audio', { preload: 'metadata' });
+  const poster = h('img', { alt: '镜头首帧', hidden: true });
+  const empty = h('div', { class: 'et-placeholder' });
+  const caption = h('div', { class: 'et-subtitle' });
+  const previewLabel = h('span', { class: 'et-source' });
+  const monitor = h('div', { class: 'et-screen' }, video, voice, poster, empty, caption, previewLabel);
+  const details = h('aside', { class: 'et-controls' });
+  const rail = h('aside', { class: 'et-rail' });
+  const timerText = h('output', { class: 'et-clock' });
+  const status = h('span', { class: 'et-status', role: 'status' });
+  const summary = h('span', { class: 'et-summary' });
+  const undoBtn = btn('撤销', () => restore(history, future), '撤销（⌘/Ctrl + Z）');
+  const redoBtn = btn('重做', () => restore(future, history), '重做（⌘/Ctrl + Shift + Z）');
+  const playBtn = btn('▶ 连播', togglePlay, '连播原素材和配音，完整混音与转场请点合成预览');
+  const saveBtn = btn('保存方案', e => act(e.currentTarget, save, '保存中…'));
+  const renderBtn = btn('保存并合成预览', e => act(e.currentTarget, render, '提交中…'), '本机合成全部轨道与转场，生成预览版', 'primary');
+  const resultBtn = btn('查看预览', showResult);
+  resultBtn.hidden = true;
+  const canvas = h('canvas', { class: 'et-tracks', tabIndex: 0, 'aria-label': '拖动黄色边缘裁切，拖动画面片段排序，点按标尺定位' });
+  const scroll = h('input', { type: 'range', class: 'et-scroll', min: 0, max: 0, step: 0.01, value: 0, 'aria-label': '移动可见时间范围',
+    oninput: e => { at = Number(e.target.value); draw(); } });
+  const screen = h('div', { class: 'et-monitor' }, monitor, box(playBtn, timerText,
+    btn('上一段', () => go(selected - 1)), btn('下一段', () => go(selected + 1))));
+  const draftKey = ['ob.episode.1', projectId, episode, data.storyboardRevision].join('.');
+  let localDraftFailed = false;
+  const persist = () => {
+    try {
+      if (!dirty()) localStorage.removeItem(draftKey);
+      else localStorage.setItem(draftKey, JSON.stringify({ digest, plan, selected, playhead }));
+      localDraftFailed = false;
+    } catch { localDraftFailed = true; if (dirty()) status.textContent = '草稿仅在当前窗口，请保存'; }
+  };
+  const snap = () => ({ plan: structuredClone(plan), selected, playhead });
+  function commit(before) {
+    if (JSON.stringify(before.plan) !== JSON.stringify(plan)) {
+      history.push(before);
+      if (history.length > 60) history.shift();
+      future.length = 0;
+      persist();
+    }
+    sync();
+  }
+  function change(work) {
+    if (drag || busy) return;
+    stop();
+    const before = snap();
+    try { work(); } catch (err) { toast(err.message); return; }
+    rows = layoutEpisode(plan);
+    playhead = clamp(playhead, rows[selected].start, rows[selected].end);
+    commit(before);
+  }
+  function restore(from, to) {
+    if (!from.length || busy || drag) return;
+    stop();
+    to.push(snap());
+    ({ plan, selected, playhead } = from.pop());
+    rows = layoutEpisode(plan);
+    persist(); sync();
+  }
+  function go(i, time) {
+    stop();
+    selected = clamp(i, 0, rows.length - 1);
+    playhead = time == null ? rows[selected].start : clamp(time, rows[selected].start, rows[selected].end);
+    sync();
+  }
+  function reposition(target) {
+    selected = moveClip(plan, selected, target);
+    playhead = layoutEpisode(plan)[selected].start;
+  }
+  const split = () => change(() => { selected = splitClip(plan, selected, playhead); });
+  function stop() {
+    playing = false; cancelAnimationFrame(timer); video.pause(); voice.pause(); playBtn.textContent = '▶ 连播';
+  }
+  function updateTrack(el, id, t, speed, force) {
+    const key = id || '';
+    const changed = el.dataset.key !== key;
+    if (changed) {
+      el.pause(); el.dataset.key = key;
+      if (id) el.src = media(id);
+      else { el.removeAttribute('src'); el.load(); }
+    }
+    if (!id) return;
+    if (force || changed || Math.abs(el.currentTime - t) > 0.18) {
+      if (!Number.isFinite(el.duration) || t < el.duration) el.currentTime = t;
+    }
+    el.playbackRate = speed;
+    if (playing && (force || changed)) el.play().catch(() => {});
+  }
+  function preview(force = true) {
+    const row = rows[selected], c = row.clip, s = source(c);
+    const t = sourceTime(row, playhead);
+    video.hidden = !s.videoId || s.unavailable;
+    video.muted = Boolean(s.voiceId);
+    poster.hidden = !video.hidden || !s.frameId;
+    if (!poster.hidden && poster.getAttribute('src') !== media(s.frameId)) poster.src = media(s.frameId);
+    empty.hidden = !video.hidden || !poster.hidden;
+    empty.textContent = s.unavailable ? '视频无法读取，可到单镜更换素材' : '第 ' + s.seq + ' 镜 · 暂无已采纳画面';
+    caption.textContent = s.line;
+    previewLabel.textContent = '镜 ' + s.seq + (s.videoId ? ' · v' + s.number : ' · 占位') + '   ' + clock(t);
+    updateTrack(video, video.hidden ? null : s.videoId, t, c.speed || 1, force);
+    updateTrack(voice, s.voiceId, t, c.speed || 1, force);
+  }
+  function togglePlay() {
+    if (playing) { stop(); return; }
+    if (playhead >= total() - 0.01) go(0);
+    playing = true; playBtn.textContent = 'Ⅱ 暂停'; last = performance.now(); preview();
+    const tick = now => {
+      if (!playing || !dialog.open) return;
+      playhead = Math.min(total(), playhead + (now - last) / 1000); last = now;
+      const next = rowAt(playhead);
+      if (next !== selected) { selected = next; sync(); }
+      else { preview(false); follow(); draw(); }
+      if (playhead >= total()) stop();
+      else timer = requestAnimationFrame(tick);
+    };
+    timer = requestAnimationFrame(tick);
+  }
+  async function save() {
+    if (busy || drag) throw new Error('请等待当前编辑完成');
+    stop(); busy = true;
+    try {
+      const res = await api(route + '/cut-plan', { method: 'POST', body: { cutPlan: timelinePayload(plan), expectedDigest: digest } });
+      digest = res.planDigest; saved = JSON.stringify(plan); data.cutPlan = res.cutPlan;
+      persist(); sync(); toast('已保存第 ' + episode + ' 集的 ' + plan.shots.length + ' 个片段，原素材已保留');
+      S.render?.({ quiet: true });
+      return res.cutPlan;
+    } finally { busy = false; }
+  }
+  let resultId;
+  async function render() {
+    if (pendingRender) return toast('本集预览正在合成，可在成片页查看进度。');
+    const cutPlan = await save();
+    const result = await api(route, { method: 'POST', body: { mode: 'preview', cutPlan, wait: 1 } });
+    if (result.media?.id) { resultId = result.media.id; resultBtn.hidden = false; showResult(); return; }
+    if (result.render?.state !== 'running') throw new Error(result.render?.error?.message || result.message);
+    pendingRender = result.render.id;
+    resultBtn.hidden = true;
+    status.textContent = '正在合成预览…';
+    const poll = async () => {
+      if (!dialog.open) return;
+      try {
+        const d = await api(route);
+        const job = d.renders.find(x => x.id === pendingRender);
+        if (job?.state === 'running') { renderTimer = setTimeout(poll, 1500); return; }
+        pendingRender = null;
+        if (!job?.media?.id) throw new Error(job?.error?.message || '请到成片页查看合成记录');
+        resultId = job.media.id; resultBtn.hidden = false; sync(); toast('整集预览已就绪，点「查看预览」播放。');
+      } catch (err) { pendingRender = null; sync(); showError(err); }
+    };
+    renderTimer = setTimeout(poll, 1200);
+  }
+  function showResult() {
+    if (!resultId || !dialog.open) return;
+    stop();
+    const player = h('video', { src: media(resultId), controls: true, playsInline: true });
+    const pop = h('dialog', { class: 'et-result' }, box(h('b', { text: '整集 · 上次合成预览' }), btn('返回时间轴', () => pop.close())), player);
+    pop.onclose = () => { player.pause(); pop.remove(); };
+    document.body.append(pop); pop.showModal();
+  }
+  function openDirection() {
+    if (busy || drag) return;
+    stop();
+    const seq = rows[selected].clip.seq;
+    const pop = h('dialog', { class: 'et-direction', 'aria-label': '小影剪辑' });
+    const input = h('textarea', { rows: 3, maxLength: 2000, 'aria-label': '输入剪辑要求',
+      placeholder: '第8镜说完“别走”后停顿半秒再切，第9镜的脚步声提前0.3秒进来' });
+    const output = h('div', { class: 'et-form' });
+    const note = h('small', { role: 'status' });
+    const selectList = h('div', { class: 'et-form' });
+    const warning = h('div', { class: 'et-issues', role: 'status' });
+    const summary = h('b');
+    const player = h('video', { controls: true, playsInline: true, hidden: true });
+    let generation = 0, suggestion, picked, normalized, options, rendering = false;
+    const clearPreview = () => { player.pause(); player.hidden = true; player.removeAttribute('src'); player.load(); };
+    function reset() {
+      generation++; clearPreview(); output.replaceChildren(); note.textContent = ''; suggestion = null;
+    }
+    const renderTest = btn('合成试听', async () => {
+      if (!suggestion?.changes.length || rendering || pendingRender) return;
+      const epoch = generation;
+      rendering = true;
+      renderTest.disabled = true; renderTest.textContent = '合成中…';
+      const cutPlan = timelinePayload(suggestion.plan);
+      const focus = suggestion.changes.find(c => c.index >= 0)?.index ?? selected;
+      try {
+        const result = await api(route, { method: 'POST', body: { mode: 'preview', cutPlan, wait: 1 } });
+        let job = result.render, id = result.media?.id;
+        while (!id && job?.state === 'running' && pop.open && generation === epoch) {
+          await new Promise(resolve => setTimeout(resolve, 1400));
+          if (!pop.open || generation !== epoch) return;
+          job = (await api(route)).renders.find(item => item.id === job.id);
+          id = job?.media?.id;
+        }
+        if (!pop.open || generation !== epoch) return;
+        if (!id) throw Error(job?.error?.message || '合成没有返回视频，请到成片页查看记录');
+        player.src = media(id);
+        player.hidden = false;
+        player.currentTime = Math.max(0, layoutEpisode(cutPlan)[focus].start - 2);
+        player.scrollIntoView({ block: 'nearest' });
+      } catch (err) {
+        if (pop.open && generation === epoch) note.textContent = '试听未完成。' + err.message;
+      } finally {
+        rendering = false; renderTest.textContent = '合成试听'; renderTest.disabled = !suggestion?.changes.length;
+      }
+    }, '按勾选项在本机合成预览，不保存方案');
+    const adopt = btn('采纳到草稿', () => {
+      if (!suggestion?.changes.length || busy || drag) return;
+      change(() => {
+        plan = suggestion.plan;
+        selected = suggestion.changes.find(c => c.index >= 0)?.index ?? selected;
+        playhead = layoutEpisode(plan)[selected].start;
+      });
+      pop.close();
+      toast('已放入时间轴草稿，可撤销。点“保存方案”后才会提交。');
+    }, '仅应用勾选的建议', 'primary');
+    const checks = new Map();
+    function recalc() {
+      generation++; clearPreview();
+      suggestion = planEpisodeDirection({ ...options, instruction: normalized, include: [...picked] });
+      const errors = [...initialIssues, ...suggestion.warnings];
+      warning.replaceChildren(...errors.map(message => h('p', { text: '未执行 · ' + message })));
+      for (const c of suggestion.changes) checks.get(c.id).textContent = c.label;
+      const end = layoutEpisode(suggestion.plan).at(-1).end;
+      summary.textContent = '已选 ' + suggestion.changes.length + ' 项 · ' + clock(total()) + ' → ' + clock(end);
+      adopt.disabled = !suggestion.changes.length || !!suggestion.warnings.length;
+      renderTest.disabled = adopt.disabled || rendering || !!pendingRender;
+      if (pendingRender) renderTest.title = '上一条预览仍在合成，请稍后重试';
+    }
+    let initialIssues = [];
+    async function suggest(useCindy) {
+      reset();
+      const epoch = generation, text = input.value.trim();
+      const active = () => dialog.open && pop.open && epoch === generation;
+      if (!text) { note.textContent = '请先输入剪辑要求。'; input.focus(); return; }
+      try {
+        note.textContent = useCindy ? '等待 Cindy 理解指令…' : '正在核对片段…';
+        const reply = useCindy ? await askDirector({ api, projectId, episode, area: 'edit', seq, instruction: text, active }) : { instruction: text };
+        if (!active()) return;
+        normalized = reply.instruction;
+        const targets = dialogueTargets(normalized, seq);
+        if (targets.length > 8) throw Error('请分成每次不超过 8 镜的对白指令。');
+        const evidence = new Map(sources);
+        for (const n of targets) {
+          note.textContent = '正在定位第 ' + n + ' 镜对白…';
+          const fresh = await api(route + '/cut-plan?timeline=1&alignSeq=' + encodeURIComponent(n));
+          if (!active()) return;
+          const item = fresh.sources.find(s => Number(s.seq) === n);
+          if (!item) continue;
+          const old = sources.get(item.id);
+          if (fresh.storyboardRevision !== data.storyboardRevision || item.voiceId !== old?.voiceId || item.videoId !== old?.videoId)
+            throw Error('分镜或素材已更新，请重新打开时间轴。');
+          evidence.set(item.id, item);
+        }
+        if (!active()) return;
+        note.textContent = useCindy ? 'Cindy 建议 · ' + normalized + (reply.note ? ' ｜ ' + reply.note : '') : '本机分析完成。取消勾选即可跳过某一项。';
+        options = { plan, sources: evidence, selected, audio };
+        const proposal = planEpisodeDirection({ ...options, instruction: normalized });
+        initialIssues = proposal.warnings;
+        picked = new Set(proposal.changes.map(c => c.id));
+        checks.clear();
+        selectList.replaceChildren(...proposal.changes.map(c => {
+          const text = h('span', { text: c.label }); checks.set(c.id, text);
+          return h('label', { class: 'et-direction-item' }, h('input', { type: 'checkbox', checked: true, onchange: e => {
+            if (e.target.checked) picked.add(c.id); else picked.delete(c.id);
+            recalc();
+          } }), text);
+        }));
+        output.replaceChildren(selectList, warning, summary, box(renderTest, adopt), player);
+        recalc();
+      } catch (err) {
+        if (active()) note.textContent = err.message + (useCindy ? ' 可保留原文，改用本机解析。' : '') + ' 尚未提交修改。';
+      }
+    }
+    input.oninput = reset;
+    function example(label, value) {
+      return btn(label, () => { input.value = value; reset(); input.focus(); });
+    }
+    pop.append(box(h('b', { text: '小影剪辑 · 第 ' + seq + ' 镜' }), btn('取消', () => pop.close())),
+      input, box(example('切掉片头', '当前片段开头裁掉0.2秒'), example('加快', '当前片段变速为1.2倍'),
+        example('淡入', '当前片段淡入0.4秒'), example('混音', '整集自动混音')),
+      h('small', { text: '先勾选建议，再合成试听。试听会生成整集预览版，不会替换原片或保存剪辑方案。' }),
+      box(btn('本机解析', () => suggest(false)), btn('用 Cindy 理解', () => suggest(true))), note, output);
+    pop.onclose = () => { reset(); pop.remove(); };
+    document.body.append(pop); pop.showModal(); input.focus();
+  }
+  async function editSingle() {
+    stop();
+    const s = source(rows[selected].clip);
+    const initialTime = sourceTime(rows[selected], playhead);
+    const [{ openStageEditorDialog }, info] = await Promise.all([import('./stage-editor.js'), api(base + '/episodes/' + episode + '/shots/' + s.seq + '/stage')]);
+    if (!dialog.open) return;
+    openStageEditorDialog({ ...info, projectId, episode, shot: s, initialStage: info.stage, initialWorkspace: 'edit',
+      api, initialMediaId: s.videoId, initialTime, fromEpisodeTimeline: true, onUpdated: async () => {
+        try {
+          const fresh = await api(route + '/cut-plan?timeline=1');
+          for (const next of fresh.sources) sources.set(next.id, next);
+          sync();
+        } catch (err) { showError(err); }
+      } });
+  }
+  function inspector() {
+    const { clip: c, duration, overlap } = rows[selected], s = source(c);
+    const field = (name, prop, min, max, step) => label(name, numeric(c[prop] || 0, min, max, n => change(() => { c[prop] = n; }), step));
+    const edge = (name, key) => label(name, numeric(c[key], 0, Math.max(0.2, s.duration), n => change(() => {
+      trimClip(c, key, n, s.duration);
+      const r = layoutEpisode(plan)[selected]; playhead = key === 'in' ? r.start : r.end;
+    })));
+    const tr = c.transitionIn;
+    const audioChoices = [['', '从全局资源库选择'], ...audio.map(a => [a.id, a.name])];
+    const addAudio = (type, id) => {
+      if (!id) return;
+      change(() => {
+        if (type === 'bgm') (plan.bgmTracks ||= []).push({ bgm: id, start: round(playhead), volume: 0.16, fadeIn: 0.6, fadeOut: 0.8 });
+        else (c.sfxCues ||= []).push({ sfx: id, offset: round(playhead - rows[selected].start), volume: 0.65 });
+      });
+    };
+    const audioRows = (tracks, key, max) => (tracks || []).map((item, i) => {
+      const name = audio.find(a => a.id === (item.sfx || item.bgm))?.name || item.label || '音轨 ' + (i + 1);
+      return h('div', { class: 'et-audio' }, box(h('b', { text: name }), btn('移除', () => change(() => tracks.splice(i, 1)))),
+        box(label(key === 'offset' ? '段内秒' : '起始秒', numeric(item[key] || 0, key === 'offset' ? -Math.min(2, rows[selected].start) : 0, max, n => change(() => { item[key] = n; }))),
+          label('音量', numeric(item.volume, item.kind === 'foley_footsteps' ? 0.01 : item.bgm ? 0.02 : 0.05, item.kind === 'foley_footsteps' ? 0.35 : item.bgm ? 1 : 1.5, n => change(() => { item.volume = n; }), 0.05))));
+    });
+    const theme = typeof plan.roomTone === 'object' ? plan.roomTone?.preset : plan.roomTone;
+    const section = (text, ...kids) => h('section', { class: 'et-group' }, h('b', { text }), kids);
+    const panel = h('div', { class: 'et-form' },
+      section('片段 ' + (selected + 1) + '   ·   第 ' + c.seq + ' 镜   ·   ' + duration.toFixed(2) + 's',
+        h('small', { text: (s.scene || '未命名场景') + ' · ' + (s.videoId ? '已采纳 v' + s.number : '等待视频') + ' · 素材 ' + s.duration.toFixed(2) + 's' }),
+        box(edge('入点（秒）', 'in'), edge('出点（秒）', 'out')),
+        field('播放速度', 'speed', 0.5, 2, 0.05),
+        box(btn('左移', () => change(() => reposition(selected - 1))), btn('右移', () => change(() => reposition(selected + 1))),
+          btn('打开单镜', e => act(e.currentTarget, editSingle)))),
+      section('镜间衔接', selected ? label('入场方式', choice(transitions, tr?.type || 'none', v => change(() => {
+        if (v === 'none') delete c.transitionIn;
+        else c.transitionIn = { type: v, duration: 0.35 };
+      }))) : h('small', { text: '首段直接入画' }),
+      selected && tr ? label('转场秒数', numeric(tr.duration, 0.15, 1, n => change(() => { tr.duration = n; }), 0.05)) : null,
+      selected && tr && overlap < tr.duration ? h('small', { text: overlap ? '受短片段限制，实际叠加 ' + overlap + ' 秒' : '片段太短，本次将使用硬切' }) : null,
+      box(field('提前入声', 'audioLead', 0, 2, 0.05), field('延后收声', 'audioTail', 0, 2, 0.05))),
+      section('声音与配乐',
+        label('自动混音', h('input', { type: 'checkbox', checked: !!plan.autoMix, onchange: e => change(() => { plan.autoMix = e.target.checked; }) })),
+        h('small', { text: '按分镜动作补拟音。对白片段有声音时自动压低配乐、独立音效与拟音。' }),
+        label('环境底噪', choice([['none','关闭'], ['indoor_quiet','室内'], ['rain_soft','细雨'], ['night_wind','夜风'], ['warm_room','暖室'], ['city_distant','街道']], theme || 'none',
+          v => change(() => { plan.roomTone = v; }))),
+        label('交叉淡化（毫秒）', numeric(plan.audioCrossfadeMs, 0, 80, n => change(() => { plan.audioCrossfadeMs = n; }), 1)),
+        audio.length ? label('本段音效', choice(audioChoices, '', v => addAudio('sfx', v))) : h('small', { text: '全局资源库暂无音频。添加音乐或音效后再打开即可放入时间轴。' }),
+        audioRows(c.sfxCues, 'offset', duration), audioRows(plan.sfxTracks, 'at', total()),
+        audio.length ? label('整集配乐', choice(audioChoices, '', v => addAudio('bgm', v))) : null,
+        audioRows(plan.bgmTracks, 'start', total())),
+      section('合成选项', [['colorMatch','同场拉色'], ['alignSubtitles','对白字幕对齐']].map(([key, name]) =>
+        label(name, h('input', { type: 'checkbox', checked: !!plan[key], onchange: e => change(() => { plan[key] = e.target.checked; }) }))),
+        h('small', { text: '连播用于核对镜头顺序和入出点。完整转场、声音与调色以合成预览为准。' })));
+    const old = details.scrollTop;
+    details.replaceChildren(panel); details.scrollTop = old;
+  }
+  const left = 58;
+  const hgt = 182;
+  const visible = () => total() / zoom;
+  const scale = () => Math.max(1, canvas.clientWidth - left - 6) / visible();
+  const px = time => left + (time - at) * scale();
+  function follow() {
+    if (playhead < at || playhead > at + visible()) at = playhead - visible() * 0.3;
+    at = clamp(at, 0, total() - visible());
+  }
+  const frames = new Map(), queue = [];
+  let loading = 0;
+  function loadNext() {
+    if (!dialog.open || !queue.length || loading >= 2) return;
+    const id = queue.shift();
+    loading++;
+    const img = new Image();
+    img.onload = img.onerror = () => {
+      frames.set(id, img.naturalWidth ? img : null);
+      loading--; if (dialog.open) { draw(); loadNext(); }
+    };
+    img.src = '/api' + base + '/media/' + encodeURIComponent(id) + '/filmstrip.jpg?count=8';
+  }
+  function draw() {
+    const w = canvas.clientWidth;
+    if (!w) return;
+    const ratio = Math.min(window.devicePixelRatio || 1, 2);
+    if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(hgt * ratio)) {
+      canvas.width = Math.round(w * ratio); canvas.height = Math.round(hgt * ratio);
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.font = '11px system-ui'; ctx.textBaseline = 'middle';
+    const rect = (x, y, width, height, color) => { ctx.fillStyle = color; ctx.fillRect(x, y, width, height); };
+    const text = (str, x, y, color = '#e0e7ff') => { ctx.fillStyle = color; ctx.fillText(str, x, y); };
+    rect(0, 0, w, hgt, '#101421');
+    ctx.save(); ctx.beginPath(); ctx.rect(left, 0, w - left, hgt); ctx.clip();
+    const interval = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800].find(n => n * scale() > 54) || Math.ceil(visible() / 5);
+    for (let t = Math.floor(at / interval) * interval; t <= at + visible(); t += interval) {
+      const x = px(t);
+      rect(x, 17, 1, hgt, '#2d3346'); text(round(t) + 's', x + 3, 10, '#adb6cb');
+    }
+    const block = (a, b, y, height, color, title) => {
+      const x = px(a), width = Math.max(1, px(b) - x - 2);
+      rect(x, y, width, height, color);
+      if (width <= 18 || !title) return;
+      ctx.save(); ctx.beginPath(); ctx.rect(x, y, width, height); ctx.clip();
+      text(title, Math.max(left, x) + 6, y + height / 2); ctx.restore();
+    };
+    const track = (r, i) => {
+      const c = r.clip, s = source(c);
+      if (r.end < at || r.start > at + visible()) return;
+      const x = px(r.start), width = Math.max(1, px(r.end) - x - 2);
+      block(r.start, r.end, 25, 58, i === selected ? '#5044af' : '#344265');
+      if (s.videoId && !s.unavailable && width >= 28) {
+        if (!frames.has(s.videoId)) { frames.set(s.videoId, null); queue.push(s.videoId); loadNext(); }
+        const img = frames.get(s.videoId);
+        if (img) {
+          const tw = img.naturalWidth / 8, th = img.naturalHeight;
+          const n = clamp(Math.floor(width / 34), 1, 30);
+          for (let k = 0; k < n; k++) {
+            const frame = clamp(Math.floor((c.in + (c.out - c.in) * (k + 0.5) / n) / s.duration * 8), 0, 7);
+            const dw = width / n, dh = 36;
+            const match = Math.max(dw / tw, dh / th);
+            ctx.drawImage(img, tw * frame + (tw - dw / match) / 2, (th - dh / match) / 2, dw / match, dh / match, x + k * dw, 26, dw, dh);
+          }
+        }
+      }
+      block(r.start, r.end, 62, 20, i === selected ? '#6558d9' : '#30416c', '镜 ' + c.seq + (s.videoId ? '   v' + s.number : '   占位') + '     ' + r.duration + 's');
+      if (r.overlap) block(r.start, r.start + r.overlap, 25, 57, '#d78a37c9', '↔');
+      if (s.voiceId || s.hasAudio) block(Math.max(0, r.start - (i ? Math.min(c.audioLead || 0, rows[i - 1].duration * 0.45) : 0)),
+        r.end + (rows[i + 1] ? Math.min(c.audioTail || 0, rows[i + 1].duration * 0.45) : 0), 88, 22, '#165d5d', s.voiceId ? '配音 · ' + (s.speaker || c.seq) : '原声 ' + c.seq);
+      if (s.line) block(r.start, r.end, 113, 19, '#543962', s.line);
+      for (const fx of c.sfxCues || []) block(r.start + fx.offset, r.start + fx.offset + (fx.duration || 0.4), 135, 19, '#835338', fx.label || '音效');
+    };
+    rows.forEach(track);
+    for (const fx of plan.sfxTracks || []) block(fx.at, fx.at + (fx.duration || 0.4), 135, 19, '#835338', fx.label || '音效');
+    for (const b of plan.bgmTracks || []) block(b.start, b.end ?? total(), 157, 20, '#355f86', '配乐 · ' + Math.round(b.volume * 100) + '%');
+    const row = rows[selected];
+    const x = px(row.start), edge = px(row.end) - 2;
+    ctx.lineWidth = 2; ctx.strokeStyle = '#ffd073'; ctx.strokeRect(x + 1, 25, Math.max(1, edge - x - 2), 58);
+    for (const a of [x, edge - 5]) rect(a, 25, 5, 58, '#ffd073');
+    if (drag?.kind === 'move' && drag.target !== selected) {
+      const target = rows[drag.target];
+      rect(px(drag.target < selected ? target.start : target.end), 22, 3, 64, '#7bf1e5');
+    }
+    rect(px(playhead), 6, 2, hgt, '#ff646d'); rect(px(playhead) - 4, 2, 10, 8, '#ff646d');
+    ctx.restore();
+    rect(0, 0, left - 1, hgt, '#1a2031');
+    ['画面', '声音', '字幕', '音效', '配乐'].forEach((s, i) => text(s, 13, [54, 99, 122, 144, 167][i]));
+    text(zoom + '×', 13, 11, '#9da9c4');
+    timerText.textContent = clock(playhead) + ' / ' + clock(total());
+    scroll.max = total() - visible(); scroll.value = at; scroll.disabled = zoom === 1;
+  }
+  function sync() {
+    rows = layoutEpisode(plan);
+    const missing = data.sources.filter(s => !s.videoId).length;
+    summary.textContent = rows.length + ' 段 · ' + clock(total()) + (missing ? ' · ' + missing + ' 镜占位' : '');
+    status.textContent = pendingRender ? '正在合成预览…' : dirty() ? (localDraftFailed ? '未保存，请立即保存方案' : '草稿未提交') : data.cutPlan?.timeline ? '已保存' : '按当前方案预排';
+    undoBtn.disabled = !history.length; redoBtn.disabled = !future.length;
+    const old = rail.scrollTop;
+    rail.replaceChildren(...rows.map(({ clip, duration }, i) => {
+      const s = source(clip);
+      const item = btn('', () => go(i), s.scene || '镜头 ' + s.seq);
+      item.setAttribute('aria-pressed', String(selected === i));
+      item.append(h('b', { text: String(i + 1).padStart(2, '0') + '    镜 ' + clip.seq + ' · ' + duration.toFixed(2) + 's' }),
+        h('small', { text: s.scene || s.line || (s.videoId ? '已采纳 v' + s.number : '画面占位') }));
+      return item;
+    }));
+    rail.scrollTop = old;
+    rail.children[selected]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    inspector(); follow(); preview(); draw();
+  }
+  const pointer = e => {
+    const bounds = canvas.getBoundingClientRect();
+    return { x: e.clientX - bounds.left, y: (e.clientY - bounds.top) * hgt / bounds.height };
+  };
+  canvas.ondblclick = e => {
+    const { x, y } = pointer(e);
+    if (busy || drag || y < 22 || y > 85 || x < left || x > px(total())) return;
+    const t = clamp(at + (x - left) / scale(), 0, total());
+    go(rowAt(t), t);
+    editSingle().catch(showError);
+  };
+  canvas.onpointerdown = e => {
+    if (busy || drag || e.button !== 0) return;
+    const { x, y } = pointer(e);
+    if (x < left - 4) return;
+    stop(); canvas.setPointerCapture(e.pointerId);
+    const t = clamp(at + (x - left) / scale(), 0, total());
+    const onFilm = y >= 22 && y <= 85;
+    const row = rows[selected];
+    const nearIn = Math.abs(x - px(row.start)), nearOut = Math.abs(x - px(row.end));
+    const kind = !onFilm ? 'seek' : Math.min(nearIn, nearOut) < 9 ? (nearIn < nearOut ? 'in' : 'out') : 'move';
+    if (kind === 'move' || kind === 'seek') { selected = rowAt(t); playhead = t; }
+    const c = rows[selected].clip;
+    drag = { kind, pointerId: e.pointerId, x, scale: scale(), before: snap(), initial: c[kind], target: selected };
+    preview(); draw();
+  };
+  canvas.onpointermove = e => {
+    if (drag?.pointerId !== e.pointerId) return;
+    const { x } = pointer(e);
+    const t = clamp(at + (x - left) / scale(), 0, total());
+    const c = rows[selected].clip;
+    if (drag.kind === 'seek') { selected = rowAt(t); playhead = t; }
+    else if (drag.kind === 'move') { drag.target = rowAt(t); }
+    else {
+      trimClip(c, drag.kind, drag.initial + (x - drag.x) / drag.scale * (c.speed || 1), source(c).duration);
+      rows = layoutEpisode(plan);
+      playhead = drag.kind === 'in' ? rows[selected].start : rows[selected].end;
+    }
+    preview(); draw();
+  };
+  canvas.onpointerup = e => {
+    if (drag?.pointerId !== e.pointerId) return;
+    if (drag.kind === 'move' && drag.target !== selected) reposition(drag.target);
+    const before = drag.before; drag = null; commit(before);
+  };
+  canvas.onlostpointercapture = canvas.onpointercancel = e => {
+    if (drag?.pointerId !== e.pointerId) return;
+    ({ plan, selected, playhead } = drag.before); drag = null; sync();
+  };
+  const setZoom = n => { zoom = clamp(n, 1, 128); at = clamp(playhead - visible() * 0.4, 0, total() - visible()); draw(); };
+  const close = () => {
+    if (dirty() && !confirm(localDraftFailed ? '本机无法保存草稿，退出会丢失修改。仍然退出？' : '当前方案还没有提交。保留本机草稿并退出时间轴？')) return;
+    persist(); dialog.close();
+  };
+  dialog.oncancel = e => { e.preventDefault(); close(); };
+  dialog.onkeydown = e => {
+    if (e.target.matches('input, textarea, select')) return;
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && key === 'z') { e.preventDefault(); e.shiftKey ? restore(future, history) : restore(history, future); }
+    else if (key === ' ' && e.target.tagName !== 'BUTTON') { e.preventDefault(); togglePlay(); }
+    else if (key === 's' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); split(); }
+    else if (key === 'arrowright' || key === 'arrowleft') {
+      e.preventDefault();
+      const c = rows[selected].clip;
+      const t = clamp(playhead + (key === 'arrowright' ? 1 : -1) / ((source(c).fps || 24) * c.speed), 0, total());
+      go(rowAt(t), t);
+    }
+  };
+  const observer = new ResizeObserver(draw);
+  const warnIfUnsaved = e => {
+    if (localDraftFailed && dirty()) { e.preventDefault(); e.returnValue = ''; }
+  };
+  window.addEventListener('beforeunload', warnIfUnsaved);
+  dialog.onclose = () => {
+    window.removeEventListener('beforeunload', warnIfUnsaved);
+    stop(); clearTimeout(renderTimer); observer.disconnect(); dialog.remove(); S.render?.({ quiet: true });
+  };
+  dialog.append(h('header', { class: 'et-head' }, box(btn('退出', close), h('b', { text: '第 ' + episode + ' 集 · 时间轴' }), summary),
+    box(btn('小影剪辑', openDirection), undoBtn, redoBtn, status, saveBtn, renderBtn, resultBtn)),
+    h('main', { class: 'et-work' }, rail, screen, details),
+    h('footer', { class: 'et-foot' }, box(btn('分割片段', split, '在播放头分割（S）'),
+      btn('−', () => setZoom(zoom / 2), '缩小时间轴'), btn('＋', () => setZoom(zoom * 2), '放大时间轴'),
+      btn('全览', () => setZoom(1)), h('small', { text: '拖黄边裁切，拖片段排序，双击打开单镜。连播为素材预览。' })), canvas, scroll));
+  document.body.append(dialog); dialog.showModal(); observer.observe(canvas);
+  try {
+    const draft = JSON.parse(localStorage.getItem(draftKey));
+    if (draft?.plan?.shots?.length && draft.digest === digest && draft.plan.shots.every(c => sources.has(c.shotId)) && confirm('恢复上次未提交的整集时间轴草稿？')) {
+      history.push(snap());
+      plan = buildEpisodeEdit({ ...data, cutPlan: draft.plan });
+      rows = layoutEpisode(plan);
+      selected = clamp(draft.selected || 0, 0, rows.length - 1);
+      playhead = clamp(draft.playhead || 0, 0, total());
+    }
+  } catch {}
+  sync();
+  if (data.cutPlan?.timeline && data.cutPlan.storyboardRevision !== data.storyboardRevision) toast('分镜已更新，已按镜头编号匹配保留片段并补上新增镜头。请核对后保存。');
+  return dialog;
+}

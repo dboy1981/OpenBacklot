@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { receiptGuidance, errorGuidance } from '../apps/service/tool-guidance.js';
+
+test('每个公开制作接口都给出负责人和下一步，本机诊断由 worker 直接返回', () => {
+  const manifest = JSON.parse(fs.readFileSync(new URL('../plugins/cindy/ghost.json', import.meta.url)));
+  for (const { name } of manifest.tools.filter(t => t.name !== 'service_status')) {
+    const hint = receiptGuidance(name, {}, { route: { ok: true }, next: '按当前步骤继续' });
+    assert.ok(['agent','user','done'].includes(hint?.owner), name);
+    assert.ok(hint.message?.trim(), name);
+  }
+});
+
+test('中间稿、正式审核、未知订单、已暂停计划和已交付成片给出不同引导', () => {
+  const guide = (name, result, args = {}) => receiptGuidance(name, args, result);
+  assert.equal(guide('save_content', { checks: { errors: [] } }, { kind: 'storyboard' }).owner, 'agent');
+  const decision = guide('complete_task', { resultCard: { projectTitle: '作品', title: '分镜', versionId: 'v3', state: 'candidate' } });
+  assert.equal(decision.owner, 'user');
+  assert.match(decision.button.send, /v3/);
+  assert.match(guide('record_generation', { generation: { state: 'unknown', jobId: 'j21' } }).message, /j21/);
+  assert.match(errorGuidance('RESULT_UNKNOWN').message, /原任务/);
+  assert.equal(guide('production_plan', { plan: { state: 'paused' } }).owner, 'user');
+  assert.equal(guide('compose_episode', { delivered: { upToDate: true } }, { action: 'status' }).owner, 'done');
+  assert.equal(guide('compose_episode', { renders: [{ state: 'running' }] }, { action: 'status' }).tool, 'compose_episode');
+});
+
+test('候选素材从审片、送审到用户选择都绑定同一版，返修与在途订单分别处理', () => {
+  const args = {projectId:'p',episode:2,shot:'s4'};
+  const candidate = {id:'v4',kind:'image',state:'candidate'};
+  const slot = {versions:[candidate],generations:[]};
+  const step = () => receiptGuidance('get_media',{...args,scope:'shot'},{id:'s4',seq:4,shotOptions:{firstFrame:true},uses:{first_frame:slot}});
+  assert.deepEqual(step().args,{projectId:'p',mediaId:'v4'});
+  candidate.reviews = [{outcome:'pass'}];
+  assert.deepEqual(step().args,{projectId:'p',action:'submit_for_review',type:'media',versionId:'v4'});
+  candidate.submitted = true;
+  assert.match(step().button.send,/v4/);
+  candidate.reviews = [{outcome:'fail'}];
+  assert.deepEqual(step().args,{...args,use:'first_frame',repairMediaId:'v4'});
+  slot.generations.push({id:'g4',jobId:'original',state:'unknown'});
+  assert.equal(step().generationId,'g4');
+  assert.match(step().message,/original/);
+});
+
+test('项目续作跳过已交付的集与已拍好的镜头，查进度只读，交付完成后收尾', async () => {
+  const {productionNext} = await import('../apps/service/production-next.js');
+  const steps=[1,2].map(episode=>({kind:'storyboard',status:'done',episode}));
+  const shots=[{id:'A',uses:{video:{accepted:'a',versions:[{id:'a',current:true}]}}},{id:'B',seq:2,uses:{}}];
+  let finished=false;
+  const delivery={getDelivery:({episode})=>episode===1 || finished ? {delivered:{upToDate:true}} : {}};
+  const media={
+    getEpisodeMedia(args,scan) {assert.equal(scan,false);assert.equal(args.episode,2);return {shots};},
+    getShotMedia(args,caller,scan) {assert.equal(scan,false);assert.equal(args.shot,'B');return {...shots[1],preparation:{owner:'agent',tool:'prepare_generation',message:'返修当前机位',args:{projectId:'p',asset:'院门',repairMediaId:'v1'}}};}
+  };
+  const resume=()=>productionNext('p',steps,media,delivery);
+  assert.equal(resume().guidance.args.repairMediaId,'v1');
+  assert.deepEqual(resume(),resume());
+  finished=true;
+  assert.equal(resume().action,'done');
+});
+
+test('审片后带回下一镜定位，制作单暂停和未授权镜头不自动预留',()=>{
+  const args={projectId:'p'};
+  const step={episode:2,nextShot:{id:'s002',seq:2}};
+  const next=receiptGuidance('record_review',args,{autoAdopted:true,nextStep:step});
+  assert.deepEqual(next.args,{projectId:'p',episode:2,shot:'s002',use:'next'});
+  const plan={episode:3,planId:'original',planState:'paused',step:{state:'ready',shot:'s003',use:'video'}};
+  const hint=()=>receiptGuidance('record_review',args,{autoAdopted:true,media:{inputs:{planId:plan.planId}},nextStep:plan});
+  assert.equal(hint().tool,'production_plan');
+  plan.planState='running';
+  assert.equal(hint().args.episode,3);
+  assert.equal(hint().args.planId,'original');
+  plan.step.state='blocked';
+  assert.equal(hint().tool,'production_plan');
+});

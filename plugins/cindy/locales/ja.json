@@ -1,0 +1,75 @@
+{
+  "name": "OpenBacklot",
+  "description": "ローカル短編ドラマスタジオ：ワークベンチで開始されたタスクの受注、絵コンテ候補の読み書き、ワンタイムリンクによるWebワークベンチでの確認と採用。作品は選択したローカルフォルダに保存されます。",
+  "whenToUse": "ユーザーがトーク動画の無音・言い直し編集、OpenBacklot、OB、短編ドラマスタジオ、スタジオタスクの受注、各話の絵コンテ作成・修正、候補の提出・再読込、ローカル作曲・試聴・BGM 選択、ワークベンチを開く操作、または画像・動画・音声に使うモデルの確認に言及したときに使用します。",
+  "tools": {
+    "approve_version": {
+      "description": "ユーザーが明示的に承認・却下した後にのみ採用/差し戻し/クリア（media のみ）を反映。expectedCurrent（未採用は null）と userConfirmation 原文を渡し、自己承認は不可。"
+    },
+    "manage_project": {
+      "description": "作品設定・開局・repair_tools・チェックポイント・環境設定・認可・スナップショット・素材継承・移動/削除。"
+    },
+    "get_plan": {
+      "description": "進捗の要約。includeSteps=true で全工程、resume=true で権限・注文・カットを確認。"
+    },
+    "get_writing_guide": {
+      "description": "指定種別の構成・ルール・例と作品方針を取得。knownGuideDigest で未変更の静的ルールを省略可。"
+    },
+    "get_content": {
+      "description": "テキスト原稿・絵コンテの取得；knownRevisionId でのスキップと mode=slice|digest に対応。"
+    },
+    "save_content": {
+      "description": "原稿保存と部分修正。新規作品の単一カットは kind=trial で4件の下書きを保存。"
+    },
+    "edit_storyboard": {
+      "description": "絵コンテ部分編集（patch|prompt|expression|create|delete|reorder）で新候補を保存。"
+    },
+    "inspect_stage": {
+      "description": "工程検査、文字関門の判定、絵コンテの警告ごとの根拠を記録。"
+    },
+    "manage_tasks": {
+      "description": "ワークベンチタスク管理：list（status=open）、claim（takeover=true、knownRevisions）、renew、release。"
+    },
+    "complete_task": {
+      "description": "対話カード提示（1 ターン 1 回）または受注タスク納品（chat_edit / confirm_plan / ask_own_assets / confirm_image / show_choices / submit_for_review）。新ウィンドウは reissue=true。"
+    },
+    "get_media": {
+      "description": "scope=shot と generationId で生成履歴を確認。メディア状態の取得：scope=shot（外部编辑を自動登録）、episode、または asset。"
+    },
+    "prepare_generation": {
+      "description": "use=next でカットの次の手順を確認。許可済みの場合のみ autoReserve。director.prompt で原文を使用。"
+    },
+    "record_generation": {
+      "description": "submission で送信内容を記録。生成台帳：reserve -> submitted(jobId) -> attach_media | failed | unknown（照会のみ）| release。"
+    },
+    "attach_media": {
+      "description": "生成ファイル、webMotion、localRepair、プリビズを登録。同期結果は jobId と一緒に登録可能。",
+      "parameters": {
+        "/properties/localRepair": {
+          "description": "無償ローカル FFmpeg 部分修復仕様：{headCut?, tailCut?, zoomStart?, zoomEnd?, focusX?, focusY?, colorAnchor?, sharpen?}"
+        },
+        "/properties/webMotion": {
+          "description": "決定論的ローカル Web/コード動画仕様"
+        }
+      }
+    },
+    "inspect_review_media": {
+      "description": "匿名試写は evidence=audience。record_review 前の FFmpeg 初検・抽出フレーム・5 項目評価基準を取得。"
+    },
+    "record_review": {
+      "description": "秒数根拠と審査結果を記録。tokenReceipt は同時提出、または reviewId で追記。"
+    },
+    "compose_episode": {
+      "description": "匿名試写は action=viewer_cut。デジタル司会者は action=avatar。トーク動画は action=oral_cut（workflow 参照）。action=score でローカル作曲と選曲。FFmpeg でローカル合成（preview/trial/final）、音声ミックス・BGM・字幕・ラウドネス正規化に対応。"
+    },
+    "production_plan": {
+      "description": "制作計画の提案（propose）、状況確認（status）、bind_board、停止・再開、確認を実行。"
+    },
+    "open_workbench": {
+      "description": "ブラウザで作品を開くワンタイム URL を生成（tab=kickoff|import 対応）。"
+    },
+    "service_status": {
+      "description": "ローカルサービス住所・設定ディレクトリ・認証ファイル・Node 版を表示（未起動時は起動）。"
+    }
+  }
+}

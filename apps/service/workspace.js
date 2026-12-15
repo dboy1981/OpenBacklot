@@ -1,0 +1,213 @@
+// Workspace settings live outside every work: known project locations and host credentials.
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+export function workspaceHome(explicit) {
+  return path.resolve(explicit || process.env.OPENBACKLOT_HOME || path.join(os.homedir(), '.openbacklot'));
+}
+
+// Where new works go when the user does not pick a folder: a dedicated folder in the user's home,
+// never next to the service code or the workspace settings.
+export function defaultProjectsRoot() {
+  return path.resolve(process.env.OPENBACKLOT_PROJECTS || path.join(os.homedir(), 'OpenBacklot'));
+}
+
+const digest = token => createHash('sha256').update(token).digest();
+
+export function openWorkspace(home = workspaceHome()) {
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const file = path.join(home, 'workspace.json');
+
+  const load = () => {
+    try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (error) {
+      if (error.code === 'ENOENT') return { version: 1, projects: [], hosts: [] };
+      throw error;
+    }
+  };
+  const save = data => {
+    const tmp = file + '.' + randomUUID() + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600, flush: true });
+    fs.renameSync(tmp, file);
+  };
+  const update = change => { const data = load(); const result = change(data); save(data); return result; };
+
+  const hydrateToolEnv = () => {
+    const saved = load().toolPaths;
+    if (!saved || typeof saved !== 'object') return;
+    const map = { ffmpeg: 'OPENBACKLOT_FFMPEG', ffprobe: 'OPENBACKLOT_FFPROBE', blender: 'OPENBACKLOT_BLENDER' };
+    for (const [k, envKey] of Object.entries(map)) {
+      if (!process.env[envKey] && typeof saved[k] === 'string' && saved[k] && fs.existsSync(saved[k])) {
+        process.env[envKey] = saved[k];
+      }
+    }
+  };
+  hydrateToolEnv();
+
+  const VALID_TIERS = new Set(['beginner', 'advanced', 'pro']);
+  const VALID_PRESETS = new Set(['one_click_auto', 'quick_shoot', 'managed_fast', 'first_frame_calibrated', 'precision_control', 'strict_local']);
+
+  return {
+    home,
+    projects: () => load().projects,
+    runners: () => load().planRunners ?? [],
+    toolPaths: () => ({ ...(load().toolPaths ?? {}) }),
+    setToolPaths(patch = {}) {
+      return update(data => {
+        const next = { ...(data.toolPaths ?? {}) };
+        for (const key of ['ffmpeg', 'ffprobe', 'blender']) {
+          if (!Object.hasOwn(patch, key)) continue;
+          const v = patch[key];
+          if (typeof v === 'string' && v.trim()) next[key] = v.trim();
+          else delete next[key];
+        }
+        data.toolPaths = next;
+        return { ...next };
+      });
+    },
+    defaultKickoff() {
+      const raw = load().defaultKickoff;
+      const preset = VALID_PRESETS.has(raw?.preset) ? raw.preset : 'quick_shoot';
+      return {
+        preset,
+        tier: VALID_TIERS.has(raw?.tier) ? raw.tier : null,
+        localOnly: Boolean(raw?.localOnly),
+        grantWorkspaceModels: Boolean(raw?.grantWorkspaceModels),
+        clearManualReview: raw?.clearManualReview !== false
+      };
+    },
+    setDefaultKickoff(patch = {}) {
+      return update(data => {
+        const prev = data.defaultKickoff && typeof data.defaultKickoff === 'object' ? data.defaultKickoff : {};
+        const nextPreset = Object.hasOwn(patch, 'preset')
+          ? (VALID_PRESETS.has(patch.preset) ? patch.preset : 'quick_shoot')
+          : (VALID_PRESETS.has(prev.preset) ? prev.preset : 'quick_shoot');
+        const next = {
+          preset: nextPreset,
+          tier: Object.hasOwn(patch, 'tier') ? (VALID_TIERS.has(patch.tier) ? patch.tier : null) : (VALID_TIERS.has(prev.tier) ? prev.tier : null),
+          localOnly: Object.hasOwn(patch, 'localOnly') ? Boolean(patch.localOnly) : Boolean(prev.localOnly),
+          grantWorkspaceModels: Object.hasOwn(patch, 'grantWorkspaceModels')
+            ? Boolean(patch.grantWorkspaceModels)
+            : Boolean(prev.grantWorkspaceModels),
+          clearManualReview: Object.hasOwn(patch, 'clearManualReview')
+            ? Boolean(patch.clearManualReview)
+            : (prev.clearManualReview !== false)
+        };
+        data.defaultKickoff = next;
+        return { ...next };
+      });
+    },
+    saveRunner(record) {
+      update(data => {
+        const rows = data.planRunners ?? [];
+        data.planRunners = [...rows.filter(r => r.planId !== record.planId || r.projectId !== record.projectId), record];
+      });
+    },
+    rememberProject(manifest, root, nowIso = new Date().toISOString()) {
+      return update(data => {
+        const prev = data.projects.find(p => p.id === manifest.projectId);
+        const entry = {
+          ...(prev || {}),
+          id: manifest.projectId, title: manifest.title, path: root, ...(manifest.mode==='edit' && {mode:'edit'}),
+          opened: nowIso, lastActiveAt: prev?.lastActiveAt ?? nowIso
+        };
+        data.projects = [entry, ...data.projects.filter(p => p.id !== entry.id)];
+        return entry;
+      });
+    },
+    touchProject(id, patch = {}) {
+      return update(data => {
+        const idx = data.projects.findIndex(p => p.id === id);
+        if (idx < 0) return null;
+        const prev = data.projects[idx];
+        const next = {
+          ...prev,
+          lastActiveAt: patch.lastActiveAt ?? new Date().toISOString(),
+          ...(Object.hasOwn(patch, 'checkpointSummary') ? { checkpointSummary: patch.checkpointSummary } : {}),
+          ...(Object.hasOwn(patch, 'activePlan') ? { activePlan: patch.activePlan } : {})
+        };
+        data.projects = [next, ...data.projects.filter((_, i) => i !== idx)];
+        return next;
+      });
+    },
+    forgetProject: id => update(data => { data.projects = data.projects.filter(p => p.id !== id); data.planRunners = data.planRunners?.filter(r => r.projectId !== id); }),
+    // Default folder for new works; the user can change it in the workbench.
+    projectsRoot: () => load().projectsRoot ?? defaultProjectsRoot(),
+    projectsRootIsDefault: () => !load().projectsRoot,
+    setProjectsRoot: dir => update(data => { if (dir) data.projectsRoot = dir; else delete data.projectsRoot; return data.projectsRoot ?? defaultProjectsRoot(); }),
+    lanAccess: () => load().lanAccess,
+    setLanAccess: enabled => update(data => { data.lanAccess = Boolean(enabled); return data.lanAccess; }),
+    // Deleted works are moved here, not erased, so a mistaken delete can be undone by opening the folder again.
+    trashDir: path.join(home, 'trash'),
+    hosts: () => load().hosts.map(({ tokenHash, ...rest }) => rest),
+    addHost(name) {
+      if (typeof name !== 'string' || !/^[\w.-]{1,64}$/.test(name)) throw Error('宿主名称须为 1–64 位字母、数字或 ._-');
+      const token = 'obh_' + randomBytes(24).toString('base64url');
+      update(data => {
+        if (data.hosts.some(h => h.name === name && !h.revoked)) throw Error('已有同名宿主凭据，请先撤销：' + name);
+        data.hosts.push({ name, tokenHash: digest(token).toString('hex'), created: new Date().toISOString(), revoked: null });
+      });
+      return token;
+    },
+    // Handshake facts per live credential: what the host said, and what it has proved.
+    recordHost(name, change) {
+      return update(data => {
+        const host = data.hosts.find(h => h.name === name && !h.revoked);
+        if (!host) return null;
+        change(host);
+        const { tokenHash, ...rest } = host;
+        return rest;
+      });
+    },
+    revokeHost(name) {
+      return update(data => {
+        const live = data.hosts.filter(h => h.name === name && !h.revoked);
+        if (!live.length) throw Error('找不到有效的宿主凭据：' + name);
+        for (const host of live) host.revoked = new Date().toISOString();
+        return live.length;
+      });
+    },
+    // Read on every request so revocation takes effect without restarting.
+    verifyHost(token) {
+      if (typeof token !== 'string' || !token) return null;
+      const presented = digest(token);
+      for (const host of load().hosts) {
+        if (host.revoked) continue;
+        const stored = Buffer.from(host.tokenHash, 'hex');
+        if (stored.length === presented.length && timingSafeEqual(stored, presented)) return host.name;
+      }
+      return null;
+    },
+    // Browser sessions survive a service restart; only hashes are stored.
+    createSession(ttlMs, meta = {}) {
+      const token = randomBytes(32).toString('base64url');
+      const file = path.join(home, 'sessions.json');
+      let list = [];
+      try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+      list = list.filter(s => s.expires > Date.now());
+      const scope = meta?.scope === 'review_only' ? 'review_only' : 'full';
+      list.push({ hash: digest(token).toString('hex'), expires: Date.now() + ttlMs, ...(scope !== 'full' ? { scope } : {}) });
+      const tmp = file + '.' + randomUUID() + '.tmp';
+      fs.writeFileSync(tmp, JSON.stringify(list) + '\n', { mode: 0o600 });
+      fs.renameSync(tmp, file);
+      return token;
+    },
+    sessionInfo(token) {
+      if (typeof token !== 'string' || !token) return null;
+      let list = [];
+      try { list = JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')); } catch { return null; }
+      const presented = digest(token);
+      const hit = list.find(s => s.expires > Date.now() && (() => {
+        const stored = Buffer.from(s.hash, 'hex');
+        return stored.length === presented.length && timingSafeEqual(stored, presented);
+      })());
+      return hit ? { scope: hit.scope ?? 'full' } : null;
+    },
+    verifySession(token) {
+      return Boolean(this.sessionInfo(token));
+    },
+    serviceFile: path.join(home, 'service.json')
+  };
+}

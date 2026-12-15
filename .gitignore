@@ -1,0 +1,54 @@
+# Private project material and local review tools
+doc/
+docs/
+/交付/
+/bin/build-shot-review.js
+/distribution/replay-production.mjs
+
+# Local-only adapter and its fixtures
+/plugins/mivo-local/
+/distribution/build-mivo-local.mjs
+/distribution/mivo-local-build/
+/test/mivo-local.test.js
+/test/mivo-parameters.test.js
+/test/fixtures/mivo-*
+
+# Generated packages, runtime copies and caches
+/dist/
+/plugins/cindy/node/openbacklot/
+*.cindy
+dsh-plugin-openbacklot-*.zip
+OpenBacklot-*-source.zip
+*.tgz
+node_modules/
+coverage/
+__pycache__/
+*.py[cod]
+*.log
+
+# Local credentials, project state and developer settings
+.env
+.env.*
+!.env.example
+.npmrc
+*.pem
+*.key
+*.p12
+*.pfx
+*.token
+.dsh/
+.openbacklot/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+*.sqlite3
+*.sqlite3-*
+.ob-*/
+.agents/
+.claude/
+.codex/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

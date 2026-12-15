@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "OpenBacklot 开放片场",
+    "description": "在 DeepSeek Harness 里写剧本、拆分镜、对比镜头和剪辑本机素材。在浏览器工作台审核版本。合成需要 FFmpeg 和 ffprobe，出图和生成视频需另接媒体工具。"
+  }
+}
