@@ -136,6 +136,9 @@ export function classifyShotRisk(shot = {}) {
  * requirements 用能力表里已有的字段再筛一遍（参考图张数、原生声音）。画幅和时长不在能力表里，由调用方在目录层面处理。
  * 默认只返回首选、一个备选和一条主要理由；includeRanking 为 true 时附完整排名。
  */
+// 实测记录少于这个数时只把分子分母摆出来，不拿它改排序。
+export const MIN_OUTCOME_SAMPLES = 5;
+
 export function recommendModelRoute({
   shot = {},
   availableFamilies = null,
@@ -164,13 +167,9 @@ export function recommendModelRoute({
     return !why;
   });
 
+  // 只用同一类镜头的实测记录。别的类型拍得好不好，说明不了这一类。
   const statsMap = new Map();
-  for (const s of outcomeStats || []) {
-    if (s.shotRisk === shotRisk || s.shotRisk === 'general') {
-      const prev = statsMap.get(s.family);
-      if (!prev || s.shotRisk === shotRisk) statsMap.set(s.family, s);
-    }
-  }
+  for (const s of outcomeStats || []) if (s.shotRisk === shotRisk) statsMap.set(s.family, s);
 
   const ranked = pool.map(family => {
     const profile = MODEL_FAMILY_PROFILES[family];
@@ -179,12 +178,15 @@ export function recommendModelRoute({
     let finalScore = staticScore;
     let empiricalNote = null;
     if (emp && emp.total >= 1 && emp.passRate != null) {
-      // 贝叶斯平滑融合（Beta 先验强度 K=2.5 锚定静态能力分）：样本少时平滑防误杀，连败后显著降权
-      const priorStrength = 2.5;
-      const priorRate = Math.min(0.98, Math.max(0.2, staticScore / 5));
-      const posteriorRate = (emp.passed + priorStrength * priorRate) / (emp.total + priorStrength);
-      finalScore = posteriorRate * 5;
-      empiricalNote = `本作品「${shotRisk}」历史通过 ${emp.passed}/${emp.total}（${Math.round(emp.passRate * 100)}%，贝叶斯修正 ${Math.round(posteriorRate * 100)}%）`;
+      empiricalNote = `本作品同类镜头用它拍过并审出结论的有 ${emp.total} 版，通过 ${emp.passed} 版`;
+      if (emp.total >= MIN_OUTCOME_SAMPLES) {
+        // 贝叶斯平滑融合（Beta 先验强度 K=2.5 锚定静态能力分）：样本少时平滑防误杀，连败后显著降权
+        const priorStrength = 2.5;
+        const priorRate = Math.min(0.98, Math.max(0.2, staticScore / 5));
+        const posteriorRate = (emp.passed + priorStrength * priorRate) / (emp.total + priorStrength);
+        finalScore = posteriorRate * 5;
+        empiricalNote += '，已计入评分';
+      } else empiricalNote += `，不足 ${MIN_OUTCOME_SAMPLES} 版，不影响排序`;
     }
     return {
       family,
@@ -200,6 +202,8 @@ export function recommendModelRoute({
   }).sort((a, b) => b.score - a.score);
 
   const recommended = ranked[0] ?? null;
+  const records = [...statsMap.values()].filter(s => s.total >= 1 && scoped.includes(s.family) && MODEL_FAMILY_PROFILES[s.family])
+    .map(s => ({ family: s.family, label: MODEL_FAMILY_PROFILES[s.family].label, passed: s.passed, total: s.total, counted: s.total >= MIN_OUTCOME_SAMPLES }));
   // 目录未核实时不知道别的型号能不能用，备选和切换建议一律不出。
   const alternatives = catalog === 'known' ? ranked.slice(1, 2) : [];
   const switchSuggested = Boolean(catalog === 'known' && currentFamily && recommended && recommended.family !== currentFamily);
@@ -234,6 +238,9 @@ export function recommendModelRoute({
     alternatives,
     switchSuggested,
     reasons: [reason],
+    // 依据：有本作品同类镜头的实测记录时列出分子分母；没有就是只按能力表。
+    basis: records.length ? 'project_record' : 'capability_rules',
+    ...(records.length ? { records } : {}),
     ...(!recommended && filtered.length ? { filtered } : {}),
     ...(includeRanking ? { ranking: ranked, ...(filtered.length ? { filtered } : {}) } : {})
   };

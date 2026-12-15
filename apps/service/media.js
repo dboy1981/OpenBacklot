@@ -35,7 +35,7 @@ import { pendingWarnings, warningGuidance } from './board-warnings.js';
 import { isBoardWaived } from './board-waivers.js';
 import { viewFor, sceneLock } from '../../packages/production/scene-look.js';
 import { isBatch, bracedDialogue } from '../../packages/production/scene-batch.js';
-import { recommendModelRoute, classifyShotRisk } from '../../packages/production/model-routing-matrix.js';
+import { recommendModelRoute } from '../../packages/production/model-routing-matrix.js';
 import { classifySingleShotTier } from '../../packages/production/shot-tier-compiler.js';
 import { syncPromptImageTags, stripPromptImageTags, videoRequestText, withoutSubmissionMark } from '../../packages/production/shot-prompt-template.js';
 import { renderWebMotion as renderWebMotionVideo, WEB_MOTION_TEMPLATES } from '../../packages/media/web-motion.js';
@@ -49,6 +49,7 @@ import { submissionExpression } from '../../packages/production/shot-prompt-temp
 import { adjacentInScene, creativeContextFor, priorIssues } from './shot-context.js';
 import { stagingAnchor, stagingFrame } from './staging-frame.js';
 import { previzTrigger, actingFailTrigger, recommendFailureStrategy } from './take-failures.js';
+import { modelOutcomes, matrixStats, repairCases, precedentFor } from './experience.js';
 import { buildCharacterRefs, createPortraitAssetCache, enrichGateShots, extractTailState, versionMatchesShot, shotBindingMark, pickGoldenAnchors } from './shot-refs.js';
 
 const need = (ok, message, details) => { if (!ok) throw new ProjectError('INVALID', message, details); };
@@ -1196,8 +1197,17 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
         const requirements = requirementReport(project,episode,board);
         // 换过哪些版本、当时记下的原因。只读；没换过版的不出现。
         const decisions = decisionTrail(project,episode,board);
+        // 经验的依据：各型号在本作品里实际拍出的结果，和已经做过的返修。按整部作品算，只读；用户关了“反馈整理”就不出现。
+        let experience = null;
+        if (project.suggestions?.enabled?.() !== false) {
+          try {
+            const boardOf = n => n === episode ? board : storyboard(project,n);
+            const models = modelOutcomes(project,boardOf), repairs = repairCases(project,boardOf);
+            if (models || repairs.length) experience = {scope:'project',...(models && {models}),...(repairs.length && {repairs:repairs.slice(-12)})};
+          } catch {}
+        }
         return {projectId:input.projectId,episode,storyboardRevision:board.revision,
-          audit:{...episodeAudit(project,episode,board),...(requirements && {requirements}),...(decisions && {decisions})}};
+          audit:{...episodeAudit(project,episode,board),...(requirements && {requirements}),...(decisions && {decisions}),...(experience && {experience})}};
       }
       if (input.query !== undefined) {
         need(typeof input.query === 'string' && input.query.trim() && input.query.length <= 120 &&
@@ -1349,17 +1359,27 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
           nativeAudio: route?.route?.nativeAudio === true && Boolean(target.shot?.line?.trim()) && target.shot?.speech_mode !== 'voiceover'
         }
       };
-      const failureStrategy = input.includeDetails === true && target.use === 'video' && target.shot && failed.total >= 2
+      // 经验只在用得上的时候才算：连续失败要分流，或开了按镜头选型号。用户关掉“反馈整理”后一概不用，流程照旧。
+      const boardOf = n => storyboard(project, n);
+      const useExperience = wantsModelAdvice && project.suggestions?.enabled?.() !== false;
+      let outcomeStats = [];
+      if (useExperience) { try { outcomeStats = matrixStats(modelOutcomes(project, boardOf)); } catch {} }
+      let failureStrategy = input.includeDetails === true && target.use === 'video' && target.shot && failed.total >= 2
         ? recommendFailureStrategy({
             shot: target.shot,
             versions: slotVersions,
             reviews: slotReviews,
             ...adviceScope,
-            outcomeStats: null ?? [],
+            outcomeStats,
             policy: previzPolicy,
             hasUsablePartial: slotVersions.some(v => Array.isArray(v.usableRanges) && v.usableRanges.length > 0)
           })
         : null;
+      if (failureStrategy && useExperience) {
+        // 这一镜反复出的是哪类问题，本作品里同类问题上次是怎么处理的。没有先例就不附。
+        const kind = Object.entries(failureStrategy.counts).sort((a, b) => b[1] - a[1]).find(([, n]) => n > 0)?.[0];
+        try { const precedent = kind && precedentFor(repairCases(project, boardOf), kind); if (precedent) failureStrategy = { ...failureStrategy, precedent }; } catch {}
+      }
       const policyPreviz = previzPolicy.videoMode === 'always' ||
         (previzPolicy.videoMode === 'complex_shots' && target.shot && isComplexShot(target.shot));
       const previzDecisionMode = previzPolicy.videoMode === 'disabled' ? 'disabled'
@@ -1397,7 +1417,7 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
           modelMatrixAdvice = recommendModelRoute({
             shot: target.shot,
             ...adviceScope,
-            outcomeStats: null ?? []
+            outcomeStats
           });
         } catch {}
       }
@@ -1890,28 +1910,6 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
       project.media.decide(input.mediaId, verdict, options);
       const updated = project.media.getMedia(input.mediaId);
       if (verdict === 'accepted') notifyAssetAccepted(project, updated.slot, updated, caller.actor);
-      if ((verdict === 'accepted' || verdict === 'rejected') && project.lineage?.recordModelOutcome) {
-        try {
-          const at = parseSlot(updated.slot ?? '');
-          if (at?.scope === 'shot' && at.use === 'video') {
-            const gen = updated.generation ? project.media.generation(updated.generation) : null;
-            const rawModel = gen?.reportedModel || updated.inputs?.reportedModel || updated.inputs?.route?.modelId || '';
-            const family = rawModel ? detectVideoModelFamily({ modelName: rawModel, route: { modelId: rawModel } }) : null;
-            if (family && family !== 'generic') {
-              const shot = storyboard(project, at.episode).shots.find(x => x.id === at.shotId) ?? {};
-              project.lineage.recordModelOutcome({
-                family,
-                shotRisk: classifyShotRisk(shot),
-                episode: at.episode,
-                shotId: String(at.shotId),
-                mediaId: updated.id,
-                outcome: verdict,
-                note: 'user_decision'
-              });
-            }
-          }
-        } catch {}
-      }
       return { projectId: project.manifest.projectId, media: updated };
     },
     // The user resolves a generation whose outcome stayed unknown (e.g. the provider has no record of it)

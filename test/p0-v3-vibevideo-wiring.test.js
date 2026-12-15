@@ -356,11 +356,14 @@ test('P0-2: Schema v26 原话锚点、零配置渠道自发现、L1 闪烁零抽
   });
   assert.equal(failRev.review.outcome, 'fail');
 
-  // 准备返修时应自动注入持久化的 P-NEF repairMemory，且 modelMatrixAdvice 已读取实测失败记录做贝叶斯修正
+  // 准备返修时，型号建议读得到刚才那次审片：这张订单回报了型号、拍出的这一版审片没过，算一个样本。
+  // 记录是从订单和审片现算的，一版不够数，只摆出来，不改排序。
   const prepRepair = await mcpCall('prepare_generation', {
     projectId: pid, episode: 1, shot: 2, use: 'video', repairMediaId: attFlicker.media.id
   });
   assert.ok(prepRepair.request?.prompt);
+  assert.equal(prepRepair.modelMatrixAdvice.basis, 'project_record');
+  assert.deepEqual(prepRepair.modelMatrixAdvice.records.map(r => [r.family, r.passed, r.total, r.counted]), [['seedance', 0, 1, false]]);
 
   // 对第 3 镜切格首帧执行高置信审片通过，使其沉淀进 visual_anchors，随后在第 2 集验证跨集自动挂载 golden_anchor
   const s3FirstFrameId = slicedRes.attached.find(a => a.seq === 3).mediaId;

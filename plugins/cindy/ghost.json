@@ -16,7 +16,7 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.61",
+  "version": "0.40.62",
   "releaseNotes": "新增 DeepSeek Harness 安装包和通用 MCP 浏览器审核入口。Cindy 插件与 DeepSeek 插件现统一从 dboy1981/OpenBacklot 获取更新，支持在同一工作区接续制作。",
   "entry": "main.js",
   "command": "openbacklot",

@@ -37,6 +37,7 @@ import { cutSlot, cutScopeMatches, continuityTake } from './cut-selection.js';
 import { readStoryboard as storyboard } from './plan-storyboard.js';
 import { createPortraitAssetCache, versionMatchesShot } from './shot-refs.js';
 import { cutProblems } from './requirement-evidence.js';
+import { repairCases, precedentFor } from './experience.js';
 import { loadSongTimeline } from './song.js';
 import { selectedLocalScore, scorePlan } from './local-score.js';
 import { classifyShotRisk } from '../../packages/production/model-routing-matrix.js';
@@ -2317,8 +2318,16 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const existing = project.media.findByInput(slot, 'manifestDigest', planned.digest);
       // Actions already confirmed on source footage that this cut trimmed away. Read-only; absent when every one made it in.
       const cutCheck = media => {
-        try { const [check] = media ? cutProblems(project, episode, storyboard(project, episode, cut?.id), media) : []; return check ? { cutCheck: check } : {}; }
-        catch { return {}; }
+        try {
+          const [check] = media ? cutProblems(project, episode, storyboard(project, episode, cut?.id), media) : [];
+          if (!check) return {};
+          // 同一类剪辑问题本作品里以前是怎么处理的。没有先例、或用户关了“反馈整理”，就不附。
+          let precedent = null;
+          if (project.suggestions?.enabled?.() !== false) {
+            try { precedent = precedentFor(repairCases(project, n => storyboard(project, n)), check.items?.[0]?.state, { skip: c => c.output === check.output && c.to === check.version }); } catch {}
+          }
+          return { cutCheck: { ...check, ...(precedent && { precedent }) } };
+        } catch { return {}; }
       };
       if (existing && !input.force) {
         return { projectId: project.manifest.projectId, reused: true, render: null, media: existing, warnings: planned.warnings, ...cutCheck(existing),

@@ -246,4 +246,20 @@ test('真实合成：同一条原片先整段用、再剪早 0.5 秒，后一版
   assert.equal(fixed.cutCheck, undefined);
   assert.deepEqual((await audit()).cuts.map(c => [c.version, c.problems]), [[3, 0]]);
   assert.equal((await agent('compose_episode', { projectId: pid, episode: 1, action: 'status' })).cutChecks, undefined);
+
+  // 又剪短了一次：这回回执里带上先例，上次同样的问题是改剪辑解决的，没有新增视频订单。
+  const again = await compose({ shots: [{ seq: 1, in: 0, out: 4 }, { seq: 2, in: 0, out: 3.5 }] });
+  assert.equal(again.render.state, 'done', again.render.error?.message);
+  assert.equal(again.cutCheck.items[0].state, 'cut_off');
+  assert.deepEqual([again.cutCheck.precedent.problem, again.cutCheck.precedent.total, again.cutCheck.precedent.resolved], ['cut_off', 1, 1]);
+  assert.equal(again.cutCheck.precedent.text, '本作品里「动作被剪掉一截」这类问题处理过 1 次：改剪辑 1 次，之后复核通过 1 次（被采纳 0 次），没有新增视频订单。');
+  assert.deepEqual(again.cutCheck.precedent.samples.map(x => [x.where, x.handling, x.result, x.newVideoOrders]), [['第 1 集第 2 镜', 'recut', 'pass', 0]]);
+  // 第一次剪短的时候还没有先例：那时的回执里没有这一项（上面 early.cutCheck 已核对过全部字段）。
+  assert.equal(early.cutCheck.precedent, undefined);
+  // 关掉“反馈整理”：核对结果照给，先例不附。
+  const off = await fetch(svc.url + `/api/projects/${pid}/preferences/suggestions`, { method: 'POST', headers: { cookie, origin: svc.url, 'content-type': 'application/json' }, body: JSON.stringify({ action: 'configure', enabled: false }) });
+  assert.equal(off.status, 200);
+  const quiet = await compose({ shots: [{ seq: 1, in: 0, out: 4 }, { seq: 2, in: 0, out: 3.5 }] });
+  assert.equal(quiet.cutCheck.problems, 1);
+  assert.equal(quiet.cutCheck.precedent, undefined);
 });

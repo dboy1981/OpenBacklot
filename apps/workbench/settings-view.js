@@ -107,7 +107,7 @@ function suggestionPanel(url, data, stages, refresh) {
         text: [job.error || (active ? phaseLabel[job.phase] : '本轮归纳完成，得到 ' + job.count + ' 条候选'),
           job.skipped ? job.skipped + ' 条未通过校验' : null, job.taskId && 'Cindy 任务 ' + job.taskId].filter(Boolean).join(' · ')
       }) : null) : null,
-    cards.length ? cards : h('p', { class: 'small muted', text: data.enabled ? '还没有待确认建议。两个独立镜头或文字任务出现相似意见后，可在这里核对原话。' : '本作品已关闭反馈整理。' }),
+    cards.length ? cards : h('p', { class: 'small muted', text: data.enabled ? '还没有待确认建议。两个独立镜头或文字任务出现相似意见后，可在这里核对原话。' : '本作品已关闭反馈整理，返修先例和型号实测记录也不再提示。' }),
     cards.length > 1 ? merge : null);
 }
 
