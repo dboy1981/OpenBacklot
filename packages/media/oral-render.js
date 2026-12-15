@@ -134,11 +134,18 @@ export async function renderOralCut({ sources, images = [], plan, output, mode =
     if (srt) fs.writeFileSync(sub, srt);
     const inputs = [...groups, ...pictures.values()].flatMap(({ file }) => ['-i', path.resolve(file.path)]);
     const preview = mode === 'preview';
-    await run('ffmpeg', ['-nostdin', '-v', 'error', ...inputs, ...(srt ? ['-f', 'srt', '-i', sub] : []),
-      '-filter_complex_script', script, '-map', `[base${pictures.size}]`, '-map', '[voice]',
+    const render = graphOption => run('ffmpeg', ['-nostdin', '-v', 'error', ...inputs, ...(srt ? ['-f', 'srt', '-i', sub] : []),
+      graphOption, script, '-map', `[base${pictures.size}]`, '-map', '[voice]',
       ...(srt ? ['-map', `${groups.length + pictures.size}:s:0`, '-c:s', 'mov_text', '-disposition:s:0', 'default'] : []),
       '-c:v', 'libx264', '-r', String(fps), '-pix_fmt', 'yuv420p', '-preset', preview ? 'veryfast' : 'medium',
       '-crf', preview ? '27' : '19', '-c:a', 'aac', '-b:a', preview ? '128k' : '192k', '-movflags', '+faststart', part], { step, signal });
+    try {
+      await render('-/filter_complex');
+    } catch (error) {
+      // Older FFmpeg builds predate the option-file syntax. Retry only a parser rejection.
+      if (!error.message.includes("Unrecognized option '/filter_complex'")) throw error;
+      await render('-filter_complex_script');
+    }
     const { video, audio, duration, subtitles: tracks } = await probe(part, { step, signal });
     const tolerance = 1 / fps + 0.025;
     if (video?.width !== width || video.height !== height || !video.duration || !audio?.duration ||

@@ -131,11 +131,13 @@ test('服务闭环：analyze_song → 节拍核对音轨 → 分镜指南带音�
     const g2 = await uc.getWritingGuide({ kind: 'storyboard', projectId: pid, episode: 2 });
     assert.equal(g2.musicTimeline, undefined);
 
-    const check = await uc.manageProject({ action: 'analyze_song', mode: 'check_cuts', projectId: pid, episode: 1, options: { shots: [{ duration: 15 }, { duration: 7.5 }, { duration: 7.6 }, { duration: 11.9 }] } });
+    // 第三个切点放在两拍正中，避免 MP3 解码的拍点偏差跨过 80 ms 判定边界。
+    const shots = [15, 7.5, 7.5 + BEAT / 2, 12 - BEAT / 2].map(duration => ({ duration }));
+    const check = await uc.manageProject({ action: 'analyze_song', mode: 'check_cuts', projectId: pid, episode: 1, options: { shots } });
     assert.equal(check.cutCount, 3);
     assert.equal(check.cuts[0].onBeat, true);
     assert.equal(check.cuts[1].onDownbeat, true);
-    assert.ok(check.offBeat.length >= 1);
+    assert.deepEqual(check.offBeat.map(cut => cut.afterShot), [3]);
 
     const got = await uc.manageProject({ action: 'analyze_song', projectId: pid, episode: 1 });
     assert.equal(got.lyrics.lines.length, 2);
