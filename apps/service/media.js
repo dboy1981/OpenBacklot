@@ -42,7 +42,7 @@ import { remuxSubtitles } from '../../packages/media/compose.js';
 import { createPilotTrimmer, pilotCommit } from './pilot-trim.js';
 import { repairTakeLocal, spliceTakesLocal, sliceStoryboardGrid, retimeSrtText, retimeTimeline } from '../../packages/media/post-repair.js';
 import { inspectGate } from '../../packages/production/shot-gates.js';
-import { compactRepairNote, compileVideoPrompt, detectVideoModelFamily } from '../../packages/production/model-prompt.js';
+import { compactRepairNote, compileVideoPrompt, detectVideoModelFamily, VIDEO_FAMILY_KNOWLEDGE } from '../../packages/production/model-prompt.js';
 import { submissionExpression } from '../../packages/production/shot-prompt-template.js';
 import { adjacentInScene, creativeContextFor, priorIssues } from './shot-context.js';
 import { stagingAnchor, stagingFrame } from './staging-frame.js';
@@ -798,21 +798,32 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
     return request;
   }
   // 分镜正文是与模型无关的写法；这里按实际路由换成该模型官方要求的格式（支持 H3 / Hailuo / Seedance / Kling / Wan / Veo / Vidu）。
+  // 站位帧和道具图要在提示词里说明用途才有用，说明不了就不带。真的去掉了才留记录，让 Agent 看得到这次少了什么。
+  function dropUnexplainedRefs(request, reason) {
+    if (!Array.isArray(request?.references)) return;
+    const removed = request.references.filter(r => r.role === 'staging' || r.role === 'prop');
+    if (!removed.length) return;
+    request.references = request.references.filter(r => !removed.includes(r));
+    request.referencesRemoved = removed.map(r => ({ mediaId: r.mediaId, name: r.name, role: r.role,
+      use: r.role === 'staging' ? '延续上一镜的站位和间距' : '道具造型', reason }));
+  }
   function formatForModel(request, route) {
     const parts = request?.promptParts;
     if (!parts || !route?.ok) {
-      if (Array.isArray(request?.references)) request.references = request.references.filter(r => r.role !== 'staging' && r.role !== 'prop');
+      // 白模预演、人脸降级和缺参考图时的文字补位都沿用通用提示词。
+      dropUnexplainedRefs(request, parts ? '还没有可用的出片路线，提示词没有按型号重写'
+        : request?.referenceVideo ? '这次用白模预演定站位和动作，提示词没有按型号重写'
+        : request?.faceFallbackApplied ? '这次是人脸拦截后的降级稿，只保留场景参考'
+        : '有角色缺参考图，改用文字描述补位，提示词没有按型号重写');
       return request;
     }
     const compiled = compileVideoPrompt(route, { ...parts, references: request.references ?? [], firstFrame: request.firstFrame ?? null, lastFrame: request.lastFrame ?? null });
     if (!compiled) {
-      // 站位帧和道具图要在提示词里说明用途才有用；未命中具名模型编译器时先不带。
-      if (Array.isArray(request?.references)) request.references = request.references.filter(r => r.role !== 'staging' && r.role !== 'prop');
+      dropUnexplainedRefs(request, '当前路线的型号没有对应的写法，沿用通用提示词，没有位置交代这类参考的用途');
       return request;
     }
-    if (!compiled.keepStagingPropRefs && Array.isArray(request?.references)) {
-      request.references = request.references.filter(r => r.role !== 'staging' && r.role !== 'prop');
-    }
+    if (!compiled.keepStagingPropRefs)
+      dropUnexplainedRefs(request, (VIDEO_FAMILY_KNOWLEDGE[compiled.promptFormat]?.label ?? compiled.promptFormat) + ' 的写法不交代这类参考的用途');
     request.prompt = compiled.prompt;
     // Named model compilers rebuild the prompt. Preserve precisely the pinned
     // source interval and its local mask constraints through that rewrite.

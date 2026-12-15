@@ -39,23 +39,51 @@ export function episodeAudit(project, episode, board) {
   const accepted = { count:0, fromOrder:0, localReuse:0, unlinked:0, stale:0 };
   const reuse = v => v.source === 'local_repair' && Boolean(v.inputs?.repairedFrom) ||
     v.source === 'local-static-25d' && Boolean(v.inputs?.static25d);
+  // 从当前版本继续还要做多少。每镜只归一类：能复用、原单未结、有候选待看、要补拍。
+  const open = new Set(generations.filter(g => ['reserved','submitted','unknown'].includes(g.state)).map(g => g.slot));
+  const left = { reuse:[], waiting:[], verify:[], retake:[] };
   for (const shot of board.shots) {
-    const slot = bySlot.get(shotSlot(episode,shot.id,'video'));
+    const key = shotSlot(episode,shot.id,'video');
+    const slot = bySlot.get(key);
     const take = slot?.versions.find(v => v.id === slot.accepted);
-    if (!take) continue;
-    if (versionMatchesShot(project,shot,take,portraits) === false) { accepted.stale++; continue; }
-    accepted.count++;
-    if (reuse(take)) accepted.localReuse++;
-    else if (linked.has(take.id)) accepted.fromOrder++;
-    else accepted.unlinked++;
+    const current = take && versionMatchesShot(project,shot,take,portraits) !== false;
+    if (take && !current) accepted.stale++;
+    if (current) {
+      accepted.count++;
+      if (reuse(take)) accepted.localReuse++;
+      else if (linked.has(take.id)) accepted.fromOrder++;
+      else accepted.unlinked++;
+      left.reuse.push(shot.seq);
+      continue;
+    }
+    // 基于旧分镜的采纳版不算复用。未结的原单先查，不再下新单。
+    if (open.has(key)) { left.waiting.push(shot.seq); continue; }
+    // 没被判失败的候选，或失败但标出了可用片段的版本，都值得先看片试剪。
+    const worthLook = (slot?.versions ?? []).some(v => v.state === 'candidate' && versionMatchesShot(project,shot,v,portraits) !== false &&
+      (last.get(v.id)?.outcome !== 'fail' || v.usableRanges?.length || last.get(v.id)?.highlights?.length));
+    (worthLook ? left.verify : left.retake).push(shot.seq);
   }
+  const closed = orders.first + orders.retakes;
+  const remaining = {
+    reuse:left.reuse.length, waiting:left.waiting.length, verify:left.verify.length, retake:left.retake.length,
+    ...(left.waiting.length && {waitingShots:left.waiting.slice(0,12)}),
+    ...(left.verify.length && {verifyShots:left.verify.slice(0,12)}),
+    ...(left.retake.length && {retakeShots:left.retake.slice(0,12)}),
+    // 候选都能用时只补拍 retake；都不能用时还要加上 verify。原单未结的镜不计入新增。
+    newVideoCalls:{ifCandidatesWork:left.retake.length, ifCandidatesFail:left.retake.length + left.verify.length},
+    // 重试余量只看本集已结订单的实际重拍比例，没有历史就不估。
+    retakeRatio:orders.first ? Math.round(orders.retakes / orders.first * 100) / 100 : null,
+    fromScratch:{videoCalls:board.shots.length},
+    // 这里只数镜头视频。首帧、定妆图和配音没有估，合拍批次会让请求数更少。金额没有可靠报价，不折算。
+    unit:'shot_video',notCounted:['image','voice'],cost:null
+  };
   const usage = project.media.episodeUsage(episode);
   return {shots:board.shots.length,versions:versions.length,orders,
     reviews:{records:reviews.length,versions:last.size,rechecks,afterPending,
       passed:[...last.values()].filter(r=>r.outcome==='pass').length,
       failed:[...last.values()].filter(r=>r.outcome==='fail').length},
     usableVersions:versions.filter(v => v.usableRanges?.length || last.get(v.id)?.highlights?.length).length,
-    localVersions:versions.filter(reuse).length,accepted,
+    localVersions:versions.filter(reuse).length,accepted,remaining,
     reuseRate:accepted.count && !accepted.unlinked ? accepted.localReuse/accepted.count : null,
     ...usage};
 }

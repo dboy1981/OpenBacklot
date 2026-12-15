@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {ProjectError} from '../../packages/project/index.js';
 import {run} from '../../packages/media/tools.js';
 import {readIndex} from './edit-vision.js';
+import {compileFootageQuery,matchFootage} from '../../packages/production/footage-query.js';
 
 const need=(ok,msg,code='INVALID')=>{if(!ok)throw new ProjectError(code,msg)};
 const ms=n=>Math.round(n*1000)/1000;
@@ -69,28 +70,30 @@ export async function scanShots(p,a,file,spec){
     pending:windows.filter(w=>!w.indexed).length,windows:windows.slice(offset,offset+count)};
 }
 
-function candidates(s,index,query,id){
+function candidates(s,index,query,id,exact=false){
   need(typeof query==='string'&&query.length<=100,'查询关键词无效');
   const terms=query.split(/[,，、\s]+/).map(norm).filter(Boolean);
+  const compiled=compileFootageQuery(query,{exact});
   const hits=[];
   for(const a of s.assets){
     if(id&&id!==a.id)continue;
     for(const row of index.get(a.id)??[]){
-      const label=norm([row.text,...row.tags].join(' '));
-      if(!terms.every(t=>label.includes(t)))continue;
+      const m=matchFootage([row.text,...row.tags].join('，'),compiled);
+      if(!m||m.ruledOut)continue;
       const rank=terms.filter(t=>row.tags.some(tag=>norm(tag)===t)).length;
       hits.push({id:a.id,name:a.name,kind:a.kind,start:row.start,end:row.end,text:row.text,
-        tags:row.tags,rank,firstTime:row.firstTime,lastTime:row.lastTime});
+        tags:row.tags,...(m.via&&{via:m.via}),rank,level:m.level,firstTime:row.firstTime,lastTime:row.lastTime});
     }
   }
-  return hits.sort((a,b)=>b.rank-a.rank||a.start-b.start);
+  // 原词命中在前，其次是标签命中多的。
+  return hits.sort((a,b)=>a.level-b.level||b.rank-a.rank||a.start-b.start);
 }
 
 export function searchLibrary(s,index,spec){
   const {offset,count}=page(spec);
-  const rows=candidates(s,index,spec.query??'',spec.id);
+  const rows=candidates(s,index,spec.query??'',spec.id,spec.exact===true);
   return {total:rows.length,indexed:index.size,assets:s.assets.filter(a=>['video','image'].includes(a.kind)).length,
-    hits:rows.slice(offset,offset+count).map(({rank,firstTime,lastTime,...hit})=>hit)};
+    hits:rows.slice(offset,offset+count).map(({rank,level,firstTime,lastTime,...hit})=>hit)};
 }
 
 // Measure real adjacent-frame luma changes around the sampled boundary.
@@ -128,7 +131,8 @@ export async function assemble(p,s,base,index,spec,file){
       need(typeof hit.text==='string'&&hit.text.length<=200,'选段说明无效');
     }else{
       need(typeof item.query==='string'&&norm(item.query),'请提供有效的动作关键词');
-      const rows=candidates(s,index,item.query,item.id);
+      // 这里选中就直接进粗剪，没有人核对，所以只按原词找。
+      const rows=candidates(s,index,item.query,item.id,true);
       const usable=rows.filter(r=>!picked.some(q=>q.id===r.id&&r.start<q.end&&r.end>q.start));
       hit=usable.find(r=>!picked.some(q=>q.id===r.id))??usable[0];
       if(!hit){

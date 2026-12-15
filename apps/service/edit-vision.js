@@ -6,6 +6,7 @@ import {frameAt,run} from '../../packages/media/tools.js';
 import {ProjectError} from '../../packages/project/index.js';
 import {visualSegments} from './edit-picture.js';
 import {clipTimes} from './edit-timeline.js';
+import {compileFootageQuery,matchFootage} from '../../packages/production/footage-query.js';
 
 const indexKey='edit-visual-index-v1';
 const round=n=>Math.round(n*1000)/1000;
@@ -132,13 +133,17 @@ export function searchIndex(s,index,cues,spec){
   const {query='',count=12,offset=0,scope='all'}=spec;
   check(typeof query==='string'&&query.length<=100&&Number.isInteger(count)&&count>0&&count<=50&&
     Number.isInteger(offset)&&offset>=0&&['all','visual','speech'].includes(scope),'查询条件无效');
-  const terms=query.split(/[,，、\s]+/).map(normalize).filter(Boolean);
+  // 近义词只用来找画面。字幕是原话，始终按原文匹配。
+  const wide=compileFootageQuery(query,{exact:spec.exact===true}),strict=compileFootageQuery(query,{exact:true});
   const rows=scope==='speech'?[]:timelineIndex(s,index);
   if(scope!=='visual')for(const q of cues)rows.push({from:q.start,to:q.end,text:q.text,origin:'subtitle',tags:[]});
-  const matches=rows.filter(row=>terms.every(t=>normalize([row.text,...row.tags].join(' ')).includes(t)))
-    .sort((a,b)=>a.from-b.from);
+  const matches=rows.flatMap(row=>{
+    const m=matchFootage([row.text,...row.tags].join('，'),row.origin==='subtitle'?strict:wide);
+    return m&&!m.ruledOut?[m.via?{...row,via:m.via}:row]:[];
+  }).sort((a,b)=>a.from-b.from);
   const assets=s.assets.filter(a=>['video','image'].includes(a.kind));
-  return {indexed:index.size,assets:assets.length,total:matches.length,hits:matches.slice(offset,offset+count)};
+  return {indexed:index.size,assets:assets.length,total:matches.length,hits:matches.slice(offset,offset+count),
+    ...(wide.expanded&&matches.some(m=>m.via)&&{expanded:wide.expanded})};
 }
 
 // Keep the selected interval intact across clip boundaries. The caller stores

@@ -35,6 +35,38 @@ export function detectVideoModelFamily(route) {
 
 export const isH3Route = route => detectVideoModelFamily(route) === 'minimax-h3';
 
+// 每个家族的写法依据什么、适用哪些版本、最近一次对照官方文档是哪天。
+// checked 为 null 表示写法来自早期开发，还没有人对照过官方文档；模型升级后从这里找该复核的家族。
+// refs 表示这套写法会不会在提示词里交代站位图和道具图的用途，不交代的家族提交时不带这两类参考。
+export const VIDEO_FAMILY_KNOWLEDGE = Object.freeze({
+  'minimax-h3': { label: 'MiniMax H3', versions: 'H3 / Hailuo 03（Ref2VA）', format: '六段式：主体定义、参考保留、逐镜描述、环境声、配乐；方括号运镜标签，单点切镜，<d> 台词', refs: true, sources: [], checked: null },
+  hailuo: { label: 'MiniMax / Hailuo', versions: 'Hailuo 02 及更早的导演模式', format: '方括号运镜标签加时序动作，精简否定句，保留镜尾动作', refs: false, sources: [], checked: null },
+  seedance: { label: 'Seedance', versions: '1.5 / 2.0 / 2.5', format: '保留 @图片N 角色锚定和时间码切镜，附参考角色说明与 Audio 摘要', refs: true, sources: [], checked: null,
+    observed: [{ date: '2026-12-02', note: '含真人脸的参考图会被拒（may contain real person）', where: 'packages/production/portrait-prompt.js' }] },
+  kling: { label: 'Kling', versions: '2.x / O1', format: '物理惯性与材质锚定，转换图号，补 Camera / Sound 指令', refs: true, sources: [], checked: null },
+  wan: { label: 'Wan', versions: '2.6 / 3.0', format: '多镜时间码格式，多镜时带 multi_shots=true', refs: false, sources: [], checked: null },
+  veo: { label: 'Google Veo', versions: '3 / 3.1', format: '精简物理变化描写，原生 Audio 提示', refs: false, sources: [], checked: null },
+  vidu: { label: 'Vidu', versions: 'Q3', format: '紧凑的 Beat 节拍结构', refs: true, sources: [], checked: null }
+});
+
+// 手册正文：供维护者在模型升级时查哪一家的写法该复核。
+export function modelKnowledgeManual() {
+  const out = ['# 视频模型写法的依据与核对日期', '',
+    '> 由 `packages/production/model-prompt.js` 生成。出片时 OB 会按所选型号自动换写法，平时不用读这份手册。',
+    '> “未核对”表示写法来自早期开发，还没有对照过官方文档。模型升级或出片异常时，先复核对应家族。', ''];
+  for (const [family, k] of Object.entries(VIDEO_FAMILY_KNOWLEDGE)) {
+    out.push(`## ${k.label}（${family}）`, '',
+      `- 适用版本：${k.versions}`,
+      `- 写法：${k.format}`,
+      `- 站位图和道具图：${k.refs ? '提示词里会交代用途，随请求提交' : '这套写法不交代用途，提交时不带，回包的 referencesRemoved 会列出'}`,
+      `- 官方文档：${k.sources.length ? k.sources.map(s => s.url ?? s.ref).join('；') : '未记录'}`,
+      `- 最近核对：${k.checked ?? '未核对'}`,
+      ...(k.observed ?? []).map(o => `- 实测（${o.date}）：${o.note}。见 ${o.where}`), '');
+  }
+  out.push('## 没有列出的型号', '', '型号名认不出时沿用分镜里的通用写法，不带站位图和道具图，回包会说明这次去掉了哪几张。', '');
+  return out.join('\n');
+}
+
 const esc = text => String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const stamp = seconds => {
   const total = Math.max(0, Number(seconds) || 0), s = Math.floor(total), ms = Math.round((total - s) * 1000);

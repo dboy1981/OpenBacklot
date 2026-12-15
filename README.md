@@ -14,8 +14,8 @@ OpenBacklot pulls up both takes and the ranges you marked. Your agent checks the
 
 Choose a client on the computer where you keep your footage. Clients connected to the same local workspace share projects, versions, and review decisions.
 
-- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Download DeepSeek ZIP](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.55/dsh-plugin-openbacklot-0.40.55.zip) · [Installation guide](plugins/deepseek/README.md)
-- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Download Cindy plugin](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.55/openbacklot-0.40.55.cindy) · [Beginner guide](plugins/cindy/GUIDE.md)
+- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Download DeepSeek ZIP](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.57/dsh-plugin-openbacklot-0.40.57.zip) · [Installation guide](plugins/deepseek/README.md)
+- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Download Cindy plugin](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.57/openbacklot-0.40.57.cindy) · [Beginner guide](plugins/cindy/GUIDE.md)
 - **Other MCP clients** — [Connect your agent](#connect-an-agent) over stdio. You can also [open the browser workbench](#run-from-source) on its own.
 
 Try this in chat. Your agent can write the script and storyboard before you set up any image or video models.
@@ -31,8 +31,8 @@ Open the one-time review link on the computer running OpenBacklot, or use the re
 Review each draft and take yourself, or let the agent continue within your permissions and budget. You can also pause at three milestones to approve the storyboard, the look of the film, and the rough cut.
 
 - **Plan the shots.** Turn the approved script into a storyboard. Preview the timing as an animatic and adjust the reveal before generating footage.
-- **Compare takes.** Review frames, mark usable ranges, and try a different cut. A preview can include a take you’re still considering. For the final episode render, each shot needs an approved video that matches the current storyboard.
-- **Pick up where you left off.** In a new chat, ask “Resume episode one of *The Last Tram*. Check pending jobs and show me what needs my approval.” The production sheet tracks accepted versions, jobs in progress, and decisions still open.
+- **Compare takes.** Review frames, mark usable ranges, and try a different cut. Ask the agent to find a moment by what happens in it; a search for “looks back” also finds footage logged as “turns her head” and says which wording matched. A preview can include a take you’re still considering. For the final episode render, each shot needs an approved video that matches the current storyboard.
+- **Pick up where you left off.** In a new chat, ask “Resume episode one of *The Last Tram*. Check pending jobs and show me what needs my approval.” The production sheet tracks accepted versions, jobs in progress, and decisions still open. Ask how much is left, and the agent reports which shots can be reused, which have takes waiting for review, and which need a reshoot, as a count of video generations rather than a price.
 - **Deliver the cut.** Find the first episode’s MP4 and SRT files in `04-交付/E001/` inside the project. For further editing, export FCPXML, OpenTimelineIO (OTIO), or a Jianying draft.
 
 <details>
@@ -51,6 +51,7 @@ Choose **新建纯剪辑项目** (new editing project) on the workbench home pag
 | A reaction comes too late | Replace two seconds of picture with another take while keeping the dialogue, music, and subtitles. |
 | An interview runs long | Import an SRT file or transcribe locally with Whisper. Audition repeated lines and pauses before trimming them. |
 | The opening feels slow | Compare cuts that start with the setting, a question, or a reaction. Preview each opening against the original. |
+| You like how another video is cut | Tell the agent to study it as a reference, not to cut it. OB measures where it cuts, holds, and brings sound in, with timecodes, and says what it could not see (no audio track, a cover image only). The reference never enters your material or your exports. |
 | Lyrics drift out of sync | Import LRC lyrics or align them to the vocal track. Correct individual words and reuse the timing across visual styles. |
 
 The workbench currently uses Chinese labels. The [English guide](plugins/cindy/GUIDE.md) walks you through the controls. For editing in English, describe the change to your agent in chat. The workbench’s built-in text shortcuts recognize common Chinese phrases.

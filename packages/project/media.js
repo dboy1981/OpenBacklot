@@ -31,6 +31,13 @@ export const reviewSchema = `
     state TEXT NOT NULL, step TEXT, progress TEXT, error TEXT, media TEXT, actor TEXT, created TEXT NOT NULL, updated TEXT NOT NULL);
 `;
 
+// Reference films are studied for their editing only. The registry keeps the observation, never the film,
+// and its digests (film and sampled frames) are refused wherever media enters the work.
+export const referenceSchema = `CREATE TABLE IF NOT EXISTS reference_films(
+  digest TEXT PRIMARY KEY, name TEXT NOT NULL, kind TEXT NOT NULL, record TEXT NOT NULL, frames TEXT NOT NULL,
+  actor TEXT, created TEXT NOT NULL, updated TEXT NOT NULL)`;
+export const REFERENCE_ONLY = '这条已登记为仅供分析的参考片，不能作为素材入片。确实要直接剪它时，先取消参考登记。';
+
 // Slots: shot/E001/<shotId>/<first_frame|video|voice>, asset/<name>/<portrait|sheet|voice_sample>
 // sheet: a character's multi-view (front, three-quarter, side, back, full body), drawn from the accepted portrait.
 export const SHOT_SLOTS = { first_frame: 'image', last_frame: 'image', video: 'video', voice: 'audio', previz_still: 'image', previz_video: 'video' };
@@ -107,6 +114,22 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
   const conflict = (message, details) => new ProjectError('CONFLICT', message, details);
   const media = id => db.prepare('SELECT * FROM media WHERE id=?').get(id);
   const generation = id => db.prepare('SELECT * FROM generations WHERE id=?').get(id);
+
+  db.exec(referenceSchema);
+  const referenceShape = r => r && ({ digest: r.digest, id: r.digest.slice(0, 16), name: r.name, kind: r.kind,
+    record: JSON.parse(r.record), frames: JSON.parse(r.frames), actor: r.actor, created: r.created, updated: r.updated });
+  const referenceFilms = () => db.prepare('SELECT * FROM reference_films ORDER BY created, rowid').all().map(referenceShape);
+  const referenceFilm = key => referenceShape(db.prepare('SELECT * FROM reference_films WHERE digest=? OR substr(digest,1,16)=?').get(key, key)) ?? null;
+  // A sampled frame is still the reference film's picture.
+  const referenceOwner = digest => referenceFilms().find(f => f.digest === digest || f.frames.some(x => x.digest === digest)) ?? null;
+  function saveReferenceFilm({ digest, name, kind, record, frames = [], actor = null }) {
+    const at = stamp();
+    db.prepare(`INSERT INTO reference_films VALUES (?,?,?,?,?,?,?,?)
+      ON CONFLICT(digest) DO UPDATE SET name=excluded.name, kind=excluded.kind, record=excluded.record, frames=excluded.frames, updated=excluded.updated`)
+      .run(digest, name, kind, JSON.stringify(record), JSON.stringify(frames), actor, at, at);
+    return referenceFilm(digest);
+  }
+  const releaseReferenceFilm = digest => db.prepare('DELETE FROM reference_films WHERE digest=?').run(digest).changes > 0;
 
   // Idempotent operation: the same ID and request return the first result; a different request is refused.
   function once(operationId, kind, request, work, replay = null) {
@@ -198,6 +221,7 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
 
   // The byte and file APIs share operation replay, digest de-duplication and version allocation.
   function registerMedia(slot, { bytes, digest, size, staged }, { kind, ext, mime, source = 'agent', actor = null, generation: genId = null, inputs = null, origin = null, tokenReceipt, operationId, sidecar = null }) {
+    if (referenceOwner(digest)) throw new ProjectError('FORBIDDEN', REFERENCE_ONLY);
     const published = [];
     function publish(tmp, target) {
       const occupied = () => conflict('作品目录里已有同名文件，未覆盖：' + path.relative(root, target));
@@ -807,7 +831,7 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
       return { slot,mediaId:id };
     }));
   }
-  return { getPreviz, bindPreviz, submitReview, hasOperation: id => Boolean(db.prepare('SELECT 1 FROM media_ops WHERE id=?').get(id)), measurement, saveMeasurement, addReview, reviewsFor, recentReviews, agreementLog, calibrationLog, createRender, updateRender, getRender, listRenders, interruptStale, findByInput,
+  return { referenceFilms, referenceFilm, referenceOwner, saveReferenceFilm, releaseReferenceFilm, getPreviz, bindPreviz, submitReview, hasOperation: id => Boolean(db.prepare('SELECT 1 FROM media_ops WHERE id=?').get(id)), measurement, saveMeasurement, addReview, reviewsFor, recentReviews, agreementLog, calibrationLog, createRender, updateRender, getRender, listRenders, interruptStale, findByInput,
     addMedia, addMediaFile, getMedia, listSlot, listSlots, mediaPath, decide, reserve, updateGeneration, videoTrace, logSubmission, reportTokenReceipt, reportReviewUsage, replayReviewReceipt, recordTurnUsage, projectTokenUsage, episodeUsage, generation: id => genShape(generation(id)),
     reportGenerations: () => db.prepare(`SELECT capability,state,job_id AS jobId,
       json_extract(inputs,'$.planId') AS planId, COALESCE(json_extract(route,'$.provider'),json_extract(route,'$.host')) AS provider

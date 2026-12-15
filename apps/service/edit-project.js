@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
-import {ProjectError} from '../../packages/project/index.js';
+import {ProjectError,REFERENCE_ONLY,parseSlot} from '../../packages/project/index.js';
 import {detectMedia, MEDIA_TYPES} from '../../packages/production/media-format.js';
 import {probe,run,frameAt,measure} from '../../packages/media/tools.js';
 import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
@@ -31,6 +31,7 @@ import {scriptLines,scriptPage,selectLines,recognizeTimeline} from './edit-scrip
 import {Readable} from 'node:stream';
 import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport} from './edit-sound.js';
 import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
+import {referenceOperation} from './reference-film.js';
 
 const need=(ok,msg,code='INVALID')=>{if(!ok)throw new ProjectError(code,msg)};
 const round=n=>Math.round(n*1000)/1000;
@@ -155,6 +156,7 @@ async function ingest(p,s,name,stream){
     await pipeline(stream,async function*(chunks){for await(const chunk of chunks){hash.update(chunk);yield chunk}},
       fs.createWriteStream(tmp,{flags:'wx',mode:0o600}));
     const digest=hash.digest('hex');
+    need(!p.media.referenceOwner(digest),REFERENCE_ONLY,'FORBIDDEN');
     if(s.assets.some(a=>a.digest===digest))return null;
     const size=fs.statSync(tmp).size;
     need(size>0,'不能导入空文件');
@@ -366,8 +368,18 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
     file({projectId,id}){const p=handle(projectId);return mediaFile(p,load(p),id)},
     read(projectId){return view(load(handle(projectId)))},
     edit:async function edit({projectId,revision,cutPlan:spec={},mode='preview'},caller,upload){
-      const p=handle(projectId), s=load(p);
+      const p=handle(projectId);
       need(spec&&typeof spec==='object'&&!Array.isArray(spec),'剪辑指令应为对象');
+      // 参考片只供分析，短剧和纯剪辑作品都能用，不读也不改时间线。
+      if(spec.op==='reference'){
+        const out=await referenceOperation(p,spec,caller);
+        if(!out.reference||out.reference.released)return {projectId,...out};
+        // 本作品自己有多少可用的原片：没有时不能指望参考片补上。
+        const videos=p.manifest.mode==='edit'?load(p).assets.filter(a=>a.kind==='video').length:
+          p.media.listSlots('shot/').filter(x=>parseSlot(x.slot)?.use==='video'&&x.versions.some(v=>v.id===x.accepted||v.state==='candidate')).length;
+        return {projectId,...out,material:{videos}};
+      }
+      const s=load(p);
       const op=spec.op??'read';
       const host=caller?.kind==='host';
       if('previewId' in spec){

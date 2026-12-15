@@ -301,6 +301,16 @@ export function receiptGuidance(name, args, r, { inlineCards = true } = {}) {
 
 function nextFor(name, args, r, inlineCards) {
   if(r?.job?.state==='failed'&&r.job.errorCode==='ASR_UNAVAILABLE')return errorGuidance('ASR_UNAVAILABLE');
+  if(r?.reference){
+    const ref=r.reference;
+    if(ref.released)return finished('已取消参考登记，这个文件现在可以按普通素材导入。');
+    const limits=ref.notSeen?.length?'没看到的部分：'+ref.notSeen.join('；')+'。':'';
+    const empty=r.material?.videos===0?'这部作品还没有可用的原片，先准备自己的素材。':'';
+    if(ref.kind==='image')return finished('这条只供分析，不能入片。'+limits+'要学剪法请提供本机的视频文件。');
+    if(!ref.notes?.length)return agent('这条只供分析，不能入片。'+limits+'时间码是本机量出来的，人物反应、揭示和用意要你按 frames 看过后判断，再用 observations 记下。'+empty,'compose_episode');
+    return finished('观察已保存。参考的是手法，画面和声音都不能用；在本作品自己的素材里找对应的动作和声音，冲突时以本剧要求为准。'+empty);
+  }
+  if(r?.references)return finished(r.references.length?'这些是登记过的参考片，只供分析。用 id 读回观察。':'还没有登记参考片。');
   if(r?.seam)return finished('联看片段保留原时间顺序。请核对切点两侧的画面和实际音轨。');
   if(r?.qcBatch&&['batch_qc','batch_status'].includes(args.cutPlan?.op)){
     if(r.qcBatch.state==='running')return call('本机正在分批检测，按批次读取进度。','compose_episode',
@@ -531,14 +541,26 @@ function nextFor(name, args, r, inlineCards) {
         const {orders,accepted} = r.audit;
         if (orders.unknown || orders.inFlight || orders.reserved) return finished('仍有未结订单，先核对原单，不重提。');
         if (accepted.unlinked) return finished('部分采纳版缺少原单或本机修剪来源，不能据版本数推算重拍成本或复用率。');
-        return finished('复盘只计已登记的视频订单。整轮用量和逐单回执可能重叠，分开查看。');
+        const left = r.audit.remaining;
+        // “没有新增视频生成”不等于没有付费调用：看片分析、云端配音和素材授权另算。
+        const rest = !left ? '' : left.verify + left.retake === 0 ? '从当前版本继续不需要新增镜头视频生成，看片分析和配音另算。'
+          : `从当前版本继续：${left.reuse} 镜复用，${left.verify} 镜先看候选，${left.retake} 镜要补拍，新增镜头视频 ${left.newVideoCalls.ifCandidatesWork}–${left.newVideoCalls.ifCandidatesFail} 次，金额未知。`;
+        return finished(rest + '复盘只计已登记的视频订单。整轮用量和逐单回执可能重叠，分开查看。');
       }
       if (r.footageSearch) {
         const hit = r.footageSearch.hits[0];
-        if (!hit) return finished('本集没有匹配的画面记录。可缩短关键词或先核对未审素材。');
-        return call('核对最匹配的实拍画面及动作接点，未通过版本仅参考标出的区间。',
+        const {coverage = {},clues = []} = r.footageSearch;
+        if (!hit) {
+          // 区分“还没看过”和“看过但没有”，后者才能当作缺镜头。
+          if (clues.length) return finished(`有 ${clues.length} 段画面对得上但时长不够，只能当线索，不能直接剪。`);
+          if (coverage.unseen) return finished(`还有 ${coverage.unseen} 条原片没有可查的看片记录，不能据此说缺这个镜头。先看片或审片后再查。`);
+          if (coverage.ruledOut) return finished(`已有记录里写明没有这个动作（${coverage.ruledOut} 条）。本集确实缺这个画面。`);
+          return finished(coverage.checked ? '已有看片记录里没有这个画面。可缩短关键词再查。' : '本集还没有可查的画面记录。');
+        }
+        return call(hit.verify?.length ? '这条是按近义或不带时间的记录找到的，先看片确认动作和起止秒。'
+          : '核对最匹配的实拍画面及动作接点，未通过版本仅参考标出的区间。',
           'inspect_review_media',{projectId:args.projectId,mediaId:hit.mediaId,
-            ...(hit.start != null && {window:[hit.start,hit.end]})});
+            ...(hit.start != null ? {window:[hit.start,hit.end]} : hit.at != null && {window:[Math.max(0,hit.at-1),hit.at+1.5]})});
       }
       if (r.videoTrace) {
         const receipt=r.videoTrace.submitted;

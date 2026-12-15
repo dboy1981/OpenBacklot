@@ -2,7 +2,7 @@
 
 ## 整集复盘
 
-用 `get_media(projectId,scope="episode",episode,audit=true)` 一次查本集镜头视频的历史订单、复审、采纳版来源和用量。首拍和重拍按服务商及任务号去重，缺号、在途、预留单列，不能由版本数推算实付。rechecks 是同版已有非待核验记录后再次审片的次数，afterPending 是待核验后的记录，两者均不等于浪费。reuseRate 是当前有效采纳版中可证实由本机返修或静帧转视频得到的比例，来源不全或没有采纳版时留空。turns 只含唯一归属本集的整轮用量，可能包含编剧和剪辑。receipts 是镜头视频的逐单和审片回执。不要相加，缺失不当作零，不从 Token 推测收费。
+用 `get_media(projectId,scope="episode",episode,audit=true)` 一次查本集镜头视频的历史订单、复审、采纳版来源和用量。首拍和重拍按服务商及任务号去重，缺号、在途、预留单列，不能由版本数推算实付。rechecks 是同版已有非待核验记录后再次审片的次数，afterPending 是待核验后的记录，两者均不等于浪费。reuseRate 是当前有效采纳版中可证实由本机返修或静帧转视频得到的比例，来源不全或没有采纳版时留空。turns 只含唯一归属本集的整轮用量，可能包含编剧和剪辑。receipts 是镜头视频的逐单和审片回执。不要相加，缺失不当作零，不从 Token 推测收费。`remaining` 是从当前版本继续还要做的事：reuse 可直接复用，waiting 的原单未结先查原单，verify 有候选先看片，retake 要补拍（采纳版基于旧分镜也算）。`newVideoCalls` 分别给出候选能用和不能用时的新增镜头视频次数，`fromScratch` 是从零拍一遍的次数，两者不要混用。只数镜头视频，首帧和配音没有估，`cost` 为空表示没有可靠报价。说“不需要新增视频生成”时，不要说成没有付费调用。
 
 ## 交片、接戏和找素材
 
@@ -10,7 +10,8 @@
 - 在途看 jobKey，不重复派发。按镜号续作时看 visualObservation，或用原 mediaId 调用 `inspect_review_media`，不要再次加派发参数。核对 openingState、tailState、continuity、问题时间和 minimalDelta。recheckContinuity 表示接点已变化。模型建议不自动送给生成工具。根据实际证据登记 record_review，没看到或没听到的项目按 unverified 处理。
 - 若 facts.actionGap 存在（旧版可查 guidance.actionGap），按 evidence 核对实拍缺口，按 target 核对完成标志。有匹配旧片时可用 inspect_review_media，带 evidence=reuse、旧片 mediaId、compareMediaId=facts.reuseTarget 和标记 window 做本机对照。按 comparison.joins 的 row 查看 comparison.preview。每行左两帧在接点前，右两帧在接点后。先核对 flags 提示的差异。按相同时间替换只是一种预览，仍需核对动作、视线与声音，unknown 表示证据不足，不为局部取帧登记整镜审片。出现冲突时重新读取镜头包。决定返修时可用 prepare_generation(use="video",repairMediaId,repairFocus)，无需为其他创作选择解释理由。授权范围不变。
 - 已判失败的镜头会按可用时段核对能否本机试剪。手工标记优先，记录审片时显式传 highlights 可替代建议，传空数组可放弃本次建议。只看抽帧、局部、静音证据缺项时不得推断其余画面完整可用。执行试剪前核对片段和声音接点。
-- `get_media(projectId,episode,query="林夏 抬眼")` 在本集已有画面记录里查找，空格分开的词须同时命中一条证据。按采纳状态和是否有明确时间段排序，最多返回八条。失败版只返回已标注片段。用结果中的 mediaId 和起止秒数复核，没找到时不要推断素材不存在。
+- 用户给一条片子说“参照它的剪法”时，它是参考片，不是素材：用 `compose_episode(action="edit",projectId,episode,cutPlan={op:"reference",path})` 登记并读回带时间码的观察，写法见 edit 手册第 25 条。参考片挂不到镜头上，对应的动作和声音用下一条在本剧素材里找，缺的再按授权补拍。
+- `get_media(projectId,episode,query="林夏 回首")` 在本集已有画面记录里查找，也可以写整句“林夏转身看向车窗”。空格分开的词须同时命中一条证据，姓名、对白和数字按原文找，常见动作会带上近义词，记录写明“没有回头”的不算。原词命中在前，其次按采纳状态和是否有时间段排序，最多三条。`via` 说明是按哪个近义词命中的，`verify` 列出要看片确认的事，`margin` 是区间前后还剩的原片秒数。审片时逐项写下的依据也在查找范围内，只记了时间点的命中带 `at`，前后看片定范围。需要完整动作时在查询里写“至少 2 秒”，不够长的片段进 `clues`，只当线索。整句加引号（`query="\"回首\""`）只按原词找。失败版只返回已标注片段。`coverage.unseen` 大于 0 表示还有原片没人看过，不能说缺这个镜头；全部看过仍没有，才算缺镜头。
 
 ## 做一镜
 
@@ -41,6 +42,7 @@
 - 审片失败时先看回执上的 splicePreview 或 trimPreview，按 workflow/references/finishing.md 核对后试剪。需要重拍时，视频模型适配稿会从本版退回意见、未解决批注、失败时间和已标记保留段中提取重点，最多六项、260 字符。完整意见可查 request.repair.feedback。直传稿保留原文，审片或可用区间变化后重新准备。
 - 分镜写明了必须看见的动作（如松开手、手指离开车票）时，逐镜续拍的回包带 `protectedAction`，单镜准备时在 `shotTier.protectedAction`，本镜不提供静图直出。先核对已有原片是否拍到这段动作，没有再只补这一段，补拍仍须授权。
 - `modelMatrixAdvice` 和连续失败后的 `failureStrategy` 只在已选路线和已同步的模型目录内给型号建议。`catalog` 为 `unverified` 表示目录未核实，只保留当前路线。目录为空或没有别的型号可换时，改给当前型号上的调整（`adjust_within_model`、`restage_shot`），不要自行换到回包没有列出的型号。
+- 准备视频时如果站位帧或道具图没有随请求提交，`request.referencesRemoved` 会列出是哪几张、原本做什么用、为什么去掉，`direction.notes` 第一条也会提示。常见原因是型号认不出、该型号的写法不交代这类参考，或有角色缺参考图改用了文字补位。各型号写法的依据和核对日期见手册 `model-knowledge`。
 
 ## 提交与查错
 

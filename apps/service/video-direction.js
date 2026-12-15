@@ -126,6 +126,10 @@ function directionNotes(shot,request,route) {
       (request.duration<=6 || /一场戏|Shot 2|镜头2/.test(text)))
     notes.push('多人动作和对白挤在一段，优先保留关键动作，必要时把听者反应拆出去。');
   if (request.duration>segmentLimit(chosenModel(route))) notes.push('超过当前模型的单段时长上限，请拆镜或核对模型。');
+  // 参考图确实被去掉时才提示，放在最前面。
+  const removed=request.referencesRemoved ?? [];
+  if (removed.length) notes.unshift('这次没有带'+removed.map(r=>'「'+r.name+'」（'+r.use+'）').join('、')+'：'+removed[0].reason+
+    '。需要它起作用时，把站位或道具特征写进提示词，或换用支持的型号。');
   return notes;
 }
 

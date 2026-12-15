@@ -16,7 +16,7 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.55",
+  "version": "0.40.57",
   "releaseNotes": "新增 DeepSeek Harness 安装包和通用 MCP 浏览器审核入口。Cindy 插件与 DeepSeek 插件现统一从 dboy1981/OpenBacklot 获取更新，支持在同一工作区接续制作。",
   "entry": "main.js",
   "command": "openbacklot",
@@ -1885,6 +1885,11 @@
         "dir": "manual/guide-storyboard",
         "name": "guide-storyboard",
         "description": "分镜（storyboard）、镜头提示词（shot_prompt）与表现力四栏（shot_expression）的静态写作规范、输出结构与范例"
+      },
+      {
+        "dir": "manual/model-knowledge",
+        "name": "model-knowledge",
+        "description": "各视频模型家族的提示词写法依据、适用版本、最近核对日期，以及哪些家族不带站位图和道具图；出片时自动适配，模型升级或排查写法是否过期时再读"
       },
       {
         "dir": "manual/craft-knowledge",

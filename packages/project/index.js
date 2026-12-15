@@ -10,7 +10,7 @@ import { createPlanStore, planSchema } from './plans.js';
 import { createLineageStore, lineageSchema, lineageV21Schema, lineageV22Schema, lineageV23Schema, lineageV26Schema } from './lineage.js';
 import { POLICY_KEYS, normalizePolicy, validatePolicyPatch } from './policies.js';
 export { createGlobalLibrary, LIBRARY_CATEGORIES } from './library.js';
-export { shotSlot, assetSlot, episodeSlot, parseSlot, shotFolder, activeSlotCandidates, SHOT_SLOTS, ASSET_SLOTS, EPISODE_SLOTS } from './media.js';
+export { shotSlot, assetSlot, episodeSlot, parseSlot, shotFolder, activeSlotCandidates, SHOT_SLOTS, ASSET_SLOTS, EPISODE_SLOTS, REFERENCE_ONLY } from './media.js';
 export { DEFAULT_POLICIES, KICKOFF_PRESETS, POLICY_KEYS, computeDefaultMaxRetakes } from './policies.js';
 
 const manifestName = 'openbacklot.json';

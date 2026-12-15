@@ -14,6 +14,7 @@ import { stripSchemaDescriptions, slimDirectorExample } from '../apps/service/mc
 import { writingGuide } from '../packages/production/guides.js';
 import { REVIEW_KIT_VERSION, MACHINE_RULES, JUDGED_RULES, rubricText } from '../packages/production/review-kit.js';
 import { craftKnowledgeManual } from '../packages/production/craft-knowledge.js';
+import { modelKnowledgeManual } from '../packages/production/model-prompt.js';
 import { validateCindyPlugin } from './cindy-manifest-check.mjs';
 import { jaLocale, koLocale } from './locale-translations.mjs';
 
@@ -61,7 +62,7 @@ function listFiles(rootDir) {
   return files.sort();
 }
 
-const GENERATED_MANUALS = new Set(['guide-script', 'guide-director', 'guide-storyboard', 'review-rubric', 'craft-knowledge']);
+const GENERATED_MANUALS = new Set(['guide-script', 'guide-director', 'guide-storyboard', 'review-rubric', 'craft-knowledge', 'model-knowledge']);
 const runtimeFiles = [
   'LICENSE',
   ...dirs.flatMap(dir => listFiles(path.join(repo, dir)).map(f => path.join(dir, f)))
@@ -219,6 +220,11 @@ for (const spec of STATIC_GUIDE_MANUALS) {
   const dir = path.join(plugin, 'manual', 'craft-knowledge');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'MANUAL.md'), craftKnowledgeManual(), 'utf8');
+}
+{
+  const dir = path.join(plugin, 'manual', 'model-knowledge');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'MANUAL.md'), modelKnowledgeManual(), 'utf8');
 }
 {
   const dir = path.join(plugin, 'manual', 'review-rubric');
@@ -490,6 +496,11 @@ ghost.manual = {
       description: '纯剪辑项目、匿名看片与跨版本拼镜、数字人主播建档与生成、口播精剪、领取任务、写分镜、交回回执、等待采纳与读回的完整流程，以及冲突、租约过期和凭据撤销的处理'
     },
     ...STATIC_GUIDE_MANUALS.map(s => ({ dir: `manual/${s.name}`, name: s.name, description: s.description })),
+    {
+      dir: 'manual/model-knowledge',
+      name: 'model-knowledge',
+      description: '各视频模型家族的提示词写法依据、适用版本、最近核对日期，以及哪些家族不带站位图和道具图；出片时自动适配，模型升级或排查写法是否过期时再读'
+    },
     {
       dir: 'manual/craft-knowledge',
       name: 'craft-knowledge',
