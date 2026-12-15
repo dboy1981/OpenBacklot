@@ -23,12 +23,13 @@ export function episodeAudit(project, episode, board) {
   for (const g of generations) {
     if (g.state === 'released') continue;
     if (g.state === 'reserved') { orders.reserved++; continue; }
+    // 同一个任务号登记多次只算一单：在途和待核对也按单数，不按登记的行数。
+    const route = g.route ?? {};
+    const key = g.jobId ? JSON.stringify([route.provider ?? route.server ?? route.host ?? route.method,g.jobId]) : null;
+    if (key && jobs.has(key)) continue;
     if (g.state === 'unknown') orders.unknown++;
     if (g.state === 'submitted') orders.inFlight++;
-    if (!g.jobId) { orders.missingJobId++; continue; }
-    const route = g.route ?? {};
-    const key = JSON.stringify([route.provider ?? route.server ?? route.host ?? route.method,g.jobId]);
-    if (jobs.has(key)) continue;
+    if (!key) { orders.missingJobId++; continue; }
     jobs.add(key);
     if (ordered.has(g.slot)) orders.retakes++;
     else { orders.first++; ordered.add(g.slot); }

@@ -2502,6 +2502,7 @@ function captureUiState() {
     scrollY: window.scrollY,
     taskScroll: $('.task-list')?.scrollTop ?? 0,
     epRailScroll: $('.ep-rail-list')?.scrollTop ?? 0,
+    floorScroll: $('.floor-strip')?.scrollLeft ?? 0,
     openDetails,
     media
   };
@@ -2520,6 +2521,9 @@ function restoreUiState(snap) {
   if (tl && snap.taskScroll) tl.scrollTop = snap.taskScroll;
   const er = $('.ep-rail-list');
   if (er && snap.epRailScroll) er.scrollTop = snap.epRailScroll;
+  // 正在翻看别的镜头时，新结果到了也留在原处。
+  const fs = $('.floor-strip');
+  if (fs && snap.floorScroll) fs.scrollLeft = snap.floorScroll;
   if (snap.media.length) {
     document.querySelectorAll('video, audio').forEach(m => {
       const saved = snap.media.find(x => x.src && x.src === m.getAttribute('src'));

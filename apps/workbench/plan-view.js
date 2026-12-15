@@ -6,6 +6,7 @@ import {
 import { openProductionReport, projectTokenChart } from './production-report.js';
 import { shotPanel, assetPanel } from './media-panel.js';
 import { mcpSubmodelControl } from './settings-view.js';
+import { floorSection } from './production-floor.js';
 
 async function newPlanDialog() {
   const eps = S.project.episodeNumbers?.length ? S.project.episodeNumbers : [1];
@@ -482,6 +483,11 @@ export async function planTab() {
     api(`/projects/${pid}/kickoff`).catch(() => null),
     showUsage ? api(`/projects/${pid}/token-usage`).catch(() => null) : null
   ]);
+  // 制作现场默认看正在做的那一集；用户自己换过集就跟着用户。只给本机用户，审片链接不显示。
+  const episodes = S.project.episodeNumbers?.length ? S.project.episodeNumbers : [1];
+  const picked = S.floorEpisode?.projectId === pid && episodes.includes(S.floorEpisode.episode) ? S.floorEpisode.episode : null;
+  const floorEpisode = picked ?? [plan.checkpoint?.episode, plan.next?.episode].find(n => episodes.includes(n)) ?? episodes[0];
+  const floor = showUsage ? await api(`/projects/${pid}/episodes/${floorEpisode}/floor`).catch(() => null) : null;
   const copyResumePrompt = async () => {
     const cp = plan.checkpoint;
     const where = [
@@ -567,6 +573,10 @@ export async function planTab() {
         h('a', { href: '#/p/' + pid + '/import', text: '导入已有剧本和素材' })
       ], '制作单工具')),
     handoffBanner,
+    floorSection(pid, floor, { episodes, open: {
+      shot: s => shotPanel(floor.episode, s.id, s.seq, { use: s.use ?? 'video', ...(s.mediaId && { mediaId: s.mediaId }) }),
+      delivery: mediaId => { location.hash = `#/p/${pid}/result/media/${mediaId}`; },
+      episode: n => { S.floorEpisode = { projectId: pid, episode: n }; S.render?.({ quiet: true }); } } }),
     showKickoffBanner ? h('section', { class: 'card flat stack' },
       h('div', { class: 'row between' },
         h('b', { text: '开局规划尚未完成' }),

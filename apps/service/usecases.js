@@ -25,6 +25,7 @@ import { readStoryboard } from './plan-storyboard.js';
 import { selectBestDegradedCandidate } from './cut-selection.js';
 import { collectProjectStatus, enrichProductionNext } from './project-status.js';
 import { productionReport, saveObservation } from './production-report.js';
+import { floorView } from './production-floor.js';
 import { createDelivery } from './delivery.js';
 import { createSongService } from './song.js';
 import { createOralEditor } from './oral-edit.js';
@@ -878,6 +879,21 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     getProductionReport({ projectId }, caller) {
       userOnly(caller);
       return productionReport(handle(projectId), now());
+    },
+    // 制作现场：一集的只读快照。含订单次数，所以只给本机用户；审片链接和宿主都读不到。
+    getProductionFloor(input, caller) {
+      if (!caller?.canApprove) throw new ProjectError('FORBIDDEN', '制作现场只对本机用户开放');
+      const projectId = handle(input.projectId).manifest.projectId;
+      const episode = Number(input.episode);
+      if (!Number.isSafeInteger(episode) || episode < 1) throw new ProjectError('INVALID', 'episode 须为正整数');
+      let listing;
+      // 分镜还没采纳时没有镜头可列：照常返回一张空的现场，不当成错误。
+      try { listing = media.getEpisodeMedia({ projectId, episode }, false); }
+      catch (error) { if (error instanceof ProjectError) return floorView({ projectId, episode }); throw error; }
+      let audit = null, cut = null;
+      try { audit = media.getMedia({ projectId, episode, scope: 'episode', audit: true }, caller).audit; } catch {}
+      try { cut = delivery.getDelivery({ projectId, episode }); } catch {}
+      return floorView({ projectId, episode, storyboardRevision: listing.storyboardRevision, shots: listing.shots, audit, delivery: cut });
     },
     saveTrialObservation(input, caller) {
       userOnly(caller);

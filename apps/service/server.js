@@ -37,6 +37,7 @@ const staticFiles = {
   '/stage-editor.js': ['stage-editor.js', 'text/javascript; charset=utf-8'],
   '/media-panel.js': ['media-panel.js', 'text/javascript; charset=utf-8'],
   '/production-report.js': ['production-report.js', 'text/javascript; charset=utf-8'],
+  '/production-floor.js': ['production-floor.js', 'text/javascript; charset=utf-8'],
   '/plan-view.js': ['plan-view.js', 'text/javascript; charset=utf-8'],
   '/settings-view.js': ['settings-view.js', 'text/javascript; charset=utf-8'],
   '/delivery-view.js': ['delivery-view.js', 'text/javascript; charset=utf-8'],
@@ -586,6 +587,7 @@ export async function startService({
         if ((req.headers.accept ?? '').includes('text/event-stream')) return streamEvents(req, res, url, who);
         return call('events', { projectId, after: url.searchParams.get('after') ?? 0 });
       }
+      if (parts.length === 5 && parts[2] === 'episodes' && parts[4] === 'floor' && req.method === 'GET') return call('getProductionFloor', { projectId, episode: parts[3] });
       if (parts.length === 5 && parts[2] === 'episodes' && parts[4] === 'board') {
         if (req.method === 'GET') return call('getBoard', { projectId, episode: parts[3] });
         if (req.method === 'POST') return call('submitBoard', { ...body, projectId, episode: parts[3] });
