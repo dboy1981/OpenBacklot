@@ -1,7 +1,7 @@
 // 要求与原片证据（只读）。把“必须看见的动作”对到审片记录里的具体版本和时间，
 // 分清看见了过程、只看见结果、记录写明没有、还判断不了。不改任何交付状态，每次按当前版本现算，
 // 所以换了素材或改了分镜，只有对应那一镜的结论会变。
-import { shotSlot } from '../../packages/project/index.js';
+import { shotSlot, episodeSlot } from '../../packages/project/index.js';
 import { compileRequirement, matchFootage } from '../../packages/production/footage-query.js';
 import { requiredChange, changeVerb } from '../../packages/production/shot-tier-compiler.js';
 import { createPortraitAssetCache, extractTailState, versionMatchesShot } from './shot-refs.js';
@@ -147,8 +147,8 @@ function versionEvidence(project, v, review, accepted) {
     action: review?.checks?.action?.conclusion ?? null, sound: review?.checks?.sound?.conclusion ?? null, items };
 }
 
-/** 整集的要求核对。没有任何明确要求时返回 null，回执里就不出现这一段。 */
-export function requirementReport(project, episode, board) {
+// 逐条判断，不截断。整集复盘和成片核对共用。
+function judgeAll(project, episode, board) {
   const reqs = collectRequirements(board, project.lineage?.listPromptAnchors?.() ?? []);
   if (!reqs.length) return null;
   const portraits = createPortraitAssetCache(project);
@@ -165,7 +165,7 @@ export function requirementReport(project, episode, board) {
     return out;
   };
   const count = { confirmed: 0, result_only: 0, not_met: 0, unknown: 0, no_footage: 0 };
-  const items = [];
+  const items = [], reqOf = new Map();
   let unlinked = 0;
   // 要处理的排前面：明确不符、只有结果、判断不了，最后才是已确认和还没开拍的。
   const order = { not_met: 0, result_only: 1, unknown: 2, confirmed: 3, no_footage: 4 };
@@ -175,11 +175,165 @@ export function requirementReport(project, episode, board) {
     // 对上好几镜时：有一镜确认就够；都没有，就报最需要处理的那一镜。
     const { shot, verdict } = judged.find(j => j.verdict.state === 'confirmed') ?? judged.sort((a, b) => order[a.verdict.state] - order[b.verdict.state])[0];
     count[verdict.state]++;
-    items.push({ requirement: req.text, source: req.source, shot: shot.seq, shotId: shot.id,
-      ...(req.shots.length > 1 && { shots: req.shots.map(s => s.seq) }), ...verdict });
+    const item = { requirement: req.text, source: req.source, shot: shot.seq, shotId: shot.id,
+      ...(req.shots.length > 1 && { shots: req.shots.map(s => s.seq) }), ...verdict };
+    reqOf.set(item, req);
+    items.push(item);
   }
   items.sort((a, b) => order[a.state] - order[b.state] || a.shot - b.shot);
+  // 只看成片实际用的那一版，这条要求成立不成立。那一版已经不在可用版本里时返回 null。
+  const inVersion = (item, mediaId) => {
+    const req = reqOf.get(item), only = req && evidenceOf(item.shotId).versions.filter(v => v.mediaId === mediaId);
+    return only?.length ? judgeRequirement(req, only) : null;
+  };
+  return { count, unlinked, items, inVersion, needsSound: item => Boolean(reqOf.get(item)?.needsSound) };
+}
+
+/** 整集的要求核对。没有任何明确要求时返回 null，回执里就不出现这一段。 */
+export function requirementReport(project, episode, board) {
+  const all = judgeAll(project, episode, board);
+  if (!all) return null;
+  const { count, unlinked, items } = all;
+  // 这些要求在已经合成的版本里还在不在：先看交付用的成片，再看比它新的预览。
+  const cuts = cutsToCheck(project, episode).map(media => checkCut(items, media, all)).filter(Boolean);
   return { total: items.length, confirmed: count.confirmed, resultOnly: count.result_only, notMet: count.not_met,
     unknown: count.unknown, noFootage: count.no_footage, ...(unlinked && { unlinked }),
-    items: items.slice(0, 12), ...(items.length > 12 && { more: items.length - 12 }) };
+    items: items.slice(0, 12), ...(items.length > 12 && { more: items.length - 12 }), ...(cuts.length && { cuts }) };
+}
+
+// ── 成片核对：原片上的证据，有没有完整进到这一版剪辑里 ──────────────────────────
+
+const EDGE = 0.05; // 入出点和审片时间都只精确到几十毫秒
+const FLASH = 0.5; // 暂定：一段动作在成片里不到半秒算一闪而过
+const piece = seg => Array.isArray(seg) ? { start: seg[0], end: seg[1] } : seg;
+
+// 这一段剪辑用了原片的哪几秒，各自落在成片的什么位置。
+function windowsOf(entry) {
+  const speed = entry.speed ?? 1;
+  const kept = entry.keepSegments?.length ? entry.keepSegments : entry.sourceRanges;
+  if (kept?.length) {
+    let out = entry.start;
+    return kept.map(piece).map(seg => { const w = { from: seg.start, to: seg.end, out, speed }; out += (seg.end - seg.start) / speed; return w; });
+  }
+  if (entry.sourceStart != null) return [{ from: entry.sourceStart, to: entry.sourceEnd, out: entry.start, speed }];
+  // 早先合成的版本没有记原片入出点：只能按从头用起推算，推算不出的不下结论。
+  return [{ from: 0, to: (entry.end - entry.start) * speed, out: entry.start, speed, assumed: true }];
+}
+
+/**
+ * 把一条原片证据对到成片时间线上。timeline 是合成时记下的逐段记录
+ * （成片起止秒、用的哪个版本、原片入出点、变速、转场）。
+ * 结论：in_cut 完整在成片里；cut_off 被切掉一部分；split 被拆到不相连的两段；obscured 压在转场上；
+ * too_fast 加速后一闪而过；other_take 成片用的是另一版；not_in_cut 这一段没进成片；
+ * untimed 证据没有时间，对不上；unrecorded 这一版没有记下用了原片哪一段。
+ */
+export function mapEvidenceToCut(evidence, shotId, timeline = []) {
+  const used = timeline.map((entry, index) => ({ entry, index })).filter(x => x.entry.take?.mediaId === evidence.mediaId);
+  if (!used.length) {
+    const other = timeline.find(e => e.id === shotId && e.take?.mediaId);
+    return other ? { state: 'other_take', reason: other.take.kind === 'video' ? `成片这一镜用的是第 ${other.take.number} 版，证据在第 ${evidence.version} 版`
+      : `成片这一镜用的是静态画面，没有用原片第 ${evidence.version} 版`,
+      cutVersion: other.take.number, cutMediaId: other.take.mediaId }
+      : { state: 'not_in_cut', reason: '这一镜没有进成片' };
+  }
+  const point = evidence.start == null;
+  if (point && evidence.at == null) return { state: 'untimed', reason: '审片记录没有写时间，对不到成片的具体位置' };
+  const from = point ? evidence.at : evidence.start, to = point ? evidence.at : evidence.end;
+  const parts = [];
+  for (const { entry, index } of used) for (const w of windowsOf(entry)) {
+    const a = Math.max(from, w.from), b = Math.min(to, w.to);
+    if (b < a - 1e-9) continue;
+    parts.push({ entry, index, w, a, b, out: [round(w.out + (a - w.from) / w.speed), round(w.out + (b - w.from) / w.speed)] });
+  }
+  const whole = parts.find(p => p.a <= from + EDGE && p.b >= to - EDGE);
+  if (whole) {
+    const { entry, index, w, out } = whole;
+    // 转场把前后两段叠在一起：这一段开头被自己的转入盖住，结尾被下一段的转入盖住。
+    const head = entry.transitionIn?.duration ? [entry.start, entry.start + entry.transitionIn.duration] : null;
+    const next = timeline[index + 1], tail = next?.transitionIn?.duration ? [next.start, next.start + next.transitionIn.duration] : null;
+    const hit = [head, tail].find(t => t && out[0] < t[1] - EDGE && out[1] > t[0] + EDGE);
+    // 一段有头有尾的动作，加速以后在成片里不到半秒，观众来不及看清。
+    const flash = !hit && !point && w.speed > 1 && out[1] - out[0] < FLASH;
+    return { state: hit ? 'obscured' : flash ? 'too_fast' : 'in_cut', outputSeconds: out, ...(w.speed !== 1 && { speed: w.speed }), ...(w.assumed && { assumed: true }),
+      ...(point && { point: true }), ...(hit && { reason: `成片 ${round(hit[0])}–${round(hit[1])} 秒是转场，压在这段动作上`,
+        fix: `第 ${entry.seq} 镜把转场缩短或挪开，让出这 ${round(out[1] - out[0])} 秒`, additionalVideoCalls: 0 }),
+      ...(flash && { reason: `这一段 ${w.speed} 倍速，原片 ${round(to - from)} 秒的动作在成片里只剩 ${round(out[1] - out[0])} 秒`,
+        fix: `第 ${entry.seq} 镜这段动作恢复原速，从别处收回时长`, additionalVideoCalls: 0 }) };
+  }
+  const windows = used.flatMap(x => windowsOf(x.entry));
+  if (windows.some(w => w.assumed)) return { state: 'unrecorded', reason: '这一版合成时没有记下用了原片哪一段，重新出一版预览后才能核对' };
+  if (point || !parts.length) return { state: 'not_in_cut', reason: `原片 ${point ? from : from + '–' + to} 秒没有进成片`,
+    kept: windows.map(w => [round(w.from), round(w.to)]) };
+  // 进了一部分：找出缺的那几秒，以及最小的改法。
+  parts.sort((x, y) => x.a - y.a);
+  const missing = [];
+  let cursor = from;
+  for (const p of parts) { if (p.a > cursor + EDGE) missing.push({ start: round(cursor), end: round(p.a) }); cursor = Math.max(cursor, p.b); }
+  if (cursor < to - EDGE) missing.push({ start: round(cursor), end: round(to) });
+  if (!missing.length) return { state: 'split', reason: '动作被拆进了不相连的两段，中间隔着别的画面', outputSeconds: parts.map(p => p.out) };
+  const first = parts[0], last = parts.at(-1), seq = first.entry.seq;
+  const tail = to - last.b > EDGE, lead = first.a - from > EDGE;
+  const fix = [lead && `入点从原片 ${round(first.w.from)} 秒提前到 ${round(from)} 秒`, tail && `出点从原片 ${round(last.w.to)} 秒延到 ${round(to)} 秒`]
+    .filter(Boolean).join('，');
+  const extra = round(missing.reduce((n, m) => n + m.end - m.start, 0));
+  return { state: 'cut_off', reason: `原片 ${from}–${to} 秒的动作，成片里缺了 ${missing.map(m => m.start + '–' + m.end).join('、')} 秒`, missing,
+    outputSeconds: parts.map(p => p.out), ...(fix && { fix: `第 ${seq} 镜${fix}，多留 ${extra} 秒就能保住这个动作；要保持总时长，从别处收回 ${extra} 秒`, additionalVideoCalls: 0 }) };
+}
+
+// 整集按分镜顺序合成的版本才核对。只出几镜的试剪、分镜预演、按观感或口播另剪的版本，镜头本来就不全。
+const checkable = v => Array.isArray(v?.inputs?.timeline) && v.inputs.timeline.length > 0 && ['preview', 'final'].includes(v.inputs.mode) &&
+  !v.inputs.animatic && !v.inputs.viewerPlan && !v.inputs.oralCut;
+
+// 要核对哪几版：已采纳的成片（没有就取最新一版成片），以及比它新的最新预览。
+function cutsToCheck(project, episode) {
+  const pick = mode => {
+    const slot = project.media.listSlot(episodeSlot(episode, mode));
+    const withTimeline = slot.versions.filter(v => checkable(v) && v.state !== 'rejected');
+    const chosen = withTimeline.find(v => v.id === slot.accepted) ?? withTimeline.at(-1);
+    return chosen ? { ...chosen, mode, accepted: chosen.id === slot.accepted } : null;
+  };
+  const final = pick('final'), preview = pick('preview');
+  return [final, preview && (!final || preview.created > final.created) ? preview : null].filter(Boolean);
+}
+
+/**
+ * 核对一版已经合成的剪辑。只看源片上已经确认的要求；其余的归入 sourceUnverified，成片无从核对。
+ * in_cut 只说明原片证据完整在这一版里，成片本身有没有人看过是另一回事。
+ */
+export function checkCut(items, media, { inVersion, needsSound } = {}) {
+  if (!checkable(media)) return null;
+  const timeline = media.inputs.timeline;
+  const confirmed = items.filter(i => i.state === 'confirmed' && i.evidence);
+  const where = e => ({ version: e.version, ...(e.start != null ? { start: e.start, end: e.end } : e.at != null ? { at: e.at } : {}) });
+  const judged = confirmed.map(i => {
+    let evidence = i.evidence, mapped = mapEvidenceToCut(evidence, i.shotId, timeline);
+    if (mapped.state === 'other_take') {
+      // 证据在另一版上：回头看成片实际用的那一版有没有同样的记录。
+      const own = inVersion?.(i, mapped.cutMediaId);
+      if (own?.state === 'confirmed' && own.evidence) { evidence = own.evidence; mapped = mapEvidenceToCut(evidence, i.shotId, timeline); }
+      else mapped = { ...mapped, reason: `${mapped.reason}；成片用的那一版${own ? '：' + own.reason : '没有可用的审片记录'}`,
+        fix: `第 ${i.shot} 镜换回第 ${evidence.version} 版，或先看成片用的第 ${mapped.cutVersion} 版有没有这个动作`, additionalVideoCalls: 0 };
+    }
+    const { cutMediaId, ...result } = mapped;
+    // 原片的声音确认过，可成片这一段换成了配音或是静音：成片里要重新听。
+    const entry = result.state === 'in_cut' && needsSound?.(i) ? timeline.find(e => e.take?.mediaId === evidence.mediaId) : null;
+    const lost = entry && (entry.silent ? '成片这一段没有声音' : entry.voice && !media.inputs.voiceMix ? '成片这一段用配音换掉了原片的声音' : '');
+    return { requirement: i.requirement, shot: i.shot, source: where(evidence), ...result,
+      ...(lost && { state: 'sound_replaced', reason: `${lost}，原片里确认过的声音要在成片里重新听` }) };
+  });
+  const problems = judged.filter(j => j.state !== 'in_cut');
+  return { output: media.mode ?? media.inputs?.mode, version: media.number, mediaId: media.id, accepted: Boolean(media.accepted),
+    inCut: judged.length - problems.length, problems: problems.length, sourceUnverified: items.length - confirmed.length,
+    ...(problems.length && { items: problems.slice(0, 8) }) };
+}
+
+/**
+ * 有要求没有完整进成片时才返回，正常时不出现。
+ * 给了 media 就只核对这一版（刚合成出来的）；不给就核对交付用的成片和比它新的预览。
+ */
+export function cutProblems(project, episode, board, media = null) {
+  const targets = media ? [media] : cutsToCheck(project, episode);
+  if (!targets.some(checkable)) return [];
+  const all = judgeAll(project, episode, board);
+  return all ? targets.map(m => checkCut(all.items, m, all)).filter(c => c?.problems) : [];
 }

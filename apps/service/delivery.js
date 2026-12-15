@@ -36,6 +36,7 @@ import { adjacentInScene } from './shot-context.js';
 import { cutSlot, cutScopeMatches, continuityTake } from './cut-selection.js';
 import { readStoryboard as storyboard } from './plan-storyboard.js';
 import { createPortraitAssetCache, versionMatchesShot } from './shot-refs.js';
+import { cutProblems } from './requirement-evidence.js';
 import { loadSongTimeline } from './song.js';
 import { selectedLocalScore, scorePlan } from './local-score.js';
 import { classifyShotRisk } from '../../packages/production/model-routing-matrix.js';
@@ -983,7 +984,10 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         return {
           seq: r.seq, id: r.id, start: st, end: en, take: r.source, voice: r.voice,
           ...(r.timelineClip && r.keepSegments?.length ? { keepSegments: r.keepSegments, speed: r.speed ?? 1 }
-            : r.timelineClip ? { sourceStart: r.start ?? 0, sourceEnd: (r.start ?? 0) + (r.limit ?? durations[i] * (r.speed ?? 1)), speed: r.speed ?? 1 } : {}),
+            : r.timelineClip ? { sourceStart: r.start ?? 0, sourceEnd: (r.start ?? 0) + (r.limit ?? durations[i] * (r.speed ?? 1)), speed: r.speed ?? 1 }
+            // Whole-shot rows still trim (usable ranges, auto-trim, in/out). Record what was used so evidence on the source can be traced into this cut.
+            : r.source.kind === 'video' ? { sourceRanges: r.keepSegments?.length ? r.keepSegments.map(s => ({ start: s.start, end: s.end }))
+              : [{ start: r.start ?? 0, end: Number(((r.start ?? 0) + durations[i] * (r.speed ?? 1)).toFixed(3)) }], ...(r.speed && r.speed !== 1 ? { speed: r.speed } : {}) } : {}),
           ...(manifest.planId ? { videoBasis: r.videoBasis, voiceBasis: r.voiceBasis } : {}),
           silent: shotProgress[i].silent,
           ...(r.audioLead ? { audioLead: r.audioLead } : {}),
@@ -2311,8 +2315,13 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       } catch (error) { throw asProject(error, 'check_inputs'); }
       const slot = episodeSlot(episode, mode);
       const existing = project.media.findByInput(slot, 'manifestDigest', planned.digest);
+      // Actions already confirmed on source footage that this cut trimmed away. Read-only; absent when every one made it in.
+      const cutCheck = media => {
+        try { const [check] = media ? cutProblems(project, episode, storyboard(project, episode, cut?.id), media) : []; return check ? { cutCheck: check } : {}; }
+        catch { return {}; }
+      };
       if (existing && !input.force) {
-        return { projectId: project.manifest.projectId, reused: true, render: null, media: existing, warnings: planned.warnings,
+        return { projectId: project.manifest.projectId, reused: true, render: null, media: existing, warnings: planned.warnings, ...cutCheck(existing),
           message: `素材与上次${MODE_LABEL[mode]}完全相同，沿用第 ${existing.number} 版，没有重新生成` };
       }
       // The same inputs already rendering: join that job instead of starting another.
@@ -2327,6 +2336,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const wait = Math.min(600, Math.max(0, Number(input.wait ?? 0)));
       const view = await waitFor(project, render.id, wait);
       return { projectId: project.manifest.projectId, reused: false, render: view, media: view.media, warnings: planned.warnings,
+        ...(view.state === 'done' ? cutCheck(view.media) : {}),
         message: view.state === 'done' ? `${MODE_LABEL[mode]}已生成第 ${view.media.number} 版` : view.state === 'running' ? `正在合成（${view.stepLabel}），可用 get_delivery 查看进度`
           : `合成停在“${view.error?.stepLabel ?? view.stepLabel}”：${view.error?.message ?? ''}` };
     },
@@ -2374,7 +2384,10 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }
       const shotTrafficLight = summarizeShotTrafficLight(project, episode);
       const implicitDirectorTastes = summarizeImplicitDirectorTastes(project);
+      let cutChecks = [];
+      try { cutChecks = cutProblems(project, episode, storyboard(project, episode)); } catch {}
       return { projectId: project.manifest.projectId, episode, slots,
+        ...(cutChecks.length ? { cutChecks } : {}),
         ...(previewNotice ? { previewNotice } : {}),
         // A failed or interrupted render only blocks while it still describes the current cut; once the inputs changed it is history.
         renders: project.media.listRenders(episode).map(r => ({ ...renderView(project, r),

@@ -281,6 +281,19 @@ function generation(r, inlineCards) {
   }
 }
 
+// 原片上确认过的动作被这一版剪掉时，先改剪辑再看片：入出点挪一下就能救回来，用不着重拍。
+function withCutCheck(name, r, guidance) {
+  if (name !== 'compose_episode' || !guidance) return guidance;
+  const checks = r.cutCheck ? [r.cutCheck] : r.cutChecks ?? [];
+  const lost = checks.reduce((n, c) => n + c.problems, 0);
+  if (!lost) return guidance;
+  const where = r.cutCheck ? 'cutCheck' : 'cutChecks';
+  // 已采纳的成片不替用户改：只把事实摆出来。
+  const settled = checks.every(c => c.accepted || !c.problems);
+  return { ...guidance, message: `有 ${lost} 条在原片确认过的动作没有完整进${settled ? '已采纳的成片' : '这一版'}，见 ${where}。` +
+    (settled ? '要不要重剪由用户决定。' : '能改入出点的先按 fix 改剪辑，不用重拍。') + (guidance.message ?? '') };
+}
+
 export function receiptGuidance(name, args, r, { inlineCards = true } = {}) {
   if (!inlineCards && name === 'complete_task') {
     if (r.choiceCard) {
@@ -293,7 +306,7 @@ export function receiptGuidance(name, args, r, { inlineCards = true } = {}) {
       return { owner: 'user', message: warning + '简述候选内容，向用户提供 resultCard.workbench.url 一次性审核链接。等待用户决定，勿自行采纳。' };
     }
   }
-  const guidance = nextFor(name, args, r, inlineCards);
+  const guidance = withCutCheck(name, r, nextFor(name, args, r, inlineCards));
   if (!guidance || guidance.owner !== 'user' || guidance.button || guidance.options?.length || guidance.decisionCall || r.choiceCard || name === 'open_workbench') return guidance;
   const where = [args.projectId && '作品 ' + args.projectId, args.episode && '第 ' + args.episode + ' 集', args.shot && '镜头 ' + args.shot, args.asset, args.planId && '计划 ' + args.planId].filter(Boolean).join(' · ');
   return { ...guidance, button: { label:'查看处理选项', send: '请帮我处理' + (where || '当前步骤') + '的这个问题：' + guidance.message + '。先核对可用方案，打开相应的审核或设置入口。' }};
