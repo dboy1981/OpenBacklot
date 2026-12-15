@@ -2,6 +2,7 @@ import { actionGap, gapMessage } from './action-gap.js';
 import { episodeAudit } from './episode-audit.js';
 import { searchFootage } from './footage-search.js';
 import { requirementReport } from './requirement-evidence.js';
+import { decisionTrail } from './decision-trail.js';
 import { findBeatSource, rescueFor, previewCommit, focusFor, guardSource, renderOnce } from './take-rescue.js';
 import { createDirectorCache, submittedVideo, readVideoTrace } from './video-direction.js';
 import { addPilotDirection } from './director-pilot.js';
@@ -1193,8 +1194,10 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
         const board = storyboard(project,episode);
         // 必须看见的动作有没有原片证据。只读；没有明确要求的作品不出现这一段。
         const requirements = requirementReport(project,episode,board);
+        // 换过哪些版本、当时记下的原因。只读；没换过版的不出现。
+        const decisions = decisionTrail(project,episode,board);
         return {projectId:input.projectId,episode,storyboardRevision:board.revision,
-          audit:{...episodeAudit(project,episode,board),...(requirements && {requirements})}};
+          audit:{...episodeAudit(project,episode,board),...(requirements && {requirements}),...(decisions && {decisions})}};
       }
       if (input.query !== undefined) {
         need(typeof input.query === 'string' && input.query.trim() && input.query.length <= 120 &&

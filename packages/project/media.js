@@ -753,6 +753,10 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
     ORDER BY r.created DESC
     LIMIT ?
   `).all(Math.max(1, Math.min(500, Number(limit) || 200))).map(r => ({ ...reviewShape(r), slot: r.media_slot }));
+  // Every accept, clear, reject and reopen under a slot prefix, in the order they happened. Replayed operations never add a row.
+  function decisionLog(prefix) {
+    return db.prepare('SELECT seq, slot, media, verdict, note, actor, created FROM media_decisions WHERE slot LIKE ? ORDER BY seq').all(prefix + '%');
+  }
   // One row per version the user decided on: my last conclusive review of it and what the user then said.
   function calibrationLog(prefix = 'shot/') {
     return db.prepare(`
@@ -831,7 +835,7 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
       return { slot,mediaId:id };
     }));
   }
-  return { referenceFilms, referenceFilm, referenceOwner, saveReferenceFilm, releaseReferenceFilm, getPreviz, bindPreviz, submitReview, hasOperation: id => Boolean(db.prepare('SELECT 1 FROM media_ops WHERE id=?').get(id)), measurement, saveMeasurement, addReview, reviewsFor, recentReviews, agreementLog, calibrationLog, createRender, updateRender, getRender, listRenders, interruptStale, findByInput,
+  return { decisionLog, referenceFilms, referenceFilm, referenceOwner, saveReferenceFilm, releaseReferenceFilm, getPreviz, bindPreviz, submitReview, hasOperation: id => Boolean(db.prepare('SELECT 1 FROM media_ops WHERE id=?').get(id)), measurement, saveMeasurement, addReview, reviewsFor, recentReviews, agreementLog, calibrationLog, createRender, updateRender, getRender, listRenders, interruptStale, findByInput,
     addMedia, addMediaFile, getMedia, listSlot, listSlots, mediaPath, decide, reserve, updateGeneration, videoTrace, logSubmission, reportTokenReceipt, reportReviewUsage, replayReviewReceipt, recordTurnUsage, projectTokenUsage, episodeUsage, generation: id => genShape(generation(id)),
     reportGenerations: () => db.prepare(`SELECT capability,state,job_id AS jobId,
       json_extract(inputs,'$.planId') AS planId, COALESCE(json_extract(route,'$.provider'),json_extract(route,'$.host')) AS provider

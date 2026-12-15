@@ -208,7 +208,7 @@ const FLASH = 0.5; // 暂定：一段动作在成片里不到半秒算一闪而�
 const piece = seg => Array.isArray(seg) ? { start: seg[0], end: seg[1] } : seg;
 
 // 这一段剪辑用了原片的哪几秒，各自落在成片的什么位置。
-function windowsOf(entry) {
+export function windowsOf(entry) {
   const speed = entry.speed ?? 1;
   const kept = entry.keepSegments?.length ? entry.keepSegments : entry.sourceRanges;
   if (kept?.length) {
@@ -285,7 +285,7 @@ const checkable = v => Array.isArray(v?.inputs?.timeline) && v.inputs.timeline.l
   !v.inputs.animatic && !v.inputs.viewerPlan && !v.inputs.oralCut;
 
 // 要核对哪几版：已采纳的成片（没有就取最新一版成片），以及比它新的最新预览。
-function cutsToCheck(project, episode) {
+export function cutsToCheck(project, episode) {
   const pick = mode => {
     const slot = project.media.listSlot(episodeSlot(episode, mode));
     const withTimeline = slot.versions.filter(v => checkable(v) && v.state !== 'rejected');
