@@ -221,13 +221,14 @@ test('短剧素材检索：可剪命中、时长不足的线索、没看过和�
   assert.equal((await find('雨伞')).footageSearch.total, 0, '结论不是通过的项不当成画面依据');
 
   // 判为没通过、也没标可用区间的版本：有人看过，不算“没看过”，它的描述也不拿来当命中。
-  const d = await attach(2, 2, 4);
+  const d = await attach(2, 2, 4.5); // 时长不同，才是一条新原片；内容相同会被当成同一版
+  assert.notEqual(d, b);
   const failing = evidence('0.5-3.0秒林晚奔跑时手臂穿过车门');
   failing.action.conclusion = 'fail';
   const r5 = await review(d, { observedAction: '林晚奔跑时手臂穿过车门', tailState: '林晚停在车门前', checks: failing });
   assert.equal(r5.error, undefined, JSON.stringify(r5.error));
   const afterFail = await find('奔跑');
   assert.equal(afterFail.footageSearch.total, 0);
-  assert.deepEqual(afterFail.footageSearch.coverage, { checked: 3, unseen: 0 }, '新版本顶替了第 2 镜的旧候选，仍是三条原片，没有一条算没看过');
+  assert.deepEqual(afterFail.footageSearch.coverage, { checked: 4, unseen: 0 }, '四条原片都有人看过，没通过的那条不算没看过');
   assert.match(afterFail.guidance.message, /已有看片记录里没有这个画面/);
 });

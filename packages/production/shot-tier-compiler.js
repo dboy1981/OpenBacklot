@@ -51,6 +51,13 @@ const CHANGE_DONE_AFTER_RE = /^(?:了|过)?(?:之)?(?:后(?![退面背方座排�
 const CAMERA_CLAUSE_RE = /^(?:镜头|机位|画面|摄影机|推镜|拉镜|摇镜)/u;
 const HAND_RE = /手指|指尖|手掌|右手|左手|双手|手/u;
 
+/** 一句话里“必须看见的变化”是哪个动作词。“手指离开车票”取“离开”，便于和审片记录的措辞对上。 */
+export function changeVerb(clause = '') {
+  const hit = CHANGE_RE.exec(String(clause));
+  if (!hit) return null;
+  return /离开$/u.test(hit[0]) ? '离开' : hit[0];
+}
+
 /**
  * 分镜是否写明了必须看见的变化。返回这些动作的原文（最多三拍），没有则为 null。
  * 否定（不拍松手过程）、已完成的结果（手已离开、松手后的空桌）和没有施动者的静物描述

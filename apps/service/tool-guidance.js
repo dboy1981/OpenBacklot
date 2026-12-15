@@ -545,7 +545,11 @@ function nextFor(name, args, r, inlineCards) {
         // “没有新增视频生成”不等于没有付费调用：看片分析、云端配音和素材授权另算。
         const rest = !left ? '' : left.verify + left.retake === 0 ? '从当前版本继续不需要新增镜头视频生成，看片分析和配音另算。'
           : `从当前版本继续：${left.reuse} 镜复用，${left.verify} 镜先看候选，${left.retake} 镜要补拍，新增镜头视频 ${left.newVideoCalls.ifCandidatesWork}–${left.newVideoCalls.ifCandidatesFail} 次，金额未知。`;
-        return finished(rest + '复盘只计已登记的视频订单。整轮用量和逐单回执可能重叠，分开查看。');
+        // 必须看见的动作：缺证据不等于没拍到，先看片；明确不符也不自动加单。
+        const req = r.audit.requirements, bad = req ? req.notMet + req.resultOnly : 0;
+        const proof = !req ? '' : bad ? `有 ${bad} 条必须看见的动作只拍到结果或记录写明没有，见 requirements，先核对同镜其他版本，不自动补拍。`
+          : req.unknown ? `有 ${req.unknown} 条必须看见的动作还判断不了，按 requirements 里的 next 先看片，不要直接重拍。` : '';
+        return finished(rest + proof + '复盘只计已登记的视频订单。整轮用量和逐单回执可能重叠，分开查看。');
       }
       if (r.footageSearch) {
         const hit = r.footageSearch.hits[0];

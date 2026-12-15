@@ -108,6 +108,19 @@ export function compileFootageQuery(query, { exact = false } = {}) {
   return { clauses, exact, ...(expanded.length && { expanded }) };
 }
 
+/**
+ * 把一条“必须看见”的要求整理成匹配条件：must 里的关键动作要出现；withContext 时句中词表认得的
+ * 人、物、地点也要出现。其余措辞不逐字比（审片的人不会照抄分镜原句）。没有可认的词时退回按原文短语找。
+ */
+export function compileRequirement(text, must = [], withContext = true) {
+  const token = keep(text);
+  const words = [...new Set([...must.map(keep), ...(withContext ? split(token).filter(p => groupOf.has(p)) : [])])];
+  // 同一组近义词只留一个，免得“松开”“松手”各算一条。
+  const seen = new Set(), unique = words.filter(w => { const g = groupOf.get(w) ?? w; if (seen.has(g)) return false; seen.add(g); return true; });
+  if (!unique.length) return compileFootageQuery(text);
+  return { clauses: [{ literal: token, concepts: unique.map(w => concept(w, false)) }], exact: false };
+}
+
 // 这个词在记录里有没有被肯定地写到。只出现在“没有转头”这类否定里时不算。
 function find(text, word) {
   let negated = null;

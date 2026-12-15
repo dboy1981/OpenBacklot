@@ -14,8 +14,8 @@ OpenBacklot pulls up both takes and the ranges you marked. Your agent checks the
 
 Choose a client on the computer where you keep your footage. Clients connected to the same local workspace share projects, versions, and review decisions.
 
-- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Download DeepSeek ZIP](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.57/dsh-plugin-openbacklot-0.40.57.zip) · [Installation guide](plugins/deepseek/README.md)
-- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Download Cindy plugin](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.57/openbacklot-0.40.57.cindy) · [Beginner guide](plugins/cindy/GUIDE.md)
+- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Download DeepSeek ZIP](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.58/dsh-plugin-openbacklot-0.40.58.zip) · [Installation guide](plugins/deepseek/README.md)
+- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Download Cindy plugin](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.58/openbacklot-0.40.58.cindy) · [Beginner guide](plugins/cindy/GUIDE.md)
 - **Other MCP clients** — [Connect your agent](#connect-an-agent) over stdio. You can also [open the browser workbench](#run-from-source) on its own.
 
 Try this in chat. Your agent can write the script and storyboard before you set up any image or video models.
@@ -32,7 +32,7 @@ Review each draft and take yourself, or let the agent continue within your permi
 
 - **Plan the shots.** Turn the approved script into a storyboard. Preview the timing as an animatic and adjust the reveal before generating footage.
 - **Compare takes.** Review frames, mark usable ranges, and try a different cut. Ask the agent to find a moment by what happens in it; a search for “looks back” also finds footage logged as “turns her head” and says which wording matched. A preview can include a take you’re still considering. For the final episode render, each shot needs an approved video that matches the current storyboard.
-- **Pick up where you left off.** In a new chat, ask “Resume episode one of *The Last Tram*. Check pending jobs and show me what needs my approval.” The production sheet tracks accepted versions, jobs in progress, and decisions still open. Ask how much is left, and the agent reports which shots can be reused, which have takes waiting for review, and which need a reshoot, as a count of video generations rather than a price.
+- **Pick up where you left off.** In a new chat, ask “Resume episode one of *The Last Tram*. Check pending jobs and show me what needs my approval.” The production sheet tracks accepted versions, jobs in progress, and decisions still open. Ask how much is left, and the agent reports which shots can be reused, which have takes waiting for review, and which need a reshoot, as a count of video generations rather than a price. For actions the storyboard or your brief says must be seen, such as a hand letting go of a ticket, the same report points to the take and seconds where review saw it happen, and separates takes that only show the result from footage nobody has reviewed yet.
 - **Deliver the cut.** Find the first episode’s MP4 and SRT files in `04-交付/E001/` inside the project. For further editing, export FCPXML, OpenTimelineIO (OTIO), or a Jianying draft.
 
 <details>
