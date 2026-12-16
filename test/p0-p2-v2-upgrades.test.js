@@ -45,7 +45,7 @@ async function boot(home, opts = {}) {
   return { svc, host, web };
 }
 
-test('P0：一句话极速起盘（HTTP quick-create 与 MCP create_project prompt）自动命名、套用 quick_shoot 并落盘原稿', async t => {
+test('P0：一句话极速起盘（HTTP quick-create 与 MCP create_project prompt）自动命名、默认套用 one_click_auto 并落盘原稿', async t => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ob-v2-p0-quick-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const projectsDir = path.join(dir, 'projects');
@@ -63,13 +63,14 @@ test('P0：一句话极速起盘（HTTP quick-create 与 MCP create_project prom
   });
   assert.equal(res1.status, 200, JSON.stringify(res1.data));
   assert.equal(res1.data.quickCreated, true);
-  assert.equal(res1.data.preset, 'quick_shoot');
+  assert.equal(res1.data.preset, 'one_click_auto');
   assert.ok(res1.data.title.includes('雨夜末班电车'), res1.data.title);
   assert.ok(fs.existsSync(path.join(res1.data.path, '01-原稿/创意简述.txt')));
   const k1 = await web(`/projects/${res1.data.projectId}/kickoff`);
   assert.equal(k1.status, 200);
-  assert.equal(k1.data.policies?.kickoff?.preset, 'quick_shoot');
-  assert.equal(k1.data.policies?.assetPrepPolicy?.missingRefMode, 'text_fallback');
+  assert.equal(k1.data.policies?.kickoff?.preset, 'one_click_auto');
+  assert.equal(k1.data.policies?.assetPrepPolicy?.ownAssets, 'ai');
+  assert.equal(k1.data.policies?.assetPrepPolicy?.castReview, 'auto');
 
   // 2. MCP create_project with prompt
   const res2 = await agent('manage_project', { action: 'create', 

@@ -70,7 +70,7 @@ export function openWorkspace(home = workspaceHome()) {
     },
     defaultKickoff() {
       const raw = load().defaultKickoff;
-      const preset = VALID_PRESETS.has(raw?.preset) ? raw.preset : 'quick_shoot';
+      const preset = VALID_PRESETS.has(raw?.preset) ? raw.preset : 'one_click_auto';
       return {
         preset,
         tier: VALID_TIERS.has(raw?.tier) ? raw.tier : null,
@@ -83,8 +83,8 @@ export function openWorkspace(home = workspaceHome()) {
       return update(data => {
         const prev = data.defaultKickoff && typeof data.defaultKickoff === 'object' ? data.defaultKickoff : {};
         const nextPreset = Object.hasOwn(patch, 'preset')
-          ? (VALID_PRESETS.has(patch.preset) ? patch.preset : 'quick_shoot')
-          : (VALID_PRESETS.has(prev.preset) ? prev.preset : 'quick_shoot');
+          ? (VALID_PRESETS.has(patch.preset) ? patch.preset : 'one_click_auto')
+          : (VALID_PRESETS.has(prev.preset) ? prev.preset : 'one_click_auto');
         const next = {
           preset: nextPreset,
           tier: Object.hasOwn(patch, 'tier') ? (VALID_TIERS.has(patch.tier) ? patch.tier : null) : (VALID_TIERS.has(prev.tier) ? prev.tier : null),
