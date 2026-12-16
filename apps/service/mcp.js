@@ -304,6 +304,7 @@ export const tools = [
       properties: {
         includeDetails: { type: 'boolean' },
         projectId, generationId: id, jobId:id, reportedModel:id, submission:{type:'object'}, tokenReceipt, episode, shot: SHOT,
+        waitResult: { type: 'object', description: 'Completed wait_result with jobId, downloaded.savedPath and optional tokenReceipt.' },
         use: { type: 'string', enum: [...USE.enum, 'previz_still', 'previz_video'] },
         legend: id, expectedPreviz: expectedBase, detach: { type: 'boolean' },
         planId: id, asset: ASSET, assetsRevisionId: ASSETS_REVISION,

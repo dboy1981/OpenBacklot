@@ -13,12 +13,13 @@
 
 - `prepare_generation(use="next",episode,shot)` 汇总原单、候选、参考图、镜尾和额度。镜头详情见 `get_media(packet=true)`。模型目录见 `manage_project(action="routing",includeCatalogs=true)`。偏好、模型选择与外发授权相互独立。
 - 授权范围内可用 autoReserve。仅 reserved=true 表示新预留，可向对应工具提交一次。分步预留用 `record_generation(action="reserve")`，偏好更新时重新准备。handoffPreflight 列出需要在执行端交接的文件。
-- 异步订单用 `record_generation(action="submitted",generationId,jobId)` 登记。视频/长任务优先在独立短上下文子 Agent 中调 `mivo-local` 的 `wait_result(jobId,workspaceDir,maxWaitSeconds=360,autoDownload=true)` 等待至终态，避免重上下文主会话反复轮询或定时唤醒。文件用 `attach_media` 按 generationId 交回，同步结果可附 jobId。ORDER_IN_PROGRESS 或 RESULT_UNKNOWN 时核对原单。未下单的预留可 release，供应商确认失败可登记 failed。额度不足时可用 show_choices 显示选项。
+- 用 `record_generation(action="submitted",generationId,jobId)` 登记原单。返回 waitCall 且原通道支持时，Agent 按 waitCall.args 调该通道的 `wait_result` 等待并下载。超时沿用同一 jobId 续查，下载失败只重试下载。旧通道沿用查询和下载流程。
+- 仅在 completed 且下载成功后，展开 waitCall.attach 作为 `attach_media` 参数，另传 `waitResult`，保留 jobId、status、downloaded.savedPath 和原单实际返回的 tokenReceipt。只接收本作品 00-收件箱内的文件。其他来源仍用 path 或 url。ORDER_IN_PROGRESS 或 RESULT_UNKNOWN 时核对原单，未下单的预留可 release，供应商确认失败才登记 failed。
 
 ## 审片和交付
 
 - 初检结果在 inspection（含 JPEG 接触表 `contactSheet.path`、内建 `transcript` 与 `audioSummary`，优先单次读取接触表）。单版盲审用 `inspect_review_media(evidence="blind")`，隐藏历史结论。主会话委派独立审片时勿再读帧图。文件路径属于运行 OB 的电脑。隔离观察须具备相应宿主能力和授权。整片匿名看片用 audience（已预打包匿名接触表与音频摘要）。
-- `record_review` 按 checklist 登记实见、实听的证据。仅抽帧无法核验声音，另行听音时可填 checks.sound.method="listening"。未核验项保留 unverified，补证用 followup 与 baseReviewId。机器阻断项的例外依据按编号写入 machineOverrides。视频可登记实际镜尾和可用片段 highlights。
+- `record_review` 按 checklist 登记实见、实听的证据。仅抽帧无法核验声音，另行听音时可填 checks.sound.method="listening"。未核验项保留 unverified，补证用 followup 与 baseReviewId。已通过且制作单允许继续时按 guidance 准备下一镜或合成，遇到样片确认等决定先停下。机器阻断项的例外依据按编号写入 machineOverrides。视频可登记实际镜尾和可用片段 highlights。
 - 预览或成片用 `compose_episode`，进度和交付版本见 `action="status"`。质检、对照和接点联看用 qc、pair、seam。交互式剪辑、时间轴微调与批注直接调用 `open_workbench` 引导用户前往控制台。仅剪已有素材见 `workflow/references/edit.md`。
 
 用量回执 tokenReceipt 仅记录实际用量，字段为 source（agent 或 media）、receiptId、totalTokens。迟到的审片回执可用 reviewId 补录。

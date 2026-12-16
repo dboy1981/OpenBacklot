@@ -94,11 +94,17 @@ const usageFields = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCre
 function measuredUsage(usage) {
   const out = {};
   const valid = n => Number.isSafeInteger(n) && n >= 0;
-  for (const key of usageFields) if (valid(usage?.[key])) out[key] = usage[key];
-  // Request segments describe the same tokens. Fall back only if the total is absent.
-  if (!Object.keys(out).length && Array.isArray(usage?.requests)) {
-    for (const row of usage.requests) for (const key of usageFields) {
-      if (valid(row?.[key])) out[key] = (out[key] ?? 0) + row[key];
+  const read = (row, key) => row?.[key] ?? (key === 'cacheCreationTokens' ? row?.cacheCreateTokens : undefined);
+  // An aggregate can be partial. Never add its segments twice or count a
+  // separately settled subagent as part of this turn.
+  for (const key of usageFields) {
+    const total = read(usage, key);
+    if (valid(total)) out[key] = total;
+    else if (Array.isArray(usage?.requests) && usage.segmentsComplete !== false) {
+      for (const row of usage.requests) {
+        const n = read(row, key);
+        if (row?.includedInTurnTotal !== false && valid(n)) out[key] = (out[key] ?? 0) + n;
+      }
     }
   }
   return out;
@@ -138,7 +144,7 @@ function noteUsageCall(msg, args, body, context) {
     shot: args.shot ?? args.seq,
     asset: !!args.asset || args.scope === 'asset',
     mediaId: args.mediaId ?? body?.media?.id,
-    generationId: args.generationId ?? body?.generation?.id ?? body?.reservation?.generation?.id ?? body?.reservation?.id,
+    generationId: args.generationId ?? body?.generationId ?? body?.generation?.id ?? body?.reservation?.generation?.id ?? body?.reservation?.id,
     reviewId: args.reviewId ?? body?.review?.id,
     slot: body?.generation?.slot ?? body?.media?.slot
   };

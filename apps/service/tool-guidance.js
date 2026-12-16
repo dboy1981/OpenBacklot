@@ -284,7 +284,9 @@ function generation(r, cindyHost) {
         ? '先核对是否已下单，未提交才按选定稿生成。登记原 jobId 时附 submission，确实照发才填 asPrepared=true。'
         : '核对本次预留是否已下单。尚未提交才调用所选生成工具；已下单则登记原任务编号。');
     case 'unknown':
-    case 'submitted': return agent('用原生成工具查询本单' + (g.jobId ? ' ' + g.jobId : '') + '，交片或登记失败时使用原 generationId，若终态回报 tokenReceipt 一并传入。结果待核对期间不要重复下单。' +
+    case 'submitted':
+      if (r.waitCall) return agent('原通道支持 wait_result 时按 waitCall.args 等待并下载，完成后用 attach_media 传 waitCall.attach 和 waitResult。超时只续查原单，旧通道用 poll_result。');
+      return agent('用原生成工具查询本单' + (g.jobId ? ' ' + g.jobId : '') + '，交片或登记失败时使用原 generationId，若终态回报 tokenReceipt 一并传入。结果待核对期间不要重复下单。' +
       (g.capability === 'image' ? 'attach_media 带 generationId，用 url 传 HTTPS 原图或 path 传作品目录、下载目录或临时目录的绝对路径，勿传媒体 URI。' : ''));
     case 'failed': return agent('读取本单失败原因及剩余额度，按原授权决定能否修正后再试。');
     case 'released': return finished('本次预留已释放。');
@@ -750,14 +752,20 @@ function nextFor(name, args, r, cindyHost) {
       if (r.replayed) return finished('已登记过本次审片与用量。');
       if (r.askUser && r.decisionCall) return { ...agent(r.next, r.decisionCall.tool), args: r.decisionCall.args };
       if (r.audienceGate && !r.audienceGate.ready && r.decisionCall) return call(r.next, r.decisionCall.tool, r.decisionCall.args);
-      if (r.autoAdopted) {
+      const passedPlan = r.review?.outcome === 'pass' && r.nextStep?.planId &&
+        r.nextStep.planId === r.media?.inputs?.planId;
+      if (r.autoAdopted || passedPlan) {
+        if (r.nextStep?.compose && r.nextStep.planState === 'running' && r.nextStep.planId && r.nextStep.episode)
+          return call('本集镜头已齐，沿用制作单的交付参数合成。', 'compose_episode', {
+            projectId: args.projectId, planId: r.nextStep.planId, episode: r.nextStep.episode, mode: 'final', wait: 120
+          });
         if (r.nextStep?.nextShot?.id && r.nextStep.episode && !r.nextStep.planId && !r.media?.inputs?.planId && !args.planId)
           return call('本版已采纳，核对下一镜已有素材和订单。','prepare_generation',{
             projectId:args.projectId, episode:r.nextStep.episode, shot:r.nextStep.nextShot.id, use:'next'
           });
         if (r.nextStep?.step?.shot && r.nextStep?.step?.use && (r.nextStep.episode ?? args.episode) &&
             r.nextStep.planState === 'running' && ['current','ready'].includes(r.nextStep.step.state)) {
-          return call('本版已自动采纳，下一镜可在原授权范围内准备。', 'prepare_generation', {
+          return call('下一镜可在原制作单授权范围内准备。', 'prepare_generation', {
             projectId: args.projectId,
             ...(r.nextStep.planId && { planId: r.nextStep.planId }),
             episode: r.nextStep.episode ?? args.episode,
@@ -767,7 +775,7 @@ function nextFor(name, args, r, cindyHost) {
           });
         }
         if (r.media?.inputs?.planId || args.planId) {
-          return call('本版已自动采纳，可查看原制作单。', 'production_plan', { projectId: args.projectId, planId: r.media?.inputs?.planId || args.planId, action: 'status' });
+          return call('审片已登记，可查看原制作单。', 'production_plan', { projectId: args.projectId, planId: r.media?.inputs?.planId || args.planId, action: 'status' });
         }
         return projectStep();
       }

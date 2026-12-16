@@ -183,3 +183,20 @@ test('续拍与写作只在同会话同作品复用摘要，展开、写入与�
   await call('a',{kind:'episode',episode:1},'save_content');
   assert.deepEqual(seen.map(s=>s.knownShotContext || s.knownGuideDigest || '-'),['-','shotA','-','-','-','-','g1','-','-']);
 });
+
+test('部分用量按字段回退，独立结算分段不叠加，缺失值不会伪装成零',async t=>{
+  const {event,call,read,project}=bridge(t);
+  await call('s',{episode:1},'record_review');
+  await event('end','s',{usage:{inputTokens:5,cacheCreateTokens:4,requests:[
+    {inputTokens:5,outputTokens:2,cacheReadTokens:41},
+    {outputTokens:9,cacheReadTokens:200,includedInTurnTotal:false}
+  ]}});
+  assert.equal(read().total.tokens,52);
+  await call('s',{episode:1,kind:'episode'},'save_content');
+  await event('end','s',{usage:{segmentsComplete:false,requests:[{inputTokens:110}]}});
+  const {byStage}=project.media.episodeUsage(1).projectTurns;
+  assert.equal(byStage.script.reported,0);
+  assert.equal(byStage.script.tokens,null);
+  assert.equal(byStage.review.cacheWrite,4);
+  assert.equal(byStage.review.cacheRead,41);
+});

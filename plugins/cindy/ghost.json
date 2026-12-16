@@ -17,7 +17,7 @@
     "ko": "locales/ko.json"
   },
   "version": "0.40.72",
-  "releaseNotes": "取消内置 Skill，精简操作索引。盲审提供检查项和登记模板，返修显示可用操作，图片和配音订单支持防重。保留配乐时长适配、绿幕抠像和本地发布包功能。",
+  "releaseNotes": "已登记的 Mivo 订单支持等待下载后直接交片并带回用量。审片后返回下一步，无对白成片复用相同渲染，修正整部作品缓存峰值。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
@@ -1069,6 +1069,9 @@
               "string",
               "integer"
             ]
+          },
+          "waitResult": {
+            "type": "object"
           },
           "use": {
             "enum": [

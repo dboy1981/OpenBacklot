@@ -42,6 +42,12 @@ Choose **Full Auto** to let the agent work within your permissions and budget, o
 
 </details>
 
+## Resume a generation job
+
+With a Mivo connector that supports `wait_result`, the agent can wait for an existing job and download the result in one call. OpenBacklot returns the job number and download settings in `waitCall` when the agent registers an order. After a timeout, the agent can resume the same job. It passes the completed receipt to `attach_media` as `waitResult` for import and inspection. Older connectors can still poll and download separately.
+
+The episode audit shows the highest cache read for a single turn across the entire project. Project totals already include episode turns. A missing provider usage receipt means usage is unknown.
+
 ## Edit existing footage
 
 Choose **新建纯剪辑项目** (new editing project) on the workbench home page. Drop in video, images, music, or SRT subtitles. You can start cutting immediately and keep the original files intact.

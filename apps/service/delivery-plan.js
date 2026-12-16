@@ -209,11 +209,12 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
           work = refOutcome(step, e, !view.blockers.some(b => b.preparation?.route || b.preparation?.options));
         }
         const needsPreviz = (previzPolicy.videoMode === 'always' || (previzPolicy.videoMode === 'complex_shots' && row.complexShot)) && !row.hasPrevizVideo;
+        const submit = '按审片退回证据修订。授权内可用 prepare_generation(planId,autoReserve=true)，仅新预留成功后按指定路由提交一次。登记 jobId，按 waitCall 或原通道查回并 attach_media。';
         const videoInstruction = previzPolicy.videoMode === 'disabled'
-          ? '本项目已关闭白模视频，直接按分镜出片。按审片退回证据修订。prepare_generation 和 record_generation(reserve) 都带 planId。按指定路由提交、登记 jobId、查回并 attach_media。'
+          ? '本项目已关闭白模视频，直接按分镜出片。' + submit
           : needsPreviz
-            ? '按本项目白模策略，本镜需先调 get_media(scope="shot", includePrevizKit=true) 用本地 Blender 预演并挂载等长 MP4，再 prepare_generation 与 record_generation(reserve) 带 planId 出片。'
-            : '先按本镜动作与运镜判断是否需要白模视频，需要时在本地预演并挂载。按审片退回证据修订。prepare_generation 和 record_generation(reserve) 都带 planId。按指定路由提交、登记 jobId、查回并 attach_media。';
+            ? '按本项目白模策略，本镜需先调 get_media(scope="shot", includePrevizKit=true) 用本地 Blender 预演并挂载等长 MP4，再带 planId 出片。' + submit
+            : '先按本镜动作与运镜判断是否需要白模视频，需要时在本地预演并挂载。' + submit;
         work ??= { action: 'generate', key: 'generate:' + row.id + ':' + row.planOrders + ':' + shotHash, use: 'video', ...(needsPreviz && { needsPreviz: true }), feedback: video.failed ?? null, sampleNote: shot.id === sample?.id ? plan.spec.sampleNote : null,
           instruction: (step.directorCue ? '使用 prepare_generation 返回的本镜走位和机位参考，保留分镜原意。' : '') + videoInstruction };
         if (visualLockPending && work.action === 'generate' && work.use === 'video') {
