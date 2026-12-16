@@ -260,3 +260,14 @@ test('真实服务：两个页面看到同一份现场，重复登记同一单�
   assert.equal((await web(`/projects/${pid}/episodes/2/floor`)).body.stage.key, 'no_board');
   assert.equal((await web(`/projects/${pid}/episodes/0/floor`)).status, 400);
 });
+
+test('镜头格的状态文字在格子宽度内折行，不压到相邻镜头', () => {
+  // 格子是按钮，全局按钮样式不换行：标签不单独放开的话，“分镜改了，采纳的是旧版”会撑宽格子、盖住旁边一镜，并把第一镜挤出可见范围。
+  const css = fs.readFileSync(new URL('../apps/workbench/style.css', import.meta.url), 'utf8');
+  assert.match(css, /(?:^|[\s,])button, \.btn\s*\{[^}]*white-space:\s*nowrap/, '全局按钮仍然不换行，这条检查才有意义');
+  const label = css.match(/\.floor-label\s*\{([^}]*)\}/)?.[1] ?? '';
+  assert.match(label, /white-space:\s*normal/);
+  assert.match(label, /max-width:\s*100%/);
+  assert.match(label, /overflow-wrap:\s*anywhere/);
+  assert.match(css.match(/\.floor-strip\s*\{([^}]*)\}/)?.[1] ?? '', /align-items:\s*flex-start/, '标签行数不同时各格顶端对齐，缩略图不被拉高');
+});
