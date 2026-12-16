@@ -20,6 +20,13 @@ export function continuityTake(project, episode, shot, plan) {
 
 export function cutSlot(project, episode, shot, use, plan = null) {
   const slot = project.media.listSlot(shotSlot(episode, shot.id, use));
+  if (use === 'video' && plan?.spec.motionComic && slot.versions.some(v => v.inputs?.comicOperation)) {
+    // A local derivative is valid only while its source art and voice are current.
+    const frame = cutSlot(project, episode, shot, 'first_frame').selected;
+    const voice = cutSlot(project, episode, shot, 'voice').selected;
+    slot.versions = slot.versions.filter(v => !v.inputs?.comicOperation ||
+      (v.inputs.firstFrame === frame?.id && v.inputs.voiceId === (voice?.id ?? null)));
+  }
   if (use === 'video' && plan?.spec.sampleRejected?.length) {
     slot.versions = slot.versions.filter(v => !plan.spec.sampleRejected.includes(v.id));
   }

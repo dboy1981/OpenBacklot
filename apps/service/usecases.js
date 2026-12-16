@@ -327,6 +327,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
   };
   const media = createMedia({
     handle: id => handle(id), resolveFor, content, now, staleReserveMs,
+    comicStatus: (input, caller) => plans.planStatus(input, caller, { readOnly: true }),
     matchingPreferences: store.matchingPreferences, guardReserve: (...args) => plans.guardReserve(...args),
     hooks: mergedMediaHooks, runtimeContext, perception:routing.perception,
     videoScopeFor: (project, resolved) => videoFamilyScope({

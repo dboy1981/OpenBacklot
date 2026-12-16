@@ -164,7 +164,9 @@ export function nextPlanCall({ plan, next, status, runner }, projectId) {
     : '';
   if (plan.spec?.directorPilot && next.action === 'repair' && next.tool === 'attach_media' && next.args?.localRepair?.autoTrim)
     return call(next.instruction + stay, 'attach_media', { ...next.args, projectId, planId: plan.id });
-  if (plan.spec?.directorPilot && ['animatic', 'compose'].includes(next.action))
+  if (plan.spec?.motionComic && next.action === 'local_motion')
+    return call(next.instruction + stay, 'attach_media', { ...next.args, projectId });
+  if ((plan.spec?.directorPilot || plan.spec?.motionComic) && ['animatic', 'compose'].includes(next.action))
     return call(next.instruction + stay, 'compose_episode', { projectId, episode, planId: plan.id, wait: 120,
       ...(next.action === 'animatic' ? { mode: 'preview', animatic: true } : { mode: 'final' }) });
   if (next.action === 'audience_review' && episode && next.mediaId)
@@ -215,6 +217,8 @@ function planStep(r, args = {}) {
       ? call('制作单处于草稿待启动状态。请获取范围和授权选项并在对话中向用户确认。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) })
       : user('查看计划的试拍范围与额度，确认后在制作单开始。');
   }
+  if (r.status?.reason === 'comic_timing')
+    return call(r.status.message, 'get_content', { projectId: pid, kind: 'revision', revisionId: r.status.revisionId });
   const decision = planDecision(r, pid);
   if (decision) return decision.guidance;
   const ready = nextPlanCall(r, pid);

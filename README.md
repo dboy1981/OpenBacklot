@@ -42,6 +42,14 @@ Choose **Full Auto** to let the agent work within your permissions and budget, o
 
 </details>
 
+### Preview a motion comic
+
+Ask the agent to “Make episode 1 as a motion comic. Preview the artwork and dialogue first, and use local camera moves for inserts.” With an approved script or board, call `production_plan` with the project ID, `action="propose", template="delivery", episode=1, motionComic=true`. The option applies to that plan only.
+
+The plan follows the project's frame settings. If first-frame generation is off, import artwork where needed. Missing pictures appear as slates. Follow the plan to render a preview, then read `motionComic` in `production_plan(action="status")` for numbered contact sheets, similarity and lighting checks, speech timings and shot routes. Dialogue uses the selected recording or an offline scratch voice. Missing audio stays unmeasured. Resolve overruns with a draft revision or a new recording before shooting.
+
+Usable takes are reused. Suitable stills and reaction inserts get local camera motion and return as review candidates. Action, continuity and lip sync retain video generation. Preview and local motion incur no video orders. Existing permissions, budgets and review settings still apply.
+
 ## Edit existing footage
 
 Choose **新建纯剪辑项目** (new editing project) on the workbench home page. Drop in video, images, music, or SRT subtitles. You can start cutting immediately and keep the original files intact.

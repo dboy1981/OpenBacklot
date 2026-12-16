@@ -25,6 +25,7 @@
 
 ## 专题
 
+- 漫剧整集制作单用 `production_plan(action="propose", template="delivery", motionComic=true)`。原画联看、配音测时与本机运镜见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/motion-comic.md"})`。
 - 视频可逐镜用导演自由模式。自动适配保留镜尾结果，直传用 director.prompt，按 requestKey 预留。登记 jobId 时把真实提交稿及公开参数写入 submission，未知留空。按 generationId 回查见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/director.md"})`。
 - 新作品单镜试拍用 `save_content(kind="trial")`，输入格式和送审见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/trial.md"})`。
 - 跨版本救镜、初剪盲看和匿名 A/B 见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/finishing.md"})`。看片先记录观感，后对照分镜。试剪仅新增候选。查成片用 compose_episode(action=status)，完整时间轴与质检加 includeDetails=true。

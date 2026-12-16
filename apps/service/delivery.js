@@ -1,3 +1,6 @@
+import { comicSheets } from '../../packages/media/comic-preview.js';
+import { comicSources } from './motion-comic.js';
+import { speechTiming, comicChecks } from '../../packages/production/motion-comic.js';
 import {localQC,localPair,localSeam} from './video-tools.js';
 import { actionGap, gapMessage } from './action-gap.js';
 // 离线成片 (phase 3): machine review, review records, local voice, and composing an episode from adopted versions.
@@ -261,6 +264,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     }
 
     // Active Cut Plan: explicit composeOpts.cutPlan > saved episode cut plan (unless useCutPlan === false)
+    const comicPreview = mode === 'preview' && cut?.spec.motionComic === true;
+    if (comicPreview) composeOpts = { ...composeOpts, cutPlan: null, useCutPlan: false, animatic: true, animaticSlate: true };
     let activeCutPlan = null;
     if (composeOpts.cutPlan && typeof composeOpts.cutPlan === 'object') {
       activeCutPlan = validateCutPlan(composeOpts.cutPlan, { episode });
@@ -370,15 +375,16 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       warnings.push('分镜或剪辑时序有变，仍沿用本集已选配乐，建议核对节拍。');
     }
     const getAssets = createPortraitAssetCache(project);
+    const art = comicPreview ? comicSources(project, cut, shots) : null;
     const rows = shots.map((shot, idx) => {
       const prevShot = idx > 0 ? shots[idx - 1] : null;
       const cs = clips?.[idx].clip ?? cutShotMap.get(shot.id) ?? cutShotMap.get(String(shot.seq)) ?? null;
       const videoPick = cut && mode !== 'preview' ? cutSlot(project, episode, shot, 'video', cut) : null;
-      const take = mode === 'preview' ? previewVideo(project, episode, shot, getAssets, cut)
+      const take = art ? art[idx].video : mode === 'preview' ? previewVideo(project, episode, shot, getAssets, cut)
         : videoPick ? videoPick.selected : accepted(project, shotSlot(episode, shot.id, 'video'));
       const candidate = mode === 'preview' && take?.state === 'candidate';
       const current = take && versionMatchesShot(project, shot, take, getAssets) !== false;
-      const frame = accepted(project, shotSlot(episode, shot.id, 'first_frame'));
+      const frame = art ? art[idx].frame : accepted(project, shotSlot(episode, shot.id, 'first_frame'));
       const voicePick = cut && cutSlot(project, episode, shot, 'voice');
       const voice = cut ? voicePick.selected : accepted(project, shotSlot(episode, shot.id, 'voice'));
       if (mode === 'final' && cut?.spec.voiceMode === 'local' && shot.line?.trim() && !voice) {
@@ -394,9 +400,11 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       } else if (mode === 'final') {
         missing.push({ seq: shot.seq, id: shot.id, reason: take ? '采纳的视频基于旧分镜' : '还没有采纳的视频' });
         return null;
+      } else if (art && frame && !hasPicture(project, frame)) {
+        throw new ProjectError('COMPOSE_BLOCKED', '第 ' + shot.seq + ' 镜原画文件缺失，请恢复或重新选择原画');
       } else if (hasPicture(project, frame)) {
         source = { kind: 'image', mediaId: frame.id, digest: frame.digest, number: frame.number, duration: Number(shot.duration) || 3 };
-        warnings.push(`第 ${shot.seq} 镜没有可用视频，用已采纳首帧占位`);
+        if (!art) warnings.push(`第 ${shot.seq} 镜没有可用视频，用已采纳首帧占位`);
       } else {
         source = { kind: 'color', duration: Number(shot.duration) || 3 };
         warnings.push(animaticSlate
@@ -459,7 +467,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       return {
         seq: shot.seq,
         id: shot.id,
-        ...(shot.scene && (colorMatch || sceneTransition !== 'none' || activeCutPlan) ? { scene: String(shot.scene).trim() } : {}),
+        ...(shot.scene && (comicPreview || colorMatch || sceneTransition !== 'none' || activeCutPlan) ? { scene: String(shot.scene).trim() } : {}),
         ...(cut ? { videoBasis: videoPick ? videoPick.basis : take?.state, voiceBasis: voicePick.basis ?? null } : {}),
         source,
         voice: voice ? { mediaId: voice.id, digest: voice.digest, number: voice.number } : null,
@@ -548,6 +556,11 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       ...(colorGradePreset !== 'none' ? { colorGradePreset } : {}),
       ...(grainStrength > 0 ? { grainStrength } : {}),
       ...(vignette ? { vignette: true } : {}),
+      ...(art ? { motionComic: {
+        assetsRevisionId: cut.spec.assetsRevisionId ?? null, checks: comicChecks(shots, art),
+        refs: shots.map((shot, i) => ({ id: shot.id, duration: Number(shot.duration), frame: art[i].frame?.id ?? null,
+          video: art[i].video?.id ?? null, voice: art[i].voice?.id ?? null }))
+      } } : {}),
       ...(animaticActive ? { animatic: true } : {}),
       ...(animaticMotion && mode === 'preview' ? { animaticMotion: true } : {}),
       ...(animaticSlate && mode === 'preview' ? { animaticSlate: true } : {}),
@@ -642,6 +655,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       let slateShots = 0;
       let scratchVoiceShots = 0;
       const animaticMoves = {};
+      const comicTiming = [];
       const subtitleMode = manifest.subtitleMode ?? 'soft_srt';
       const preferHardware = manifest.mode !== 'final' && manifest.hardwareAccel !== false;
       const hasTransitions = manifest.shots.some((s, i) => i > 0 && s.transitionIn && s.transitionIn.type && s.transitionIn.type !== 'none');
@@ -777,7 +791,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             speaker: row.speaker ?? '',
             voiceCast: pdVoice.voiceCast ?? {},
             defaultVoice: pdVoice.voiceName ?? null,
-            cacheDir: scratchVoiceCacheDir,
+            cacheDir: scratchVoiceCacheDir, offlineOnly: Boolean(manifest.motionComic),
             signal: controller.signal
           });
           if (sv.ok && sv.file) {
@@ -785,7 +799,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             scratchVoiceShots++;
           }
         }
-        const key = segmentKey(row, format, {
+        const key = (manifest.motionComic ? 'comic-' : '') + segmentKey(row, format, {
           voiceMix, aspectFit, animaticMotion, animaticSlate,
           scratchVoiceKey: scratchVoiceFile ? path.basename(scratchVoiceFile) : null,
           audioFadeSec: shotEdgeFade,
@@ -853,6 +867,10 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             try { info = await p; } finally { inFlight.delete(key); }
           }
         }
+        if (manifest.motionComic && row.line?.trim()) {
+          comicTiming[i] = speechTiming({ seq: row.seq, duration: manifest.motionComic.refs[i].duration },
+            info.voiceSeconds, row.voice ? 'voice' : 'scratch', row.voiceOffset ?? 0);
+        }
         if (info?.slateCard) slateShots++;
         if (info?.animaticMove) animaticMoves[row.seq] = info.animaticMove;
         segments[i] = file;
@@ -896,6 +914,16 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const srt = subtitleMode === 'none' ? '' : buildSrt(effectiveRows, durations, { startTimes });
       const staging = path.join(project.root, '.openbacklot/staging', 'render-' + render.id);
       fs.mkdirSync(staging, { recursive: true });
+      let sheets = null;
+      if (manifest.motionComic) {
+        const sheetTemp = path.join(staging, 'comic-frames');
+        try {
+          sheets = await comicSheets({ shots: effectiveRows, segments, staging: sheetTemp, cache,
+            digest: render.digest, signal: controller.signal });
+        } finally {
+          fs.rmSync(sheetTemp, { recursive: true, force: true });
+        }
+      }
       const srtFile = path.join(staging, 'subs.srt');
       if (srt.trim()) fs.writeFileSync(srtFile, srt);
 
@@ -1016,6 +1044,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         source: 'render', actor: render.actor,
         inputs: {
           manifestDigest: render.digest,
+          ...(manifest.motionComic ? { motionComic: { ...manifest.motionComic, sheets, timing: comicTiming.filter(Boolean) } } : {}),
           ...(manifest.planId ? { planId: manifest.planId } : {}),
           ...(voiceMix !== 'replace' ? { voiceMix } : {}),
           ...(subtitleMode !== 'soft_srt' ? { subtitleMode } : {}),

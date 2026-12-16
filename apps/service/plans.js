@@ -82,6 +82,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     return steps;
   }
   function cleanSpec(template, input, project) {
+    need(input.motionComic == null || (typeof input.motionComic === 'boolean' && (!input.motionComic || template === 'delivery')), '漫剧策略仅支持整集制作单');
     need(Object.hasOwn(TEMPLATES, template), 'template 须为 prepare（补齐文字素材）/ episode（重写一集）/ shots（逐镜出片）');
     const autoAdvance = input.autoAdvance != null ? Boolean(input.autoAdvance) : Boolean(project.automationOptions().autoAdvance);
     if (template === 'prepare') return autoAdvance ? { autoAdvance: true } : {};
@@ -109,7 +110,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       ? (template === 'delivery' && planDefaults.maxInitialMode === 'custom' ? int(planDefaults.maxInitialCustom ?? shotCount, 1, 1000, '首拍额度 ') : shotCount)
       : int(input.maxInitial, 0, 1000, '首拍额度 ');
     const maxRetakes = input.maxRetakes == null ? computeDefaultMaxRetakes(planDefaults, shotCount, template) : int(input.maxRetakes, 0, 1000, '重拍额度 ');
-    return { episode, fromSeq, throughSeq, maxInitial, maxRetakes, ...(autoMatchInitial && { autoMatchInitial: true }), ...(autoAdvance && { autoAdvance: true }), ...(template === 'delivery' ? { voiceMode, ...(input.directorPilot === true && { directorPilot: true }), ...(scriptRevision ? { scriptRevision } : {}), ...(sampleSeq ? { sampleSeq, sampleShot: shots[sampleSeq - 1]?.id ?? null } : {}) } : {}) };
+    return { episode, fromSeq, throughSeq, maxInitial, maxRetakes, ...(autoMatchInitial && { autoMatchInitial: true }), ...(autoAdvance && { autoAdvance: true }), ...(template === 'delivery' ? { voiceMode, ...(input.motionComic && { motionComic: true }), ...(input.directorPilot === true && { directorPilot: true }), ...(scriptRevision ? { scriptRevision } : {}), ...(sampleSeq ? { sampleSeq, sampleShot: shots[sampleSeq - 1]?.id ?? null } : {}) } : {}) };
   }
 
   // ── Content plans: which step is where ──
@@ -644,7 +645,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       const assetNote = resolved.assetsRevisionId ? `当前设定候选版本为 ${resolved.assetsRevisionId}；` : '';
       const next = { action: 'storyboard', key: 'storyboard:' + scriptRevision, episode, scriptRevision,
         ...(resolved.assetsRevisionId && { assetsRevisionId: resolved.assetsRevisionId }), planId: plan.id,
-        instruction: assetNote + '读取指定剧本、作品设定、创作偏好与分镜写作指南。若设定缺失，用 save_assets 提交补齐场景与角色的设定候选，bind_board 时传同一 assetsRevisionId 供检查和出片。优先复用本集有效分镜，否则用 save_storyboard 交回候选。用 inspect_stage（传本单设定版本 assetsRevisionId）检查并修订，再 production_plan(action=bind_board, planId, scriptRevision, revisionId) 绑定本单。' };
+        instruction: assetNote + (plan.spec.motionComic ? '漫剧分镜按信息变化拆镜，标清景别、运镜、动作结果、画外音与画内对白，连戏镜引用实际镜尾，静态画面不得代替关键动作。' : '') + '读取指定剧本、作品设定、创作偏好与分镜写作指南。若设定缺失，用 save_assets 提交补齐场景与角色的设定候选，bind_board 时传同一 assetsRevisionId 供检查和出片。优先复用本集有效分镜，否则用 save_storyboard 交回候选。用 inspect_stage（传本单设定版本 assetsRevisionId）检查并修订，再 production_plan(action=bind_board, planId, scriptRevision, revisionId) 绑定本单。' };
       return waiting({ kind: 'waiting_claim', message: '等待从本集剧本编写分镜' }, next);
     }
     let board = synced.shots;
@@ -770,25 +771,26 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     return out;
   }
 
-  function estimatePlan(project, plan, steps = []) {
+  function estimatePlan(project, plan, steps = [], comic = null) {
     if (!['shots', 'delivery'].includes(plan.template)) {
       const pending = steps.filter(s => s.state !== 'done').length;
       const calls = plan.spec?.suggestedCalls ?? Math.max(1, pending * 2);
       return { pendingSteps: pending, minCalls: pending, maxCalls: calls, estimatedMinutes: Math.max(1, Math.ceil(pending * 0.5)), note: '文字/筹备计划仅消耗对话推理' };
     }
     const totalShots = Math.max(1, (plan.spec?.throughSeq ?? 0) - (plan.spec?.fromSeq ?? 1) + 1);
-    const pendingShots = Array.isArray(steps) && steps.length ? steps.filter(s => !s.done).length : totalShots;
+    const pendingShots = comic ? comic.routes.filter(r => r.route !== 'reuse').length : Array.isArray(steps) && steps.length ? steps.filter(s => !s.done).length : totalShots;
     const firstFrame = Boolean(project.shotOptions?.().firstFrame);
-    const imageCalls = firstFrame ? pendingShots : 0;
+    const imageCalls = comic ? steps.reduce((n, step) => n + (step.pendingImages ?? 0), 0) : firstFrame ? pendingShots : 0;
+    const videos = comic?.estimatedVideoCalls ?? pendingShots;
     const retakes = Number(plan.spec?.maxRetakes ?? 0);
-    const minCalls = imageCalls + pendingShots;
-    const maxCalls = imageCalls + pendingShots + retakes;
-    const estimatedMinutes = Math.max(1, Math.round(imageCalls * 0.4 + pendingShots * 1.3 + retakes * 0.4));
+    const minCalls = imageCalls + videos;
+    const maxCalls = imageCalls + videos + retakes;
+    const estimatedMinutes = Math.max(1, Math.round(imageCalls * 0.4 + videos * 1.3 + retakes * 0.4));
     return {
       pendingShots,
       imageCalls,
-      videoCallsMin: pendingShots,
-      videoCallsMax: pendingShots + retakes,
+      videoCallsMin: videos,
+      videoCallsMax: videos + retakes,
       minCalls,
       maxCalls,
       estimatedMinutes,
@@ -799,7 +801,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
 
   function evaluate(project, plan, caller = null, readOnly = false) {
     const out = plan.template === 'delivery' ? tickDelivery(project, plan, caller, readOnly) : plan.template === 'shots' ? tickShots(project, plan, caller, readOnly) : tickContent(project, plan, caller, readOnly);
-    const estimate = estimatePlan(project, out.plan, out.steps);
+    const estimate = estimatePlan(project, out.plan, out.steps, out.motionComic);
     return { ...out, estimate, plan: { ...out.plan, templateLabel: TEMPLATES[out.plan.template] }, events: project.plans.events(plan.id, 20) };
   }
 
@@ -809,7 +811,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     const spec = cleanSpec(template, input, project);
     const steps = draftSteps(project, template, spec);
     const title = input.title ? String(input.title).slice(0, 60)
-      : template === 'prepare' ? TEMPLATES.prepare : template === 'episode' ? `重写第 ${spec.episode} 集剧本与分镜` : template === 'delivery' ? `第 ${spec.episode} 集${spec.directorPilot ? "导演托管" : "托管出片"}` : `第 ${spec.episode} 集第 ${spec.fromSeq}–${spec.throughSeq} 镜逐镜出片`;
+      : template === 'prepare' ? TEMPLATES.prepare : template === 'episode' ? `重写第 ${spec.episode} 集剧本与分镜` : template === 'delivery' ? `第 ${spec.episode} 集${spec.motionComic ? "漫剧制作" : spec.directorPilot ? "导演托管" : "托管出片"}` : `第 ${spec.episode} 集第 ${spec.fromSeq}–${spec.throughSeq} 镜逐镜出片`;
     const planDefaults = project.policy?.('planDefaults') ?? {};
     const suggested = ['shots','delivery'].includes(template) ? null : Math.min(200, Math.max(1, input.maxCalls == null ? Math.max(steps.length * 2, planDefaults.defaultMaxCalls ?? steps.length * 2) : int(input.maxCalls, 1, 200, 'maxCalls ')));
     const plan = project.plans.createPlan({ template, title, spec: { ...spec, ...(suggested ? { suggestedCalls: suggested } : {}) }, steps, actor: caller?.actor ?? null });

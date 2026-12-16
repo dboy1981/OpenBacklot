@@ -1590,7 +1590,7 @@
     },
     {
       "name": "production_plan",
-      "description": "Manage plans. waiveChecks needs explicit consent for that revisionId.",
+      "description": "Manage plans. delivery: motionComic previews art and speech before shooting. waiveChecks needs explicit consent for that revisionId.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1677,6 +1677,9 @@
             "type": "integer"
           },
           "directorPilot": {
+            "type": "boolean"
+          },
+          "motionComic": {
             "type": "boolean"
           },
           "maxCalls": {

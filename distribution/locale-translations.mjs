@@ -34,7 +34,7 @@ export const jaLocale = {
     synthesize_voice: 'macOS システム音声でカットの仮音声をローカル生成。',
     compose_episode: '匿名試写は action=viewer_cut。デジタル司会者は action=avatar。トーク動画は action=oral_cut（workflow 参照）。action=score でローカル作曲と選曲。FFmpeg でローカル合成（preview/trial/final）、音声ミックス・BGM・字幕・ラウドネス正規化に対応。',
     get_delivery: '各話の納品版・レンダー状況を取得し、任意で fcpxml/otio/jianying へ書き出し。',
-    production_plan: '制作計画の提案（propose）、状況確認（status）、bind_board、停止・再開、確認を実行。',
+    production_plan: '制作計画の提案（propose）、状況確認（status）、bind_board、停止・再開、確認を実行。delivery の motionComic で撮影前に原画と台詞の尺を確認。',
     open_workbench: 'ブラウザで作品を開くワンタイム URL を生成（tab=kickoff|import 対応）。',
     service_status: 'ローカルサービス住所・設定ディレクトリ・認証ファイル・Node 版を表示（未起動時は起動）。'
   },
@@ -153,7 +153,7 @@ export const koLocale = {
     synthesize_voice: 'macOS 시스템 음성으로 컷 대사 후보 오디오를 로컬 생성합니다.',
     compose_episode: '익명 시사는 action=viewer_cut. 디지털 진행자는 action=avatar. 말하기 영상 편집은 action=oral_cut (workflow 참고). action=score로 로컬 음악 생성 및 선택. FFmpeg 로컬 합성(preview/trial/final): 음성 믹싱, BGM, 자막, 라우드니스 정규화 지원.',
     get_delivery: '회차 납품 버전·렌더 상태를 조회하고 선택 시 fcpxml/otio/jianying을 내보냅니다.',
-    production_plan: '제작 계획 제안(propose), 상태(status), bind_board, 일시정지, 재개, 확인(confirm)을 수행합니다.',
+    production_plan: '제작 계획 제안(propose), 상태(status), bind_board, 일시정지, 재개, 확인(confirm)을 수행합니다. delivery의 motionComic으로 촬영 전에 원화와 대사 길이를 확인합니다.',
     open_workbench: '브라우저에서 작품을 여는 일회성 URL을 생성합니다(tab=kickoff|import 지원).',
     service_status: '로컬 서비스 주소, 설정 폴더, 인증 파일, Node 버전을 표시합니다(미실행 시 시작).'
   },

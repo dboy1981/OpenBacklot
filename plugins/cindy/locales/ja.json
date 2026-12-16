@@ -63,7 +63,7 @@
       "description": "匿名試写は action=viewer_cut。デジタル司会者は action=avatar。トーク動画は action=oral_cut（workflow 参照）。action=score でローカル作曲と選曲。FFmpeg でローカル合成（preview/trial/final）、音声ミックス・BGM・字幕・ラウドネス正規化に対応。"
     },
     "production_plan": {
-      "description": "制作計画の提案（propose）、状況確認（status）、bind_board、停止・再開、確認を実行。"
+      "description": "制作計画の提案（propose）、状況確認（status）、bind_board、停止・再開、確認を実行。delivery の motionComic で撮影前に原画と台詞の尺を確認。"
     },
     "open_workbench": {
       "description": "ブラウザで作品を開くワンタイム URL を生成（tab=kickoff|import 対応）。"

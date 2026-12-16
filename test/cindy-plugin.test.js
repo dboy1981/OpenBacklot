@@ -38,7 +38,9 @@ test('Cindy 插件 worker：自启服务、自动握手，精简送审与控制�
 
   assert.equal((await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'cindy', version: '0.1.157' } })).result.serverInfo.name, 'openbacklot-cindy');
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
-  const names = (await ask('tools/list', {})).result.tools.map(x => x.name);
+  const tools = (await ask('tools/list', {})).result.tools;
+  assert.equal(tools.find(t => t.name === 'production_plan').inputSchema.properties.motionComic.type, 'boolean');
+  const names = tools.map(x => x.name);
   assert.ok(names.includes('manage_tasks') && !names.includes('report_host'));
   assert.equal(names.length, 19, 'Cindy worker tools/list 收口为 19 个高内聚核心工具（加 service_status 共 20 个，旧工具名保留 MCP 别名兼容）');
 

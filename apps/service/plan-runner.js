@@ -327,7 +327,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
         : (view.status?.label || '运行中');
       const tone = r?.error ? 'bad' : (r?.retrying || ['waiting_author', 'waiting_host', 'waiting_claim', 'waiting_grant'].includes(view.status?.kind)) ? 'warn' : 'info';
       const useText = view.next?.use ? ({ video: '视频', first_frame: '首帧', last_frame: '尾帧', voice: '配音', portrait: '定妆照', sheet: '多视图', voice_sample: '声音样本' }[view.next.use] || view.next.use) : '';
-      const actText = view.next?.action ? ({ generate: '生成', review: '审片', prepare_reference: '准备参考图', compose: '合成', repair: '局部修复', auto_fix: '修复' }[view.next.action] || view.next.action) : '';
+      const actText = view.next?.action ? ({ generate: '生成', review: '审片', local_motion: '本机原画运镜', animatic: '整集预演', storyboard: '修订分镜', prepare_reference: '准备参考图', compose: '合成', repair: '局部修复', auto_fix: '修复' }[view.next.action] || view.next.action) : '';
       const targetText = view.next?.label
         || (view.next?.seq != null ? `第 ${view.next.seq} 镜${useText || actText ? ` · ${actText}${useText}` : ''}`
           : view.next?.asset ? `设定「${view.next.asset}」${useText ? ` · ${useText}` : ''}`

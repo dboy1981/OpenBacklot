@@ -57,6 +57,7 @@ test('DeepSeek 安装包独立注册 stdio，未安装技能也能创建与续�
   assert.equal(init.serverInfo.version,APP_VERSION);
   assert.doesNotMatch(init.instructions,/ghost_call|SKILL\.md/i);
   assert.ok(list.tools.some(tool=>tool.name==='inspect_review_media'));
+  assert.equal(list.tools.find(t => t.name === 'production_plan').inputSchema.properties.motionComic.type, 'boolean');
   const {projectId} = created.structuredContent;
   assert.ok(projectId,JSON.stringify(created.structuredContent.error));
   const resume = tool('get_plan',{projectId,resume:true});

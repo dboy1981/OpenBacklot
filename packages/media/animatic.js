@@ -391,15 +391,16 @@ async function pickScratchVoiceName({ text, speaker, voiceCast = {}, defaultVoic
  * Synthesize a cached 0-cost local scratch voiceover file for Animatic preview.
  * Never throws on missing TTS engine; returns { ok: false, reason } for clean fallback.
  */
-export async function synthesizeScratchVoice({ text, speaker = '', voiceCast = {}, defaultVoice = null, cacheDir, signal }) {
+export async function synthesizeScratchVoice({ text, speaker = '', voiceCast = {}, defaultVoice = null, cacheDir, signal, offlineOnly = false }) {
   const cleanText = String(text ?? '').trim();
   if (!cleanText) return { ok: false, reason: 'empty_line' };
   const tools = locate();
+  if (offlineOnly && !tools.say && !tools.windowsSapi) return { ok: false, reason: 'no_offline_tts' };
   if (!tools.say && !tools.edgeTts && process.platform !== 'win32') {
     return { ok: false, reason: 'no_local_tts' };
   }
   const pickedVoice = await pickScratchVoiceName({ text: cleanText, speaker, voiceCast, defaultVoice });
-  const ext = tools.say ? 'm4a' : tools.edgeTts ? 'mp3' : 'wav';
+  const ext = tools.say ? 'm4a' : !offlineOnly && tools.edgeTts ? 'mp3' : 'wav';
   const key = sha({ v: 1, text: cleanText, voice: pickedVoice || 'auto', ext }).slice(0, 24);
   fs.mkdirSync(cacheDir, { recursive: true });
   const outFile = path.join(cacheDir, `vo-${key}.${ext}`);
@@ -410,7 +411,7 @@ export async function synthesizeScratchVoice({ text, speaker = '', voiceCast = {
     const res = await synthesizeLocalVoice({
       text: cleanText,
       voice: pickedVoice || null,
-      engine: 'auto',
+      engine: offlineOnly ? (tools.say ? 'macos-say' : 'windows-sapi') : 'auto',
       output: outFile,
       signal
     });

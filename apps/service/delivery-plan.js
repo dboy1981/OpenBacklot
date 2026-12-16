@@ -1,3 +1,4 @@
+import { comicSources, comicReport, currentComicPreview } from './motion-comic.js';
 import { pilotRepair } from './director-pilot.js';
 import { reviewHandoffInstruction } from './review-handoff.js';
 // One bounded action per runner turn. All decisions are reconstructed from the project ledger.
@@ -76,20 +77,27 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
   const DEGRADABLE_LIMITS = new Set(['quota_retake', 'needs_grant', 'episode_budget', 'total_budget', 'quota_initial']);
   const previzPolicy = project.policy?.('previzPolicy') ?? { videoMode: 'on_failure', spatialFailThreshold: 2 };
   const frameOrder = project.policy?.('firstFramePolicy')?.frameOrder ?? 'tail_first';
-  const animaticGate = plan.spec.directorPilot ? 'before_video' : (project.policy?.('planDefaults')?.animaticGate ?? 'off');
+  const comic = plan.spec.motionComic === true;
+  const art = comic ? comicSources(project, plan, board) : null;
+  const animaticGate = comic || plan.spec.directorPilot ? 'before_video' : (project.policy?.('planDefaults')?.animaticGate ?? 'off');
   const boardRev = plan.spec.boardRevision ?? null;
   const previewSlot = animaticGate === 'before_video' ? project.media.listSlot(episodeSlot(episode, 'preview')) : null;
   const matchingAnimatic = previewSlot
     ? previewSlot.versions.slice().reverse().find(v =>
       (!boardRev || v.inputs?.storyboardRevision === boardRev)
       && (v.inputs?.animatic || v.inputs?.animaticMotion)
-      && (plan.spec.directorPilot || v.state !== 'rejected')
+      && (!comic || currentComicPreview(v, plan, board, art))
+      && (comic || plan.spec.directorPilot || v.state !== 'rejected')
     ) ?? null
     : null;
   const animaticAccepted = animaticGate !== 'before_video'
-    || Boolean(plan.spec.animaticConfirmed && (!boardRev || plan.spec.animaticConfirmed === boardRev))
+    || Boolean(!comic && plan.spec.animaticConfirmed && (!boardRev || plan.spec.animaticConfirmed === boardRev))
     || Boolean(matchingAnimatic && (matchingAnimatic.id === previewSlot.accepted || (oneClick && matchingAnimatic.state !== 'rejected')));
-  const holdVideoForAnimatic = plan.state === 'running' && animaticGate === 'before_video' && !animaticAccepted;
+  if (comic) view.motionComic = comicReport(project, board, art, matchingAnimatic);
+  const routes = new Map(view.motionComic?.routes.map(r => [r.id, r]));
+  const reused = new Set(view.motionComic?.routes.filter(r => r.route === 'reuse').map(r => r.seq));
+  const overruns = view.motionComic?.timing.filter(t => t.overrun && !reused.has(t.seq)) ?? [];
+  const holdVideoForAnimatic = plan.state === 'running' && animaticGate === 'before_video' && (!animaticAccepted || overruns.length > 0);
   let hasPendingVideoShot = false;
   const pd = project.policy?.('planDefaults') ?? {};
   const visualLockPending = Boolean(
@@ -102,6 +110,7 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
   let next = null;
   for (const row of rows) {
     const shot = board.find(s => s.id === row.id);
+    const route = routes.get(shot.id);
     const shotHash = fingerprint(shotInputs(shot)).slice(0, 8);
     let video = cutSlot(project, episode, shot, 'video', plan);
     const voice = cutSlot(project, episode, shot, 'voice');
@@ -113,6 +122,7 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
     const step = { seq: row.seq, key: 'shot:' + row.id, kind: 'shot', label: '第 ' + row.seq + ' 镜', orders: row.planOrders,
       budget: row.budget, state: video.selected && !needsVoice ? 'done' : 'pending', video: video.selected?.id, videoBasis: video.basis,
       voice: voice.selected?.id, voiceBasis: voice.basis };
+    if (comic) step.pendingImages = Number(!firstFrame.selected) + Number(!lastFrame.selected);
     view.steps.push(step);
     if (step.state === 'done' || (awaitingSample && (sampleTake || shot.id !== sample.id))) continue;
     let work;
@@ -121,9 +131,11 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
     const framePick = frameOrder === 'tail_first'
       ? (pendingLast ? { use: 'last_frame', track: lastFrame } : pendingFirst ? { use: 'first_frame', track: firstFrame } : null)
       : (pendingFirst ? { use: 'first_frame', track: firstFrame } : pendingLast ? { use: 'last_frame', track: lastFrame } : null);
-    const track = video.selected ? voice : (framePick?.track ?? video);
-    const trackUse = video.selected ? 'voice' : (framePick?.use ?? 'video');
-    if (holdVideoForAnimatic && trackUse === 'video' && !video.selected && !(plan.spec.directorPilot && (video.pending || video.pendingApproval || row.order || row.staleReserved))) {
+    // Reconcile a video order before requesting artwork for the same shot.
+    const reconcileVideo = comic && !video.selected && (row.order || row.staleReserved || video.pending || video.pendingApproval);
+    const track = video.selected ? voice : reconcileVideo ? video : (framePick?.track ?? video);
+    const trackUse = video.selected ? 'voice' : reconcileVideo ? 'video' : (framePick?.use ?? 'video');
+    if (holdVideoForAnimatic && trackUse === 'video' && !video.selected && !((comic || plan.spec.directorPilot) && (video.pending || video.pendingApproval || row.order || row.staleReserved))) {
       hasPendingVideoShot = true;
       continue;
     }
@@ -174,6 +186,13 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
     } else if (row.latestCandidate?.submitted && row.latestReview?.outcome === 'fail') {
       work = { blocked: { kind: 'blocked', reason: 'waiting_author', mediaId: row.latestCandidate.id,
         message: step.label + '这一版审片未过但已送审，等你定夺：采纳就用它，退回再重拍' } };
+    } else if (route?.frameId && !video.failed && matchingAnimatic && animaticAccepted) {
+      const key = ['comic', plan.id, boardRev, shot.id, route.frameId, route.voiceId, matchingAnimatic.id].join(':');
+      const args = { planId: plan.id, episode, shot: shot.id, use: 'video', operationId: 'comic-' + fingerprint(key),
+        static25d: { fromMediaId: route.frameId, motionPreset: route.motionPreset } };
+      work = { action: 'local_motion', key, tool: 'attach_media', args,
+        instruction: '按本镜原画在本机生成运镜候选，调用 attach_media，参数 ' + JSON.stringify(args) + '。不下视频订单，交回后按原流程审片。' };
+      if (visualLockPending) { hasVisualLockVideoShot = true; continue; }
     } else if ((work = pilotRepair(project, plan, video.failed))) {
       step.repair = work.mediaId;
     } else {
@@ -253,23 +272,29 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
       view.status = { kind: 'in_progress', message: '正在合成 0 成本动态故事板预演（Animatic）…', renderId: runningPreview.id };
       return view;
     }
-    if (plan.spec.directorPilot && matchingAnimatic?.state === 'rejected') {
+    if ((comic || plan.spec.directorPilot) && matchingAnimatic?.state === 'rejected') {
       view.blockers.push({
         kind: 'waiting_author', reason: 'animatic_rejected', mediaId: matchingAnimatic.id,
         message: '这版预演已退回。请调整分镜或镜头素材后重新预演，原版不会自动重新送审。'
       });
+    } else if (overruns.length) {
+      const summary = '预演台词超时：' + overruns.map(t => '第' + t.seq + '镜 ' + t.planned + '→' + t.suggested + ' 秒').join('，');
+      const instruction = summary + '。按本版分镜调整镜长、拆镜或换配音，复检总片长和镜内时间码后重新预演。保留原台词和定稿，改动只保存候选。';
+      next = { action: 'storyboard', key: 'comic-timing:' + matchingAnimatic.id, instruction,
+        revisionId: boardRev, timings: overruns, mediaId: matchingAnimatic.id,
+        suggestedPatches: overruns.map(t => ({ seq: t.seq, patch: { duration: t.suggested } })) };
     } else if (matchingAnimatic) {
       view.blockers.push({
         kind: 'waiting_author',
         reason: 'animatic_review',
         mediaId: matchingAnimatic.id,
-        message: '0 成本动态故事板预演（Animatic）已生成，请先看片确认全集节奏与台词时长，采纳后自动开始付费拍视频'
+        message: comic ? '漫剧预演已就绪。联看原画并核对台词、占位镜和接戏，送审采纳后继续。' : '0 成本动态故事板预演（Animatic）已生成，请先看片确认全集节奏与台词时长，采纳后自动开始付费拍视频'
       });
     } else {
       next = {
         action: 'animatic',
         key: 'animatic:' + (boardRev || episode) + ':' + (previewSlot?.versions?.length ?? 0),
-        instruction: `开拍付费视频前，先调用 compose_episode(episode=${episode}, planId="${plan.id}", mode="preview", animatic=true, wait=120) 免费生成整集 0 成本动态故事板预演（含首帧运镜/分镜场记卡+免费临时配音+字幕），完成后立即送审让用户确认节奏再开拍。`
+        instruction: comic ? '调用 compose_episode，带本单 planId、episode、mode=preview、animatic=true、wait=120。读回 motionComic，按镜号联看造型、构图、接戏及实测台词。先修超时，未实测项和场记卡标明待核对，按原审核策略继续。' : `开拍付费视频前，先调用 compose_episode(episode=${episode}, planId="${plan.id}", mode="preview", animatic=true, wait=120) 免费生成整集 0 成本动态故事板预演（含首帧运镜/分镜场记卡+免费临时配音+字幕），完成后立即送审让用户确认节奏再开拍。`
       };
     }
   }
@@ -359,7 +384,7 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
       ...(next.action === 'review' ? { route: reviewRoute } : {})
     };
     view.cursor = next.shot ? { id: next.shot, seq: next.seq } : null;
-    view.status = { kind: 'waiting_claim', message: (next.seq ? '第 ' + next.seq + ' 镜 · ' : '') + view.next.instruction };
+    view.status = { kind: 'waiting_claim', ...(next.timings && { reason: 'comic_timing', revisionId: boardRev }), message: (next.seq ? '第 ' + next.seq + ' 镜 · ' : '') + view.next.instruction };
   } else {
     const parkedShots = view.blockers.filter(b => b.seq != null);
     if (parkedShots.length > 0) {

@@ -398,12 +398,14 @@ export async function renderShot({
     inputs.push('-f', 'lavfi', '-t', String(duration), '-i', `color=c=0x27272a:size=${format.width}x${format.height}:rate=${format.fps}`);
   }
 
+  let voiceSeconds = null;
   let hold = 0, stretched = 0, heldFrozen = 0, voiceIndex = null;
   const offset = Math.max(0, Number(voiceOffset) || 0);
   if (voice) {
     const v = await probe(voice, { step, signal });
     if (!v.audio) throw new MediaError('INPUT_INVALID', '配音文件里没有声音', { step });
-    hold = timelineClip ? 0 : Math.max(0, offset + (v.audio.duration ?? v.duration) + 0.25 - duration);
+    voiceSeconds = v.audio.duration ?? v.duration;
+    hold = timelineClip ? 0 : Math.max(0, offset + voiceSeconds + 0.25 - duration);
     // 配音比视频略长时（<=0.6s），优先用平滑微慢放吸收，避免演员画面突然冻帧成 PPT。
     if (hold > 0 && source.kind === 'video' && duration >= 1.2) {
       stretched = Math.min(hold, 0.6, duration * 0.22);
@@ -526,6 +528,7 @@ export async function renderShot({
   return {
     duration: total,
     silent: voiceIndex == null && !hasAudio,
+    ...(voiceSeconds != null ? { voiceSeconds } : {}),
     held: hold,
     stretched: Number(stretched.toFixed(3)),
     heldFrozen: Number(heldFrozen.toFixed(3)),

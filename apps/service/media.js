@@ -71,7 +71,7 @@ export function allowedRoots(project) {
 // A failure reason claiming that nothing was ordered.
 const NOT_ORDERED_CLAIM = /未(调用|下单|提交|产生|执行)|没有(下单|提交|调用)|尚未(下单|提交)|not (submitted|ordered|invoked)|no (job|order)/i;
 
-export function createMedia({ handle, resolveFor, content, now = () => Date.now(), staleReserveMs = 10 * 60_000, guardReserve = null, matchingPreferences = () => [], hooks = {}, runtimeContext = null, perception = null, videoScopeFor = null }) {
+export function createMedia({ handle, resolveFor, content, now = () => Date.now(), staleReserveMs = 10 * 60_000, guardReserve = null, comicStatus = null, matchingPreferences = () => [], hooks = {}, runtimeContext = null, perception = null, videoScopeFor = null }) {
   const pilotTrim = createPilotTrimmer();
   const prepareVideo = createDirectorCache(now);
   const storyboard = (project, episode, planId) => readStoryboard(project, episode, planId, { content });
@@ -1750,6 +1750,26 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
         const episode = episodeOf(input);
         const board = storyboard(project, episode, input.planId);
         const shot = findShot(board, input.shot);
+        const comic = input.planId && project.plans.plan(input.planId).spec.motionComic;
+        const vSlot = shotSlot(episode, shot.id, 'video');
+        const validate = () => {
+          const current = comicStatus(input, caller);
+          const expected = current.next?.args;
+          if (current.plan.state !== 'running' || current.next?.action !== 'local_motion'
+              || expected.episode !== episode || expected.shot !== shot.id || expected.operationId !== input.operationId
+              || expected.static25d.fromMediaId !== static25dSpec.fromMediaId
+              || expected.static25d.motionPreset !== static25dSpec.motionPreset)
+            throw new ProjectError('CONFLICT', '漫剧制作单或原画已变化，请按制作单当前步骤继续');
+        };
+        if (comic) {
+          need(input.operationId && static25dSpec.fromMediaId && !input.generationId && !input.repairFromMediaId
+            && !input.localRepair && !input.path && !input.url && !input.base64 && (!input.use || input.use === 'video')
+            && Object.keys(static25dSpec).every(k => ['fromMediaId', 'motionPreset'].includes(k)), '请直接使用制作单给出的漫剧运镜参数');
+          const prior = project.media.findByInput(vSlot, 'comicOperation', input.operationId);
+          if (prior && prior.inputs.planId === input.planId && prior.inputs.firstFrame === static25dSpec.fromMediaId)
+            return { projectId: input.projectId, media: prior, duplicate: true };
+          validate();
+        }
         const fromId = static25dSpec.fromMediaId ?? input.repairFromMediaId ?? null;
         let srcMedia = fromId ? project.media.getMedia(fromId) : null;
         if (!srcMedia) {
@@ -1760,55 +1780,66 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
           throw new ProjectError('NOT_FOUND', `第 ${shot.seq} 镜还没有可用于 static_25d 渲染的首帧图片`);
         }
         const voiceList = project.media.listSlot(shotSlot(episode, shot.id, 'voice'));
-        const voiceMedia = voiceList.versions.find(v => v.id === voiceList.accepted) ?? voiceList.versions.at(-1) ?? null;
-        const aspectRatio = project.policy?.('planDefaults')?.aspectRatio ?? 'portrait';
-        const staging = path.join(project.root, '.openbacklot/staging', 's25d-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
-        fs.mkdirSync(staging, { recursive: true });
-        const outFile = path.join(staging, 'static25d.mp4');
-        try {
-          const rendered = await renderStatic25D({
-            inputFile: project.media.mediaPath(srcMedia.id),
-            outputFile: outFile,
-            duration: Number(static25dSpec.duration ?? shot.duration) || 3,
-            aspectRatio,
-            motionPreset: static25dSpec.motionPreset ?? 'auto',
-            framing: shot.framing ?? '',
-            camera: shot.camera ?? '',
-            audioFile: voiceMedia ? project.media.mediaPath(voiceMedia.id) : null,
-            addRoomTone: static25dSpec.addRoomTone !== false
-          });
-          const bytes = fs.readFileSync(outFile);
-          const vSlot = shotSlot(episode, shot.id, 'video');
-          const out = project.media.addMedia(vSlot, bytes, {
-            kind: 'video',
-            ext: 'mp4',
-            mime: 'video/mp4',
-            source: 'local-static-25d',
-            actor: caller?.actor ?? null,
-            inputs: {
-              use: 'video',
-              storyboardRevision: board.revision,
-              shotId: shot.id,
-              seq: shot.seq,
-              fingerprint: shotPrint(shot),
-              shotInputs: shotInputs(shot),
-              firstFrame: srcMedia.id,
-              costTier: 'static_25d',
-              static25d: { engine: rendered.engine, motion: rendered.motion, duration: rendered.duration }
-            },
-            origin: `static25d:${srcMedia.id}`,
-            operationId: input.operationId
-          });
-          return {
-            projectId: project.manifest.projectId,
-            media: out,
-            duplicate: out.duplicate,
-            static25d: { engine: rendered.engine, motion: rendered.motion, duration: rendered.duration, fromMediaId: srcMedia.id, zeroPaidVideoCall: true },
-            next: '本机 2.5D 镜头已零费用直出并存为候选；可调用 inspect_review_media 核验或交用户采纳'
-          };
-        } finally {
-          fs.rmSync(staging, { recursive: true, force: true });
-        }
+        const voiceMedia = comic ? cutSlot(project, episode, shot, 'voice').selected
+          : voiceList.versions.find(v => v.id === voiceList.accepted) ?? voiceList.versions.at(-1) ?? null;
+        const render = async () => {
+          const checkFrame = comic ? await guardSource(project, srcMedia) : null;
+          const checkVoice = comic && voiceMedia ? await guardSource(project, voiceMedia) : null;
+          const aspectRatio = project.policy?.('planDefaults')?.aspectRatio ?? 'portrait';
+          const staging = path.join(project.root, '.openbacklot/staging', 's25d-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+          fs.mkdirSync(staging, { recursive: true });
+          const outFile = path.join(staging, 'static25d.mp4');
+          try {
+            const rendered = await renderStatic25D({
+              inputFile: project.media.mediaPath(srcMedia.id),
+              outputFile: outFile,
+              duration: Number(static25dSpec.duration ?? shot.duration) || 3,
+              aspectRatio,
+              motionPreset: static25dSpec.motionPreset ?? 'auto',
+              framing: shot.framing ?? '',
+              camera: shot.camera ?? '',
+              audioFile: voiceMedia ? project.media.mediaPath(voiceMedia.id) : null,
+              addRoomTone: static25dSpec.addRoomTone !== false
+            });
+            const bytes = fs.readFileSync(outFile);
+            if (comic) {
+              checkFrame();
+              checkVoice?.();
+              validate();
+            }
+            const out = project.media.addMedia(vSlot, bytes, {
+              kind: 'video',
+              ext: 'mp4',
+              mime: 'video/mp4',
+              source: 'local-static-25d',
+              actor: caller?.actor ?? null,
+              inputs: {
+                use: 'video',
+                storyboardRevision: board.revision,
+                shotId: shot.id,
+                seq: shot.seq,
+                fingerprint: shotPrint(shot),
+                shotInputs: shotInputs(shot),
+                firstFrame: srcMedia.id,
+                ...(comic ? { planId: input.planId, comicOperation: input.operationId, voiceId: voiceMedia?.id ?? null } : {}),
+                costTier: 'static_25d',
+                static25d: { engine: rendered.engine, motion: rendered.motion, duration: rendered.duration }
+              },
+              origin: `static25d:${srcMedia.id}`,
+              operationId: input.operationId
+            });
+            return {
+              projectId: project.manifest.projectId,
+              media: out,
+              duplicate: out.duplicate,
+              static25d: { engine: rendered.engine, motion: rendered.motion, duration: rendered.duration, fromMediaId: srcMedia.id, zeroPaidVideoCall: true },
+              next: '本机 2.5D 镜头已零费用直出并存为候选；可调用 inspect_review_media 核验或交用户采纳'
+            };
+          } finally {
+            fs.rmSync(staging, { recursive: true, force: true });
+          }
+        };
+        return comic ? renderOnce(project, input.operationId, render) : render();
       }
       const sliceGridSpec = (input.sliceGrid && typeof input.sliceGrid === 'object' ? input.sliceGrid : null)
         ?? (input.localRepair?.sliceGrid && typeof input.localRepair.sliceGrid === 'object' ? input.localRepair.sliceGrid : null);

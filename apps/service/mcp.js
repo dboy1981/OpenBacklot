@@ -408,7 +408,7 @@ export const tools = [
   },
   {
     name: 'production_plan', useCase: 'productionPlan',
-    description: 'Manage plans. waiveChecks needs explicit consent for that revisionId.',
+    description: 'Manage plans. delivery: motionComic previews art and speech before shooting. waiveChecks needs explicit consent for that revisionId.',
     inputSchema: read({
       action: { type: 'string', enum: ['propose', 'status', 'pause', 'reopen', 'bind_board', 'confirm'] },
       controlAction: { type: 'string', enum: ['start', 'resume', 'limits', 'cancel', 'confirm_sample', 'reject_sample', 'grant_shot', 'retry_runner'] },
@@ -424,6 +424,7 @@ export const tools = [
       maxInitial: { type: 'integer' },
       maxRetakes: { type: 'integer' },
       directorPilot: { type: 'boolean' },
+      motionComic: { type: 'boolean', description: 'Delivery only. Preview artwork and measured speech before routing stills, subtle motion and video.' },
       maxCalls: { type: 'integer' },
       userConfirmation: id,
       operationId

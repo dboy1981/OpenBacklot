@@ -276,7 +276,7 @@ const en = {
   synthesize_voice: 'Synthesize offline macOS TTS candidate for a shot.',
   compose_episode: 'Local FFmpeg compose (preview/trial/final), mixing voice, BGM, subtitles, and loudnorm.',
   get_delivery: 'Read episode delivery versions/renders and optionally export fcpxml/otio/jianying.',
-  production_plan: 'Propose, inspect status, bind_board, pause, reopen, or confirm production plans.',
+  production_plan: 'Propose, inspect status, bind_board, pause, reopen, or confirm production plans. For delivery, motionComic previews artwork and speech before shooting.',
   open_workbench: 'Generate a one-time local workbench URL (supports tab=kickoff|import).'
 };
 const enParams = {
