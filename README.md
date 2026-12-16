@@ -1,4 +1,4 @@
-# OpenBacklot
+# <img src="apps/workbench/favicon.svg" width="40" height="40" align="middle" alt=""> OpenBacklot
 
 **OpenBacklot is a local workspace for making short films with an AI agent.** Direct the work in chat, compare takes in your browser, and choose what goes into the final cut. Each project folder holds the scripts, storyboards, footage, and edit history.
 
