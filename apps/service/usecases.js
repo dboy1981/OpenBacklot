@@ -1554,9 +1554,10 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       try {
         const capability = out.capability;
         const route = out.route?.route;
+        const oneClick = Boolean(project.policy?.('planDefaults')?.oneClickAuto);
         const first = ['image', 'video'].includes(capability) && !project.media.listGenerations('').some(g => g.capability === capability);
-        // No concrete model was chosen for this project: ask once, before the first order of this kind.
-        if (first && out.route?.ok && !input.override && route?.method === 'agent-mcp' && !route.capabilityId && !route.modelHint && !out.ownAssets) {
+        // No concrete model was chosen for this project: ask once before the first order, unless full-auto director is enabled.
+        if (!oneClick && first && out.route?.ok && !input.override && route?.method === 'agent-mcp' && !route.capabilityId && !route.modelHint && !out.ownAssets) {
           const what = capability === 'video' ? '出片' : '出图';
           out.modelChoice = { capability, message: `这部作品还没有指定具体的${what}型号（当前只定了走 MCP ${route.server}）。下第一单之前先问用户一次：用 ${route.server} 的 discover_capabilities 列出可用的${what}型号，给出 2–4 个选项请用户选；用户选定后调用 manage_project(action="kickoff_apply", routing={${capability}:{method:"agent-mcp",server:"${route.server}",modelHint:"<所选型号>"}}, userConfirmation=用户原话) 记到作品，再重新 prepare_generation。用户明确说由你决定时，直接预留并在回报里写明实际型号。` };
         }

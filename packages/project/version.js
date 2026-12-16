@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-export const FALLBACK_VERSION = '0.40.66';
+export const FALLBACK_VERSION = '0.40.67';
 
 export function readAppVersion() {
   try {

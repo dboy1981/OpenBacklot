@@ -384,6 +384,11 @@ test('P3: 一句话极速起盘（工作区已授权默认模型）真正 0 中�
     assert.equal(rv.autoAdopted, true, JSON.stringify(rv));
   }
 
+  // 4b. 即使视频路由未指定具体型号（仅配 MCP server），全自动导演也不应弹出 modelChoice 拦停
+  await web('/routing', { scope: 'project', projectId: pid, capability: 'video', value: { method: 'agent-mcp', server: 'mivo' } });
+  const prepVid = await agent('prepare_generation', { projectId: pid, episode: 1, shot: 1, use: 'video', planId: planRes.plan.id });
+  assert.equal(prepVid.modelChoice, undefined, '全自动导演下不应因未固定具体型号而弹出 modelChoice 拦停');
+
   // 5. 当工作区积累 >=10 组真实反馈且一致率跌破 80% 时，自动降级推荐 managed_fast（联合导演）
   for (let i = 1; i <= 10; i++) {
     svc.workspace.recordTrustPair({

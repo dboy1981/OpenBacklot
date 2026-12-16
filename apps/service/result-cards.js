@@ -159,7 +159,10 @@ export function handInReview(args, caller, useCases, workbenchLink) {
       const r = eff[cap];
       if (!r) return '未配置';
       const name = shortChain(r.chain ?? (r.route?.server ? r.route.server : r.modelName)) ?? null;
-      const tail = unspecified(cap) ? '（未指定具体型号，首次下单前会再问你）' : '';
+      const isOneClick = Boolean(kickoff.policies?.planDefaults?.oneClickAuto);
+      const tail = unspecified(cap)
+        ? (isOneClick ? '（未指定具体型号，全自动下由 Agent 自动择优）' : '（未指定具体型号，首次下单前会再问你）')
+        : '';
       if (r.localOnly && !r.ok) return '仅本机，导入已有素材';
       if (r.ok) return (name ?? '已配置') + tail;
       return r.code === 'PRIVACY_BLOCKED' ? (name ? name + tail + '，待授权' : '待授权') : '未就绪';
