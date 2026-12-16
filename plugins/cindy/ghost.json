@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.72",
-  "releaseNotes": "取消内置 Skill，精简操作索引。盲审提供检查项和登记模板，返修显示可用操作，图片和配音订单支持防重。保留配乐时长适配、绿幕抠像和本地发布包功能。",
+  "version": "0.40.73",
+  "releaseNotes": "新增漫剧整集制作模式（原画预演、台词测时与自动分配本机 2.5D/视频）；移除聊天内嵌入式结果/剪辑卡统一走对话摘要与工作台；精简 kickoff_apply 与 routing 回执并增加游标批跑控本引导；支持全自动零停顿出片、本机 ASR 字幕与独立短上下文审片。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
