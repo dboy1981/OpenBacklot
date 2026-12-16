@@ -20,9 +20,9 @@ This guide walks first-time **OpenBacklot** users in Cindy from installing the p
 
 ## 1. Three Core Concepts
 
-1. **Direct in chat, review in cards and the workbench**
+1. **Direct in chat, review and edit in the workbench**
    - In **Cindy chat**, ask your agent to write outlines, scripts, storyboards, generate media, and inspect takes.
-   - In **result cards and the web workbench**, you read drafts, compare takes, and decide what gets adopted. **Agent submissions stay as candidates until you approve them** (or enable rule-gated auto-advance in a preset).
+   - In **chat summaries and the web workbench**, the agent gives concise summaries and a one-time workbench link so you can reply in text or open the workbench to read drafts, compare takes, and edit timelines. **Agent submissions stay as candidates until you approve them** (or enable rule-gated auto-advance in a preset).
 2. **Everything lives in your local folder**
    - Projects default to `~/OpenBacklot/<Title>` (or any folder you choose).
    - Originals, character sheets, shot media, final cuts (`04-交付/`), and `.openbacklot/` history all stay on your machine.
@@ -55,9 +55,9 @@ Step 1 of the **Kickoff Wizard** automatically checks your local environment:
 2. Pick a model or tool for **image**, **video**, **voice**, and **review**:
    - You can choose a Cindy host model, an Agent MCP (such as `mivo-tool`), local macOS voice (for voice), or manual import.
    - Leaving a step unset falls back to the `mivo-tool` MCP connected in the agent's session when fallback is enabled.
-3. **Phone access over Wi-Fi**: Under plugin settings, **Phone LAN workbench access** lets devices on the same LAN open the one-time workbench link from result cards, or you can toggle it off for `127.0.0.1` loopback only.
+3. **Phone access over Wi-Fi**: Under plugin settings, **Phone LAN workbench access** lets devices on the same LAN open the one-time workbench link shared in chat, or you can toggle it off for `127.0.0.1` loopback only.
 
-> **Privacy note**: Projects are strictly local by default. Before sending scripts or reference images to a cloud model, grant material permissions under project settings (or the kickoff wizard), or click **仅允许本次出图** on a one-time chat confirmation card.
+> **Privacy note**: Projects are strictly local by default. Before sending scripts or reference images to a cloud model, grant material permissions under project settings (or the kickoff wizard), or confirm a one-time image permission in chat.
 
 ---
 
@@ -69,11 +69,11 @@ Open a chat in Cindy and send:
 
 > Use OpenBacklot to create a short drama called The Last Tram in my default projects folder. On a rainy night, a conductor finds a ticket dated tomorrow beside the last tram. Write a one-minute suspense episode and submit episode 1 for my review.
 
-You will receive an interactive result card for episode 1 right in chat.
+You will receive a concise summary and a one-time workbench link for episode 1 right in chat.
 
 ### Option B: Template Remix or One-Sentence Quick Start
 
-Open the workbench home page (via **打开控制台** on any result card, or ask the agent to call `open_workbench`):
+Open the workbench home page (via the workbench link shared in chat, or ask the agent to call `open_workbench`):
 
 - **Templates (`短剧样板`)**: Preview built-in sample dramas (such as *The Last Tram* or *Next Door*), then click **一键 Remix** to adapt the project into your own version.
 - **Quick Start (`创建作品`)**: Type a one-line premise and start immediately—OpenBacklot names the project, creates the folder, saves your brief, and applies the `quick_shoot` preset.
@@ -123,11 +123,11 @@ The kickoff page, project settings, and chat kickoff card share three presets:
 
 - **Seamless resume**: In any new chat, ask *“Where does this project stand?”* The agent resumes from the checkpoint cursor and reconciles any in-flight jobs.
 - **Keep the production plan running**: While a plan runs, the agent shoots, reviews and composes within its quota without asking shot by shot. Use **Pause** when you only want to stop for a while; after a cancel every order needs your confirmation again. A cancelled per-shot or full-episode plan can be **reopened as a draft** (in the workbench, or ask the agent) and continues with its used quota after one confirmation. A retake or model change you ask for by name is attached to the running plan without using its quota. If background auto-run fails, the plan stays running and is marked for takeover: say “continue” and the current chat picks it up; auto-run resumes by itself once the step has moved on.
-- **See the models before anything starts**: On a new project the agent must show a kickoff card listing the image, video and voice models it will use; pick “change models first” if you want others. When a production plan starts, it also asks you once to hand the accepted reference files to the generating tool, so background runs no longer stall on that prompt.
-- **Pick the model once, start in one click**: If a project has no specific image or video model, the agent lists the available ones and asks you once before the first order. The storyboard card also has “accept and start shooting”, which accepts the storyboard and confirms the default-quota plan in one step (cast images are still shown to you first).
-- **Cast review before shooting**: Before each episode is shot, the agent produces all character and scene images that episode still lacks and shows them in one card; only images you accept are used for the shots. In a multi-episode project, an episode can be shot as soon as its storyboard is settled, without waiting for the remaining scripts.
+- **See the models before anything starts**: When external permissions are not yet granted on a new project, the agent lists the image, video and voice models it will use in chat along with a workbench link so you can adjust or confirm. When a production plan starts, it also asks you once to hand the accepted reference files to the generating tool, so background runs no longer stall on that prompt.
+- **Pick the model once**: If a project has no specific image or video model, the agent lists the available ones and asks you once before the first order.
+- **Cast review before shooting**: In Co-Director (`managed_fast`) mode, before shooting an episode the agent produces missing character and scene images for your confirmation; in Full-Auto (`one_click_auto`), they are blind-reviewed and auto-adopted. In a multi-episode project, an episode can be shot as soon as its storyboard is settled, without waiting for the remaining scripts.
 - **Bring your own character and scene images**: Right after the asset library is accepted and before the first image is generated, the agent asks once whose images to use: all AI-generated, all yours, or partly yours. If you provide them, the import wizard opens; files named after a character or scene are matched automatically. You can change the choice later in project settings.
-- **Stuck shots and review calibration**: When one shot runs out of attempts, it is parked and the plan keeps shooting the others; the agent shows a choice card (adopt the best existing take, grant one more attempt, revise the storyboard, or leave it for now). Review also learns from your decisions: once you have adopted takes the agent failed for the same kind of issue twice or more, it shows you such takes first instead of paying for a retake, and it pays extra attention to the issues you rejected before.
+- **Stuck shots and review calibration**: When one shot runs out of attempts, it is parked and the plan keeps shooting the others; the agent lists options in chat (adopt the best existing take, grant one more attempt, revise the storyboard, or leave it for now). Review also learns from your decisions: once you have adopted takes the agent failed for the same kind of issue twice or more, it shows you such takes first instead of paying for a retake, and it pays extra attention to the issues you rejected before.
 - **Exact `@` context mentions**: Copy a structured `@openbacklot ... shot=... at=...` tag next to any shot, asset, or player timestamp and paste it into chat.
 - **Global Asset Library (`#/library`)**: Save reusable SFX, BGM, voice samples, references, and style packs across projects, or mount read-only local/NAS folders.
 - **Preferences & supervisor redlines**: Save persistent creative rules and hard project redlines that stay attached to every task and generation call.
@@ -138,7 +138,7 @@ The kickoff page, project settings, and chat kickoff card share three presets:
 ## 7. Troubleshooting & FAQ
 
 - **FFmpeg missing / cannot render**: Install `ffmpeg` and `ffprobe` on your PATH (e.g., `brew install ffmpeg` on macOS) and refresh step 1 of Kickoff.
-- **Cloud generation blocked by privacy policy**: Enable the provider under project settings → material permissions, or click **仅允许本次出图** in chat for a single shot.
-- **Cannot open workbench link on phone**: Ensure phone and host share the same Wi-Fi, enable **Phone LAN workbench access** in Cindy plugin settings, and click **刷新状态** on the card for a fresh 5-minute link.
+- **Cloud generation blocked by privacy policy**: Enable the provider under project settings → material permissions, or confirm one-time image permission in chat for a single shot.
+- **Cannot open workbench link on phone**: Ensure phone and host share the same Wi-Fi, enable **Phone LAN workbench access** in Cindy plugin settings, and ask the agent to call `open_workbench` for a fresh 5-minute link.
 - **Generation stuck in "unknown" / chat interrupted**: Do **not** resubmit manually—ask the agent to check in-flight jobs or view **制作单**; OpenBacklot reconciles by the original `jobId`.
 - **How to back up a project**: Copy the entire project folder **including the hidden `.openbacklot` subfolder** to preserve all versions, tasks, and review history.

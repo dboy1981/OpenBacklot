@@ -106,7 +106,7 @@ export function enrichProductionNext(projectId, activeView) {
     owner = 'agent';
     message = planNext.instruction || st?.message || '准备本镜缺少的参考素材';
   } else if (st?.reason === 'calibration_required') {
-    const text = st.message || '文字筹备已完成，弹出开拍前定调确认卡。';
+    const text = st.message || '文字筹备已完成，请向用户确认开拍前定调。';
     return { kind: 'production_plan', key: p.id, episode: p.spec?.episode ?? null, label: '开拍前确认', action: 'confirm_plan', message: text, href,
       guidance: { owner: 'agent', message: text, tool: 'complete_task', args: { projectId, action: 'confirm_plan', planId: p.id } } };
   } else if (st?.kind === 'waiting_author' || st?.kind === 'waiting_host') {
@@ -115,7 +115,7 @@ export function enrichProductionNext(projectId, activeView) {
   } else if (st?.kind === 'blocked') {
     const parked = !planNext ? parkedShot({ ...activeView, plan: p }) : null;
     if (parked) {
-      const text = `第 ${parked.seq} 镜的出片次数已用完：弹出选择卡，请用户选择择优采纳、追加次数、改稿或先跳过。`;
+      const text = `第 ${parked.seq} 镜的出片次数已用完：请向用户列出处理选项（择优采纳、追加次数、改稿或先跳过）。`;
       return { kind: 'production_plan', key: p.id, episode: p.spec?.episode ?? null, label: '选择处理方式', action: 'decide', message: text, href,
         guidance: { owner: 'agent', message: text, tool: 'complete_task', args: { projectId, ...parked.args } } };
     }

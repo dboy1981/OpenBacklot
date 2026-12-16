@@ -31,7 +31,7 @@
       "description": "ワークベンチタスク管理：list（status=open）、claim（takeover=true、knownRevisions）、renew、release。"
     },
     "complete_task": {
-      "description": "対話カード提示（1 ターン 1 回）または受注タスク納品（chat_edit / confirm_plan / ask_own_assets / confirm_image / show_choices / submit_for_review）。新ウィンドウは reissue=true。"
+      "description": "審査提出・ユーザー確認選択肢取得（confirm_plan / ask_own_assets / confirm_image / show_choices / submit_for_review）または受注タスク納品。チャットで簡潔に要約しワークベンチのリンクを案内します。"
     },
     "get_media": {
       "description": "scope=shot と generationId で生成履歴を確認。メディア状態の取得：scope=shot（外部编辑を自動登録）、episode、または asset。"

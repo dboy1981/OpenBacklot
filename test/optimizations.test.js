@@ -328,7 +328,7 @@ test('超时预留未提交识别与一键释放退回额度，以及反馈提�
   assert.ok(afterNotes.blockers.some(b => b.reason === 'feedback_ready' && b.severity === 'ready'));
 });
 
-test('Cindy 插件桥接：普通工具不再转发双份 structuredContent，result.html 兼容 _meta.cardPayload', async () => {
+test('Cindy 插件桥接：普通工具不再转发双份 structuredContent', async () => {
   const { runInNewContext } = await import('node:vm');
   const mainSrc = fs.readFileSync(new URL('../plugins/cindy/main.js', import.meta.url), 'utf8');
   const sent = [];
@@ -359,45 +359,6 @@ test('Cindy 插件桥接：普通工具不再转发双份 structuredContent，re
   assert.equal(sent[0].ok, true);
   assert.equal(sent[0].result.structuredContent, undefined, '普通工具不再向 Cindy 转发完整 structuredContent');
   assert.deepEqual(sent[0].result.content, [{ type: 'text', text: '{"kind":"storyboard","compact":true}' }]);
-
-  const html = fs.readFileSync(new URL('../plugins/cindy/ui/result.html', import.meta.url), 'utf8');
-  const source = html.split('<script type="module">')[1].split('</script>')[0].replace(/^import .*;$/m, '');
-  const nodes = new Map();
-  const makeNode = (tag = 'div', text = '', className = '') => ({
-    tagName: tag, textContent: text, className, value: '', dataset: {}, children: [],
-    setAttribute(k, v) { this['attr_' + k] = v; },
-    append(...kids) { this.children.push(...kids); },
-    replaceChildren(...kids) { this.children = kids; }
-  });
-  const element = id => {
-    if (!nodes.has(id)) nodes.set(id, { ...makeNode(id), childElementCount: 0 });
-    return nodes.get(id);
-  };
-  let app;
-  class App {
-    constructor() { app = this; }
-    async connect() {}
-    getHostContext() { return {}; }
-    async callServerTool() { return { _meta: { cardKey: 'k' } }; }
-    async sendMessage() { return {}; }
-  }
-  await runInNewContext('(async () => {' + source + '})()', {
-    App, clearTimeout, document: {
-      createElement: tag => makeNode(tag), getElementById: element,
-      querySelectorAll: () => [], querySelector: () => element('note'), documentElement: {}
-    }
-  });
-  app.ontoolresult({
-    _meta: {
-      cardKey: 'ck-meta',
-      cardPayload: {
-        projectId: 'p1',
-        resultCard: { projectId: 'p1', projectTitle: '末班车', type: 'content', kind: 'episode', title: '第 1 集 · 剧本', state: 'candidate', versionId: 'ep-meta', text: '通过 _meta.cardPayload 渲染的正文' }
-      }
-    }
-  });
-  assert.equal(element('title').textContent, '第 1 集 · 剧本');
-  assert.match(element('body').textContent, /通过 _meta\.cardPayload 渲染的正文/);
 });
 
 test('Phase A：宏观步骤合并、批量 Patch/Diff 写入、claim_task JIT 清单与多镜切片', async t => {

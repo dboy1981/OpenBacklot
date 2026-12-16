@@ -16,7 +16,7 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.71",
+  "version": "0.40.72",
   "releaseNotes": "取消内置 Skill，精简操作索引。盲审提供检查项和登记模板，返修显示可用操作，图片和配音订单支持防重。保留配乐时长适配、绿幕抠像和本地发布包功能。",
   "entry": "main.js",
   "command": "openbacklot",
@@ -668,7 +668,7 @@
     },
     {
       "name": "complete_task",
-      "description": "chat_edit: episode, instruction, sessionId.",
+      "description": "Submit review, request user decision, or deliver task.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -681,8 +681,7 @@
               "show_choices",
               "confirm_image",
               "confirm_plan",
-              "ask_own_assets",
-              "chat_edit"
+              "ask_own_assets"
             ]
           },
           "allowWarnings": {
@@ -747,9 +746,6 @@
               "type": "object"
             }
           },
-          "reissue": {
-            "type": "boolean"
-          },
           "taskId": {
             "type": "string"
           },
@@ -770,15 +766,6 @@
           },
           "operationId": {
             "type": "string"
-          },
-          "instruction": {
-            "type": "string"
-          },
-          "sessionId": {
-            "type": "string"
-          },
-          "revision": {
-            "type": "integer"
           }
         },
         "required": [
@@ -1411,7 +1398,7 @@
     },
     {
       "name": "compose_episode",
-      "description": "edit: cutPlan.op=auto + brief, read/find/pair/recut/patch/lyrics/qc/batch_qc/trace/seam/repair/music/key/bundle.",
+      "description": "Compose/verify/export, edit cutPlan, viewer_cut, oral_cut, avatar, score. Interactive editing uses open_workbench.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1495,6 +1482,9 @@
                 "type": "number"
               }
             }
+          },
+          "instruction": {
+            "type": "string"
           },
           "sessionId": {
             "type": "string"
@@ -1707,7 +1697,7 @@
     },
     {
       "name": "open_workbench",
-      "description": "Review & annotate.",
+      "description": "Open workbench for review, timeline editing & annotations.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1786,74 +1776,6 @@
           },
           "text": {
             "type": "string"
-          },
-          "cardAction": {
-            "enum": [
-              "refresh",
-              "preview",
-              "inline_preview",
-              "link",
-              "approve",
-              "reject",
-              "confirm_image",
-              "ack_choice",
-              "chat_edit"
-            ],
-            "description": "仅结果卡页面使用"
-          },
-          "editAction": {
-            "enum": [
-              "refresh",
-              "select",
-              "revise",
-              "preview",
-              "poll",
-              "play",
-              "apply",
-              "undo",
-              "redo"
-            ]
-          },
-          "revision": {
-            "type": "integer"
-          },
-          "selected": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "instruction": {
-            "type": "string",
-            "maxLength": 2000
-          },
-          "side": {
-            "enum": [
-              "before",
-              "after"
-            ]
-          },
-          "choiceId": {
-            "type": "string"
-          },
-          "choicePhase": {
-            "enum": [
-              "check",
-              "sent"
-            ]
-          },
-          "cardKey": {
-            "type": "string",
-            "maxLength": 6000,
-            "description": "页面私有的版本引用"
-          },
-          "note": {
-            "type": "string",
-            "maxLength": 2000
-          },
-          "textOffset": {
-            "type": "integer",
-            "minimum": 0
           }
         }
       }
@@ -1910,37 +1832,6 @@
     "entry": "node/worker.cjs",
     "protocol": "mcp-stdio",
     "lifecycle": "resident"
-  },
-  "library": true,
-  "mcpApps": {
-    "ui": {
-      "resources": [
-        {
-          "uri": "ui://openbacklot/result",
-          "file": "ui/result.html",
-          "prefersBorder": true,
-          "initialHeight": 200,
-          "csp": {
-            "connectDomains": [],
-            "resourceDomains": []
-          }
-        }
-      ],
-      "tools": {
-        "complete_task": {
-          "resourceUri": "ui://openbacklot/result",
-          "visibility": [
-            "model"
-          ]
-        },
-        "open_workbench": {
-          "visibility": [
-            "model",
-            "app"
-          ]
-        }
-      }
-    }
   },
   "githubRelease": "dboy1981/OpenBacklot",
   "sessionContext": true,

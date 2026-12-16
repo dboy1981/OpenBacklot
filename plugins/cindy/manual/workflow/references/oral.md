@@ -5,7 +5,7 @@
 模型和加速后端由口播、文稿剪辑、歌词与短剧字幕共用。检查结果的 active、model、engine、verifiedDevice 分别表示生效选项、模型、引擎及验证时检测到的设备。查询模型、比较配置时只 inspect。用户指明要切换时从 choices 读取 id，未安装的先说明下载来源与 mb。按授权调用 manage_project(action="repair_tools",tool="whisper",repairAction="install",options={modelId:选项编号},userConfirmation=原话,operationId=新编号)，恢复自动选择传 "auto"。检查回执确认 active，失败时保留原选择。可选 Python 环境需本机单独配置。带 speaker 的转写可用于区分接话，标签仅在同一原片内有效。
 
 
-收到主播原片、重录、停顿、说错话或插图需求时，使用 `compose_episode(action="oral_cut", projectId, episode, oral={...})`。已有分镜的节奏调整用 `complete_task(action="chat_edit")`。口播只需要本地作品，可用 `manage_project(action="create", title="…")` 新建空作品，从第 1 集开始，不需要剧本、分镜、模型订单或开拍授权。
+收到主播原片、重录、停顿、说错话或插图需求时，使用 `compose_episode(action="oral_cut", projectId, episode, oral={...})`。已有分镜的交互式节奏调整请调用 `open_workbench` 引导用户前往控制台。口播只需要本地作品，可用 `manage_project(action="create", title="…")` 新建空作品，从第 1 集开始，不需要剧本、分镜、模型订单或开拍授权。
 
 1. 先看 `service_status.oralAsr`。对已授权的聊天素材，受管地址先由 Agent 使用 Cindy 的 `resolve_local_path` 获取本机文件。若路径不在 OB 的允许目录，先将已获授权的文件复制至作品目录或本机临时目录。使用真实的本机绝对路径，避免在上下文中传递视频字节。不要把受管地址或附件指纹当作文件路径。
 2. 传入 `oral={mode:"analyze",sources:[{path:"/…/原片.mp4"}],images:[{path:"/…/配图.jpg",label:"红茶,茶汤"}],language:"zh"}`。按顺序输入最多 32 段带音轨的 MP4、MOV、WebM 和 128 张 PNG、JPEG、WebP。图片可省略。提供外层 `operationId` 可重试同一请求。每个视频可带真实 `segments:[{start,end,text}]` 跳过转写，缺省尝试本机 Whisper。用 `asr:false` 仅分析静音。未成功识别时检查 warnings，不得虚构台词。

@@ -7,7 +7,7 @@
 - 网页任务用 `manage_tasks` 查询、领取、续租和释放。领取后用本次 leaseToken 和 taskId 交稿。租约过期时核对任务与迟到候选，凭据撤销后需重新连接。
 - `get_content(mode="slice")` 读取定稿片段，`get_writing_guide` 提供当前工种结构和偏好。旧版摘要可用 knownGuideDigest 复用。创作取舍按本次要求、作品偏好、全局偏好的顺序考虑。明确要求长期保存时用 `manage_project(action="remember_preference")`，范围为 project 或 global。
 - `save_content` 和 `edit_storyboard` 保存候选，expectedBase 指向读取的基准。CONFLICT 时核对当前版本。重放同一写入沿用 operationId。技术错误见 checks.errors，creativeAdvice 与 advisoryOnly 只供参考。警告核验可用 `inspect_stage` 的 warningResolutions 记录本版依据。
-- 中间稿只保存。正式送审用 `complete_task(action="submit_for_review",items=[{type,versionId}])`。人工采纳绑定版本和用户确认。全自动、托管和逐步确认沿用作品授权及制作单的审核策略。
+- 中间稿只保存。正式送审用 `complete_task(action="submit_for_review",items=[{type,versionId}])`，在对话中给 1–3 句要点摘要并附控制台链接（`workbench.url`），由用户文字回复确认或前往控制台审阅。人工采纳绑定版本和用户确认。全自动、托管和逐步确认沿用作品授权及制作单的审核策略。
 
 ## 生成和订单
 
@@ -19,7 +19,7 @@
 
 - 初检结果在 inspection（含 JPEG 接触表 `contactSheet.path`、内建 `transcript` 与 `audioSummary`，优先单次读取接触表）。单版盲审用 `inspect_review_media(evidence="blind")`，隐藏历史结论。主会话委派独立审片时勿再读帧图。文件路径属于运行 OB 的电脑。隔离观察须具备相应宿主能力和授权。整片匿名看片用 audience（已预打包匿名接触表与音频摘要）。
 - `record_review` 按 checklist 登记实见、实听的证据。仅抽帧无法核验声音，另行听音时可填 checks.sound.method="listening"。未核验项保留 unverified，补证用 followup 与 baseReviewId。机器阻断项的例外依据按编号写入 machineOverrides。视频可登记实际镜尾和可用片段 highlights。
-- 预览或成片用 `compose_episode`，进度和交付版本见 `action="status"`。质检、对照和接点联看用 qc、pair、seam。仅剪已有素材见 `workflow/references/edit.md`。
+- 预览或成片用 `compose_episode`，进度和交付版本见 `action="status"`。质检、对照和接点联看用 qc、pair、seam。交互式剪辑、时间轴微调与批注直接调用 `open_workbench` 引导用户前往控制台。仅剪已有素材见 `workflow/references/edit.md`。
 
 用量回执 tokenReceipt 仅记录实际用量，字段为 source（agent 或 media）、receiptId、totalTokens。迟到的审片回执可用 reviewId 补录。
 
@@ -30,6 +30,5 @@
 - 跨版本救镜、初剪盲看和匿名 A/B 见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/finishing.md"})`。看片先记录观感，后对照分镜。试剪仅新增候选。查成片用 compose_episode(action=status)，完整时间轴与质检加 includeDetails=true。
 - 数字人主播建档、授权与口型同步用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/avatar.md"})`。
 - 口播精剪、删停顿与配图用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/oral.md"})`。
-- 智能剪辑、草稿与对白混音用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/chat-edit.md"})`。
 - 按分镜配乐、试听与换曲用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/score.md"})`。
 - 分析歌曲与拍 MV用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/music-video.md"})`。

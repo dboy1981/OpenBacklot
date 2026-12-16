@@ -166,7 +166,7 @@ test('过期的合成失败不再挡路；卡片接续与授权摘要随本集�
   assert.match(cardHandoff({ episode: 1, openViews: [view('running')], missing }).text, /按制作单「第 1 集托管出片」继续/);
   assert.equal(cardHandoff({ episode: 1, openViews: [view('running', { enabled: true })], missing }).runner, true);
   assert.match(cardHandoff({ episode: 1, openViews: [view('running', { enabled: true, error: '离线' })], missing }).text, /直接在当前对话接手/);
-  assert.match(cardHandoff({ episode: 1, openViews: [view('draft')], missing }).text, /确认卡/);
+  assert.match(cardHandoff({ episode: 1, openViews: [view('draft')], missing }).text, /确认一次范围与授权/);
   assert.match(cardHandoff({ episode: 1, openViews: [view('running')].map(v => ({ ...v, plan: { ...v.plan, spec: { episode: 2 } } })), endedPlans: ended, missing }).text, /重开上次取消的制作单.*第 9 镜.*不要逐镜询问/);
   assert.match(cardHandoff({ episode: 1, missing }).text, /起草整集托管制作单/);
   assert.match(cardHandoff({ episode: 1, missing, ordered: { seq: 9 } }).text, /先查回原任务/);
@@ -347,7 +347,7 @@ test('设定库采纳后、首次出图前问一次“图片用谁的”：卡�
   await web(`${P}/revisions/${a.id}/approve`, { operationId: 'ok-assets' });
   await web(`${P}/revisions/${e.id}/approve`, { operationId: 'ok-episode' });
   const accepted = (await web(`${P}/results/content/${a.id}`)).data;
-  assert.match(accepted.handoff.text, /先弹出“图片用谁的”选择卡.*不要生成任何图片/);
+  assert.match(accepted.handoff.text, /询问“图片用谁的”.*不要生成任何图片/);
 
   const shot = value('storyboard').shots[0];
   const sb = await save('save_content', 'sb', { kind: 'storyboard', episode: 1 }, { value: { shots: [{ ...shot, seq: 1 }] } });

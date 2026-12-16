@@ -31,7 +31,7 @@
       "description": "워크벤치 작업 관리: list(status=open), claim(takeover=true, knownRevisions), renew, release."
     },
     "complete_task": {
-      "description": "대화형 카드 표시(턴당 1회) 또는 수주 작업 납품(chat_edit / confirm_plan / ask_own_assets / confirm_image / show_choices / submit_for_review). 새 창은 reissue=true."
+      "description": "검수 제출·사용자 확인 선택지 조회(confirm_plan / ask_own_assets / confirm_image / show_choices / submit_for_review) 또는 수주 작업 납품. 대화에 간략히 요약하고 워크벤치 링크를 안내합니다."
     },
     "get_media": {
       "description": "scope=shot 및 generationId로 요청 기록 조회. 미디어 상태 조회: scope=shot(外部编辑 자동 등록), episode 또는 asset."

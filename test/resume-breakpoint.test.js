@@ -251,7 +251,7 @@ test('断点续拍闭环：list_projects 排序摘要、get_plan(resume) 单次�
   assert.equal(cTake.data.context.originals[0].content, undefined);
 });
 
-test('跨窗口卡片重现：complete_task(reissue=true) 清除陈旧卡锁，允许新窗口重新展示待审卡片', async t => {
+test('移除卡片锁后，连续调用 complete_task 不再被 CARD_QUEUE_ACTIVE 拦截', async t => {
   const { runInNewContext } = await import('node:vm');
   const mainCode = fs.readFileSync(new URL('../plugins/cindy/main.js', import.meta.url), 'utf8');
   let handler = null;
@@ -264,18 +264,14 @@ test('跨窗口卡片重现：complete_task(reissue=true) 清除陈旧卡锁，�
     console: { warn() {} },
     cindy: {
       node: {
-        async request({ params }) {
-          if (params.name === '_result_action') {
-            return { ok: true, result: { structuredContent: { card: { state: 'candidate', projectId: 'p1', versionId: 'v1', title: '分镜' }, cardKey: 'ck-1' } } };
-          }
+        async request() {
           forwardCalls++;
           return {
             ok: true,
             result: {
-              _meta: { cardKey: 'ck-1' },
               structuredContent: {
-                resultCard: { projectId: 'p1', projectTitle: '剧', versionId: 'v1', type: 'content', title: '第1集分镜', state: 'candidate', text: '内容' },
-                guidance: { owner: 'user', message: '请审核' }
+                resultCard: { projectId: 'p1', projectTitle: '剧', versionId: 'v1', type: 'content', title: '第1集分镜', state: 'candidate', textLength: 20, workbench: { url: 'http://127.0.0.1:4870/?ticket=t1' } },
+                guidance: { owner: 'user', message: '用 1–3 句简明总结候选要点并附控制台链接。' }
               }
             }
           };
@@ -286,20 +282,12 @@ test('跨窗口卡片重现：complete_task(reissue=true) 清除陈旧卡锁，�
     }
   });
 
-  // 1. 旧窗口弹出一张卡
-  await handler({ type: 'tool-call', callId: 'old-win', tool: 'complete_task', args: { projectId: 'p1', action: 'submit_for_review', type: 'content', versionId: 'v1' } });
+  await handler({ type: 'tool-call', callId: 'call-1', tool: 'complete_task', args: { projectId: 'p1', action: 'submit_for_review', type: 'content', versionId: 'v1' } });
+  await handler({ type: 'tool-call', callId: 'call-2', tool: 'complete_task', args: { projectId: 'p1', action: 'confirm_plan' } });
   assert.equal(sent[0].ok, true);
-  assert.equal(forwardCalls, 1);
-
-  // 2. 同轮未传 reissue 被拦截
-  await handler({ type: 'tool-call', callId: 'dup-blocked', tool: 'complete_task', args: { projectId: 'p1', action: 'submit_for_review', type: 'content', versionId: 'v1' } });
-  assert.equal(sent[1].ok, false);
-  assert.equal(sent[1].errorCode, 'CARD_QUEUE_ACTIVE');
-
-  // 3. 新聊天窗口传 reissue=true 允许重现待审卡
-  await handler({ type: 'tool-call', callId: 'new-win', tool: 'complete_task', args: { projectId: 'p1', action: 'submit_for_review', type: 'content', versionId: 'v1', reissue: true } });
-  assert.equal(sent[2].ok, true);
+  assert.equal(sent[1].ok, true);
   assert.equal(forwardCalls, 2);
+  assert.equal(sent[0].result?._meta, undefined);
 });
 
 test('projectSettingsTab 正常渲染并支持 policyToggle 切换服装锁定', async () => {

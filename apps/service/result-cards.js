@@ -22,7 +22,16 @@ export function storyboardReviewFields(revision, requireClean = false) {
 
 function reviewGuidance(card) {
   const total = (card.items ?? [card]).reduce((sum, item) => sum + (item.reviewIssues?.total ?? 0), 0);
-  return total ? { guidance: { owner: 'user', message: `分镜有 ${total} 处检查未通过，卡片已标出原因。请提示用户退回修改，或在对话中明确确认保留哪些内容。送审和普通采纳均不代表同意跳过检查或开拍。` } } : {};
+  return total ? { guidance: { owner: 'user', message: `分镜有 ${total} 处检查未通过，明细见 reviewIssues。请列出原因并附控制台链接，请用户决定退回修改或明确确认保留哪些内容。送审和普通采纳均不代表同意跳过检查或开拍。` } } : {};
+}
+
+function slimReviewItem(card) {
+  if (!card || typeof card !== 'object') return card;
+  const { text, ...rest } = card;
+  return {
+    ...rest,
+    ...(typeof text === 'string' ? { textLength: text.length } : {})
+  };
 }
 
 export function handInReview(args, caller, useCases, workbenchLink) {
@@ -248,7 +257,7 @@ export function handInReview(args, caller, useCases, workbenchLink) {
       if (!ffmpegReady) {
         options.push({
           label: '🤖 让 Agent 自动安装 FFmpeg（免终端操作）',
-          send: `我同意本机自动配置 FFmpeg 和 ffprobe，优先复用已有工具，缺少时自动安装。用这条原话作为 userConfirmation 并生成新 operationId，调用 manage_project(action="repair_tools", projectId="${args.projectId}", repairAction="install", tool="ffmpeg", method="auto")，确认 ffmpegReady=true 后再调用 complete_task(action="confirm_plan", projectId="${args.projectId}", reissue=true) 重新确认。`
+          send: `我同意本机自动配置 FFmpeg 和 ffprobe，优先复用已有工具，缺少时自动安装。用这条原话作为 userConfirmation 并生成新 operationId，调用 manage_project(action="repair_tools", projectId="${args.projectId}", repairAction="install", tool="ffmpeg", method="auto")，确认 ffmpegReady=true 后再调用 complete_task(action="confirm_plan", projectId="${args.projectId}") 重新确认。`
         });
       }
       if (!toolBlockers.some(i => i.kind === 'tool')) {
@@ -469,7 +478,8 @@ export function handInReview(args, caller, useCases, workbenchLink) {
           throw new ProjectError('CONFLICT', `「${c.title}」只有待审候选可以提交审核，当前状态为 ${c.state}`);
       }
       for (const entry of entries) useCases.markReviewSubmitted({ projectId: args.projectId, type: entry.type, versionId: entry.versionId }, caller);
-      return { ...receipt, ...reviewGuidance(card), resultCard: { ...card, workbench: workbenchLink({ projectId: args.projectId, type: card.items[0].type, versionId: card.versionId }) } };
+      const slimBatch = { ...card, items: card.items.map(slimReviewItem) };
+      return { ...receipt, ...reviewGuidance(card), resultCard: { ...slimBatch, workbench: workbenchLink({ projectId: args.projectId, type: card.items[0].type, versionId: card.versionId }) } };
     }
     reference = { projectId: args.projectId, type: entries[0].type, versionId: entries[0].versionId };
   } else {
@@ -483,6 +493,5 @@ export function handInReview(args, caller, useCases, workbenchLink) {
   if (args.action === 'submit_for_review' && card.state !== 'candidate')
     throw new ProjectError('CONFLICT', '只有待审候选可以提交审核，当前状态为 ' + card.state);
   if (card.state === 'candidate') useCases.markReviewSubmitted(reference, caller);
-  return { ...receipt, ...reviewGuidance(card), resultCard: { ...card, ...(card.text != null && { text: card.text.slice(0, 6000), truncated: card.text.length > 6000 }),
-    workbench: workbenchLink(reference) } };
+  return { ...receipt, ...reviewGuidance(card), resultCard: { ...slimReviewItem(card), workbench: workbenchLink(reference) } };
 }

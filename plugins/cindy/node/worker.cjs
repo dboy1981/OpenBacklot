@@ -9,7 +9,6 @@ const readline = require('node:readline');
 const { pathToFileURL } = require('node:url');
 
 const VERSION = require('../ghost.json').version;
-const { createHmac, timingSafeEqual } = require('node:crypto');
 const HOST_NAME = 'cindy';
 const runtime = path.join(__dirname, 'openbacklot');
 const load = file => import(pathToFileURL(path.join(runtime, file)).href);
@@ -188,200 +187,7 @@ async function runnerApi(payload) {
   return res.json();
 }
 
-// The signed reference is page-private MCP metadata. A model cannot choose an
-// arbitrary version or change the accepted baseline through the page action.
-function sealCard(card, token) {
-  const altIds = card.alternatives?.length > 1 ? card.alternatives.map(a => a.versionId) : null;
-  const payload = card.items?.length > 1
-    ? [card.projectId, card.type, null, null, card.state, card.items.map(i => ({ type: i.type || card.type, versionId: i.versionId, expectedCurrent: i.expectedCurrent ?? null }))]
-    : [card.projectId, card.type, card.versionId, card.expectedCurrent ?? null, card.state, null, ...(altIds ? [altIds] : [])];
-  const data = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  return data + '.' + createHmac('sha256', token).update('result-card:' + data).digest('base64url');
-}
-
-// The edit session ID can appear in a follow-up conversation. Only the app's
-// private metadata carries the authority for a particular draft revision.
-function sealEditCard(card, token) {
-  const { projectId, episode, sessionId, revision } = card;
-  if (typeof projectId !== 'string' || !projectId || !Number.isSafeInteger(episode) || episode < 1 ||
-      typeof sessionId !== 'string' || !sessionId || !Number.isSafeInteger(revision) || revision < 0)
-    throw new WorkerError('INVALID', '剪辑卡缺少作品、集数或草稿版本');
-  const data = Buffer.from(JSON.stringify([projectId, episode, sessionId, revision])).toString('base64url');
-  return data + '.' + createHmac('sha256', token).update('chat-edit:' + data).digest('base64url');
-}
-
-async function editCardAction(args, target) {
-  const parts = typeof args.cardKey === 'string' && args.cardKey.length <= 6000 ? args.cardKey.split('.') : [];
-  const [data, mac] = parts;
-  const expected = createHmac('sha256', target.token).update('chat-edit:' + data).digest('base64url');
-  if (parts.length !== 2 || !/^[A-Za-z0-9_-]{43}$/.test(mac) ||
-      !timingSafeEqual(Buffer.from(mac), Buffer.from(expected)))
-    throw new WorkerError('FORBIDDEN', '剪辑卡凭据无效，请重新打开卡片');
-  const [projectId, episode, sessionId, revision] = JSON.parse(Buffer.from(data, 'base64url'));
-  if (args.projectId !== projectId || args.revision !== revision ||
-      (args.episode !== undefined && args.episode !== episode) ||
-      (args.sessionId !== undefined && args.sessionId !== sessionId))
-    throw new WorkerError('FORBIDDEN', '剪辑卡与作品或草稿版本不一致，请刷新');
-  const { editAction, side, selected, instruction, at } = args;
-  if (!['refresh','select','revise','preview','poll','play','apply','undo','redo'].includes(editAction))
-    throw new WorkerError('INVALID', '未知的剪辑卡操作');
-  const payload = { episode, sessionId, revision, editAction };
-  if (editAction === 'select') {
-    if (!Array.isArray(selected) || selected.some(id => typeof id !== 'string' || !id))
-      throw new WorkerError('INVALID', '请重新选择剪辑建议');
-    payload.selected = selected;
-  }
-  if (editAction === 'revise') {
-    if (typeof instruction !== 'string' || !instruction.trim()) throw new WorkerError('INVALID', '请填写调整要求');
-    payload.instruction = instruction.trim();
-  }
-  if (['preview','poll','play'].includes(editAction)) {
-    if (side !== 'before' && side !== 'after') throw new WorkerError('INVALID', '请选择原版或剪辑版');
-    payload.side = side;
-    if (editAction === 'play' && at !== undefined) {
-      if (!Number.isFinite(at) || at < 0) throw new WorkerError('INVALID', '播放位置无效');
-      payload.at = at;
-    }
-  }
-  // Avoid retries on a failed transport. A refresh reconciles any late save.
-  const res = await fetch(target.url + '/api/projects/' + encodeURIComponent(projectId) + '/chat-edit', {
-    method: 'POST', headers: { authorization: 'Bearer ' + target.token, 'content-type': 'application/json' },
-    body: JSON.stringify(payload), signal: AbortSignal.timeout(90000)
-  });
-  const body = await res.json().catch(() => null);
-  if (!res.ok) throw new WorkerError(body?.error?.code || 'SERVICE_REJECTED', body?.error?.message || '剪辑卡操作失败，请刷新后核对');
-  const card = body?.editCard;
-  if (!card || card.projectId !== projectId || card.episode !== episode ||
-      card.sessionId !== sessionId || card.revision < revision)
-    throw new WorkerError('CONFLICT', '剪辑草稿已改变，请刷新或重新打开');
-  const result = { editCard: card, cardKey: sealEditCard(card, target.token) };
-  if (body.pending === true) result.pending = true;
-  if (editAction === 'play' && body.inlineUrl) {
-    if (typeof body.inlineUrl !== 'string' || !body.inlineUrl.startsWith('data:video/mp4;base64,'))
-      throw new WorkerError('INVALID', '未收到可播放的本机视频');
-    result.inlineUrl = body.inlineUrl;
-    for (const field of ['inlineStart', 'inlineEnd', 'inlineTotal']) {
-      if (Number.isFinite(body[field])) result[field] = body[field];
-    }
-  }
-  return result;
-}
-
-async function cardAction(args) {
-  const target = await ensure();
-  if (args.cardAction === 'chat_edit') return editCardAction(args, target);
-  const [data, mac, extra] = String(args.cardKey || '').split('.');
-  const expected = createHmac('sha256', target.token).update('result-card:' + data).digest('base64url');
-  if (extra !== undefined || !mac || mac.length !== expected.length || !/^[A-Za-z0-9_-]+$/.test(mac) ||
-      !timingSafeEqual(Buffer.from(mac), Buffer.from(expected))) throw new WorkerError('FORBIDDEN', '结果卡凭据无效');
-  const [projectId, type, versionId, expectedCurrent, initialState, batchItems, altIds] = JSON.parse(Buffer.from(data, 'base64url'));
-  if (args.projectId !== projectId) throw new WorkerError('FORBIDDEN', '作品与结果卡不符');
-  const isBatch = Array.isArray(batchItems) && batchItems.length > 0;
-  const authVersionId = isBatch ? batchItems[0].versionId : versionId;
-  const authType = isBatch ? (batchItems[0].type || type) : type;
-  const route = '/api/projects/' + encodeURIComponent(projectId) + '/results/' + authType + '/' + encodeURIComponent(authVersionId);
-  const batchRoute = '/api/projects/' + encodeURIComponent(projectId) + '/results/' + type + '/batch';
-  const batchRefPayload = isBatch ? { items: batchItems.map(i => ({ type: i.type || type, versionId: i.versionId })) } : null;
-  const itemResultRoute = (vid, itemType = type) => '/api/projects/' + encodeURIComponent(projectId) + '/results/' + itemType + '/' + encodeURIComponent(vid);
-  const targetBatchItem = isBatch && args.versionId ? batchItems.find(i => i.versionId === args.versionId) : null;
-  const targetAltAllowed = !isBatch && args.versionId && Array.isArray(altIds) && altIds.includes(args.versionId);
-  if (isBatch && args.versionId && !targetBatchItem) throw new WorkerError('FORBIDDEN', '结果版本与卡片不符');
-  if (!isBatch && args.versionId && args.versionId !== versionId && !targetAltAllowed) throw new WorkerError('FORBIDDEN', '结果版本与卡片不符');
-  // Verify the live host credential even if a prior local user session is cached.
-  const get = await fetch(target.url + route, { headers: { authorization: 'Bearer ' + target.token } });
-  if (!get.ok) throw new WorkerError('UNAVAILABLE', '无法读取这个作品版本，请核对连接');
-  let card = isBatch ? await asUser(batchRoute, batchRefPayload) : await get.json();
-  let itemCard = null;
-  let inlineUrl = null;
-  const sliceText = (targetCard, textOffset) => {
-    if (targetCard?.text == null) return targetCard;
-    const offset = Number(textOffset ?? 0);
-    if (!Number.isSafeInteger(offset) || offset < 0) throw new WorkerError('INVALID', '正文位置无效');
-    const full = targetCard.text;
-    targetCard.text = full.slice(offset, offset + 16000);
-    targetCard.nextOffset = offset + targetCard.text.length < full.length ? offset + targetCard.text.length : null;
-    return targetCard;
-  };
-  const fetchItemCard = async (vid, itemType = type) => {
-    const res = await fetch(target.url + itemResultRoute(vid, itemType), { headers: { authorization: 'Bearer ' + target.token } });
-    if (!res.ok) throw new WorkerError('UNAVAILABLE', '无法读取该条目详情');
-    return sliceText(await res.json(), args.textOffset);
-  };
-  const action = args.cardAction;
-  if (action === 'approve' || action === 'reject') {
-    if (isBatch && targetBatchItem) {
-      const targetType = targetBatchItem.type || type;
-      const liveItem = card.items?.find(i => i.versionId === targetBatchItem.versionId);
-      if (!liveItem || liveItem.state !== 'candidate') throw new WorkerError('CONFLICT', '该条目的状态已变化，请刷新核对');
-      itemCard = sliceText(await asUser(itemResultRoute(targetBatchItem.versionId, targetType), {
-        verdict: action, expectedCurrent: liveItem.expectedCurrent ?? targetBatchItem.expectedCurrent ?? null,
-        note: action === 'reject' ? args.note : undefined, operationId: 'card-' + mac + '-' + targetBatchItem.versionId + '-' + action
-      }), args.textOffset);
-      card = await asUser(batchRoute, batchRefPayload);
-    } else {
-      if (initialState !== 'candidate') throw new WorkerError('CONFLICT', '请刷新卡片后核对当前版本');
-      if (isBatch) {
-        const pendingItems = batchItems
-          .map(bi => ({ type: bi.type || type, versionId: bi.versionId, expectedCurrent: card.items?.find(ci => ci.versionId === bi.versionId)?.expectedCurrent ?? bi.expectedCurrent ?? null, state: card.items?.find(ci => ci.versionId === bi.versionId)?.state }))
-          .filter(i => i.state === 'candidate')
-          .map(({ type: itemType, versionId: v, expectedCurrent: e }) => ({ type: itemType, versionId: v, expectedCurrent: e }));
-        if (!pendingItems.length) throw new WorkerError('CONFLICT', '没有待审核的条目，请刷新核对');
-        await asUser(batchRoute, { verdict: action, items: pendingItems, note: action === 'reject' ? args.note : undefined, operationId: 'card-' + mac + '-' + action });
-        card = await asUser(batchRoute, batchRefPayload);
-      } else {
-        card = await asUser(route, { verdict: action, expectedCurrent, note: action === 'reject' ? args.note : undefined, operationId: 'card-' + mac + '-' + action });
-      }
-    }
-  } else if (action === 'link') {
-    const linkItem = (args.versionId && card.items?.find(i => i.versionId === args.versionId)) || card.items?.[0] || card;
-    const res = await post(target, { jsonrpc: '2.0', id: 'card-link', method: 'tools/call', params: { name: 'open_workbench', arguments: { projectId, type: linkItem.type || card.type, versionId: linkItem.versionId } } });
-    if (res?.result?.isError || !res?.result?.structuredContent?.url) throw new WorkerError('UNAVAILABLE','打开链接失败');
-    return res.result.structuredContent;
-  } else if (action === 'chunk') {
-    const targetItem = (args.versionId && (card.items?.find(i => i.versionId === args.versionId) || card.alternatives?.find(a => a.versionId === args.versionId))) || card;
-    const offset = args.offset;
-    if (!targetItem.file || !Number.isSafeInteger(offset) || offset < 0 || offset >= targetItem.file.size) throw new WorkerError('INVALID', '素材读取位置无效');
-    const end = Math.min(offset + 192 * 1024, targetItem.file.size) - 1;
-    const res = await fetch(target.url + '/api/projects/' + projectId + '/media/' + targetItem.versionId + '/file', {
-      headers: { authorization: 'Bearer ' + target.token, range: 'bytes=' + offset + '-' + end } });
-    if (res.status !== 206 || Number(res.headers.get('content-length')) !== end-offset+1) throw new WorkerError('UNAVAILABLE', '素材读取失败');
-    return { data: Buffer.from(await res.arrayBuffer()).toString('base64'), next: end + 1 };
-  } else if (action === 'inline_preview') {
-    const targetItem = (args.versionId && (card.items?.find(i => i.versionId === args.versionId) || card.alternatives?.find(a => a.versionId === args.versionId))) || card;
-    if (targetItem.file) {
-      const res = await fetch(target.url + '/api/projects/' + encodeURIComponent(projectId) + '/media/' + encodeURIComponent(targetItem.versionId) + '/inline', {
-        headers: { authorization: 'Bearer ' + target.token }
-      });
-      const body = await res.json().catch(() => null);
-      if (!res.ok || !body?.dataUrl) throw new WorkerError('UNAVAILABLE', body?.error?.message || '无法准备手机预览');
-      inlineUrl = body.dataUrl;
-    } else if (isBatch && targetBatchItem) {
-      itemCard = await fetchItemCard(targetBatchItem.versionId, targetBatchItem.type || type);
-    }
-  } else if (action === 'refresh') {
-    if (isBatch && targetBatchItem) itemCard = await fetchItemCard(targetBatchItem.versionId, targetBatchItem.type || type);
-  } else throw new WorkerError('INVALID', '未知的结果卡操作');
-  sliceText(card, args.textOffset);
-  return { card, ...(itemCard && { itemCard }), ...(inlineUrl && { inlineUrl }), cardKey: initialState === 'preview_only' ? args.cardKey : sealCard(card, target.token) };
-}
-
-function signPermission(value, token) {
-  const data = Buffer.from(JSON.stringify(value)).toString('base64url');
-  return data + '.' + createHmac('sha256', token).update('image-consent:' + data).digest('base64url');
-}
-async function confirmImage(args) {
-  const target = await ensure();
-  const [data, mac, extra] = String(args.cardKey || '').split('.');
-  const expected = createHmac('sha256', target.token).update('image-consent:' + data).digest('base64url');
-  if (extra !== undefined || !mac || !/^[A-Za-z0-9_-]{43}$/.test(mac) || !timingSafeEqual(Buffer.from(mac), Buffer.from(expected)))
-    throw new WorkerError('FORBIDDEN','出图确认卡无效');
-  const signed = JSON.parse(Buffer.from(data, 'base64url'));
-  if (signed.projectId !== args.projectId) throw new WorkerError('FORBIDDEN','作品与出图确认卡不符');
-  return asUser('/api/projects/' + encodeURIComponent(signed.projectId) + '/confirm-image', signed);
-}
 const internal = {
-  _confirm_image: confirmImage,
-  _result_action: cardAction,
   _runner_pong: () => { noteBridge(); return { ok: true, ts: lastBridgeSeen }; },
   _runner_poll: () => { noteBridge(); return runnerApi({ action: 'poll' }); },
   _runner_ack: args => { noteBridge(); return runnerApi({ ...args, action: 'ack' }); },
@@ -508,10 +314,7 @@ async function handle(message) {
         try {
           await ensure();
           const body = await internal[name](message.params?.arguments ?? {});
-          // Keep private keys and video data out of the text channel.
-          const text = name === '_result_action' && message.params?.arguments?.cardAction === 'chat_edit'
-            ? '剪辑卡已更新' : JSON.stringify(body);
-          return reply({ content: [{ type: 'text', text }], structuredContent: body });
+          return reply({ content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body });
         } catch (error) { return reply(toolError(error.code ?? 'FAILED', error.message)); }
       }
       try {
@@ -524,29 +327,6 @@ async function handle(message) {
         try { answer = await forward(message); }
         finally { if (progress) clearInterval(progress); }
         if (answer?.error) return reply(toolError('MCP_ERROR', answer.error.message));
-        if (name === 'compose_episode' && message.params.arguments?.action === 'chat_edit' && !answer.result?.isError) {
-          const args = message.params.arguments;
-          const card = answer.result?.structuredContent?.editCard;
-          if (!card || card.projectId !== args.projectId || card.episode !== Number(args.episode) ||
-              (args.sessionId && args.sessionId !== card.sessionId))
-            throw new WorkerError('CONFLICT', '剪辑建议与请求的作品、集数或草稿不一致');
-          answer.result._meta = { cardKey: sealEditCard(card, (await ensure()).token) };
-          return reply(answer.result);
-        }
-        if (!answer.result?.isError && answer.result?.structuredContent?.resultCard) {
-          const card = answer.result.structuredContent.resultCard;
-          answer.result._meta = { cardKey: sealCard(card, (await ensure()).token) };
-        }
-        // Sample decisions belong to the plan. This key grants playback, never ordinary media approval.
-        const choiceBody = answer.result?.structuredContent;
-        if (name === 'complete_task' && choiceBody?.choiceCard?.sample?.mediaId && !answer.result.isError) {
-          answer.result._meta = { cardKey: sealCard({ projectId: choiceBody.projectId, type: 'media',
-            versionId: choiceBody.choiceCard.sample.mediaId, state: 'preview_only' }, (await ensure()).token) };
-        }
-        const p = answer.result?.structuredContent?.choiceCard?.permission;
-        if (p && name === 'complete_task') {
-          answer.result._meta = { consentKey: signPermission({ ...p.address, id: p.id, scope: p.scope }, (await ensure()).token) };
-        }
         return reply(answer.result);
       } catch (error) {
         return reply(toolError(error.code ?? 'SERVICE_UNAVAILABLE', error.message));

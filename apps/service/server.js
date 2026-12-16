@@ -569,10 +569,6 @@ export async function startService({
       if (parts.length === 4 && parts[2] === 'score' && ['GET', 'POST'].includes(req.method)) {
         return call('localScore', { ...(req.method === 'GET' ? { mode: 'get' } : body), projectId, episode: parts[3] });
       }
-      if (parts.length === 3 && parts[2] === 'chat-edit' && req.method === 'POST') {
-        if (who.actor !== 'agent:cindy') throw new HttpError('FORBIDDEN', '请通过 Cindy 聊天剪辑卡操作。');
-        return call('chatEditAction', { ...body, projectId });
-      }
       if (parts.length === 3 && parts[2] === 'kickoff') return call(req.method === 'POST' ? 'applyKickoff' : 'getKickoff', { ...body, projectId });
       if (parts.length === 4 && parts[2] === 'kickoff' && parts[3] === 'scan' && req.method === 'POST') return call('scanKickoffDir', { ...body, projectId });
       if (parts.length === 4 && parts[2] === 'kickoff' && parts[3] === 'parse-script' && req.method === 'POST') return call('parseKickoffScript', { ...body, projectId });

@@ -85,7 +85,7 @@ function currentStep(r) {
   if (n?.message) return agent(n.message);
   const plan = r.productionPlans?.find(p => ['running','paused','draft'].includes(p.state));
   if (plan?.state === 'draft' && r.projectId) {
-    return call('已有草稿制作单「' + plan.title + '」。可用确认卡核对范围和授权。', 'complete_task', { projectId: r.projectId, action: 'confirm_plan', planId: plan.id, ...(r.checkpoint && { reissue: true }) });
+    return call('已有草稿制作单「' + plan.title + '」。请先确认范围和授权后再启动。', 'complete_task', { projectId: r.projectId, action: 'confirm_plan', planId: plan.id });
   }
   if (plan) return agent('读取当前制作计划，按其状态和授权范围继续。', 'production_plan');
   return agent('查看目标集的交付清单，确认成片或当前缺项。', 'compose_episode');
@@ -212,7 +212,7 @@ function planStep(r, args = {}) {
   }
   if (r.plan.state === 'draft') {
     return pid
-      ? call('制作单处于草稿待启动状态。确认卡提供范围和授权选项。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) })
+      ? call('制作单处于草稿待启动状态。请获取范围和授权选项并在对话中向用户确认。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) })
       : user('查看计划的试拍范围与额度，确认后在制作单开始。');
   }
   const decision = planDecision(r, pid);
@@ -220,7 +220,7 @@ function planStep(r, args = {}) {
   const ready = nextPlanCall(r, pid);
   if (ready && !parkedShot(r)) return ready;
   if (r.blockers?.some(b => ['PRIVACY_BLOCKED', 'manual_review'].includes(b.reason)) && pid) {
-    return call('当前计划被外发授权或人工复核阻断。可在确认卡中查看处理选项。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
+    return call('当前计划被外发授权或人工复核阻断。请获取处理选项并在对话中向用户确认。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
   }
   if (r.status?.reason === 'calibration_required' && pid) {
     return call('筹备已完成，开拍前的模型、造型、音色与机位等待用户确认。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
@@ -252,23 +252,23 @@ function planStep(r, args = {}) {
 function cardDecision(card) {
   if (!card || card.state !== 'candidate') return projectStep();
   if (card.items?.length > 1) {
-    return user('结果卡已合并展示全部 ' + card.items.length + ' 项（含正文、审核按钮与控制台链接）。等待用户审核。', {
+    return user('已送审全部 ' + card.items.length + ' 项候选。请用 1–3 句简明总结要点，并附上控制台链接供用户查看、审阅或剪辑，等待用户决定。', {
       label: '全部采纳（' + card.items.length + ' 项）',
       send: '请采纳《' + card.projectTitle + '》' + card.title + '（版本 ' + (card.versionIds || card.items.map(i => i.versionId)).join('、') + '），并核对下一步。'
     });
   }
-  return user('结果卡已展示' + card.title + '（含正文、审核按钮与控制台链接）。等待用户审核。', {
+  return user('已送审' + card.title + '。请用 1–3 句简明总结要点，并附上控制台链接供用户查看、审阅或剪辑，等待用户决定。', {
     label: '采纳' + card.title,
     send: '请采纳《' + card.projectTitle + '》' + card.title + '（版本 ' + card.versionId + '），并核对下一步。'
   });
 }
 
-function generation(r, inlineCards) {
+function generation(r, cindyHost) {
   const g = r.generation || {};
   if (['failed', 'released'].includes(g.state) && handoffBlocked(g.reason)) {
     return user('这一单没有下单，也不占出片次数：卡在把参考图交给出片工具的文件授权上。需要用户在对话里允许一次。', {
       label: '允许交接参考图并重试',
-      send: inlineCards
+      send: cindyHost
         ? '我允许把这部作品已采纳的参考图交给出片工具。请用 ghost_call(grant_only=true, attachments=[本作品已采纳的参考图路径]) 一次性交接整批文件，我确认后重试这一镜；交接通过前不要下单。'
         : '我允许把这一镜需要的已采纳参考图交给选定的出片工具。请按当前平台的授权流程交接文件，交接成功后再重试这一镜。'
     });
@@ -305,25 +305,30 @@ function withCutCheck(name, r, guidance) {
     (settled ? '要不要重剪由用户决定。' : '能改入出点的先按 fix 改剪辑，不用重拍。') + (guidance.message ?? '') };
 }
 
-export function receiptGuidance(name, args, r, { inlineCards = true } = {}) {
-  if (!inlineCards && name === 'complete_task') {
+export function receiptGuidance(name, args, r, { cindyHost = false } = {}) {
+  if (name === 'complete_task') {
     if (r.choiceCard) {
-      const link = r.workbench?.url ? '附上 workbench.url 一次性链接。' : '';
-      return { owner: 'user', message: '在对话中列出 choiceCard 的选项、范围与授权要求，等待用户明确选择。' + link };
+      const link = r.workbench?.url ? '附上控制台链接（workbench.url）。' : '';
+      const writingNote = r.mayContinueWriting ? '等待用户回复期间可继续大纲、剧本等不花钱的文字筹备，确认前不要出图或出片。' : '';
+      return { owner: 'user', message: '在对话中简明列出 choiceCard 的选项、范围与授权要求，等待用户明确回复。' + link + writingNote };
     }
     if (r.resultCard?.state === 'candidate') {
+      if (r.guidance?.message) {
+        return { ...r.guidance, message: r.guidance.message + ' 附上控制台链接（resultCard.workbench.url）。' };
+      }
+      const decision = cardDecision(r.resultCard);
       const issues = (r.resultCard.items ?? [r.resultCard]).some(item => item.reviewIssues?.total);
-      const warning = issues ? '说明未通过的检查，请用户决定是否退回修订。' : '';
-      return { owner: 'user', message: warning + '简述候选内容，向用户提供 resultCard.workbench.url 一次性审核链接。等待用户决定，勿自行采纳。' };
+      const warning = issues ? '先说明未通过的检查，请用户决定退回修改或明确确认保留。送审和普通采纳均不代表同意跳过检查或开拍。' : '';
+      return { ...decision, owner: 'user', message: warning + '用 1–3 句简明总结候选要点（勿贴长文稿），附上控制台链接（resultCard.workbench.url）供用户查看详情、审阅或剪辑。等待用户回复或控制台决定，勿自行采纳。' };
     }
   }
-  const guidance = withCutCheck(name, r, nextFor(name, args, r, inlineCards));
+  const guidance = withCutCheck(name, r, nextFor(name, args, r, cindyHost));
   if (!guidance || guidance.owner !== 'user' || guidance.button || guidance.options?.length || guidance.decisionCall || r.choiceCard || name === 'open_workbench') return guidance;
   const where = [args.projectId && '作品 ' + args.projectId, args.episode && '第 ' + args.episode + ' 集', args.shot && '镜头 ' + args.shot, args.asset, args.planId && '计划 ' + args.planId].filter(Boolean).join(' · ');
   return { ...guidance, button: { label:'查看处理选项', send: '请帮我处理' + (where || '当前步骤') + '的这个问题：' + guidance.message + '。先核对可用方案，打开相应的审核或设置入口。' }};
 }
 
-function nextFor(name, args, r, inlineCards) {
+function nextFor(name, args, r, cindyHost) {
   if(r?.job?.state==='failed'&&r.job.errorCode==='ASR_UNAVAILABLE')return errorGuidance('ASR_UNAVAILABLE');
   if(r?.reference){
     const ref=r.reference;
@@ -668,7 +673,7 @@ function nextFor(name, args, r, inlineCards) {
             ', grants=' + JSON.stringify([grant]) + ') 授权后继续原任务。'
         });
       }
-      if (r.ownAssets?.decisionCall) return { ...agent(r.ownAssets.message + '先不要预留或下单，立即弹出选择卡。', r.ownAssets.decisionCall.tool), args: r.ownAssets.decisionCall.args };
+      if (r.ownAssets?.decisionCall) return { ...agent(r.ownAssets.message + '先不要预留或下单，立即在对话中向用户列出图片来源选项。', r.ownAssets.decisionCall.tool), args: r.ownAssets.decisionCall.args };
       if (r.permission && (!r.waiting || r.waiting.reason === 'waiting_config')) {
         const p = r.permission;
         if (p.confirmed && r.route.ok) return { ...agent('本单材料已确认，使用固定操作编号预留一次。','record_generation'),
@@ -696,7 +701,7 @@ function nextFor(name, args, r, inlineCards) {
     case 'record_generation':
       if (args.action === 'receipt') return finished('已关联原订单的实际提交回执。');
       if (r.submissionError) return agent('订单已登记，勿重提。核对原请求，用 receipt 补记参数，按原 jobId 查单。','record_generation');
-      return args.action === 'usage' ? finished('用量已记入本次生成。') : generation(r, inlineCards);
+      return args.action === 'usage' ? finished('用量已记入本次生成。') : generation(r, cindyHost);
     case 'attach_media':
       if (r.submissionError) return call('原任务及素材已保存。核实后只补交实际提交回执，勿重新下单。',
         'record_generation',{projectId:args.projectId,generationId:args.generationId,jobId:r.jobId,action:'receipt'});
@@ -822,7 +827,6 @@ function nextFor(name, args, r, inlineCards) {
         if (args.score?.mode === 'select') return agent(r.selectedId ? '本集已选用配乐，下次合成生效。按用户要求继续预览或合成。' : '已取消本集选曲，历史版本可继续试听。');
         return agent('根据分镜建议和用户要求生成本机配乐，或复用已有版本。', 'compose_episode');
       }
-      if (r.editCard) return user('请在聊天剪辑卡里勾选、预览，确认后再保存。后续修改沿用同一 sessionId，无需重建方案。');
       if (args.action === 'voice') return r.media?.id ? candidateGuidance(args, r.media) : inspectMedia();
       if ((!args.action || args.action === 'compose') && r.media?.inputs?.mode === 'preview' &&
           !r.reused && !r.media.inputs.animatic && !r.media.inputs.planId && !r.media.inputs.viewerPlan)

@@ -96,26 +96,9 @@ test('随包 worker 试拍卡可刷新并解码手机预览，预览凭据始终
   assert.equal(reviewed.review.outcome, 'pass');
 
   const preview = await call('complete_task', { action: 'confirm_plan', planId });
-  const key = preview._meta?.cardKey;
   assert.deepEqual(preview.structuredContent.choiceCard?.sample, { mediaId: media.id, episode, seq: 2 });
-  assert.ok(key);
-  assert.ok(!JSON.stringify(preview.structuredContent).includes(key));
-  const refresh = await tool('_result_action', { cardKey: key, cardAction: 'refresh' });
-  assert.equal(refresh.card.versionId, media.id);
-  assert.ok(refresh.cardKey);
-  const inline = await tool('_result_action', { cardKey: refresh.cardKey, cardAction: 'inline_preview' });
-  assert.equal(inline.card.versionId, media.id);
-  assert.match(inline.inlineUrl, /^data:video\/mp4;base64,/);
-  const bytes = Buffer.from(inline.inlineUrl.split(',')[1], 'base64');
-  const frame = execFileSync(ffmpeg, ['-v', 'error', '-i', 'pipe:0', '-frames:v', '1', '-f', 'image2pipe', '-vcodec', 'png', 'pipe:1'], { input: bytes });
-  assert.equal(frame.toString('ascii', 1, 4), 'PNG', '手机预览可实际解码首帧');
-  for (const cardKey of [key, refresh.cardKey, inline.cardKey]) {
-    for (const cardAction of ['approve', 'reject']) {
-      const blocked = await call('_result_action', { cardKey, cardAction, note: '不应生效' });
-      assert.equal(blocked.isError, true);
-      assert.ok(['CONFLICT', 'FORBIDDEN'].includes(blocked.structuredContent.error.code));
-    }
-  }
+  assert.equal(preview._meta?.cardKey, undefined, '不再签发结果卡私密凭据');
+  assert.equal(preview.structuredContent.guidance?.owner, 'user');
   const waiting = await tool('production_plan', { action: 'status', planId });
   assert.equal(waiting.status.reason, 'sample_review');
   assert.equal(waiting.status.mediaId, media.id);

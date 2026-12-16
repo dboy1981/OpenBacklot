@@ -279,11 +279,6 @@ test('P1+P2 工作台 UI、结果卡文案与 inspectReviewMedia 导演参考联
   const kickoffSrc = fs.readFileSync(new URL('../apps/workbench/kickoff-wizard.js', import.meta.url), 'utf8');
   assert.match(kickoffSrc, /'cinema_21_9'/);
 
-  const resultHtml = fs.readFileSync(new URL('../plugins/cindy/ui/result.html', import.meta.url), 'utf8');
-  assert.match(resultHtml, /改用 9:16 竖屏短剧拍法/);
-  assert.match(resultHtml, /analysis_rationale:'策划依据'/);
-  assert.match(resultHtml, /case 'director':/);
-
   const dir = tmp();
   const ws = openWorkspace(path.join(dir, 'home'));
   const svc = createUseCases(ws);

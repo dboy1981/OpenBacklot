@@ -213,7 +213,7 @@ export const tools = [
   },
   {
     name: 'complete_task', useCase: 'completeTask',
-    description: 'Submit for review, request a user decision, or deliver a claimed task. Show returned choices and review links to the user when inline cards are unavailable.',
+    description: 'Submit for review, request a user decision, or deliver a claimed task. Summarize returned choices or review links concisely in chat and direct detailed review or editing to open_workbench.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -232,7 +232,6 @@ export const tools = [
         versionId: id,
         versionIds: { type: 'array', items: id },
         items: { type: 'array', items: { type: 'object', properties: { type: { enum: ['content', 'media'] }, versionId: id } } },
-        reissue: { type: 'boolean' },
         taskId: id,
         leaseToken: id,
         inputBase: expectedBase,
@@ -375,9 +374,9 @@ export const tools = [
   },
   {
     name: 'compose_episode', useCase: 'composeEpisode',
-    description: 'edit cutPlan: auto+brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). chat_edit: draft by instruction/sessionId. score: music, select id+expectedSelectedId. Compose/verify/export.',
+    description: 'edit cutPlan: auto+brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). score: music, select id+expectedSelectedId. Compose/verify/export. Direct interactive timeline editing to open_workbench.',
     inputSchema: read({
-      action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'chat_edit', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit'] },
+      action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit'] },
       includeDetails:{ type:'boolean' },
       audience:{ type:'object', description:'mode=plan(viewId,watched,story,emotion,issues),read,preview(planKey),compare(viewId,watched,prefer,evidence). See workflow/references/finishing.md.' },
       avatar: { type:'object', description:'Local presenter. mode: check/list/register/remove/plan/render/status/cancel. See workflow.' },
@@ -471,10 +470,10 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
         protocolVersion: message.params?.protocolVersion === '2025-03-26' ? '2025-03-26' : protocolVersion,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'openbacklot', version: APP_VERSION },
-        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate.' +
+        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Present choices, concise review summaries, and one-time workbench links in chat; direct interactive review and timeline editing to open_workbench. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate.' +
           (caller?.actor === 'agent:cindy'
             ? ' Grant handoffPreflight files via ghost_call(grant_only) before starting.'
-            : ' Use runner="chat" for in-session work. Present choices and one-time workbench links in chat. Do not assume inline review cards or other hosts’ media tools are available.')
+            : ' Use runner="chat" for in-session work. Do not assume other hosts’ media tools are available.')
       });
     case 'notifications/initialized':
     case 'notifications/cancelled':
@@ -499,7 +498,7 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
           else result = workbenchLink(args);
         }
         else result = await useCases[tool.useCase]({ ...args, ...(tool.fixed ?? {}) }, caller);
-        const guidance = receiptGuidance(tool.name, args, result, { inlineCards: caller?.actor === 'agent:cindy' });
+        const guidance = receiptGuidance(tool.name, args, result, { cindyHost: caller?.actor === 'agent:cindy' });
         const body = guidance ? { ...wrap(result), guidance } : wrap(result);
         const compact = Array.isArray(result) ? result : compactMcpBody(tool.name, args, body);
         const blocks = [{ type: 'text', text: JSON.stringify(compact) }];

@@ -203,7 +203,7 @@ test('P0/P1：review-kit M22 静音断层预警、analyzeAudioSeams 与 FFmpeg d
   assert.equal(duckMeasure.audio.silences.length, 0, 'duck 混音应保留背景底噪，不应留静音断层');
 });
 
-test('P1：resultCard 返回同槽位 alternatives 与 audioWarnings，result.html 支持切换对比与顺手记偏好', async t => {
+test('P1：工作台 results 接口返回同槽位 alternatives 与文件元数据', async t => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ob-p1-card-')));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const { svc, host, web } = await boot(path.join(dir, 'home'));
@@ -232,81 +232,6 @@ test('P1：resultCard 返回同槽位 alternatives 与 audioWarnings，result.ht
   assert.equal(cardRes.status, 200);
   assert.ok(Array.isArray(cardRes.data.alternatives) && cardRes.data.alternatives.length === 2);
   assert.equal(cardRes.data.alternatives[0].versionId, m1.media.id);
-
-  // Verify result.html renders alternatives switcher, audio warning, and rememberPref suffix
-  const { runInNewContext } = await import('node:vm');
-  const html = fs.readFileSync(new URL('../plugins/cindy/ui/result.html', import.meta.url), 'utf8');
-  const source = html.split('<script type="module">')[1].split('</script>')[0].replace(/^import .*;$/m, '');
-  const nodes = new Map();
-  const makeNode = (tag = 'div') => ({
-    tagName: tag.toUpperCase(),
-    dataset: {},
-    attrs: {},
-    children: [],
-    value: '',
-    textContent: '',
-    hidden: false,
-    checked: false,
-    get childElementCount() { return this.children.length; },
-    setAttribute(k, v) { this.attrs[k] = v; },
-    append(...kids) { this.children.push(...kids); },
-    replaceChildren(...kids) { this.children = [...kids]; },
-    focus() {}
-  });
-  const element = id => {
-    if (!nodes.has(id)) nodes.set(id, makeNode());
-    return nodes.get(id);
-  };
-  const calls = [];
-  let app;
-  class App {
-    constructor() { app = this; }
-    async connect() {}
-    getHostContext() { return {}; }
-    async callServerTool(req) {
-      calls.push(req);
-      if (req.arguments.cardAction === 'preview') {
-        return { content: [{ type: 'resource_link', _meta: { 'cindy/file': { url: 'blob:alt-preview' } } }], _meta: {} };
-      }
-      return { _meta: { card: { ...liveCard, state: 'rejected', reviewNote: req.arguments.note }, cardKey: 'ck2' } };
-    }
-    async sendMessage() { return {}; }
-  }
-  const doc = {
-    getElementById: element,
-    querySelectorAll: () => [],
-    querySelector: sel => sel === '#reason textarea' ? element('reviewNote') : element('q'),
-    createElement: tag => makeNode(tag),
-    documentElement: { style: { setProperty() {} } }
-  };
-  await runInNewContext('(async () => {' + source + '})()', { App, clearTimeout, document: doc });
-
-  const liveCard = {
-    projectId: pid,
-    projectTitle: '卡片对比',
-    title: `${charName} · 定妆照`,
-    type: 'media',
-    use: 'portrait',
-    versionId: m2.media.id,
-    number: 2,
-    state: 'candidate',
-    audioWarnings: ['第 1 镜音轨存在静音断层'],
-    alternatives: cardRes.data.alternatives,
-    file: cardRes.data.file
-  };
-  app.ontoolresult({ structuredContent: { resultCard: liveCard }, _meta: { cardKey: 'ck1' } });
-  assert.match(element('receipt').textContent, /音频提示：第 1 镜音轨存在静音断层/);
-  assert.equal(element('altBar').hidden, false);
-  const altBtn1 = element('altBar').children[1];
-  await altBtn1.onclick();
-  assert.equal(calls.find(c => c.arguments.cardAction === 'preview')?.arguments.versionId, m1.media.id);
-  assert.equal(element('player').children[0].src, 'blob:alt-preview');
-
-  element('reviewNote').value = '帽子换成黑色';
-  element('rememberPref').checked = true;
-  await element('reason').onsubmit({ preventDefault() {} });
-  const rejCall = calls.find(c => c.arguments.cardAction === 'reject');
-  assert.match(rejCall.arguments.note, /帽子换成黑色.*同时将此要求记为本作品创作偏好/);
 });
 
 test('P2：远程工作台安全访问（publicOrigin 签发 remoteUrl、Host 白名单与 CSRF 校检）及本机语音路由直选', async t => {

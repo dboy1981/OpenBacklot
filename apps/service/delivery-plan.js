@@ -243,7 +243,7 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
       reason: 'calibration_required',
       calibrationMode: 'visual_lock',
       message: '角色定妆照、场景主图与导演视听总纲已就绪，请先看一眼角色脸型与画风，确认后全自动拍完本集及后续全集',
-      nextStep: '在对话确认卡看定妆照并点「角色和画风满意，全自动开拍」，或打开工作台微调'
+      nextStep: '在对话中查看定妆照并确认开拍，或打开控制台微调'
     };
     return view;
   }

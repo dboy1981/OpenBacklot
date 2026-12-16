@@ -416,12 +416,12 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
     // (a picture the user already allowed by name is past this question)
     const ask = !files.length ? ownAssetsAsk(project) : null;
     if (ask) return { asset, label, owner: 'user', stepKey: 'own-assets', message: ask.message, decisionCall: ask.decisionCall,
-      route: { ok: false, reason: '还没确认是否使用自己的素材', nextStep: '在对话的选择卡里选一次' } };
+      route: { ok: false, reason: '还没确认是否使用自己的素材', nextStep: '在对话中先确认图片来源' } };
     if (target.planId && route.ok && !files.length && project.policy?.('assetPrepPolicy')?.ownAssets !== 'own') {
       return { owner: 'agent', asset, use, stepKey: 'gen:' + use + ':' + asset + ':' + slot.generations.length, tool: 'prepare_generation', args,
         message: castAuto(project)
           ? `制作计划已就绪且出图工具可用，先准备并生成缺少的「${asset}」${label}，审片通过后继续当前镜头。`
-          : `制作计划已就绪且出图工具可用，先准备并生成缺少的「${asset}」${label}；同批缺的图一起出，审片后合并成一张卡送审，用户采纳后才用于出片。` };
+          : `制作计划已就绪且出图工具可用，先准备并生成缺少的「${asset}」${label}；同批缺的图一起出，审片后合并送审，用户采纳后才用于出片。` };
     }
     const options = files.map(file => ({ label: '使用 ' + path.relative(project.root, file), send: `请核对 ${file} 是否符合${subject}，符合就登记并提交审核。` }));
     if (!options.length) {

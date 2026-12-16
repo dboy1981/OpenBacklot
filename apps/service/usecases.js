@@ -30,7 +30,6 @@ import { createDelivery } from './delivery.js';
 import { createSongService } from './song.js';
 import { createOralEditor } from './oral-edit.js';
 import { createScoreService } from './local-score.js';
-import { createChatEditor } from './chat-edit.js';
 import { createDirectorAdvisor } from './director-advisor.js';
 import { createStageService } from './stage-service.js';
 import { locate, inspectToolsRepair, repairTool } from '../../packages/media/tools.js';
@@ -271,11 +270,11 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       next: input.mode === 'trial'
         ? '创意简述已保存。按 workflow/references/trial.md 用 save_content(kind="trial") 一次起草单镜试拍。授权、素材和预算沿用现有设置。'
         : isOneClick && !readiness.needUserSetup
-        ? '项目已按全自动导演（one_click_auto）就绪，工作区默认模型、外发授权与 FFmpeg 均已齐备。请按全自动静默直出流程推进：大纲、设定库、剧本、分镜规则通过即自动采纳（禁止调用 submit_for_review 发中间文字审核卡）；角色/场景定妆照直接 AI 生成并盲审通过自动采纳（无需问 ownAssets 或发定妆卡）；直接起草并自动启动第 1 集托管出片，逐镜盲审并完成整片匿名观众盲看后，仅交付最终 1 张成片结果卡。'
+        ? '项目已按全自动导演（one_click_auto）就绪，工作区默认模型、外发授权与 FFmpeg 均已齐备。请按全自动静默直出流程推进：大纲、设定库、剧本、分镜规则通过即自动采纳（禁止调用 submit_for_review 送审中间文字稿）；角色/场景定妆照直接 AI 生成并盲审通过自动采纳（无需问 ownAssets 或停下确认定妆）；直接起草并自动启动第 1 集托管出片，逐镜盲审并完成整片匿名观众盲看后，仅交付最终成片摘要、成片路径与控制台链接。'
         : isOneClick
-        ? '项目已按全自动导演（one_click_auto）创建并落盘创意简述。文案阶段可静默自动推进并自动采纳大纲、设定、剧本与第 1 集分镜（禁止发中间文字审核卡）；仅在首次出图/出片前调用一次 complete_task(confirm_plan) 补齐外发授权、模型或 FFmpeg，确认后全程 0 中途停顿直至整片盲看并交付成片。'
+        ? '项目已按全自动导演（one_click_auto）创建并落盘创意简述。文案阶段可静默自动推进并自动采纳大纲、设定、剧本与第 1 集分镜（禁止送审中间文字稿）；仅在首次出图/出片前调用一次 complete_task(confirm_plan) 补齐外发授权、模型或 FFmpeg，确认后全程 0 中途停顿直至整片盲看并交付成片。'
         : readiness.needUserSetup
-        ? '项目已创建并落盘创意简述。文案阶段已就绪（无需等待出片模型或 FFmpeg），请按四步精简流程先静默推进大纲与剧本直至完成第 1 集分镜，只发一次分镜审核卡请用户拍板；出片前再通过 complete_task(confirm_plan) 一次完成定妆、授权、模型或 FFmpeg 补齐。'
+        ? '项目已创建并落盘创意简述。文案阶段已就绪（无需等待出片模型或 FFmpeg），请按四步精简流程先静默推进大纲与剧本直至完成第 1 集分镜，送审一次请用户拍板；出片前再通过 complete_task(confirm_plan) 一次完成定妆、授权、模型或 FFmpeg 补齐。'
         : '项目已创建、创意简述已落盘且媒体工具与默认授权就绪，请按四步精简流程直接推进大纲、剧本至第 1 集分镜并合并送审，减少中间打断。'
     };
   }
@@ -351,7 +350,6 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
   });
   const songs = createSongService({ handle: id => handle(id), resolveAudio: (project, spec) => delivery.resolveAudioSource?.(project, spec) ?? null, now });
   const scores = createScoreService({ handle: id => handle(id), readCutPlan: delivery.readCutPlan, now });
-  const chatEditor = createChatEditor({ handle, delivery });
   const advisor = createDirectorAdvisor({ now });
   const stageService = createStageService({
     handle: id => handle(id),
@@ -630,7 +628,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       // 候选稿也按同一个判断：设定已经有图（生成的或自己传的）就不再问“图片用谁的”。
       : (revision.state === 'candidate' && (project.policy('assetPrepPolicy')?.ownAssets ?? 'ask') === 'ask' && !project.suppliedMedia().length && !media.hasAssetImages(project) ? {} : null);
     if (!pending) return null;
-    return { runner: false, text: '设定库已采纳，角色和场景还没有图片：请先弹出“图片用谁的”选择卡（complete_task action="ask_own_assets"），我选完再继续下一步；等我选择期间不要生成任何图片。' };
+    return { runner: false, text: '设定库已采纳，角色和场景还没有图片：请先通过 complete_task(action="ask_own_assets") 在对话中询问“图片用谁的”，我选完再继续下一步；等我选择期间不要生成任何图片。' };
   }
 
   // Collect accepted references here so each host can use its own file permission flow.
@@ -1985,7 +1983,6 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       return result;
     },
     synthesizeVoice: (input, caller) => delivery.synthesizeVoice(input, caller),
-    chatEditAction: (input, caller) => chatEditor.action(input, caller),
     localScore: input => scores.run(input),
     scoreFile: input => scores.file(input),
     editFile: input=>edits.file(input),
@@ -2002,7 +1999,6 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       if (input?.oral != null) throw new ProjectError('INVALID', '口播精剪请指定 action=oral_cut');
       if (input?.action === 'score') return scores.run({ ...input.score, projectId: input.projectId, episode: input.episode, operationId: input.operationId });
       if (input?.score != null) throw new ProjectError('INVALID', '本地配乐请指定 action=score');
-      if (input?.action === 'chat_edit') return chatEditor.propose(input, caller);
       if (input?.action === 'status' || input?.action === 'delivery') return this.getDelivery(input);
       if (input?.action === 'verify') return delivery.verifyDelivery(input, caller);
       if (input?.action === 'voice') return this.synthesizeVoice(input, caller);

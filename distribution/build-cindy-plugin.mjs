@@ -8,7 +8,6 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { reviewTool } from '../apps/service/result-cards.js';
 import { tools } from '../apps/service/mcp.js';
 import { stripSchemaDescriptions, slimDirectorExample } from '../apps/service/mcp-compact.js';
 import { writingGuide } from '../packages/production/guides.js';
@@ -254,7 +253,7 @@ const en = {
   approve_version: 'Apply user-confirmed approve, reject (+note), or clear (media only); pass expectedCurrent (null if none) and verbatim userConfirmation. Never self-approve.',
   list_projects: 'List OpenBacklot works sorted by recent activity.',
   open_project: 'Register an existing work folder and return projectId + episode overview.',
-  create_project: 'Create a new work, then call complete_task(confirm_plan) for the 3-tier kickoff card.',
+  create_project: 'Create a new work, then call complete_task(confirm_plan) when setup or authorization needs user confirmation.',
   manage_project: 'Project config, kickoff, repair_tools, checkpoint, preferences, grants, snapshots, inherit_assets, move/delete.',
   get_plan: 'Brief progress. includeSteps=true expands. resume=true adds permissions, orders and shot context.',
   originals: 'Manage locked author originals: list (mode=list|episode|full) or import (idempotent).',
@@ -264,7 +263,7 @@ const en = {
   edit_storyboard: 'Targeted storyboard edits (patch|prompt|expression|create|delete|reorder) saving a candidate.',
   inspect_stage: 'Check stages, submit text gates or justify individual storyboard warnings with revisionId + warningResolutions.',
   manage_tasks: 'Workbench tasks: list (status=open), claim (takeover=true, knownRevisions), renew, or release.',
-  complete_task: 'Pop 1 card/turn (chat_edit with episode, instruction and optional sessionId, confirm_plan, ask_own_assets, confirm_image, show_choices, submit_for_review) or deliver a claimed task; pass reissue=true in new chat.',
+  complete_task: 'Submit for review, fetch user decision options (confirm_plan, ask_own_assets, confirm_image, show_choices, submit_for_review), or deliver a claimed task. Summarize concisely in chat and share the workbench link.',
   get_routing: 'Read effective agent/image/video/voice/review routes and readiness.',
   get_media: 'Read media state: scope=shot (auto-scans 外部编辑/), episode, or asset.',
   prepare_generation: 'Use next for one shot with episode and shot. autoReserve only when authorized. director.prompt sets exact video text.',
@@ -349,7 +348,6 @@ const enParams = {
   knownRevisions: 'List of already-read finalized revisionIds in this session to skip resending full content',
   knownRevisionId: 'Already-read revisionId to skip resending unchanged finalized content',
   takeover: 'Allow claiming a task lease from an interrupted session',
-  reissue: 'Reissue interactive card in a new chat window by clearing stale card lock',
   scope: 'Scope: shot/episode/asset (for get_media) or full/review_only (for open_workbench)',
   summary: 'One-line checkpoint summary for set_checkpoint',
   assetNames: 'Filter asset names when mode=slice and kind=assets, or when action=inherit_assets',
@@ -364,7 +362,7 @@ const enParams = {
 };
 
 // manage_project already describes set_path consent. Keep the full path guidance in the locales.
-const KEEP_PARAM_DESC = new Set(['localRepair', 'webMotion', 'audience', 'cardAction', 'cardKey']);
+const KEEP_PARAM_DESC = new Set(['localRepair', 'webMotion', 'audience']);
 const OMIT_CINDY_PROPS = {
   attach_media: new Set(['frames', 'frameCount', 'denseFrames', 'transcribe', 'transcriptText', 'includeRubric', 'knownChecklistDigest']),
   inspect_review_media: new Set(['knownChecklistDigest'])
@@ -419,33 +417,21 @@ const shortDescriptions = {
   edit_storyboard: 'Submit via complete_task.',
   inspect_stage: 'Check or resolve warnings.',
   manage_tasks: 'Task leases.',
+  complete_task: 'Submit review, request user decision, or deliver task.',
   get_media: 'Media, audit, trace.',
   prepare_generation: 'use=next. Authorized autoReserve.',
   record_generation: 'generationId + jobId.',
   attach_media: 'File + jobId. Authorized dispatchPerception.',
   inspect_review_media: 'blind: reviewTemplate. A/B, qc/pair(sync)/seam.',
   record_review: 'Checks or usage receipt.',
-  open_workbench: 'Review & annotate.'
+  compose_episode: 'Compose/verify/export, edit cutPlan, viewer_cut, oral_cut, avatar, score. Interactive editing uses open_workbench.',
+  open_workbench: 'Open workbench for review, timeline editing & annotations.'
 };
 const manifestTools = exposed.map(t => {
   const tool = { name: t.name, description: shortDescriptions[t.name] ?? t.description, parameters: slimSchemaForCindy(t.name, t.inputSchema) };
   if (startup.has(t.name)) tool.exposure = 'startup';
   return tool;
 });
-
-// Cindy mounts a viewer by tool name, even when a response has no card.
-// Expose interactive editing on the existing card tool only. The service's
-// native MCP contract stays unchanged for other hosts.
-const composeTool = manifestTools.find(t => t.name === 'compose_episode');
-const cardTool = manifestTools.find(t => t.name === reviewTool);
-const composeProps = composeTool.parameters.properties;
-const cardProps = cardTool.parameters.properties;
-composeProps.action = { ...composeProps.action, enum: composeProps.action.enum.filter(a => a !== 'chat_edit') };
-cardProps.action = { ...cardProps.action, enum: [...cardProps.action.enum, 'chat_edit'] };
-for (const name of ['instruction', 'sessionId', 'revision']) cardProps[name] = composeProps[name];
-delete composeProps.instruction;
-composeTool.description = 'edit: cutPlan.op=auto + brief, read/find/pair/recut/patch/lyrics/qc/batch_qc/trace/seam/repair/music/key/bundle.';
-cardTool.description = 'chat_edit: episode, instruction, sessionId.';
 
 // Answered by the plugin worker itself: where the service runs and whether the credential works.
 manifestTools.push({
@@ -455,7 +441,7 @@ manifestTools.push({
 });
 en.service_status = 'Show local OpenBacklot service status, workspace dir, host credential file, and Node version (starts service if stopped).';
 en.manage_project = 'Projects & config: list, open, create(title,mode=edit for editing supplied footage), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete.';
-en.compose_episode = 'edit cutPlan.op=auto + brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music (fit to length), key (green screen) and bundle. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). For interactive editing use complete_task(action=chat_edit). Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
+en.compose_episode = 'edit cutPlan.op=auto + brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music (fit to length), key (green screen) and bundle. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). Direct interactive timeline editing to open_workbench. Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
 en.open_workbench = 'Workbench link & UI: action=open(default, tab=settings|import|kickoff, scope=full|review_only), review|compare(a,b)|focus, or add_note(mediaId+text).';
 en.get_media = 'Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns shot context; scans 外部编辑/), episode (format=toon|json), or asset.';
 
@@ -520,19 +506,8 @@ ghost.sessionContext = true;
 ghost.launch = 'resident';
 ghost.subscribe = { topics: ['turn'] };
 ghost.agent = { ...(ghost.agent ?? {}), tasks: true, targets: true };
-const viewer = 'ui://openbacklot/result';
-ghost.library = true;
-ghost.mcpApps = { ui: { resources: [{ uri: viewer, file: 'ui/result.html', prefersBorder: true, initialHeight: 200, csp: { connectDomains: [], resourceDomains: [] } }],
-  tools: { [reviewTool]: { resourceUri: viewer, visibility: ['model'] }, open_workbench: { visibility: ['model','app'] } } } };
-const openTool = manifestTools.find(t => t.name === 'open_workbench');
-openTool.parameters = { ...openTool.parameters, properties: { ...openTool.parameters.properties,
-  cardAction: { enum: ['refresh','preview','inline_preview','link','approve','reject','confirm_image','ack_choice','chat_edit'], description: '仅结果卡页面使用' },
-  editAction: { enum: ['refresh','select','revise','preview','poll','play','apply','undo','redo'] },
-  revision: { type: 'integer' }, selected: { type: 'array', items: { type: 'string' } },
-  instruction: { type: 'string', maxLength: 2000 }, side: { enum: ['before','after'] }, at: { type: 'number' },
-  choiceId: { type: 'string' }, choicePhase: { enum: ['check', 'sent'] },
-  cardKey: { type: 'string', maxLength: 6000, description: '页面私有的版本引用' }, note: { type: 'string', maxLength: 2000 },
-  textOffset: { type: 'integer', minimum: 0 } } };
+delete ghost.library;
+delete ghost.mcpApps;
 fs.writeFileSync(ghostFile, JSON.stringify(ghost, null, 2) + '\n');
 
 const enLocale = JSON.parse(fs.readFileSync(path.join(plugin, 'locales/en.json'), 'utf8'));

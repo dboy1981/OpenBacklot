@@ -32,7 +32,7 @@ export function authorizationBrief(project, openViews = [], endedPlans = [], nex
         (plan.runner === 'takeover' ? '后台续跑已受阻，由当前会话直接接手。' : plan.runner === 'auto' ? '后台自动续跑在执行，先核对它的进度。' : '')
       : plan.state === 'paused'
         ? `制作单「${plan.title}」已暂停${plan.reason ? `（${plan.reason}）` : ''}：恢复需要用户确认一次，确认前不要新下单。`
-        : `制作单「${plan.title}」还是草稿：弹一次确认卡，用户确认后即可连续执行，确认前不要新下单。`;
+        : `制作单「${plan.title}」还是草稿：请向用户确认范围与授权后即可连续执行，确认前不要新下单。`;
     return { ...base, mode: plan.state === 'running' ? 'plan' : plan.state, plan, goal: plan.title, summary };
   }
   const episode = next?.episode ?? null;
@@ -55,8 +55,8 @@ export function cardHandoff({ episode, openViews = [], endedPlans = [], missing 
   const view = mine.find(v => v.plan.state === 'running') ?? mine.find(v => v.plan.state === 'paused') ?? mine.find(v => v.plan.state === 'draft') ?? null;
   if (view) {
     const title = view.plan.title;
-    if (view.plan.state === 'draft') return { text: `本集制作单「${title}」还是草稿：请弹出确认卡，我确认一次后按制作单连续执行。`, runner: false, planId: view.plan.id };
-    if (view.plan.state === 'paused') return { text: `本集制作单「${title}」已暂停：请说明暂停原因并弹出恢复确认卡。`, runner: false, planId: view.plan.id };
+    if (view.plan.state === 'draft') return { text: `本集制作单「${title}」还是草稿：请向我确认一次范围与授权，确认后按制作单连续执行。`, runner: false, planId: view.plan.id };
+    if (view.plan.state === 'paused') return { text: `本集制作单「${title}」已暂停：请说明暂停原因并向我确认是否恢复。`, runner: false, planId: view.plan.id };
     if (view.runner?.enabled && view.runner.error) return { text: `制作单「${title}」的后台续跑已受阻：请直接在当前对话接手，按制作单继续下一步，授权范围内不必逐镜询问。`, runner: false, planId: view.plan.id };
     if (view.runner?.enabled) return { text: `制作单「${title}」由后台自动续跑：请核对它是否在正常推进并报告进度。`, runner: true, planId: view.plan.id };
     return { text: `请按制作单「${title}」继续下一步；授权范围内连续推进，不必逐镜询问。`, runner: false, planId: view.plan.id };
@@ -67,7 +67,7 @@ export function cardHandoff({ episode, openViews = [], endedPlans = [], missing 
     const range = seqs.length > 6 ? `第 ${seqs[0]}–${seqs.at(-1)} 镜等 ${seqs.length} 镜` : `第 ${seqs.join('、')} 镜`;
     const reopen = reopenablePlan(endedPlans, episode);
     return { text: (reopen ? `请重开上次取消的制作单「${reopen.title}」` : '请为本集起草整集托管制作单') +
-      `，覆盖还缺的${range}，并弹一次确认卡；我确认后连续拍完并合成，不要逐镜询问。`, runner: false };
+      `，覆盖还缺的${range}，并向我确认一次；我确认后连续拍完并合成，不要逐镜询问。`, runner: false };
   }
   return { text: '本集镜头已齐：请直接在本机合成成片并审片，通过后送审。', runner: false };
 }

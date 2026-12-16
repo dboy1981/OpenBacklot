@@ -57,8 +57,6 @@ test('本集配乐从 MCP 到试听与合成，草稿不动旧预览，选用后
   assert.equal(initial.suggestion.style, 'funk');
   assert.ok(initial.suggestion.bpm > 0);
   const before = await preview();
-  const card = (await rpc('compose_episode', { action: 'chat_edit', instruction: '第1镜开头裁掉0.3秒' })).editCard;
-  const refresh = async () => (await rpc('compose_episode', { action: 'chat_edit', sessionId: card.sessionId })).editCard;
   const params = { mode: 'generate', style: 'funk', bpm: 128, seed: 42 };
   const generated = await score(params, 'write-score');
   const { item } = generated;
@@ -69,7 +67,6 @@ test('本集配乐从 MCP 到试听与合成，草稿不动旧预览，选用后
   await assert.rejects(score({ ...params, seed: 43 }, 'write-score'), /CONFLICT|重复|操作标识|operationId/);
   assert.deepEqual((await get()).items.map(x => x.id), [item.id]);
   assert.equal((await preview()).id, before.id);
-  assert.notEqual((await refresh()).state, 'stale');
 
   const url = new URL(item.url, svc.url);
   assert.equal(url.origin, new URL(svc.url).origin);
@@ -96,7 +93,6 @@ test('本集配乐从 MCP 到试听与合成，草稿不动旧预览，选用后
   const nextEpisode = await fetch(svc.url + base + '/score/2', { headers: { cookie } });
   assert.equal(nextEpisode.status, 200);
   assert.deepEqual((await nextEpisode.json()).items, [], '本集试听不能串到其他集');
-  assert.equal((await refresh()).state, 'stale');
 
   const mixed = await preview();
   assert.notEqual(mixed.id, before.id);
