@@ -159,7 +159,7 @@ export function nextPlanCall({ plan, next, status, runner }, projectId) {
   const isShotExec = ['generate', 'repair'].includes(next.action) || (!next.action && Boolean(next.shot) && ['video', 'first_frame', 'last_frame'].includes(next.use));
   const stay = runner?.mode === 'chat'
     ? (isShotExec
-      ? ' 逐镜隔离执行：优先派独立短上下文子 Agent 完成本镜下单、wait_result 等待、交片与审片（仅回 ≤300 字 JSON 回执，主会话勿 Read 抽帧图或原地轮询），完成后在当前对话刷新制作单继续下一步，直至需要用户决定。'
+      ? ' 逐镜隔离执行：受制作单游标顺序约束，优先按 3–4 镜一组委派给单个独立短上下文子 Agent 串行完成下单、wait_result 等待、交片与审片（勿为后序镜提前并行预留以免撞 PLAN_CURSOR；每批仅回 ≤300 字 JSON 回执，主会话勿 Read 抽帧图或原地轮询），批完再刷新制作单继续下一步，直至需要用户决定。'
       : ' 在当前对话完成后刷新制作单，继续下一步，直至需要用户决定。')
     : '';
   if (plan.spec?.directorPilot && next.action === 'repair' && next.tool === 'attach_media' && next.args?.localRepair?.autoTrim)
@@ -243,7 +243,7 @@ function planStep(r, args = {}) {
   const parked = r.plan.state === 'running' && pid ? parkedShot(r) : null;
   if (r.next) {
     // Run in the conversation that started it: finish this step and take the next one, here.
-    const stay = r.runner?.mode === 'chat' ? ' 本制作单由当前对话编排，状态可随时刷新；逐镜拍摄、wait_result 异步等待与审片优先委派独立短上下文子 Agent（仅回精简回执，主会话勿读帧图或原地轮询）。' : '';
+    const stay = r.runner?.mode === 'chat' ? ' 本制作单由当前对话编排，状态可随时刷新；受游标顺序约束的逐镜出图/出片、wait_result 等待与审片优先按 3–4 镜一组委派给单个短上下文子 Agent 串行批跑（勿提前并行预留后序镜，仅回精简回执，主会话勿读帧图或原地轮询）。' : '';
     const step = ready ?? agent((r.next.instruction || r.status?.nextStep || r.status?.message || '按本计划返回的 next 执行下一步。') + stay);
     return parked ? { ...step, message: step.message + ` 另外，第 ${parked.seq} 镜的出片次数已用完并停靠：先按上面的步骤继续其他镜头，没有可继续的步骤或本轮结束前，调用一次 complete_task(action="show_choices") 请用户为它选择处理方式。`,
       decisionCall: { tool: 'complete_task', args: { projectId: pid, ...parked.args } } } : step;

@@ -117,6 +117,7 @@ function slimRouting(routing, includeCatalogs = false) {
     delete out.catalogs;
     delete out.mcpCatalogs;
     delete out.localEngines;
+    delete out.agentModels;
   }
   return out;
 }
@@ -320,11 +321,15 @@ export function compactMcpBody(toolName, args = {}, body) {
         })
       };
     }
-    if (args.action === 'kickoff_inspect') {
+    if (args.action === 'kickoff_inspect' || args.action === 'kickoff_apply') {
       const out = { ...body };
       if (out.policies) delete out.defaults;
       if (out.routing) out.routing = slimRouting(out.routing, args.includeCatalogs === true);
-      if (Array.isArray(out.presets)) {
+      if (args.action === 'kickoff_apply') {
+        delete out.presets;
+        delete out.allowedMediaDirs;
+        if (out.repair?.ffmpegReady) delete out.repair;
+      } else if (Array.isArray(out.presets)) {
         out.presets = out.presets.map(({ policies: _p, shotOptions: _so, automationOptions: _ao, ...p }) => p);
       }
       return out;

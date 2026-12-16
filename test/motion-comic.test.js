@@ -90,10 +90,11 @@ test('整集漫剧通过 MCP 建单和预演，超时先修，换图重审，本
   await add(0, 'video', 'video', 'mp4', ['testsrc2=s=180x320:r=24:d=3', '-c:v', 'libx264', '-preset', 'ultrafast']);
   const image = color => add(1, 'first_frame', 'image', 'png', ['color=c=' + color + ':s=180x320', '-frames:v', '1']);
   const voice = seconds => add(1, 'voice', 'audio', 'wav', ['sine=duration=' + seconds]);
-  await image('red');
   await voice(2.6);
   const draft = await mcp('production_plan', { action: 'propose', template: 'delivery', episode: 1, motionComic: true });
   assert.equal(draft.plan.spec.motionComic, true);
+  assert.match(draft.motionComic.artworkHint ?? '', /firstFrame=false.*kickoff_apply/);
+  await image('red');
   const planId = draft.plan.id;
   const control = action => web(base + '/plans/' + planId + '/control', { action, ...(action !== 'pause' && { runner: 'chat' }) });
   const status = () => mcp('production_plan', { action: 'status', planId });
@@ -103,6 +104,7 @@ test('整集漫剧通过 MCP 建单和预演，超时先修，换图重审，本
   const initial = await status();
   assert.equal(initial.next?.action, 'animatic', JSON.stringify(initial.status));
   assert.equal(initial.estimate.videoCallsMin, 0);
+  assert.equal(initial.motionComic.artworkHint, undefined);
   await preview();
   const overtime = await status();
   assert.equal(overtime.status.reason, 'comic_timing', JSON.stringify(overtime.status));

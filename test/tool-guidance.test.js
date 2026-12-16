@@ -73,3 +73,53 @@ test('审片后带回下一镜定位，制作单暂停和未授权镜头不自�
   plan.step.state='blocked';
   assert.equal(hint().tool,'production_plan');
 });
+
+test('MCP 瘦身裁剪 kickoff_apply 肥胖字段与默认 routing.agentModels，游标执行引导提示按批串行', async () => {
+  const { compactMcpBody } = await import('../apps/service/mcp-compact.js');
+  const rawRouting = {
+    effective: { image: { ok: true }, video: { ok: true } },
+    catalogs: { cindy: { image: { models: [{ id: 'm1' }] } } },
+    mcpCatalogs: { mivo: [] },
+    localEngines: { voice: [] },
+    agentModels: [{ modelId: 'a1' }, { modelId: 'a2' }]
+  };
+  const slimmedRoute = compactMcpBody('manage_project', { action: 'routing' }, rawRouting);
+  assert.equal(slimmedRoute.agentModels, undefined);
+  assert.equal(slimmedRoute.catalogs, undefined);
+  assert.equal(slimmedRoute.effective.image.ok, true);
+  const fullRoute = compactMcpBody('manage_project', { action: 'routing', includeCatalogs: true }, rawRouting);
+  assert.equal(fullRoute.agentModels.length, 2);
+
+  const rawApply = {
+    projectId: 'p1',
+    policies: { kickoff: { completed: true, preset: 'one_click_auto' } },
+    defaults: { duplicated: true },
+    presets: [{ id: 'one_click_auto', policies: { huge: true } }],
+    allowedMediaDirs: ['/a', '/b'],
+    repair: { ffmpegReady: true, platform: 'darwin', recommendedCommands: ['brew install ffmpeg'] },
+    routing: rawRouting,
+    overview: { episodes: [] },
+    createdPlan: { plan: { state: 'running' } }
+  };
+  const slimApply = compactMcpBody('manage_project', { action: 'kickoff_apply' }, rawApply);
+  assert.equal(slimApply.presets, undefined);
+  assert.equal(slimApply.defaults, undefined);
+  assert.equal(slimApply.allowedMediaDirs, undefined);
+  assert.equal(slimApply.repair, undefined);
+  assert.equal(slimApply.routing.agentModels, undefined);
+  assert.equal(slimApply.routing.catalogs, undefined);
+  assert.equal(slimApply.routing.effective.image.ok, true);
+  assert.equal(slimApply.policies.kickoff.completed, true);
+  assert.equal(slimApply.createdPlan.plan.state, 'running');
+
+  const rawApplyBrokenTool = { ...rawApply, repair: { ffmpegReady: false, platform: 'darwin' } };
+  assert.equal(compactMcpBody('manage_project', { action: 'kickoff_apply' }, rawApplyBrokenTool).repair.ffmpegReady, false);
+
+  const shotGuide = receiptGuidance('production_plan', { projectId: 'p1' }, {
+    projectId: 'p1',
+    plan: { id: 'pl1', state: 'running', spec: { episode: 1 } },
+    next: { action: 'generate', episode: 1, shot: 's1', seq: 1, use: 'first_frame', instruction: '生成首帧' },
+    runner: { mode: 'chat', enabled: false }
+  });
+  assert.match(shotGuide.message, /3–4 镜一组.*PLAN_CURSOR/);
+});

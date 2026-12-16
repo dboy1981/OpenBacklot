@@ -93,7 +93,12 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
   const animaticAccepted = animaticGate !== 'before_video'
     || Boolean(!comic && plan.spec.animaticConfirmed && (!boardRev || plan.spec.animaticConfirmed === boardRev))
     || Boolean(matchingAnimatic && (matchingAnimatic.id === previewSlot.accepted || (oneClick && matchingAnimatic.state !== 'rejected')));
-  if (comic) view.motionComic = comicReport(project, board, art, matchingAnimatic);
+  if (comic) {
+    view.motionComic = comicReport(project, board, art, matchingAnimatic);
+    if (!project.shotOptions().firstFrame && view.motionComic.checks?.slates?.length) {
+      view.motionComic.artworkHint = '当前未开启首帧原画策略（firstFrame=false），预演将以场记卡占位且缺图镜无法自动分配本机 2.5D（local_motion）。若用户已明确要求先画整集原画且出图已授权，可调用 manage_project(action="kickoff_apply", options={firstFrame:true}, policies={firstFramePolicy:{mode:"on",frameOrder:"first_only",autoAdvanceAfterPass:true}}, userConfirmation=用户原话) 开启；未授权时勿擅自开启外发，可先复用已有原画。';
+    }
+  }
   const routes = new Map(view.motionComic?.routes.map(r => [r.id, r]));
   const reused = new Set(view.motionComic?.routes.filter(r => r.route === 'reuse').map(r => r.seq));
   const overruns = view.motionComic?.timing.filter(t => t.overrun && !reused.has(t.seq)) ?? [];
@@ -294,7 +299,9 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
       next = {
         action: 'animatic',
         key: 'animatic:' + (boardRev || episode) + ':' + (previewSlot?.versions?.length ?? 0),
-        instruction: comic ? '调用 compose_episode，带本单 planId、episode、mode=preview、animatic=true、wait=120。读回 motionComic，按镜号联看造型、构图、接戏及实测台词。先修超时，未实测项和场记卡标明待核对，按原审核策略继续。' : `开拍付费视频前，先调用 compose_episode(episode=${episode}, planId="${plan.id}", mode="preview", animatic=true, wait=120) 免费生成整集 0 成本动态故事板预演（含首帧运镜/分镜场记卡+免费临时配音+字幕），完成后立即送审让用户确认节奏再开拍。`
+        instruction: comic
+          ? '调用 compose_episode，带本单 planId、episode、mode=preview、animatic=true、wait=120。读回 motionComic，按镜号联看造型、构图、接戏及实测台词。先修超时，未实测项和场记卡标明待核对，按原审核策略继续。' + (view.motionComic?.artworkHint ? ' 若需先绘制整集原画而非场记卡占位，先按 motionComic.artworkHint 开启首帧策略再预演。' : '')
+          : `开拍付费视频前，先调用 compose_episode(episode=${episode}, planId="${plan.id}", mode="preview", animatic=true, wait=120) 免费生成整集 0 成本动态故事板预演（含首帧运镜/分镜场记卡+免费临时配音+字幕），完成后立即送审让用户确认节奏再开拍。`
       };
     }
   }
