@@ -422,6 +422,11 @@ function nextFor(name, args, r, inlineCards) {
     if(r.lineEdit)return agent('已按句剪掉对应音画，句子编号已更新。可试播或撤销。');
     if(r.cues)return agent('这是当前成片的字幕时间，按 offset 分页查看。');
     if(r.pauses)return agent(r.pauses.applied?'已缩短停顿，可试播或撤销。':r.pauses.count?'已定位停顿。沿用 revision、token 和检测参数，apply=true 应用。':'没有符合条件的内部停顿，时间线未改动。');
+    if(r.music)return agent(r.music.now.selected?'这是按响度和小节线量出来的建议，时间线未改动。要用就把 suggest 的 musicStart、musicFit 放进 patch 的 settings，试播 plan.joins 处的接点后再导出。':
+      '这首还没启用。先在 patch 的 settings 里设 music，再设入点和适配方式。');
+    if(r.key)return agent(r.key.usable?'先看对照图，左边原画、右边抠像后。可用就把 suggest.fx 的 key 加上 background 或 backdrop，用 patch 的 set 写到片段上。warnings 里的问题要先看图确认。':
+      r.key.suggest?'这段不像幕布拍摄，对照图按你指定的键色生成，核对后再决定。':'这段不像幕布拍摄，原因见 reason，不要硬抠。确要指定键色，可传 color 再看对照图。');
+    if(r.bundle)return finished('发布包已放在作品目录的 '+r.bundle.dir+'。'+(r.bundle.check.failed.length?'规格核对有 '+r.bundle.check.failed.length+' 项未过，见 check.failed。':'规格核对通过。')+'OB 不上传，由用户自行发布。');
     if(r.clips&&r.at!=null)return agent('已定位成片时间和原素材时间，可按片段序号或成片秒数提交 patch。');
     if(r.sample)return agent('按本机画面和时间码核对取舍，按当前时间线保存。');
     if(!r.plan)return call('纯剪辑已就绪。按 workflow/references/edit.md 导入用户素材，不走剧本或生成。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});

@@ -62,7 +62,11 @@ export function patchPlan(plan,changes,validate){
           Object.assign(clips[position(clip,clips.length)],values);
           break;
         case 'settings':
-          allowed(change,['op','ratio','music','subtitle','subtitleMode','burnCaptions','volume','ducking','grade']);
+          allowed(change,['op','ratio','music','musicStart','musicFit','subtitle','subtitleMode','burnCaptions','volume','ducking','grade']);
+          if('music' in values&&values.music!==result.music){
+            delete result.musicStart;
+            delete result.musicFit;
+          }
           if('subtitle' in values&&values.subtitle!==result.subtitle){
             for(const c of clips)delete c.anchor;
             result.subtitleMode='follow';

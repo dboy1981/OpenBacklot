@@ -1,0 +1,47 @@
+# 配乐适配、绿幕抠像与发布包
+
+用 `compose_episode(action="edit",episode=1,projectId,revision,cutPlan)`。以下示例为 cutPlan，时间单位为秒。三项都在本机完成，不联网、不调用模型。
+
+## 配乐贴合成片时长
+
+默认从 0 秒放，放完从头循环。前奏太长、音乐比片子短、或想让原曲结尾落在片尾时，先量再改。
+
+1. `{op:"music"}` 量当前启用的配乐，`{op:"music",id:"音频编号"}` 可在启用前先看另一首。只读，不改时间线。
+    - quietIntro 是开头几乎听不见的秒数，loudest 是与成片等长的最响一段的起点，needsLoop 和 shortfall 表示够不够长、差多少。
+    - beat 给出速度和小节数。beat.unavailable 表示量不出可靠的小节线，只能普通循环。
+    - suggest 是建议的 musicStart 和 musicFit，reason 写明依据。plan.segments 是按顺序播放的音乐区间，plan.joins 是接点在成片里的秒数，plan.notes 写明退回或挪动。可加 `start`、`fit` 预排别的方案，例如 `{op:"music",start:8,fit:"ending"}`。
+2. 确定后用 `{op:"patch",changes:[{op:"settings",musicStart:2,musicFit:"bars"}]}` 写入，可撤销。
+    - `loop` 从入点顺着放，不够再回到入点。`bars` 在小节线上循环，接点有很短的交叉淡化，渐弱的结尾小节不进循环。`ending` 跳过中间几小节，让原曲结尾落在片尾，为对齐小节线入点最多挪一小节。
+    - 音乐够长时 bars 等同 loop。音乐比成片短时 ending 按 bars 处理，结尾淡出。量不出小节线时都退回 loop。实际采用的方式和接点记在导出版本的 music 里。
+    - 换一首音乐后入点和方式回到默认。musicStart 须早于音乐结束前 1 秒。
+3. 建议只依据响度和节拍。副歌位置、歌词是否被切断、接点听感要试播 plan.joins 附近再决定。有人声的歌慎用 bars 和 ending。
+
+## 绿幕、蓝幕抠像
+
+1. 先查能不能抠：`{op:"key",clip:1}` 查时间线片段，或 `{op:"key",id:"素材编号",start:0,end:4}` 查原片区间。只读。
+    - usable 为 false 时看 reason，不要硬抠。coverage 是幕布占画面的比例，edge 是画面四边被幕布覆盖的比例。
+    - warnings 如实列出风险：主体里有接近幕布的颜色、幕布明暗不匀、幕布没铺到画面边。
+    - preview 是本机对照图，左边原画，右边抠像后。没给背景时垫洋红底，残留的幕布色和抠穿的洞都显眼。可加 `background:"素材编号"` 或 `backdrop:"#101820"` 直接看合成效果，加 `at` 换一帧，加 `color`、`similarity`、`blend` 试别的参数。
+    - 主体穿黄色、青色时去溢色会让颜色偏移，加 `despill:false` 再看一次。
+2. 确认后写到片段上，必须选一个背景：
+    ```json
+    {"op":"patch","changes":[{"op":"set","clip":1,"fx":{"key":{"color":"#1eb43c","similarity":0.08,"blend":0.03,"background":"背景素材编号"}}}]}
+    ```
+    - background 用本作品里的另一份视频或图片，铺满画面，视频比片段短时循环，不带声音。纯色用 `backdrop:"#RRGGBB"`。color 也可写 green 或 blue。
+    - 显式 fx 替换该段的整组处理，要保留防抖、降噪等就一起写上。`fx:null` 清除。原片不变。
+    - 前景按片段的 fit 摆放：默认完整显示并居中，crop 裁切填满。不能与主体跟随、局部遮罩、虚化铺底同用，换画层不支持抠像。
+3. 判断只看 5 个采样帧。头发丝、半透明物件、运动模糊和中途入画的人要试播整段确认。
+
+## 发布包
+
+把一个正式导出的版本整理成一个文件夹，方便用户自己上传。OB 不上传，也不联网。
+
+```json
+{"op":"bundle","title":"末班车 预告","description":"雨夜的终点站。","tags":["短剧","悬疑"],"chapters":[{"at":0,"title":"到站"},{"at":12,"title":"车票"},{"at":24,"title":"明天"}],"coverAt":3.2,"profile":"preview-internal"}
+```
+
+- 只有 title 必填。省略 id 时取当前时间线最近一次正式导出，没有就先用 render 加 mode=final。试播和候选不能打包。
+- 文件夹在作品目录的 `剪辑/发布包/标题-V修订号/`：成片.mp4、字幕.srt（按该版自己的剪辑记录换算，没有字幕则不生成）、章节.txt、说明.txt（标题、说明、章节、标签，可直接粘贴）、封面.png（coverAt 处的画面，默认片长三分之一处）、发布信息.json。
+- chapters 的 at 是成片秒数，按时间排列。第一条不在 0 秒、少于 3 条、或有一章短于 10 秒时 notes 会提醒，不拦。章节内容由你看片后定，OB 不代写。
+- profile 是核对用的规格，可选 preview-internal、cn-microdrama-vertical、global-vertical-ott、broadcast-ebu-r128。check.verdict 是结论，check.failed 逐项列出未过或没量出来的项、实测值和修法。核对不通过也会生成发布包，由用户决定是否返工。
+- 同名重做只替换上面这几个文件，文件夹里用户另放的文件不动。打包不改时间线和导出记录。长片要完整解码一遍，需等待。

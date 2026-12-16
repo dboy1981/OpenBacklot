@@ -3,6 +3,7 @@
 import {ProjectError} from '../../packages/project/index.js';
 import {run,probe} from '../../packages/media/tools.js';
 import {trackVideoMask} from './mask-motion.js';
+import {keyColor,keyFilter,parseHex} from '../../packages/media/chroma-key.js';
 
 const need=(ok,msg)=>{if(!ok)throw new ProjectError('INVALID',msg)};
 const unit=n=>Number.isFinite(n)&&n>=0&&n<=1;
@@ -13,7 +14,7 @@ const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 export function effectsFor(c,item,assets){
   const f=c.fx;
   if(f==null)return {};
-  need(only(f,['stabilize','enhance','denoise','voice','match','amount','follow','mask']),'未知修复选项');
+  need(only(f,['stabilize','enhance','denoise','voice','match','amount','follow','mask','key']),'未知修复选项');
   for(const k of ['stabilize','enhance','denoise'])need(f[k]===undefined||typeof f[k]==='boolean','修复开关应为布尔值');
   need(!f.stabilize||item.kind==='video','防抖需要视频');
   need(f.voice===undefined||['dialogue','center','side'].includes(f.voice),'未知的人声处理模式');
@@ -27,6 +28,17 @@ export function effectsFor(c,item,assets){
       [b.x,b.y,b.w,b.h].every(unit)&&b.w*item.width>=8&&b.h*item.height>=8&&
       b.x+b.w<=1.000001&&b.y+b.h<=1.000001,'框选范围应在原画面内，宽高至少 8 像素');
     if(k==='mask')need(['blur','brighten','desaturate'].includes(b.mode)&&(b.track===undefined||typeof b.track==='boolean'),'请选择模糊、提亮或去色');
+  }
+  if(f.key!==undefined){
+    const k=f.key,within=(x,a,b)=>x===undefined||Number.isFinite(x)&&x>=a&&x<=b;
+    need(only(k,['color','similarity','blend','despill','background','backdrop'])&&keyColor(k.color??'green')&&
+      within(k.similarity,.01,.6)&&within(k.blend,0,.3)&&(k.despill===undefined||typeof k.despill==='boolean'),
+      '抠像参数无效：color 为 green、blue 或 #RRGGBB，similarity 为 0.01–0.6，blend 为 0–0.3');
+    need((k.background===undefined)!==(k.backdrop===undefined),'抠像后请选一个背景：background 填素材编号，或 backdrop 填 #RRGGBB');
+    need(k.background===undefined||assets.some(a=>a.id===k.background&&['video','image'].includes(a.kind)&&a.id!==item.id),
+      '抠像背景须是本作品里的另一份视频或图片');
+    need(k.backdrop===undefined||parseHex(k.backdrop),'纯色背景须为 #RRGGBB');
+    need(!f.follow&&!f.mask&&c.fit!=='blur','抠像不能与主体跟随、局部遮罩或虚化铺底同时使用');
   }
   if(f.follow||f.mask?.track){
     need(item.kind==='video'&&c.end-c.start<=10.000001,'跟踪仅支持 10 秒内的视频片段，长镜头请先分割');
@@ -106,5 +118,11 @@ export async function effectGraph(c,asset,file,signal){
     else audio.push('pan=mono|c0=0.5*c0'+(f.voice==='center'?'+':'-')+'0.5*c1');
   }
   if(f.denoise)audio.push('highpass=f=70','afftdn=nr=12:nf=-38:tn=1');
-  return {before:filters.length?filters.join(',')+',':'',crop,audio};
+  let key;
+  if(f.key){
+    const k=f.key,back=k.background&&asset(k.background);
+    key={filter:keyFilter({color:k.color??'green',similarity:k.similarity??.12,blend:k.blend??.05,despill:k.despill!==false}),
+      ...(back?{file:file(back.id),still:back.kind==='image'}:{color:k.backdrop})};
+  }
+  return {before:filters.length?filters.join(',')+',':'',crop,audio,key};
 }

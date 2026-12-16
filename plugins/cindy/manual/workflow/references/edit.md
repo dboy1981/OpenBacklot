@@ -28,4 +28,5 @@
 | 推荐剪法、一句话操作、精剪、调整节奏 | `edit-auto.md` |
 | 多版开场、叙事粗剪、声画一起返剪 | `edit-story.md` |
 | 质检、对照、溯源、联看、修复、参考片 | `edit-quality.md` |
+| 配乐贴合片长、绿幕抠像、打发布包 | `edit-finish.md` |
 | 歌词识别、校时与卡点动效 | `edit-lyrics.md` |

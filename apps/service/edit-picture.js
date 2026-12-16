@@ -27,7 +27,7 @@ export function normalizeOverrides(c,assets){
     const start=fixed(o.start+(from-o.from)*o.speed/c.speed),end=fixed(o.end-(o.to-to)*o.speed/c.speed);
     const {fit='pad',focusX=.5,focusY=.5}=o;
     check(start<end&&['pad','crop','blur'].includes(fit)&&[focusX,focusY].every(x=>Number.isFinite(x)&&x>=0&&x<=1),'换画取景参数无效');
-    check(!tracked(o)&&!o.fx?.voice&&!o.fx?.denoise,'不支持带跟踪、防抖或声音处理的换画层');
+    check(!tracked(o)&&!o.fx?.voice&&!o.fx?.denoise&&!o.fx?.key,'不支持带跟踪、防抖、抠像或声音处理的换画层');
     check(o.version===undefined||Number.isSafeInteger(o.version)&&o.version>0,'来源版本无效');
     rows.push({id:a.id,digest:a.digest,from,to,start,end,speed:o.speed,baseSpeed:c.speed,
       ...(o.version&&{version:o.version}),...(fit!=='pad'&&{fit,focusX,focusY}),...effectsFor(o,a,assets)});

@@ -14,6 +14,7 @@ const orderNames=orders=>orders.map(k=>storyNames[k]).join(' / ');
 const storyLine=v=>v.sources.map(t=>t.name+' '+t.start+'–'+t.end+' 秒').join('、')+' · '+v.reason;
 const label=o=>o.lyrics?'歌词 · '+(o.lyrics.layout==='gap-panels'?'清晰卡点':o.lyrics.layout==='panels'?'原速分屏':o.lyrics.style==='layer'?'歌词独立校时':o.lyrics.style==='original'?'原动效校时':lyricStyles[o.lyrics.style]):o.variant?.recut?.edition?(o.variant.recut.edition==='smart'?'接点修复版':'严格版')+' · '+o.variant.recut.from+'–'+o.variant.recut.to+' 秒':o.variant?.recut?.kind==='range'?'局部替换 · '+o.variant.recut.from+'–'+o.variant.recut.to+' 秒':o.variant?.recut?.kind==='hold'?'延长'+o.variant.recut.action+' · +'+sec(o.variant.recut.extra):o.variant?.recut?'返剪 · 第 '+o.variant.recut.head+' 版开头接第 '+o.variant.recut.body+' 版':o.variant?.repair?'第 '+o.variant.repair.clip+' 段 · '+(o.variant.repair.original?'修复前':'修复后')+' · V'+o.revision:o.variant?.story?(o.variant.story.orders?orderNames(o.variant.story.orders):'自动粗剪')+' · '+o.variant.story.steps.length+' 段 · V'+o.revision:o.variant?.intent?'按意图试剪 · V'+o.revision:o.variant?.polish?styleNames[o.variant.polish.style]+' · V'+o.revision:o.variant?.assembly?'组接 · '+o.variant.assembly.sources.length+' 段 · V'+o.revision:o.variant?.match?'选段 · '+(o.variant.match.query||o.variant.match.text.slice(0,12))+' · V'+o.revision:o.variant?'候选 · '+o.variant.targets.join(' / ')+' 秒 · V'+o.revision:(o.mode==='preview'?'试播':'成片')+' · V'+o.revision;
 const wrap=(name,el)=>h('label',{class:'ed-field'},name,el);
+const musicFits={loop:'从入点顺着放',bars:'按小节循环',ending:'原曲结尾落在片尾'};
 function choose(items,value,onchange){
   const node=h('select',{onchange:()=>onchange(node.value)},items.map(([id,text])=>h('option',{value:id,text})));
   node.value=value??'';
@@ -239,6 +240,17 @@ export async function editProject(project){
         onchange:e=>patch({op:'settings',volume:Number(e.target.value)/100})})):null,
       plan.music?wrap('配乐避让',choose([['auto','按原声音量'],['speech','按文稿时间'],['off','不避让']],plan.ducking??'auto',
         ducking=>patch({op:'settings',ducking}))):null,
+      plan.music?wrap('配乐适配'+(plan.musicStart?' · 从 '+sec(plan.musicStart)+' 进':''),
+        choose(Object.entries(musicFits),plan.musicFit??'loop',musicFit=>patch({op:'settings',musicFit}))):null,
+      plan.music&&n?button('量配乐入点和接法',()=>perform(async()=>{
+        const status=root.querySelector('.ed-status');
+        if(status)status.textContent='正在本机量配乐的响度和节拍…';
+        const {music}=await send('music');
+        const {musicStart,musicFit,reason}=music.suggest;
+        if(musicStart===music.now.musicStart&&musicFit===music.now.musicFit)return toast('当前设置已是建议做法。'+reason);
+        if(await confirmDialog('建议从 '+sec(musicStart)+' 进，'+musicFits[musicFit],reason+'建议只依据响度和节拍，应用后请试播接点，可撤销。','应用建议'))
+          state=await send('patch',{changes:[{op:'settings',musicStart,musicFit}]});
+      }),running):null,
       wrap('字幕',selectAsset('subtitle','subtitle','无字幕')),
       plan.subtitle?wrap('字幕时间',choose([['follow','跟随剪辑'],['fixed','固定时间']],plan.subtitleMode??'fixed',
         subtitleMode=>patch({op:'settings',subtitleMode}))):null,

@@ -444,7 +444,7 @@ composeProps.action = { ...composeProps.action, enum: composeProps.action.enum.f
 cardProps.action = { ...cardProps.action, enum: [...cardProps.action.enum, 'chat_edit'] };
 for (const name of ['instruction', 'sessionId', 'revision']) cardProps[name] = composeProps[name];
 delete composeProps.instruction;
-composeTool.description = 'edit: cutPlan.op=auto + brief, read/find/pair/recut/patch/lyrics/qc/batch_qc/trace/seam/repair.';
+composeTool.description = 'edit: cutPlan.op=auto + brief, read/find/pair/recut/patch/lyrics/qc/batch_qc/trace/seam/repair/music/key/bundle.';
 cardTool.description = 'chat_edit: episode, instruction, sessionId.';
 
 // Answered by the plugin worker itself: where the service runs and whether the credential works.
@@ -455,7 +455,7 @@ manifestTools.push({
 });
 en.service_status = 'Show local OpenBacklot service status, workspace dir, host credential file, and Node version (starts service if stopped).';
 en.manage_project = 'Projects & config: list, open, create(title,mode=edit for editing supplied footage), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete.';
-en.compose_episode = 'edit cutPlan.op=auto + brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc and trace. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). For interactive editing use complete_task(action=chat_edit). Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
+en.compose_episode = 'edit cutPlan.op=auto + brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music (fit to length), key (green screen) and bundle. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). For interactive editing use complete_task(action=chat_edit). Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
 en.open_workbench = 'Workbench link & UI: action=open(default, tab=settings|import|kickoff, scope=full|review_only), review|compare(a,b)|focus, or add_note(mediaId+text).';
 en.get_media = 'Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns Shot Worker packet; scans 外部编辑/), episode (format=toon|json), or asset.';
 
