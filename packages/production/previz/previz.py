@@ -3,7 +3,7 @@
 用法（Blender 4.2 及以上，后台运行，不开界面）：
   Blender -b -P previz.py -- 描述.json 输出目录 [--still 0,1.5,3]
 不带 --still 时渲 previz.mp4；带上时只渲这几秒的静帧（still-<秒>.jpg），用来先核对站位。
-渲好的 MP4 用开放片场 attach_media 的 previz_video 用途挂到镜头上。写法见技能「白模预演」。
+渲好的 MP4 用开放片场 attach_media 的 previz_video 用途挂到镜头上。
 
 坐标：x 向右（东），y 向里（北），z 向上，单位米。人物脚底在 at 点，facing 是脸朝的角度（0 为 +x，90 为 +y）。
 
@@ -28,7 +28,7 @@
 kind 可选 box、ball、rod、cone、stairs、figure、group（空物体，只用来带着别的物体一起动）、
 point（看不见的点，当手、脚等关节用，可以单独排动作）、link（一根连着两个物体的杆，两头跟着它们走，
 写 from、to 两个物体名，适合手臂、绳子：手的 point 动了，手臂跟着伸缩）。
-趴着、吊着的人用 group 加 box、ball、point、link 自己拼，参见技能「白模预演」。
+趴着、吊着的人用 group 加 box、ball、point、link 自己拼。
 同一场景的多个镜头可以共用一份场景描述：在镜头描述里写 "include": ["悬崖平台.json"]（路径相对镜头描述所在目录），
 场景文件里放 objects（地面、崖壁、地标等不动的东西）和 sky、sun；镜头描述只写人物、动作和机位，同名的键以镜头描述为准。
 机位也可以写 keys：[{"t": 0, "at": [...], "look": [...], "lens": 80}, {"t": 4, "at": [...]}]，做推拉摇移。

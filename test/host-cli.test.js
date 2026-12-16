@@ -26,7 +26,7 @@ test('host config 为主流平台生成正确格式的 MCP 配置', () => {
   assert.throws(() => formatHostConfig({ platform: 'unknown-agent' }), /不支持的平台/);
 });
 
-test('host setup 安全合并 JSON / TOML 配置、保留其他项、备份原文件并同步 Skill', t => {
+test('host setup 安全合并 JSON / TOML 配置、保留其他项、备份原文件且不接触 Skill', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'openbacklot-host-cli-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const home = path.join(dir, 'home');
@@ -40,7 +40,12 @@ test('host setup 安全合并 JSON / TOML 配置、保留其他项、备份原�
   assert.equal(fs.existsSync(claudeCfg), false);
   assert.equal(workspace.hosts().length, 0);
 
-  // 2. 合并已有 JSON 配置，备份 .bak 并同步 SKILL.md
+  assert.equal(fs.existsSync(skillDir), false);
+  const custom = path.join(skillDir, 'openbacklot-preferences', 'SKILL.md');
+  fs.mkdirSync(path.dirname(custom), {recursive:true});
+  fs.writeFileSync(custom, 'personal');
+
+  // 2. 合并已有 JSON 配置，备份 .bak ，旧版自定义文件保持原样
   fs.writeFileSync(claudeCfg, JSON.stringify({ mcpServers: { other: { command: 'other-mcp' } }, theme: 'dark' }, null, 2));
   const res = setupHost({ workspace, platform: 'claude-code', configPath: claudeCfg, skillDir, homeDir: dir });
   assert.equal(res.tokenIssued, true);
@@ -49,10 +54,9 @@ test('host setup 安全合并 JSON / TOML 配置、保留其他项、备份原�
   assert.equal(saved.theme, 'dark');
   assert.equal(saved.mcpServers.other.command, 'other-mcp');
   assert.ok(saved.mcpServers.openbacklot.env.OPENBACKLOT_TOKEN.startsWith('obh_'));
-  assert.ok(fs.existsSync(path.join(skillDir, 'openbacklot-preferences', 'SKILL.md')));
-  assert.ok(fs.existsSync(path.join(skillDir, 'openbacklot-shot-worker', 'SKILL.md')));
-  assert.ok(fs.existsSync(path.join(skillDir, 'openbacklot-blind-reviewer', 'SKILL.md')));
-  assert.equal(res.skill.targets.length, 3);
+  assert.equal(res.skill.synced, false);
+  assert.deepEqual(fs.readdirSync(skillDir), ['openbacklot-preferences']);
+  assert.equal(fs.readFileSync(custom,'utf8'), 'personal');
 
   // 3. 重复 setup 默认拒绝，传 --rotate 才轮换
   assert.throws(() => setupHost({ workspace, platform: 'claude-code', configPath: claudeCfg, skillDir, homeDir: dir }), /--rotate/);

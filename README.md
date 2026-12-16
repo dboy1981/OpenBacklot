@@ -78,7 +78,11 @@ Use the built-in setup tool to connect a client over stdio using the Model Conte
 node bin/openbacklot.js host setup claude-code --dry-run
 ```
 
-Then create a local credential, update the client configuration, install the bundled skills, and check the setup.
+Setup issues a local credential and updates the MCP configuration. OpenBacklot works without installed skills. Older copies in external clients remain untouched, including any personal edits. The legacy flags `--skill-dir` and `--no-skill` have no effect.
+
+Use `get_plan(resume=true)` to recover an existing project. Generation receipts identify active orders and applicable preferences. Blind inspections return a checklist and a review template. The agent chooses how to divide the work and handle revisions within the granted permissions.
+
+Run setup and check the connection.
 
 ```sh
 node bin/openbacklot.js host setup claude-code

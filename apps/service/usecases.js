@@ -34,7 +34,7 @@ import { createChatEditor } from './chat-edit.js';
 import { createDirectorAdvisor } from './director-advisor.js';
 import { createStageService } from './stage-service.js';
 import { locate, inspectToolsRepair, repairTool } from '../../packages/media/tools.js';
-import { preferenceStage } from '../../packages/project/preferences.js';
+import { preferenceStage, preferenceContext } from '../../packages/project/preferences.js';
 import { agreement } from '../../packages/production/autonomy.js';
 import { scoreCandidateMurch } from '../../packages/production/review-kit.js';
 import { createPlanRunner } from './plan-runner.js';
@@ -1940,6 +1940,10 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         try {
           const {projectId,episode,shot}=result.repair;
           const packet=media.getShotMedia({projectId,episode,shot,packet:true},caller,false);
+          if (packet.facts?.lastVideoReview?.reviewId === result.review.id) {
+            result.availableActions = packet.facts.availableActions;
+            result.remainingAttempts = packet.facts.remaining;
+          }
           if (packet.activeOrders?.length) {
             result.activeOrders=packet.activeOrders;
           } else if (packet.facts?.actionGap && packet.facts.lastVideoReview?.mediaId === result.media.id) {
@@ -2294,9 +2298,9 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         // Only the static part is cached. Keep all dynamic fields, including
         // situational rules, the director brief, project policies and music.
         const { instructions, outputSchema, example, rules, ...dynamic } = guide;
-        return { ...dynamic, mode: 'delta', staticUnchanged: true, contextHash: fullContextHash, guideDigest, preferences };
+        return { ...dynamic, mode: 'delta', staticUnchanged: true, contextHash: fullContextHash, guideDigest, ...preferenceContext(preferences) };
       }
-      return { ...guide, contextHash: fullContextHash, guideDigest, preferences };
+      return { ...guide, contextHash: fullContextHash, guideDigest, ...preferenceContext(preferences) };
     },
     inspectStage: (input, caller) => content.inspect(input, caller),
     getTimeBudget: input => content.timeBudgetFor(input),

@@ -33,7 +33,7 @@ export function candidateGuidance(scope, item) {
   if (item.submitted) return user('这一版已经送审，请查看并决定采纳或退回。', {
     label: '审核这一版', send: '请打开作品 ' + projectId + ' 的素材版本 ' + mediaId + ' 供我审核。'
   });
-  if (outcome === 'pass') return call('这一版审片通过；若同批还有其他待审版本，请用 items=[...] 或 versionIds 合并在一次 complete_task(action="submit_for_review") 中发出，切勿同轮连弹多张卡。', 'complete_task', { projectId, action: 'submit_for_review', type: 'media', versionId: mediaId });
+  if (outcome === 'pass') return call('这一版审片通过；同批版本可用 items 或 versionIds 合并送审。', 'complete_task', { projectId, action: 'submit_for_review', type: 'media', versionId: mediaId });
   return call('检查这版素材，按实际证据登记审片结论。', 'inspect_review_media', { projectId, mediaId });
 }
 
@@ -85,7 +85,7 @@ function currentStep(r) {
   if (n?.message) return agent(n.message);
   const plan = r.productionPlans?.find(p => ['running','paused','draft'].includes(p.state));
   if (plan?.state === 'draft' && r.projectId) {
-    return call('已有草稿制作单「' + plan.title + '」。不要停下来等用户回复或只发工作台链接，立即在本轮调用 complete_task(action="confirm_plan") 弹出交互确认卡。', 'complete_task', { projectId: r.projectId, action: 'confirm_plan', planId: plan.id, ...(r.checkpoint && { reissue: true }) });
+    return call('已有草稿制作单「' + plan.title + '」。可用确认卡核对范围和授权。', 'complete_task', { projectId: r.projectId, action: 'confirm_plan', planId: plan.id, ...(r.checkpoint && { reissue: true }) });
   }
   if (plan) return agent('读取当前制作计划，按其状态和授权范围继续。', 'production_plan');
   return agent('查看目标集的交付清单，确认成片或当前缺项。', 'compose_episode');
@@ -101,7 +101,7 @@ function saved(r) {
   const followup = boardFollowup(r);
   if (followup) return followup;
   if (r.autoApproved) {
-    return call('本稿已通过规则检查并自动采纳，无需用户确认。立即读取制作单继续下一步，不要停下来问用户。', 'get_plan', { projectId: r.projectId });
+    return call('本稿已通过规则检查并自动采纳，可查制作进度。', 'get_plan', { projectId: r.projectId });
   }
   if (r.checks?.errors?.length) return agent(r.next || '按返回的镜号和错误返修，复检通过再送审。');
   return agent('已保存本版。仍在修订就继续保存；本轮定稿后用 complete_task 提交这一版审核（同批多项可用 items 或 versionIds 合并为一张卡，一次只弹一张卡）。');
@@ -191,7 +191,7 @@ export function nextPlanCall({ plan, next, status, runner }, projectId) {
 function planStep(r, args = {}) {
   const pid = r.plan?.projectId || r.projectId || args.projectId;
   if (r.chainedPlan?.id && pid) {
-    return call(`已自动接续启动下一计划「${r.chainedPlan.title}」，立即读取其状态并继续执行。`, 'production_plan', { projectId: pid, planId: r.chainedPlan.id, action: 'status' });
+    return call(`已自动接续启动下一计划「${r.chainedPlan.title}」，可查当前状态。`, 'production_plan', { projectId: pid, planId: r.chainedPlan.id, action: 'status' });
   }
   if (!r.plan) {
     const active = r.plans?.find(p => ['running','paused','draft'].includes(p.plan?.state));
@@ -207,7 +207,7 @@ function planStep(r, args = {}) {
   }
   if (r.plan.state === 'draft') {
     return pid
-      ? call('制作单处于草稿待启动状态。不要停下来等用户打字回复或只发工作台链接，立即在本轮调用 complete_task(action="confirm_plan") 在对话中弹出可点击确认卡。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) })
+      ? call('制作单处于草稿待启动状态。确认卡提供范围和授权选项。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) })
       : user('查看计划的试拍范围与额度，确认后在制作单开始。');
   }
   const decision = planDecision(r, pid);
@@ -215,31 +215,31 @@ function planStep(r, args = {}) {
   const ready = nextPlanCall(r, pid);
   if (ready && !parkedShot(r)) return ready;
   if (r.blockers?.some(b => ['PRIVACY_BLOCKED', 'manual_review'].includes(b.reason)) && pid) {
-    return call('当前计划被外发授权或人工复核阻断。不要停下来等用户手动去设置页改配置，立即在本轮调用 complete_task(action="confirm_plan") 弹出解决卡片。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
+    return call('当前计划被外发授权或人工复核阻断。可在确认卡中查看处理选项。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
   }
   if (r.status?.reason === 'calibration_required' && pid) {
-    return call('筹备已完成，等待用户做「开拍前细粒度校准」（Mivo 具体模型、角色画风音色、场景分机位等）。立即调用 complete_task(action="confirm_plan") 弹出校准卡片及工作台直达入口。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
+    return call('筹备已完成，开拍前的模型、造型、音色与机位等待用户确认。', 'complete_task', { projectId: pid, action: 'confirm_plan', ...(r.plan.id && { planId: r.plan.id }) });
   }
   if (!r.next && r.status?.preparation) return compactPrep(r.status.preparation);
   if (r.runner?.enabled && r.runner?.error) {
     const queuedStep = r.steps?.find(s => s.state === 'queued' && s.task?.id);
     if (queuedStep && pid) {
-      return call(`后台自动续跑受阻（${r.runner.error}）。请勿等待原 Cindy 任务，直接在当前会话调用 manage_tasks(action="claim") 接手「${queuedStep.label}」推进下一步。`, 'manage_tasks', { action: 'claim', projectId: pid, taskId: queuedStep.task.id, takeover: true });
+      return call(`后台自动续跑受阻（${r.runner.error}）。当前会话可接手「${queuedStep.label}」。`, 'manage_tasks', { action: 'claim', projectId: pid, taskId: queuedStep.task.id, takeover: true });
     }
     if (r.next) {
-      return agent(`后台自动续跑当前受阻（${r.runner.error}），请勿干等原 Cindy 任务，直接在当前会话按 next 指引领取或执行当前步骤即可推进。`, r.next.action === 'claim' || /claim_task|manage_tasks/i.test(r.next.instruction || '') ? 'manage_tasks' : undefined);
+      return agent(`后台自动续跑当前受阻（${r.runner.error}），当前步骤可由本会话接手。`, r.next.action === 'claim' || /claim_task|manage_tasks/i.test(r.next.instruction || '') ? 'manage_tasks' : undefined);
     }
     return user(`自动续跑受阻：${r.runner.error}。可在当前对话让 Agent 直接接手待办，或在工作台点击“重试当前步”。`);
   }
   const parked = r.plan.state === 'running' && pid ? parkedShot(r) : null;
   if (r.next) {
     // Run in the conversation that started it: finish this step and take the next one, here.
-    const stay = r.runner?.mode === 'chat' ? ' 本制作单就在这个对话里连续制作：做完这一步后刷新制作单接着做下一步，不要结束本轮，也不要让用户去别的对话；只在回执要求用户决定时停下。' : '';
+    const stay = r.runner?.mode === 'chat' ? ' 本制作单由当前对话执行，状态可随时刷新。' : '';
     const step = ready ?? agent((r.next.instruction || r.status?.nextStep || r.status?.message || '按本计划返回的 next 执行下一步。') + stay);
     return parked ? { ...step, message: step.message + ` 另外，第 ${parked.seq} 镜的出片次数已用完并停靠：先按上面的步骤继续其他镜头，没有可继续的步骤或本轮结束前，调用一次 complete_task(action="show_choices") 请用户为它选择处理方式。`,
       decisionCall: { tool: 'complete_task', args: { projectId: pid, ...parked.args } } } : step;
   }
-  if (parked) return call(`第 ${parked.seq} 镜的出片次数已用完。不要只让用户去工作台处理，立即在本轮弹出选择卡（择优采纳、追加次数、改稿或先跳过）。`, 'complete_task', { projectId: pid, ...parked.args });
+  if (parked) return call(`第 ${parked.seq} 镜的出片次数已用完。可选择优采纳、追加次数、改稿或先跳过。`, 'complete_task', { projectId: pid, ...parked.args });
   if (['blocked','waiting_author','needs_grant','waiting_config'].includes(r.status?.kind)) return user(r.status.nextStep || r.status.message);
   return agent(r.status?.nextStep || r.status?.message || '读回本计划的状态。', 'production_plan');
 }
@@ -247,12 +247,12 @@ function planStep(r, args = {}) {
 function cardDecision(card) {
   if (!card || card.state !== 'candidate') return projectStep();
   if (card.items?.length > 1) {
-    return user('结果卡已合并展示全部 ' + card.items.length + ' 项（含正文、审核按钮与控制台链接）。Agent 仅用 1 句话提示在卡片审核即可，勿展开复述正文或链接。', {
+    return user('结果卡已合并展示全部 ' + card.items.length + ' 项（含正文、审核按钮与控制台链接）。等待用户审核。', {
       label: '全部采纳（' + card.items.length + ' 项）',
       send: '请采纳《' + card.projectTitle + '》' + card.title + '（版本 ' + (card.versionIds || card.items.map(i => i.versionId)).join('、') + '），并核对下一步。'
     });
   }
-  return user('结果卡已展示' + card.title + '（含正文、审核按钮与控制台链接）。Agent 仅用 1 句话说明要点并在卡片决定即可，勿复述正文、版本号或链接。', {
+  return user('结果卡已展示' + card.title + '（含正文、审核按钮与控制台链接）。等待用户审核。', {
     label: '采纳' + card.title,
     send: '请采纳《' + card.projectTitle + '》' + card.title + '（版本 ' + card.versionId + '），并核对下一步。'
   });
@@ -275,7 +275,7 @@ function generation(r, inlineCards) {
   switch (g.state) {
     case 'reserved': return g.stale
       ? agent('这次预留已超时且未登记任务编号。核对外部工具未下单后，可直接调用 record_generation(action="release", generationId="' + g.id + '") 释放预留并退回自主额度；若已下单则补记 jobId。', 'record_generation')
-      : agent(g.inputs?.requestKey
+      : agent(g.capability === 'video' && g.inputs?.requestKey
         ? '先核对是否已下单，未提交才按选定稿生成。登记原 jobId 时附 submission，确实照发才填 asPrepared=true。'
         : '核对本次预留是否已下单。尚未提交才调用所选生成工具；已下单则登记原任务编号。');
     case 'unknown':
@@ -445,15 +445,15 @@ function nextFor(name, args, r, inlineCards) {
           const autoHint = r.readiness?.needUserSetup
             ? '（已启用全自动导演：大纲/设定/剧本/分镜通过规则即自动采纳，不要发中间文字卡；首次出图前再一次确认授权与工具）'
             : '（已启用全自动导演且授权与工具齐全：大纲/设定/剧本/分镜、定妆与出片全程自动推进并自动采纳，禁止发中间审核卡，经整片匿名观众盲看后仅交付最终成片卡）';
-          return call(`作品已极速创建并落盘创意简述${autoHint}。立即开始写大纲并连续推进。`, 'get_writing_guide', { projectId: r.projectId, kind: 'outline' });
+          return call(`作品已极速创建并落盘创意简述${autoHint}。可写大纲或使用已有稿件。`, 'get_writing_guide', { projectId: r.projectId, kind: 'outline' });
         }
         const setupHint = r.readiness?.needUserSetup
-          ? '（写稿阶段无需等待模型授权或 FFmpeg；出片前你再用 1–2 句自然语言告知模型并征得用户同意后直接调 kickoff_apply，不要先弹开局问卷卡）'
+          ? '（可先写大纲，出片前需确认模型与授权）'
           : '（模型与授权已就绪）';
         return call(`作品已极速创建并落盘创意简述${setupHint}。可按作品目标与已有材料开始写作。`, 'get_writing_guide', { projectId: r.projectId, kind: 'outline' });
       }
       return r.projectId
-        ? agent('作品已创建。直接结合用户意图推进写稿或了解需求；涉及云端外发授权或协作节奏时，由你用 1–2 句自然语言简短对齐并拿到用户同意后直接调用 manage_project(action="kickoff_apply", userConfirmation=...)，不必弹出多按钮开局问卷卡。', 'get_writing_guide')
+        ? agent('作品已创建。可开始写稿。外发与协作范围可用自然语言确认，按用户原话调用 kickoff_apply。', 'get_writing_guide')
         : projectStep();
     case 'open_project':
       if (r.kickoffCompleted === false && r.overview?.outline === 'todo' && !r.overview?.originals && r.projectId) {
@@ -481,13 +481,13 @@ function nextFor(name, args, r, inlineCards) {
       if (args.action === 'kickoff_inspect') {
         const hasBlocker = r.missingDecisions?.some(d => ['grant', 'review_manual'].includes(d.kind) || d.severity === 'blocker');
         if (hasBlocker && r.projectId) {
-          return user('体检发现尚未完成云端外发授权或审片配置。请直接用 1–2 句自然语言结合当前作品进度说明将使用的模型，征得用户同意后直接调用 manage_project(action="kickoff_apply", preset="managed_fast", grantEffectiveDefaults=true, clearManualReview=true, userConfirmation=...) 生效（无需弹出多按钮开局问卷卡）。');
+          return user('体检发现尚未完成云端外发授权或审片配置。可用自然语言确认模型与外发范围，kickoff_apply 只应用用户同意的设置。');
         }
         if (!r.policies?.kickoff?.preset && r.policies?.kickoff?.completed !== true && r.projectId) {
           return agent('这部作品尚未锁定协作节奏。短片且一致率达标可推荐「全自动导演（one_click_auto，0 中途确认直出成片）」，新项目/长片推荐「联合导演（managed_fast，仅开拍前 1 次定调）」，也可按用户要求选专业制作或离线；拿到确认后直接调用 manage_project(action="kickoff_apply", userConfirmation=...)。', 'get_plan');
         }
         return r.missingDecisions?.some(d => d.severity !== 'info')
-          ? agent('用一两句话告诉用户体检里需要留意的项，然后按制作单继续；用户想改设置时用 open_workbench(tab="kickoff")。', 'get_plan')
+          ? agent('体检有待核对项，设置入口为 open_workbench(tab="kickoff")。', 'get_plan')
           : projectStep();
       }
       if (args.action === 'repair_tools') {
@@ -514,10 +514,10 @@ function nextFor(name, args, r, inlineCards) {
         });
       }
       if (args.action === 'kickoff_apply' && r.createdPlan?.plan?.state === 'running') {
-        return call(`开局配置已生效并启动「${r.createdPlan.plan.title}」。就在这个对话里连续制作：立即读取计划状态，按返回的下一步一步步做下去，不要结束本轮，也不要另开任务。`, 'production_plan', { projectId: r.projectId, planId: r.createdPlan.plan.id, action: 'status' });
+        return call(`开局配置已生效并启动「${r.createdPlan.plan.title}」。可查询制作单状态。`, 'production_plan', { projectId: r.projectId, planId: r.createdPlan.plan.id, action: 'status' });
       }
       if (args.action === 'kickoff_apply' && r.chainedPlan?.id && r.projectId) {
-        return call(`开拍前确认已生效，已自动启动「${r.chainedPlan.title}」。就在这个对话里连续制作：立即读取计划状态，按返回的下一步一步步做下去，不要结束本轮。`, 'production_plan', { projectId: r.projectId, planId: r.chainedPlan.id, action: 'status' });
+        return call(`开拍前确认已生效，已自动启动「${r.chainedPlan.title}」。可查询制作单状态。`, 'production_plan', { projectId: r.projectId, planId: r.chainedPlan.id, action: 'status' });
       }
       if (args.action === 'kickoff_apply' && (args.preset || args.tier || args.localOnly != null) && r.projectId) {
         return call('开局配置已生效。就在这个对话里接着做：读取制作单，按它给出的下一步继续。', 'get_plan', { projectId: r.projectId });
@@ -557,18 +557,18 @@ function nextFor(name, args, r, inlineCards) {
       if (boardFollowup(r, args)) return boardFollowup(r, args);
       if (r.autoApproved) {
         return r.planId
-          ? call('本步已通过规则检查并自动采纳，无需用户确认。就在这个对话里继续：立即刷新制作单状态并执行下一步，不要停下来问用户。', 'production_plan', { projectId: r.projectId || args.projectId, planId: r.planId, action: 'status' })
-          : call('本步已通过规则检查并自动采纳，无需用户确认。就在这个对话里继续：立即读取制作单并执行下一步，不要停下来问用户。', 'get_plan', { projectId: r.projectId || args.projectId });
+          ? call('本步已通过规则检查并自动采纳，无需用户确认。可查制作单状态。', 'production_plan', { projectId: r.projectId || args.projectId, planId: r.planId, action: 'status' })
+          : call('本步已通过规则检查并自动采纳，无需用户确认。可查作品进度。', 'get_plan', { projectId: r.projectId || args.projectId });
       }
       if (r.checksFailed) {
-        return agent('本步按当前协作节奏应自动推进，但规则检查有报错未能自动采纳。不要打扰用户：立即按 checks.errors 用 save_content 修复保存（修复通过后会自动采纳并推进下一步）。', 'save_content');
+        return agent('本步按当前协作节奏应自动推进，但规则检查有报错未能自动采纳。检查错误见 checks.errors，修订稿可用 save_content 保存。', 'save_content');
       }
       return r.choiceCard && r.mayContinueWriting
-      ? { owner: 'user', message: '开局确认卡已发出，用 1 句话提示用户点选，勿复述选项或链接。等用户点选期间可以继续写大纲、剧本这类不花钱的文字工作；用户点选前不要出图、出片或应用开局规划。' }
+      ? { owner: 'user', message: '开局确认卡已发出。等用户点选期间可以继续写大纲、剧本这类不花钱的文字工作；用户点选前不要出图、出片或应用开局规划。' }
       : r.choiceCard
       ? { owner: 'user', message: r.workbench?.url
-        ? '确认卡已发出（含选项与备用控制台入口），等待用户点选。Agent 仅用 1 句话提示点选即可，勿复述选项列表、范围明细或链接。'
-        : '选择已在卡片中显示，请等待用户点选（仅用 1 句话提示，勿重复选项）。' }
+        ? '确认卡已发出（含选项与备用控制台入口），等待用户点选。'
+        : '选项已显示，等待用户决定。' }
       : r.guidance || cardDecision(r.resultCard);
     case 'get_media': {
       if (r.audit) {
@@ -742,7 +742,7 @@ function nextFor(name, args, r, inlineCards) {
           });
         if (r.nextStep?.step?.shot && r.nextStep?.step?.use && (r.nextStep.episode ?? args.episode) &&
             r.nextStep.planState === 'running' && ['current','ready'].includes(r.nextStep.step.state)) {
-          return call('审片通过并已自动采纳，直接准备下一镜生成。', 'prepare_generation', {
+          return call('本版已自动采纳，下一镜可在原授权范围内准备。', 'prepare_generation', {
             projectId: args.projectId,
             ...(r.nextStep.planId && { planId: r.nextStep.planId }),
             episode: r.nextStep.episode ?? args.episode,
@@ -752,7 +752,7 @@ function nextFor(name, args, r, inlineCards) {
           });
         }
         if (r.media?.inputs?.planId || args.planId) {
-          return call('审片通过并已自动采纳，立即推进制作计划下一步。', 'production_plan', { projectId: args.projectId, planId: r.media?.inputs?.planId || args.planId, action: 'status' });
+          return call('本版已自动采纳，可查看原制作单。', 'production_plan', { projectId: args.projectId, planId: r.media?.inputs?.planId || args.planId, action: 'status' });
         }
         return projectStep();
       }
@@ -768,7 +768,7 @@ function nextFor(name, args, r, inlineCards) {
         if (episode) return call('先核对同镜素材能否拼出完整动作。','get_media',
           { projectId:args.projectId, scope:'shot', episode, shot:r.media.inputs.shotId, packet:true });
       }
-      if (r.repair) return { ...agent('立即准备这一版的返修并按返回的指引继续。需要许可时在当前对话展示确认卡。','prepare_generation'), args: r.repair };
+      if (r.repair) return { ...agent('本版未通过。可沿用本版依据准备返修，准备操作不会提交订单。','prepare_generation'), args: r.repair };
       if (r.media?.state === 'candidate') return candidateGuidance({projectId:args.projectId}, { ...r.media, reviews:[r.review] });
       return r.review?.outcome === 'pass'
       ? agent('复用这版审片结论。托管任务继续原计划，单独交付的最终候选提交审核。')
@@ -867,6 +867,7 @@ export function errorGuidance(code, details) {
   if (details?.gateRequired?.enforced) return gateStep(details.gateRequired);
   if (code === 'PRIVACY_BLOCKED' && details?.localOnly) return user(details.nextStep || '这部作品仅用本机素材。请导入已有素材，或明确确认关闭仅本机模式。');
   if (details?.preparation) return details.preparation;
+  if (code === 'RESULT_UNKNOWN' && details?.generationId) return resumeOrder(details);
   if (code === 'RESULT_UNKNOWN') return agent('按原任务编号查询生成工具；查清前保留原预留。');
   if (code === 'STORYBOARD_REPAIR_REQUIRED' && details?.warnings?.length) return details.guidance || agent(WARNING_REPAIR);
   if (code === 'STORYBOARD_REPAIR_REQUIRED') return agent('按镜号和差异修订后复检。连续两版仍未通过或涉及改动原意时，用 allowWarnings=true 展示带问题的送审卡。送审不等于放行，只有用户明确同意后才能对该版设置 waiveChecks=true。');

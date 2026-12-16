@@ -497,7 +497,7 @@ async function runHostToolCall(msg) {
       title: body.choiceCard.title,
       summary: body.choiceCard.message,
       ...(body.guidance && { guidance: body.guidance }),
-      replyRule: '确认/选择卡已在界面弹出（含选项与控制台入口）。最终回复仅用 1 句话引导用户点击卡片确认，不要复述选项列表、参数明细或长链接。'
+      replyRule: '确认卡已显示选项与控制台入口，等待用户选择。'
     };
     await cindy.send({ type: 'tool-result', callId: msg.callId, ok: true, result: {
       content: [{ type: 'text', text: JSON.stringify(compact) }],
@@ -535,7 +535,7 @@ async function runHostToolCall(msg) {
       ...(card.items?.length && { count: card.items.length, versionIds: card.versionIds || card.items.map(i => i.versionId) }),
       ...(body.receipt && { receipt: body.receipt }),
       guidance: body.guidance,
-      replyRule: '结果卡已在聊天界面完整渲染（含正文预览、采纳/退回按钮与控制台链接）。最终回复仅用 1 句话说明改动要点或唯一待决策点，禁止复述卡片正文、版本号、按钮或控制台链接。'
+      replyRule: '结果卡已显示正文预览、审核按钮与控制台链接。采纳或退回以用户决定为准。'
     };
     await cindy.send({ type: 'tool-result', callId: msg.callId, ok: true, result: {
       content: [{ type: 'text', text: JSON.stringify(modelReceipt) }], _meta: { cardKey: result._meta.cardKey, cardPayload }

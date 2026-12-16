@@ -329,7 +329,7 @@ export const tools = [
   },
   {
     name: 'inspect_review_media', useCase: 'inspectReviewMedia',
-    description: 'Frames. evidence=qc (mediaIds), pair (sync=true aligns audio), seam (window), audience (blind A/B).',
+    description: 'evidence=blind returns checklist and reviewTemplate. evidence=qc (mediaIds), pair (sync=true aligns audio), seam (window), audience (blind A/B).',
     inputSchema: read({
       mediaId: id, episode, shot: SHOT, use: USE, mode: MODE,
       frames: { type: 'array', items: { type: 'number' } },
@@ -469,7 +469,7 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
         protocolVersion: message.params?.protocolVersion === '2025-03-26' ? '2025-03-26' : protocolVersion,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'openbacklot', version: APP_VERSION },
-        instructions: 'OpenBacklot studio. Resume: manage_project(action="list") -> get_plan(resume=true); reconcile unknown/reserved orders before new orders. Writing: read get_writing_guide (pass knownGuideDigest on repeat calls), save via save_content(patches/replacements/patch) or edit_storyboard(patch/batch_patch) (prefer mode="slice" with shot/shots/range; deliver claimed edits via complete_task(patchOps=...)), only unresolved non-advisory warnings need revision or evidence via inspect_stage(revisionId, warningResolutions), then complete_task(submit_for_review, items=[...]) and summarize in 1 sentence. Never self-approve; only approve_version after explicit user confirmation. Production: use facts, orders and grants. guidance and get_plan.next are optional shortcuts. Choose creative methods independently; for a known shot prefer prepare_generation(use="next",autoReserve=true) after authorization. Generate only if reserved=true. Record async jobs immediately, or attach synchronous results with jobId. Then record_review(returnNext=true) within approved scope. Pre-shoot: cast missing portraits/views first, run inspect_stage(kind="gate") if required, and obtain permission before sharing reference files.' +
+        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate.' +
           (caller?.actor === 'agent:cindy'
             ? ' Grant handoffPreflight files via ghost_call(grant_only) before starting.'
             : ' Use runner="chat" for in-session work. Present choices and one-time workbench links in chat. Do not assume inline review cards or other hosts’ media tools are available.')

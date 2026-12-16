@@ -527,6 +527,7 @@ test('P1 全链路服务集成：宿主平台隔离感知队列、网页 3D 舞�
     operationId: 'rev-take1'
   });
 
+  assert.equal(reviewed.review.provenance.isolatedObservationId,memory.findingId);
   assert.deepEqual(reviewed.review.highlights,memory.highlights);
   const search = await mcpCall('get_media',{projectId:pid,episode:1,query:'林夏 抬眼'});
   assert.equal(search.footageSearch.total,1);

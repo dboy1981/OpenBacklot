@@ -624,7 +624,7 @@ test('Phase B：静态写作手册单源导出、get_writing_guide 纯 Delta 与
 
 });
 
-test('Phase C：Shot Worker 单次打包、20 核心工具收口与旧 MCP 别名兼容、多 Skill 注册与精简引导', async t => {
+test('Phase C：Shot Worker 单次打包、20 核心工具收口与旧 MCP 别名兼容、无 Skill 安装', async t => {
   const { svc, web, projectId, P } = await setup(t, 'phase-c');
   const token = svc.workspace.addHost('codex-phase-c');
   let rpc = 0;
@@ -694,25 +694,15 @@ test('Phase C：Shot Worker 单次打包、20 核心工具收口与旧 MCP 别�
   });
   assert.equal(noteRes.isError, undefined, 'open_workbench(action="add_note") 应成功添加批注');
 
-  // 4. Cindy ghost.json 工具数收敛为 20、体积大幅下降，且注册全部 3 份内置 Skill
+  // 4. Cindy ghost.json 工具数收敛为 20、体积大幅下降，不再捆绑 Skill
   const ghost = JSON.parse(fs.readFileSync(path.resolve('plugins/cindy/ghost.json'), 'utf8'));
   assert.equal(ghost.tools.length, 20, `ghost.json 工具数应收敛为 20，实际 ${ghost.tools.length}`);
   const toolsBytes = Buffer.byteLength(JSON.stringify(ghost.tools));
   assert.ok(toolsBytes < 18000, `ghost.json tools 定义应 < 18 KB（原 22.5 KB / 29 工具），实际 ${toolsBytes} B`);
-  const skillNames = (ghost.skill?.items ?? []).map(s => s.name);
-  for (const s of ['openbacklot-preferences', 'openbacklot-shot-worker', 'openbacklot-blind-reviewer']) {
-    assert.ok(skillNames.includes(s), `ghost.json skill.items 应声明 ${s}`);
-    assert.ok(fs.existsSync(path.resolve(`plugins/cindy/skills/${s}/SKILL.md`)), `Skill 文件应存在：${s}`);
-  }
-  const swSkill = fs.readFileSync(path.resolve('plugins/cindy/skills/openbacklot-shot-worker/SKILL.md'), 'utf8');
-  const brSkill = fs.readFileSync(path.resolve('plugins/cindy/skills/openbacklot-blind-reviewer/SKILL.md'), 'utf8');
-  const wfManual = fs.readFileSync(path.resolve('plugins/cindy/manual/workflow/MANUAL.md'), 'utf8');
-  for (const doc of [swSkill, brSkill, wfManual]) {
-    assert.match(doc, /cindy_exec/, '应写明远程跨机走 cindy_exec 工具约束');
-    assert.match(doc, /EnableMCPTools/, '应写明 Antigravity 子 Agent 需开启 EnableMCPTools');
-  }
-  assert.match(swSkill, /Claude Code[\s\S]*Codex/);
-  assert.match(brSkill, /inspect_review_media[\s\S]*includeRubric=true/);
+  assert.equal(ghost.skill, undefined);
+  assert.equal(fs.existsSync(path.resolve('plugins/cindy/skills')), false);
+  assert.ok(ghost.manual.items.some(m => m.name === 'review-rubric'));
+
 });
 
 test('准备首帧直接取得本集调度、上集知情范围与道具，未采纳的改动不混入', async t => {

@@ -255,7 +255,8 @@ export function createLineageStore({ db, transaction, emit, now = () => Date.now
       const issues = finding.evidence.filter(e => ['warn','fail'].includes(e.severity) && e.issue).slice(0,3)
         .map(({sourceRange,issue}) => ({sourceRange,issue:Array.from(issue).slice(0,120).join('')}));
       return {findingId:finding.id, mediaId:media.id, verdict:finding.verdict,
-        ...(issues.length && {issues}), ...finding.coverage.visual};
+        ...(issues.length && {issues}), ...finding.coverage.visual,
+        ...(finding.coverage.origin === 'isolated' && {origin:'isolated'})};
     },
 
     findCachedFinding(cacheKey) {

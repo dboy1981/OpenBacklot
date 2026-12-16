@@ -561,12 +561,12 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
       const baseInputs = resolvePreferences ? { ...inputs, preferences: resolvePreferences() } : inputs;
       const savedInputs = runtimeMeta ? { ...(baseInputs || {}), ...runtimeMeta } : baseInputs;
       const unknown = db.prepare("SELECT * FROM generations WHERE slot=? AND state='unknown' ORDER BY created LIMIT 1").get(slot);
-      if (unknown) throw new ProjectError('RESULT_UNKNOWN', '这个位置有一次生成结果未知，先核对供应商结果再继续，避免重复付费', { generation: unknown.id, jobId: unknown.job_id });
-      if (autonomous && capability === 'video' && inputs?.requestKey) {
+      if (unknown) throw new ProjectError('RESULT_UNKNOWN', '这个位置有一次生成结果未知，先核对供应商结果再继续，避免重复付费', { generation: unknown.id, generationId: unknown.id, jobId: unknown.job_id, state: unknown.state });
+      if (savedInputs?.requestKey) {
         const active = db.prepare(`SELECT id,job_id,state FROM generations
-          WHERE slot=? AND state IN ('reserved','submitted') AND json_extract(inputs,'$.requestKey')=?
-          ORDER BY CASE state WHEN 'submitted' THEN 0 ELSE 1 END, created LIMIT 1`).get(slot,inputs.requestKey);
-        if (active) throw new ProjectError('ORDER_IN_PROGRESS','本镜已有相同的生成请求，未重复预留',
+          WHERE slot=? AND state IN ('reserved','submitted') AND (json_extract(inputs,'$.requestKey')=? OR json_extract(inputs,'$.requestKey') IS NULL)
+          ORDER BY CASE state WHEN 'submitted' THEN 0 ELSE 1 END, created LIMIT 1`).get(slot,savedInputs.requestKey);
+        if (active) throw new ProjectError('ORDER_IN_PROGRESS','这个位置已有相同请求或旧版未结订单，未重复预留',
           { generationId:active.id, jobId:active.job_id, state:active.state });
       }
       if (limit != null && autonomous) {
@@ -682,9 +682,10 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
   const saveMeasurement = (digest, kit, report) => db.prepare('INSERT OR REPLACE INTO measurements VALUES (?,?,?,?)').run(digest, kit, JSON.stringify(report), stamp());
   const reviewShape = r => {
     const rawChecks = JSON.parse(r.checks);
-    const { _aesthetic, _highlights, _footage, _tailState, _observedAction, ...cleanChecks } = rawChecks && typeof rawChecks === 'object' ? rawChecks : {};
+    const { _aesthetic, _highlights, _footage, _tailState, _observedAction, _provenance, ...cleanChecks } = rawChecks && typeof rawChecks === 'object' ? rawChecks : {};
     return {
       id: r.id, media: r.media, reviewer: r.reviewer, method: r.method, checks: cleanChecks,
+      ...(_provenance && { provenance:_provenance }),
       ...(_aesthetic ? { aesthetic: _aesthetic } : {}),
       ...(_highlights && { highlights:_highlights }),
       ...(_footage && { footage:_footage }),

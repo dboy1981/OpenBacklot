@@ -54,7 +54,7 @@
       }
     },
     "inspect_review_media": {
-      "description": "匿名試写は evidence=audience。record_review 前の FFmpeg 初検・抽出フレーム・5 項目評価基準を取得。"
+      "description": "evidence=blind は評価基準と reviewTemplate、匿名試写は evidence=audience。record_review 前の FFmpeg 初検・抽出フレーム・5 項目評価基準を取得。"
     },
     "record_review": {
       "description": "秒数根拠と審査結果を記録。tokenReceipt は同時提出、または reviewId で追記。"

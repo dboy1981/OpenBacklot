@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.67",
-  "releaseNotes": "优化本机视频检索、双机位原声对齐、剪辑和字幕处理。统一导演协作档位，自动交付前核对整片盲看，成片卡标出达到重试上限后择优采用的镜头。",
+  "version": "0.40.68",
+  "releaseNotes": "取消内置 Skill，精简操作索引。盲审提供检查项与登记模板，镜头返修显示可用操作，补充图片和配音订单防重。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
@@ -1169,7 +1169,7 @@
     },
     {
       "name": "inspect_review_media",
-      "description": "Frames, A/B, qc/pair(sync)/seam.",
+      "description": "blind: checklist + reviewTemplate. A/B, qc/pair(sync)/seam.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1872,7 +1872,7 @@
       {
         "dir": "manual/workflow",
         "name": "workflow",
-        "description": "纯剪辑项目、匿名看片与跨版本拼镜、数字人主播建档与生成、口播精剪、领取任务、写分镜、交回回执、等待采纳与读回的完整流程，以及冲突、租约过期和凭据撤销的处理"
+        "description": "作品、任务、订单与审核的操作索引，含试拍、导演稿、纯剪辑、匿名看片、拼镜、主播、口播和配乐专题"
       },
       {
         "dir": "manual/guide-script",
@@ -1910,25 +1910,6 @@
     "entry": "node/worker.cjs",
     "protocol": "mcp-stdio",
     "lifecycle": "resident"
-  },
-  "skill": {
-    "items": [
-      {
-        "dir": "skills/openbacklot-preferences",
-        "name": "openbacklot-preferences",
-        "description": "在开放片场制作、返修或准备生成素材时应用创作偏好，或按用户明确要求记住某部作品或本机各作品的创作约定。"
-      },
-      {
-        "dir": "skills/openbacklot-shot-worker",
-        "name": "openbacklot-shot-worker",
-        "description": "在开放片场（OpenBacklot）制作短片、出图、出片、审片或返修时，优先把长流程、单图盲审和逐镜执行交给独立子 Agent，以精简回执续拍。"
-      },
-      {
-        "dir": "skills/openbacklot-blind-reviewer",
-        "name": "openbacklot-blind-reviewer",
-        "description": "在开放片场（OpenBacklot）进行镜头成片或角色定妆照审片时，在干净独立上下文中按客观标准盲审，消除生图提示词自辩偏见并隔离审片帧带来的上下文膨胀。"
-      }
-    ]
   },
   "library": true,
   "mcpApps": {

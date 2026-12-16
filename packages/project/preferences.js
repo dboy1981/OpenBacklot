@@ -1,4 +1,9 @@
 // The same record format is used in the project database and the local workspace database.
+// Keep the precedence separate from the preference snapshot used by the order ledger.
+export function preferenceContext(preferences) {
+  return { preferences, ...(preferences?.length && { preferencePriority: ['current_request', 'project', 'global'] }) };
+}
+
 export const preferenceSchema = `CREATE TABLE IF NOT EXISTS creative_preferences(
   id TEXT PRIMARY KEY, version INTEGER NOT NULL, value TEXT NOT NULL, actor TEXT NOT NULL, source TEXT)`;
 
