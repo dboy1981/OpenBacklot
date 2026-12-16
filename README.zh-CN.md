@@ -1,4 +1,4 @@
-# OpenBacklot 开放片场
+# <img src="apps/workbench/favicon.svg" width="40" height="40" align="middle" alt=""> OpenBacklot 开放片场
 
 **开放片场（OpenBacklot，简称 OB）是一款本地短片制作与剪辑工作台。** 你可以在聊天里和 Agent 写剧本、拆分镜，在浏览器里对照不同版本、标出想保留的几秒，再把画面、声音和字幕合成成片。
 
