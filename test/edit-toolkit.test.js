@@ -32,13 +32,14 @@ test('入点建议跳过听不见的前奏并落在小节线上，全静音时�
   assert.equal(suggestStart({...measure(),loudness:Array(40).fill(-18)},12).start,0,'没有安静前奏时从头放');
 });
 
-test('音乐比成片短：按小节循环，接点落在小节线上，渐弱的结尾小节不进循环',()=>{
+test('音乐比成片短：按小节循环，接点赶在小节线的重音之前，渐弱的结尾小节不进循环',()=>{
   const plan=planMusicFit({measure:measure(),target:95,start:2,fit:'bars'});
   assert.equal(plan.fit,'bars');
   assert.equal(sum(plan.segments),95);
-  assert.deepEqual(plan.segments[0],{from:2,to:38});
-  assert.deepEqual(plan.segments[1],{from:2,to:38});
-  assert.deepEqual(plan.joins,[36,72]);
+  // 出点和回接点一起比小节线提前 0.09 秒：每圈仍是整 18 小节，重音完整地来自接入的一段。
+  assert.deepEqual(plan.segments[0],{from:2,to:37.91});
+  assert.deepEqual(plan.segments[1],{from:1.91,to:37.91});
+  assert.deepEqual(plan.joins,[35.91,71.91]);
   assert.ok(plan.segments.every(s=>s.to<=38),'最后一小节在渐弱');
 });
 
@@ -84,8 +85,9 @@ test('音乐比成片长：跳过中间小节，让原曲结尾落在片尾，�
   assert.equal(plan.segments.length,2);
   assert.equal(sum(plan.segments),12.5);
   assert.equal(plan.segments[1].to,40,'播到原曲结束');
-  assert.equal(plan.segments[0].to%2,0,'出点在小节线上');
-  assert.equal(plan.segments[1].from%2,0,'回接点在小节线上');
+  const ahead=t=>Math.round((Math.ceil(t/2)*2-t)*1000)/1000;
+  assert.equal(ahead(plan.segments[0].to),.09,'出点赶在小节线的重音之前');
+  assert.equal(ahead(plan.segments[1].from),.09,'回接点提前同样多，拍子相位不变');
   assert.ok(plan.start>=0&&plan.start<=2,'入点最多挪一小节');
   assert.match(plan.notes.join(),/入点挪了/);
   const same=planMusicFit({measure:measure(),target:39.5,start:0,fit:'ending'});

@@ -10,6 +10,9 @@ import { analyzeSong } from './song-analysis.js';
 export const MUSIC_FIT_VERSION = 2;
 export const MUSIC_FITS = Object.freeze(['loop', 'bars', 'ending']);
 const JOIN_SEC = 0.08;
+// 小节线按能量峰推断，常比重音真正的起音晚一二十毫秒。接点两侧一起提前这么多，
+// 交叉淡化在起音之前做完：重音完整地来自接入的那一段，循环长度和拍子相位都不变。
+const JOIN_LEAD = 0.09;
 const LEAD_SEC = 0.08;
 const MAX_SEGMENTS = 80;
 const r3 = v => Math.round(v * 1000) / 1000;
@@ -129,7 +132,10 @@ function loopRegion(song, start, duration, ended) {
   const cadence = ended && last > 0 && song.bars[last - 1][1] - (from ?? 0) >= song.barSec * 2 - 0.05;
   if (cadence) last--;
   const to = song.bars[last][1];
-  return from != null && to - from >= song.barSec * 2 - 0.05 ? { from: r3(from), to: r3(to), cadence } : null;
+  if (from == null || to - from < song.barSec * 2 - 0.05) return null;
+  // 回接点贴着 0 秒时前面没有可借的声音，只能接在小节线上。
+  const lead = Math.min(JOIN_LEAD, from);
+  return { from: r3(from - lead), to: r3(to - lead), cadence };
 }
 
 /**
@@ -211,11 +217,13 @@ function endingSplice(song, barSec, { duration, target, start }) {
       if (!best || cost < best.cost) best = { cost, start: r3(from), out: r3(out), back: r3(back), shift: r3(shift) };
     }
   }
-  return best && { ...best, shift: Math.abs(best.shift) >= 0.01 ? best.shift : 0 };
+  if (!best) return null;
+  const lead = Math.min(JOIN_LEAD, (best.out - best.start) / 2);
+  return { ...best, out: r3(best.out - lead), back: r3(best.back - lead), shift: Math.abs(best.shift) >= 0.01 ? best.shift : 0 };
 }
 
 /**
- * 按排好的区间渲染一条正好等于成片时长的配乐（48 kHz 立体声 WAV）。
+ * 按排好的区间渲染一条正好等于成片时长的配乐（48 kHz 立体声浮点 WAV，压得很满的原曲解码后略过 0 dB 的峰值不被削平）。
  * 接点两侧各借半个淡化长度，交叉点仍落在计划的时间上，总长不变。
  */
 export async function renderMusicBed(file, plan, output, { duration, target, signal } = {}) {
@@ -239,6 +247,6 @@ export async function renderMusicBed(file, plan, output, { duration, target, sig
   }
   graph.push(`[${label}]apad=whole_dur=${target.toFixed(4)},atrim=duration=${target.toFixed(4)}[out]`);
   await run('ffmpeg', ['-y', '-v', 'error', '-i', file, '-filter_complex', graph.join(';'), '-map', '[out]',
-    '-c:a', 'pcm_s16le', '-ar', '48000', '-ac', '2', output], { step: 'music_fit', signal, timeoutMs: 10 * 60_000 });
+    '-c:a', 'pcm_f32le', '-ar', '48000', '-ac', '2', output], { step: 'music_fit', signal, timeoutMs: 10 * 60_000 });
   return { fades };
 }

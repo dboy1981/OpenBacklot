@@ -16,7 +16,7 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.69",
+  "version": "0.40.70",
   "releaseNotes": "优化本机视频检索、双机位原声对齐、剪辑和字幕处理。统一导演协作档位，自动交付前核对整片盲看，成片卡标出达到重试上限后择优采用的镜头。",
   "entry": "main.js",
   "command": "openbacklot",
