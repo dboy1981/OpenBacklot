@@ -1477,6 +1477,23 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
         (packet?.creativeContext ?? creativeContext(project,target,previous,st.versions,
           target.use === 'video' ? slotReviews : project.media.reviewsFor(st.versions.map(v => v.id)),
           assetsOf(project,target.assetsRevisionId)));
+      let modelBlockHint = null;
+      if (target.use === 'video' && route?.ok && !request.faceFallbackApplied) {
+        const curFamily = detectVideoModelFamily(route);
+        if (curFamily && curFamily !== 'generic') {
+          const priorFaceBlock = project.media.listGenerations('shot/').find(g =>
+            g.state === 'failed' && faceReviewRejected(g.reason)
+            && detectVideoModelFamily(g.reportedModel || g.route) === curFamily
+          );
+          if (priorFaceBlock) {
+            modelBlockHint = {
+              blockedFamily: curFamily,
+              generationId: priorFaceBlock.id,
+              reason: `本作定妆参考图曾在 ${curFamily} 触发真人隐私风控拒单，建议优先改用已验证的备选模型（如 MiniMax），避免再次拒单消耗重试额度与上下文。`
+            };
+          }
+        }
+      }
       return { projectId: project.manifest.projectId, slot: target.slot, use: target.use, label: USE_LABEL[target.use], capability,
         ...previous,
         ...(context && { creativeContext:context }),
@@ -1496,6 +1513,7 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
         ...(shotTier ? { shotTier } : {}),
         ...(localRenderCall ? { localRenderCall } : {}),
         ...(modelMatrixAdvice ? { modelMatrixAdvice } : {}),
+        ...(modelBlockHint ? { modelBlockHint } : {}),
         ...(target.use === 'video' && { previzDecision: {
           owner: 'agent', mode: previzDecisionMode, usingReference: Boolean(request.referenceVideo),
           instruction: previzInstruction,

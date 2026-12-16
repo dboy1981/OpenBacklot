@@ -156,7 +156,12 @@ export function nextPlanCall({ plan, next, status, runner }, projectId) {
   if (!projectId || plan.state !== 'running' || !next || runner?.enabled || status?.requiresDecision ||
       ['blocked', 'waiting_author', 'waiting_host'].includes(status?.kind)) return null;
   const episode = next.episode ?? plan.spec?.episode;
-  const stay = runner?.mode === 'chat' ? ' 在当前对话完成后刷新制作单，继续下一步，直至需要用户决定。' : '';
+  const isShotExec = ['generate', 'repair'].includes(next.action) || (!next.action && Boolean(next.shot) && ['video', 'first_frame', 'last_frame'].includes(next.use));
+  const stay = runner?.mode === 'chat'
+    ? (isShotExec
+      ? ' 逐镜隔离执行：优先派独立短上下文子 Agent 完成本镜下单、wait_result 等待、交片与审片（仅回 ≤300 字 JSON 回执，主会话勿 Read 抽帧图或原地轮询），完成后在当前对话刷新制作单继续下一步，直至需要用户决定。'
+      : ' 在当前对话完成后刷新制作单，继续下一步，直至需要用户决定。')
+    : '';
   if (plan.spec?.directorPilot && next.action === 'repair' && next.tool === 'attach_media' && next.args?.localRepair?.autoTrim)
     return call(next.instruction + stay, 'attach_media', { ...next.args, projectId, planId: plan.id });
   if (plan.spec?.directorPilot && ['animatic', 'compose'].includes(next.action))
@@ -234,7 +239,7 @@ function planStep(r, args = {}) {
   const parked = r.plan.state === 'running' && pid ? parkedShot(r) : null;
   if (r.next) {
     // Run in the conversation that started it: finish this step and take the next one, here.
-    const stay = r.runner?.mode === 'chat' ? ' 本制作单由当前对话执行，状态可随时刷新。' : '';
+    const stay = r.runner?.mode === 'chat' ? ' 本制作单由当前对话编排，状态可随时刷新；逐镜拍摄、wait_result 异步等待与审片优先委派独立短上下文子 Agent（仅回精简回执，主会话勿读帧图或原地轮询）。' : '';
     const step = ready ?? agent((r.next.instruction || r.status?.nextStep || r.status?.message || '按本计划返回的 next 执行下一步。') + stay);
     return parked ? { ...step, message: step.message + ` 另外，第 ${parked.seq} 镜的出片次数已用完并停靠：先按上面的步骤继续其他镜头，没有可继续的步骤或本轮结束前，调用一次 complete_task(action="show_choices") 请用户为它选择处理方式。`,
       decisionCall: { tool: 'complete_task', args: { projectId: pid, ...parked.args } } } : step;

@@ -452,7 +452,26 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
         receipts[kind].tokens = (receipts[kind].tokens ?? 0) + count;
       }
     }
-    return {turns,receipts};
+    const allTurns = turnUsage();
+    const byStage = {};
+    for (const g of allTurns?.groups ?? []) {
+      const k = g.stage || 'general';
+      const cur = byStage[k] ?? { turns: 0, tokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      cur.turns += g.turns ?? 0;
+      cur.tokens += g.tokens ?? 0;
+      cur.input += g.inputTokens ?? 0;
+      cur.output += g.outputTokens ?? 0;
+      cur.cacheRead += g.cacheReadTokens ?? 0;
+      cur.cacheWrite += g.cacheCreationTokens ?? 0;
+      byStage[k] = cur;
+    }
+    const maxSingleTurnCacheRead = (allTurns?.recent ?? []).reduce((m, r) => Math.max(m, r.cacheReadTokens ?? 0), 0);
+    const projectTurns = allTurns ? {
+      total: allTurns.total,
+      byStage,
+      maxSingleTurnCacheRead
+    } : null;
+    return { turns, receipts, ...(projectTurns ? { projectTurns } : {}) };
   }
 
   function turnUsage() {

@@ -373,6 +373,109 @@ export async function extractFilmstrip({ input, output, count = 20, tileWidth = 
 }
 
 /**
+ * 将已抽取的多张审片单帧拼成一张低体积 JPEG 接触表，单次 Read 即可看全镜动作，大幅减少视觉 Token。
+ */
+export async function buildFramesContactSheet({ frames = [], output, columns = 4, tileWidth = 300, quality = 4, signal, step = 'frames' }) {
+  const valid = (Array.isArray(frames) ? frames : []).filter(f => f?.path && fs.existsSync(f.path));
+  if (valid.length < 2 || !output) return null;
+  const cols = Math.min(valid.length, Math.max(2, Math.round(num(columns, 4))));
+  const rows = Math.ceil(valid.length / cols);
+  let srcW = 360, srcH = 630;
+  try {
+    const first = await probe(valid[0].path, { step, signal });
+    if (first.video?.width && first.video?.height) { srcW = first.video.width; srcH = first.video.height; }
+  } catch {}
+  const tw = Math.max(96, Math.round(clamp(num(tileWidth, 300), 96, 480) / 2) * 2);
+  const th = Math.max(96, Math.min(640, Math.round((tw * srcH / srcW) / 2) * 2));
+  const q = Math.round(clamp(num(quality, 4), 2, 12));
+
+  fs.mkdirSync(path.dirname(output), { recursive: true });
+  const part = output + '.part.jpg';
+  fs.rmSync(part, { force: true });
+  try {
+    const inputs = [];
+    const graph = [];
+    const labels = [];
+    for (let i = 0; i < valid.length; i++) {
+      inputs.push('-i', valid[i].path);
+      graph.push(`[${i}:v]scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1[v${i}]`);
+      labels.push(`[v${i}]`);
+    }
+    graph.push(`${labels.join('')}concat=n=${valid.length}:v=1:a=0,tile=${cols}x${rows}:padding=4:color=black[out]`);
+    await run('ffmpeg', [
+      '-y', '-v', 'error', ...inputs,
+      '-filter_complex', graph.join(';'),
+      '-map', '[out]', '-frames:v', '1', '-q:v', String(q), part
+    ], { step, signal, timeoutMs: 45_000 });
+    if (!fs.existsSync(part)) return null;
+    fs.renameSync(part, output);
+    return {
+      path: output,
+      mime: 'image/jpeg',
+      size: fs.statSync(output).size,
+      columns: cols,
+      rows,
+      count: valid.length,
+      tileWidth: tw,
+      tileHeight: th,
+      times: valid.map(f => f.time)
+    };
+  } finally {
+    fs.rmSync(part, { force: true });
+  }
+}
+
+/**
+ * 从视频直接生成低体积网格 JPEG 接触表（用于匿名观众整片速览，无需调用方写脚本反复抽帧）。
+ */
+export async function buildVideoContactSheet({ input, output, fps = 1, maxFrames = 48, columns = 6, tileWidth = 240, quality = 4, signal, step = 'frames' }) {
+  if (!input || !output) throw new MediaError('INPUT_INVALID', '缺少输入或输出路径', { step });
+  const info = await probe(input, { step, signal });
+  if (!info.video) throw new MediaError('INPUT_INVALID', '视频文件里没有画面', { step });
+  const duration = Math.max(0.2, num(info.video.duration ?? info.duration, 1));
+  const srcW = Math.max(2, info.video.width || 720);
+  const srcH = Math.max(2, info.video.height || 1280);
+  const wantFps = clamp(num(fps, 1), 0.2, 4);
+  const limit = Math.round(clamp(num(maxFrames, 48), 4, 72));
+  const count = Math.max(2, Math.min(limit, Math.max(2, Math.round(duration * wantFps))));
+  const effectiveFps = count / Math.max(0.2, duration);
+  const cols = Math.min(count, Math.max(2, Math.round(num(columns, 6))));
+  const rows = Math.ceil(count / cols);
+  const tw = Math.max(96, Math.round(clamp(num(tileWidth, 240), 96, 360) / 2) * 2);
+  const th = Math.max(96, Math.min(480, Math.round((tw * srcH / srcW) / 2) * 2));
+  const q = Math.round(clamp(num(quality, 4), 2, 12));
+
+  fs.mkdirSync(path.dirname(output), { recursive: true });
+  const part = output + '.part.jpg';
+  fs.rmSync(part, { force: true });
+  try {
+    await run('ffmpeg', [
+      '-y', '-v', 'error', '-i', input,
+      '-vf', `fps=${effectiveFps.toFixed(6)},scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:color=black,tile=${cols}x${rows}:padding=4:color=black`,
+      '-frames:v', '1', '-q:v', String(q), part
+    ], { step, signal, timeoutMs: 60_000 });
+    if (!fs.existsSync(part)) return null;
+    fs.renameSync(part, output);
+    const times = Array.from({ length: count }, (_, i) => Number(((i + 0.5) / effectiveFps).toFixed(2))).filter(t => t <= duration + 0.1);
+    return {
+      path: output,
+      mime: 'image/jpeg',
+      size: fs.statSync(output).size,
+      duration: Number(duration.toFixed(3)),
+      fps: Number(effectiveFps.toFixed(3)),
+      columns: cols,
+      rows,
+      count,
+      tileWidth: tw,
+      tileHeight: th,
+      times
+    };
+  } finally {
+    fs.rmSync(part, { force: true });
+  }
+}
+
+/**
  * Tim J. Smith AToCC 动作中切点（Cut-on-Action）：用本机 FFmpeg 提取逐帧动势能量曲线。
  */
 export async function measureMotionCurve(file, { fps = 8, signal, step = 'motion_curve' } = {}) {

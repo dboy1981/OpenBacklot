@@ -62,19 +62,41 @@ export function splitDialogueClauses(text, maxChars = 18) {
     .split(/(?<=[。！？!?；;，,、…])/u)
     .map(s => s.trim())
     .filter(Boolean);
+  const isPunctOnly = s => /^[\p{P}\p{S}\s]+$/u.test(s);
+  const endsSentence = s => /[。！？!?；;…]$/.test(s);
   const clauses = [];
   for (const part of rawParts) {
+    if (isPunctOnly(part)) {
+      if (clauses.length) clauses[clauses.length - 1] += part;
+      continue;
+    }
     if (part.length <= maxChars) {
-      // 将极短碎片（<=3字）并入前一句（若合计不超过 maxChars）
+      // 极短碎片（<=3字）仅在不跨句末标点（。！？；…）时并入前一句，避免把下一句开头“完了，”提前剧透到上一句。
       const prev = clauses.at(-1);
-      if (prev && part.length <= 3 && prev.length + part.length <= maxChars) {
+      if (prev && !endsSentence(prev) && part.length <= 3 && prev.length + part.length <= maxChars) {
         clauses[clauses.length - 1] = prev + part;
       } else {
         clauses.push(part);
       }
     } else {
-      for (let i = 0; i < part.length; i += maxChars) {
-        clauses.push(part.slice(i, i + maxChars));
+      // 允许句末标点附着在前一段（避免 19 字句子末位孤立出现单个“。”）
+      const chars = [...part];
+      let i = 0;
+      while (i < chars.length) {
+        let end = Math.min(chars.length, i + maxChars);
+        if (end < chars.length) {
+          const rest = chars.slice(end).join('');
+          if (isPunctOnly(rest)) {
+            end = chars.length;
+          } else if (chars.length - end <= 2 && end - i > 6) {
+            // 避免尾部残余 1–2 字孤立片段，均衡切分
+            end = Math.ceil((i + chars.length) / 2);
+          }
+        }
+        const chunk = chars.slice(i, end).join('').trim();
+        if (chunk && !isPunctOnly(chunk)) clauses.push(chunk);
+        else if (chunk && clauses.length) clauses[clauses.length - 1] += chunk;
+        i = end;
       }
     }
   }
@@ -181,9 +203,32 @@ export async function alignDialogueToAudio({
   }
 
   if (asrResult && (asrResult.speechRanges?.length || asrResult.words?.length)) {
-    const ranges = asrResult.speechRanges?.length
-      ? asrResult.speechRanges
-      : [{ start: asrResult.words[0].start, end: asrResult.words.at(-1).end }];
+    const rawWords = (asrResult.words ?? [])
+      .map(w => ({ word: String(w.word ?? '').trim(), start: Number(w.start || 0), end: Number(w.end || w.start || 0) }))
+      .filter(w => w.word && !/^[\p{P}\p{S}\s]+$/u.test(w.word) && w.end > w.start);
+    let ranges = asrResult.speechRanges?.length
+      ? asrResult.speechRanges.map(r => ({ ...r }))
+      : [{ start: rawWords[0]?.start ?? asrResult.words[0].start, end: rawWords.at(-1)?.end ?? asrResult.words.at(-1).end }];
+    // 用词级时间戳收紧段首尾空白
+    if (rawWords.length) {
+      ranges = ranges.map(r => {
+        const inside = rawWords.filter(w => w.start >= r.start - 0.05 && w.end <= r.end + 0.05);
+        if (!inside.length) return r;
+        const ws = Math.max(r.start, inside[0].start);
+        const we = Math.min(r.end, inside.at(-1).end);
+        return we - ws >= 0.12 ? { ...r, start: Number(ws.toFixed(3)), end: Number(we.toFixed(3)) } : r;
+      });
+    }
+    // Whisper 段首常带入片头静音（例如 0.0s 起报，实际 2.3s 才开口）；用声学 VAD 交叉校验并裁去段前静默。
+    if (ranges.length && ranges[0].start <= 0.3 && file && fs.existsSync(file)) {
+      try {
+        const vad = await detectSpeechIntervals(file, { signal, step: 'asr_vad_tighten' });
+        const firstVad = vad.speechRanges.find(v => v.end - v.start >= 0.15);
+        if (firstVad && firstVad.start - ranges[0].start >= 0.35 && firstVad.start < ranges[0].end - 0.3) {
+          ranges[0] = { ...ranges[0], start: Number(firstVad.start.toFixed(3)) };
+        }
+      } catch {}
+    }
     const shiftedWords = (asrResult.words ?? []).map(w => ({
       word: String(w.word ?? ''),
       start: Number((offset + Number(w.start || 0)).toFixed(3)),

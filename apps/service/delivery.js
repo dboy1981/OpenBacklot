@@ -15,8 +15,9 @@ import { measure, measureImage, measureAestheticTelemetry, detectTemporalArtifac
 import { FORMATS, COLOR_GRADES, ROOM_TONE_PRESETS, SCENE_TRANSITIONS, formatFor, renderShot, joinShots, composeEpisodeMaster, remuxSubtitles, postProcessEpisode, buildSrt, buildJlCutPlan, inferAutoFoleyPsychoCues, shotLimit, usableSpan, usableSegments, encoderName } from '../../packages/media/compose.js';
 import { VOICE_AUDITION_PRESETS, compileVoiceDirection, applyVoiceAdjustments, voiceAudioFilters, evaluatePostLipSyncNeed } from '../../packages/production/voice.js';
 import { renderSlateCardImage, synthesizeScratchVoice } from '../../packages/media/animatic.js';
-import { extractFilmstrip, computeAutoTrim, measureShotColorProfile, computeColorMatch } from '../../packages/media/post-repair.js';
+import { extractFilmstrip, buildFramesContactSheet, computeAutoTrim, measureShotColorProfile, computeColorMatch } from '../../packages/media/post-repair.js';
 import { alignDialogueToAudio, buildDynamicAss, detectLocalAsr } from '../../packages/media/asr-align.js';
+import { recognizer as localAsrRecognizer, transcribeOral } from '../../packages/media/oral-asr.js';
 import { validateCutPlan, generateAutoCutPlan, recommendRoomTonePreset, resolveTimelineClips } from '../../packages/production/cut-plan.js';
 import { resolveStageForShot } from '../../packages/production/visual-structure.js';
 import { exportNlePackage } from '../../packages/media/nle-export.js';
@@ -243,7 +244,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     const pd = project.policy?.('planDefaults') ?? {};
     const voiceMix = voiceMixInput ?? pd.voiceMix ?? 'replace';
     need(VOICE_MIX_MODES.includes(voiceMix), 'voiceMix 须为 replace、duck 或 keep_ambient');
-    const subtitleMode = composeOpts.burnSubtitles === true ? 'burn_in' : (composeOpts.subtitleMode ?? pd.subtitleMode ?? 'soft_srt');
+    const subtitleModeExplicit = composeOpts.burnSubtitles === true || composeOpts.subtitleMode != null || pd.subtitleMode != null;
+    const subtitleMode = composeOpts.burnSubtitles === true ? 'burn_in' : (composeOpts.subtitleMode ?? pd.subtitleMode ?? (mode === 'final' ? 'burn_in' : 'soft_srt'));
     need(['soft_srt', 'burn_in', 'srt_only', 'none'].includes(subtitleMode), 'subtitleMode 须为 soft_srt、burn_in、srt_only 或 none');
     const aspectFit = composeOpts.aspectFit ?? pd.aspectFit ?? 'pad';
     need(['pad', 'crop'].includes(aspectFit), 'aspectFit 须为 pad 或 crop');
@@ -296,7 +298,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     const autoMix = (composeOpts.autoMix ?? activeCutPlan?.autoMix) === true;
     const autoTrim = Boolean(composeOpts.autoTrim ?? activeCutPlan?.autoTrim ?? pd.autoTrim ?? false);
     const colorMatch = Boolean(composeOpts.colorMatch ?? activeCutPlan?.colorMatch ?? pd.colorMatch ?? false);
-    const alignSubtitles = Boolean(composeOpts.alignSubtitles ?? activeCutPlan?.alignSubtitles ?? pd.alignSubtitles ?? false);
+    const alignSubtitles = Boolean(composeOpts.alignSubtitles ?? activeCutPlan?.alignSubtitles ?? pd.alignSubtitles ?? (mode === 'final'));
     const audioCrossfadeMs = Math.max(0, Math.min(80, Math.round(Number(composeOpts.audioCrossfadeMs ?? activeCutPlan?.audioCrossfadeMs ?? pd.audioCrossfadeMs ?? 0) || 0)));
     const hardwareAccel = composeOpts.hardwareAccel !== undefined ? Boolean(composeOpts.hardwareAccel) : (pd.hardwareAccel !== false);
     const sceneTransition = composeOpts.sceneTransition ?? pd.sceneTransition ?? 'none';
@@ -327,7 +329,9 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
 
     // Resolve Room Tone (composeOpts.roomTone > activeCutPlan.roomTone > pd.roomTonePreset)
     let roomTone = null;
-    const rawRt = composeOpts.roomTone !== undefined ? composeOpts.roomTone : (activeCutPlan?.roomTone ?? (pd.roomTonePreset && pd.roomTonePreset !== 'none' ? pd.roomTonePreset : null));
+    const rawRt = composeOpts.roomTone !== undefined
+      ? composeOpts.roomTone
+      : (activeCutPlan?.roomTone ?? (pd.roomTonePreset && pd.roomTonePreset !== 'none' ? pd.roomTonePreset : null));
     if (rawRt && rawRt !== 'none') {
       if (typeof rawRt === 'string') {
         const preset = rawRt === 'auto' ? recommendRoomTonePreset({ director: directorObj, shots }) : rawRt;
@@ -342,7 +346,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           roomTone = {
             ...(preset ? { preset } : {}),
             ...(resolvedFile ? { file: resolvedFile.file, digest: resolvedFile.digest, name: resolvedFile.name } : {}),
-            volume: Number(rawRt.volume) || ROOM_TONE_PRESETS[preset]?.defaultVolume || 0.016
+            volume: Number(rawRt.volume) || ROOM_TONE_PRESETS[preset]?.defaultVolume || 0.06
           };
         }
       }
@@ -513,7 +517,13 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }
     }
     const deliveryResolution = pd.deliveryResolution ?? '720p';
-    const resolvedChannel = composeOpts.channelProfile ? resolveDeliveryProfile(composeOpts.channelProfile) : null;
+    const autoChannelId = mode === 'final' && composeOpts.channelProfile === undefined
+      ? (pd.deliveryProfile ?? ((pd.aspectRatio ?? 'portrait') === 'portrait' ? 'cn-microdrama-vertical' : null))
+      : null;
+    const channelId = (composeOpts.channelProfile === false || composeOpts.channelProfile === null)
+      ? null
+      : (composeOpts.channelProfile ?? autoChannelId);
+    const resolvedChannel = channelId ? resolveDeliveryProfile(channelId) : null;
     const effectiveLoudnorm = resolvedChannel ? (composeOpts.loudnorm !== false) : Boolean(loudnorm);
     const effectiveLocale = composeOpts.locale ?? resolvedChannel?.subtitles?.language ?? 'zh-CN';
     const effectiveAiDisclosure = composeOpts.aiDisclosure !== undefined
@@ -524,6 +534,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       ...(cut ? { planId: cut.id } : {}),
       ...(voiceMix !== 'replace' ? { voiceMix } : {}),
       ...(subtitleMode !== 'soft_srt' ? { subtitleMode } : {}),
+      ...(!subtitleModeExplicit && subtitleMode === 'burn_in' ? { burnFallbackToSoft: true } : {}),
       ...(aspectFit !== 'pad' ? { aspectFit } : {}),
       ...(effectiveLoudnorm ? { loudnorm: true } : {}),
       ...(resolvedChannel ? {
@@ -949,6 +960,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         srt: subtitleMode === 'soft_srt' && srt.trim() ? srtFile : null,
         burnSrt: subtitleMode === 'burn_in' && srt.trim() ? srtFile : null,
         burnAss: assFile,
+        burnFallbackToSoft: Boolean(manifest.burnFallbackToSoft),
         // Identical pixels may represent a draft or an adopted take. Keep their
         // provenance distinct when the media store deduplicates by file hash.
         manifestDigest: manifest.planId || manifest.mode === 'preview' ? render.digest : null,
@@ -1522,24 +1534,94 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         return {projectId:input.projectId,media:{id:m.id,kind:m.kind},frames,
           evidence:'reuse',hasAudio:Boolean(report.audio)};
       }
+      let contactSheet = null;
+      const validSheetFrames = !soundOnly && !crop && m.kind === 'video' ? frames.filter(f => f?.path && !f.error) : [];
+      if (validSheetFrames.length >= 2) {
+        const sheetHash = hash(validSheetFrames.map(f => [f.time, path.basename(f.path)])).slice(0, 12);
+        const sheetPath = path.join(project.root, `.openbacklot/cache/frames/${m.digest.slice(0, 24)}/sheet-${sheetHash}.jpg`);
+        try {
+          if (fs.existsSync(sheetPath)) {
+            const cols = Math.min(validSheetFrames.length, 4);
+            contactSheet = {
+              path: sheetPath,
+              mime: 'image/jpeg',
+              size: fs.statSync(sheetPath).size,
+              columns: cols,
+              rows: Math.ceil(validSheetFrames.length / cols),
+              count: validSheetFrames.length,
+              times: validSheetFrames.map(f => f.time)
+            };
+          } else {
+            contactSheet = await buildFramesContactSheet({ frames: validSheetFrames, output: sheetPath, columns: 4, tileWidth: 300 });
+          }
+        } catch {}
+      }
       let transcript = null;
-      if (input.transcribe === true && (m.kind === 'audio' || m.kind === 'video')) {
+      const shouldAutoTranscribe = (m.kind === 'audio' || m.kind === 'video') && !dense && input.evidence !== 'tail'
+        && input.transcribe !== false && Boolean(report.audio) && !report.audio.silent
+        && (input.evidence === 'sound' || Boolean(context.shot?.line?.trim()));
+      if ((input.transcribe === true || shouldAutoTranscribe) && (m.kind === 'audio' || m.kind === 'video')) {
         const expected = context.shot?.line ?? '';
-        let textOut = typeof input.transcriptText === 'string' && input.transcriptText.trim() ? input.transcriptText.trim() : null;
-        if (!textOut && process.env.OPENBACKLOT_TRANSCRIBE_BIN) {
-          try {
-            const { execFileSync } = await import('node:child_process');
-            textOut = execFileSync(process.env.OPENBACKLOT_TRANSCRIBE_BIN, [abs(project, m)], { encoding: 'utf8', timeout: 60_000 }).trim();
-          } catch {}
-        }
-        if (textOut != null) {
-          const agreement = expected ? Math.round(dialogueAgreement(expected, textOut) * 1000) / 1000 : 1;
-          transcript = { available: true, text: textOut, expected, agreement, passed: agreement >= THRESHOLDS.transcriptAgreement };
-          project.media.saveMeasurement(m.digest, 'transcript-1', transcript);
+        const explicitText = typeof input.transcriptText === 'string' && input.transcriptText.trim() ? input.transcriptText.trim() : null;
+        const cachedTranscript = !explicitText ? project.media.measurement(m.digest, 'transcript-1') : null;
+        if (cachedTranscript?.available) {
+          const agreement = expected ? Math.round(dialogueAgreement(expected, cachedTranscript.text ?? '') * 1000) / 1000 : 1;
+          transcript = { ...cachedTranscript, expected, agreement, passed: agreement >= THRESHOLDS.transcriptAgreement, cached: true };
         } else {
-          transcript = { available: false, expected, reason: '未传 transcriptText 且本机未配置转写工具 OPENBACKLOT_TRANSCRIBE_BIN' };
+          let textOut = explicitText;
+          let engine = explicitText ? 'provided' : null;
+          let segments = null;
+          let emptySpeech = false;
+          if (textOut == null && process.env.OPENBACKLOT_TRANSCRIBE_BIN) {
+            try {
+              const { execFileSync } = await import('node:child_process');
+              textOut = execFileSync(process.env.OPENBACKLOT_TRANSCRIBE_BIN, [abs(project, m)], { encoding: 'utf8', timeout: 60_000 }).trim();
+              engine = 'env-bin';
+            } catch {}
+          }
+          if (textOut == null) {
+            const asrTool = localAsrRecognizer();
+            if (asrTool) {
+              try {
+                const asr = await transcribeOral(abs(project, m), { tool: asrTool, timeout: 45_000 });
+                engine = asr.engine || asrTool.engine;
+                segments = (asr.segments ?? []).map(({ start, end, text }) => ({ start, end, text }));
+                textOut = segments.map(s => s.text).filter(Boolean).join(' ').trim();
+              } catch (err) {
+                if (err?.code === 'ASR_EMPTY') {
+                  engine = asrTool.engine;
+                  textOut = '';
+                  segments = [];
+                  emptySpeech = true;
+                }
+              }
+            }
+          }
+          if (textOut != null) {
+            const agreement = expected ? Math.round(dialogueAgreement(expected, textOut) * 1000) / 1000 : 1;
+            transcript = {
+              available: true,
+              ...(engine ? { engine } : {}),
+              text: textOut,
+              expected,
+              agreement,
+              passed: agreement >= THRESHOLDS.transcriptAgreement,
+              ...(emptySpeech ? { empty: true } : {}),
+              ...(segments?.length ? { segments: segments.slice(0, 24) } : {})
+            };
+            project.media.saveMeasurement(m.digest, 'transcript-1', transcript);
+          } else if (input.transcribe === true || input.evidence === 'sound') {
+            transcript = { available: false, expected, reason: '未传 transcriptText 且本机未配置转写工具（whisper-cli 或 OPENBACKLOT_TRANSCRIBE_BIN）' };
+          }
         }
       }
+      const audioSummary = report.audio ? {
+        meanDb: report.audio.meanDb ?? null,
+        maxDb: report.audio.maxDb ?? null,
+        silent: Boolean(report.audio.silent),
+        duration: report.audio.duration ?? null,
+        silenceCount: Array.isArray(report.audio.silences) ? report.audio.silences.length : 0
+      } : null;
       const audioSeams = m.inputs?.timeline ? analyzeAudioSeams(m.inputs.timeline, report.audio?.silences, m.inputs.voiceMix ?? 'replace') : [];
       const audioWarnings = [...new Set([
         ...audioSeams.map(s => s.reason),
@@ -1753,6 +1835,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         fileLocation: 'service_host',
         ...((blind || followup) && { reviewTemplate: reviewTemplate(project.manifest.projectId, m.id, keys, followup && previous.id) }),
         kit: REVIEW_KIT_VERSION, context, report: { duration: report.duration, video: report.video, audio: report.audio }, findings, frames,
+        ...(contactSheet ? { contactSheet } : {}),
         ...(perception ? { perception } : {}),
         ...(shortCircuit ? { shortCircuit: true, blockingFindings: visualBlockers, shortCircuitReason: 'L1 检出严重画面阻断硬伤（黑场/高频闪烁撕裂），已零抽帧短路拦截以节省视觉审片 Token；如需强制查看抽帧请传 forceFrames=true' } : {}),
         ...(crop ? { crop } : {}),
@@ -1764,6 +1847,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         }),
         ...(input.evidence !== 'blind' && (reviewCalibration(project, m) ?? {})),
         ...(transcript ? { transcript } : {}),
+        ...(audioSummary ? { audioSummary } : {}),
         ...(framePairCheck ? { framePairCheck } : {}),
         ...(continuityFrameCheck ? { continuityFrameCheck } : {}),
         ...(suggestedLocalRepair ? { suggestedLocalRepair } : {}),
@@ -1772,8 +1856,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         checklist: rules, machineRules: MACHINE_RULES.filter(r => r.applies.includes(context.kind)).map(({ id, level, title }) => ({ id, level, title })),
         thresholds: THRESHOLDS, ...(input.evidence !== 'blind' && { reviews }),
         next: context.kind === 'asset' ? '看图后用 record_review 提交 checks.image={conclusion,evidence}，按画面写证据，有阻断项须核对。'
-          : context.kind === 'audio' || soundOnly ? '听取本版音轨后用 record_review 提交 checks.sound={conclusion,evidence}，证据含实际秒数。'
-          : 'record_review 的 checks 按检查项填写结论和证据。pass/fail 需本版秒数，未核验填 unverified。机器阻断例外在 machineOverrides 按编号说明至少十字。' };
+          : context.kind === 'audio' || soundOnly ? '结合内置 transcript/audioSummary 核对音轨后用 record_review 提交 checks.sound={conclusion,evidence}，证据含实际秒数。'
+          : '优先单次读取 contactSheet.path（异常处再按需读 frames[].path）并结合内置 transcript/audioSummary 核对，用 record_review 填检查项结论和证据。pass/fail 需本版秒数，未核验填 unverified。机器阻断例外在 machineOverrides 按编号说明至少十字。' };
     },
     async frameFile(input) {
       const project = handle(input.projectId);
@@ -2462,8 +2546,24 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           return { cutCheck: { ...check, ...(precedent && { precedent }) } };
         } catch { return {}; }
       };
+      const techSummaryOf = media => {
+        if (!media?.inputs) return undefined;
+        const inp = media.inputs;
+        return {
+          duration: inp.duration ?? null,
+          channelProfile: inp.channelProfile ?? null,
+          aiMetadataApplied: Boolean(inp.aiMetadataApplied),
+          loudnormMode: inp.loudnormMode ?? (inp.loudnorm ? 'on' : 'off'),
+          roomTone: inp.roomTone ?? 'none',
+          subtitleMode: inp.subtitleMode ?? (inp.subtitles ? 'soft_srt' : 'none'),
+          burnedSubtitles: inp.burnedSubtitles ?? 0,
+          alignedSubtitleShots: inp.alignedSubtitleShots ?? 0,
+          shots: Array.isArray(inp.timeline) ? inp.timeline.length : null
+        };
+      };
       if (existing && !input.force) {
-        return { projectId: project.manifest.projectId, reused: true, render: null, media: existing, warnings: planned.warnings, ...cutCheck(existing),
+        return { projectId: project.manifest.projectId, reused: true, render: null, media: existing, warnings: planned.warnings,
+          techSummary: techSummaryOf(existing), ...cutCheck(existing),
           message: `素材与上次${MODE_LABEL[mode]}完全相同，沿用第 ${existing.number} 版，没有重新生成` };
       }
       // The same inputs already rendering: join that job instead of starting another.
@@ -2478,7 +2578,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const wait = Math.min(600, Math.max(0, Number(input.wait ?? 0)));
       const view = await waitFor(project, render.id, wait);
       return { projectId: project.manifest.projectId, reused: false, render: view, media: view.media, warnings: planned.warnings,
-        ...(view.state === 'done' ? cutCheck(view.media) : {}),
+        ...(view.state === 'done' ? { techSummary: techSummaryOf(view.media), ...cutCheck(view.media) } : {}),
         message: view.state === 'done' ? `${MODE_LABEL[mode]}已生成第 ${view.media.number} 版` : view.state === 'running' ? `正在合成（${view.stepLabel}），可用 get_delivery 查看进度`
           : `合成停在“${view.error?.stepLabel ?? view.stepLabel}”：${view.error?.message ?? ''}` };
     },
@@ -2784,6 +2884,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }));
       diagnostics.sort((a, b) => a.seq - b.seq);
 
+      const hasDubVoiceByShot = {};
+      for (const d of diagnostics) hasDubVoiceByShot[d.shotId ?? String(d.seq)] = Boolean(d.hasVoice);
       const libItems = typeof listLibraryItems === 'function' ? (listLibraryItems({ category: 'sfx' }) ?? []) : [];
       const cutPlan = generateAutoCutPlan({
         episode,
@@ -2796,6 +2898,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         options: {
           autoTrim: input.autoTrim,
           jlCut: input.jlCut,
+          hasDubVoiceByShot,
           transitions: input.transitions,
           sceneTransition: input.sceneTransition,
           colorMatch: input.colorMatch,

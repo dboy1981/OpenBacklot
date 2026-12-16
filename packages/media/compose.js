@@ -140,11 +140,11 @@ export const COLOR_GRADES = Object.freeze({
 // 零素材合成环境音底（Room Tone）预设：用于兜住镜间外挂配音与原声切换的底噪断崖。
 export const ROOM_TONE_PRESETS = Object.freeze({
   none: null,
-  indoor_quiet: { color: 'pink', filter: 'lowpass=f=420,highpass=f=55', defaultVolume: 0.014, label: '室内安静底噪' },
-  warm_room: { color: 'brown', filter: 'lowpass=f=360,highpass=f=45', defaultVolume: 0.018, label: '暖调室内底噪' },
-  night_wind: { color: 'brown', filter: 'lowpass=f=520,highpass=f=65,tremolo=f=0.22:d=0.35', defaultVolume: 0.022, label: '夜风低鸣' },
-  rain_soft: { color: 'pink', filter: 'bandpass=f=1200:width_type=h:w=1500,lowpass=f=2800', defaultVolume: 0.020, label: '细雨环境音' },
-  city_distant: { color: 'brown', filter: 'lowpass=f=600,highpass=f=50', defaultVolume: 0.018, label: '远处城市底噪' },
+  indoor_quiet: { color: 'pink', filter: 'lowpass=f=420,highpass=f=55', defaultVolume: 0.06, label: '室内安静底噪' },
+  warm_room: { color: 'brown', filter: 'lowpass=f=360,highpass=f=45', defaultVolume: 0.065, label: '暖调室内底噪' },
+  night_wind: { color: 'brown', filter: 'lowpass=f=520,highpass=f=65,tremolo=f=0.22:d=0.35', defaultVolume: 0.075, label: '夜风低鸣' },
+  rain_soft: { color: 'pink', filter: 'bandpass=f=1200:width_type=h:w=1500,lowpass=f=2800', defaultVolume: 0.065, label: '细雨环境音' },
+  city_distant: { color: 'brown', filter: 'lowpass=f=600,highpass=f=50', defaultVolume: 0.06, label: '远处城市底噪' },
 });
 
 export const SCENE_TRANSITIONS = Object.freeze(['none', 'fadeblack', 'dissolve', 'fade', 'wipeleft', 'smoothleft', 'wipeup']);
@@ -710,6 +710,7 @@ export async function composeEpisodeMaster({
   srt = null,
   burnSrt = null,
   burnAss = null,
+  burnFallbackToSoft = false,
   manifestDigest = null,
   audioCrossfadeMs = 0,
   transitions = null,
@@ -785,7 +786,10 @@ export async function composeEpisodeMaster({
 
   const burnFile = (burnAss && fs.existsSync(burnAss) && hasSubFilter) ? burnAss : (burnSrt && fs.existsSync(burnSrt) ? burnSrt : null);
   const cues = burnFile && !burnFile.endsWith('.ass') ? parseSrtCues(fs.readFileSync(burnFile, 'utf8')).slice(0, 120) : [];
-  const needBurn = Boolean(burnFile && (burnFile.endsWith('.ass') || cues.length > 0));
+  const wantsBurn = Boolean(burnFile && (burnFile.endsWith('.ass') || cues.length > 0));
+  const canBurn = wantsBurn && (hasSubFilter || Boolean(subtitleRenderer) || Boolean(findChrome()));
+  const effectiveSrt = (wantsBurn && !canBurn && burnFallbackToSoft && burnSrt && fs.existsSync(burnSrt)) ? (srt || burnSrt) : srt;
+  const needBurn = wantsBurn && (canBurn || !burnFallbackToSoft);
   const gradeChain = alreadyGraded ? '' : buildColorGradeChain({ colorGradePreset, grainStrength, vignette });
   const needGrade = Boolean(gradeChain);
   const validPsycho = (Array.isArray(psychoCues) ? psychoCues : [])
@@ -800,7 +804,7 @@ export async function composeEpisodeMaster({
 
   // Fast lossless path when nothing needs video/audio re-encoding
   if (!hasActiveTransitions && !needBurn && !needGrade && !needDecoupledAudio && !saveCleanVideoTo) {
-    const joinStats = await joinShots(segments, output, { srt, manifestDigest, locale, aiDisclosure, signal, step });
+    const joinStats = await joinShots(segments, output, { srt: effectiveSrt, manifestDigest, locale, aiDisclosure, signal, step });
     return {
       duration: totalDur,
       timelineStarts: jlPlan.map(p => p.videoStart),
@@ -1252,10 +1256,10 @@ export async function composeEpisodeMaster({
     }
 
     const muxInputs = ['-i', videoSourceFile, '-i', audioSourceFile];
-    const hasSoftSrt = Boolean(srt && fs.existsSync(srt));
+    const hasSoftSrt = Boolean(effectiveSrt && fs.existsSync(effectiveSrt) && !needBurn);
     const subLang = iso639_2(locale);
     const { args: metaArgs, aiMetadataApplied } = buildMetadataArgs({ manifestDigest, aiDisclosure });
-    if (hasSoftSrt) muxInputs.push('-i', srt);
+    if (hasSoftSrt) muxInputs.push('-i', effectiveSrt);
     await run('ffmpeg', [
       '-y', '-v', 'error', ...muxInputs,
       '-map', '0:v', '-map', '1:a',

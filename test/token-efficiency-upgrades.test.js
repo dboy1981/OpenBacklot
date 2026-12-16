@@ -1,0 +1,259 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { runInNewContext } from 'node:vm';
+import { splitDialogueClauses, alignDialogueToAudio } from '../packages/media/asr-align.js';
+import { generateAutoCutPlan } from '../packages/production/cut-plan.js';
+import { ROOM_TONE_PRESETS } from '../packages/media/compose.js';
+import { buildFramesContactSheet, buildVideoContactSheet } from '../packages/media/post-repair.js';
+import { compactMcpBody } from '../apps/service/mcp-compact.js';
+import { locate, run } from '../packages/media/tools.js';
+import { createProject, openProject } from '../packages/project/index.js';
+import { episodeAudit } from '../apps/service/episode-audit.js';
+import { openWorkspace } from '../apps/service/workspace.js';
+import { createUseCases } from '../apps/service/usecases.js';
+
+const hasFfmpeg = Boolean(locate().ffmpeg && locate().ffprobe);
+
+test('字幕分句不跨句末标点提前剧透，且不产生孤立句号 cue', () => {
+  const spoilerCase = splitDialogueClauses('成交，互不打扰。完了，是爱催婚的楼长阿姨！');
+  assert.ok(!spoilerCase.some(c => c.includes('互不打扰。完了')), `不应把“完了，”并入前句：${JSON.stringify(spoilerCase)}`);
+  assert.ok(spoilerCase.some(c => c.startsWith('完了')));
+
+  const orphanCase = splitDialogueClauses('我统计了两周电梯记录，三点零五分撞见邻居的概率只有百分之二。');
+  assert.ok(!orphanCase.some(c => /^[\p{P}\p{S}\s]+$/u.test(c)), `不应出现纯标点孤立 cue：${JSON.stringify(orphanCase)}`);
+  assert.equal(orphanCase.join(''), '我统计了两周电梯记录，三点零五分撞见邻居的概率只有百分之二。');
+});
+
+test('alignDialogueToAudio 用 FFmpeg VAD 裁去 ASR 段首静默', { skip: !hasFfmpeg }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-asr-vad-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const wav = path.join(dir, 'lead-silence.wav');
+  // 1.5s silence followed by 1.5s 600Hz tone
+  await run('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono:d=1.5',
+    '-f', 'lavfi', '-i', 'sine=frequency=600:sample_rate=16000:duration=1.5',
+    '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1[out]',
+    '-map', '[out]', wav
+  ], { step: 'test_wav' });
+
+  const aligned = await alignDialogueToAudio({
+    file: wav,
+    line: '你也算准了这会儿楼道没人？',
+    asrRunner: async () => ({
+      engine: 'mock-whisper',
+      speechRanges: [{ start: 0, end: 2.9, text: '你也算准了这会儿楼道没人' }],
+      words: []
+    })
+  });
+  assert.ok(aligned.cues.length >= 1);
+  assert.ok(aligned.cues[0].start >= 1.2, `段首静默应被裁去，实得 start=${aligned.cues[0].start}`);
+});
+
+test('generateAutoCutPlan 原声出镜对白不自动加 J-Cut audioLead，配音镜仍可保留，且底噪默认可听', () => {
+  const shots = [
+    { id: 's1', seq: 1, scene: '楼道', duration: 4, line: '' },
+    { id: 's2', seq: 2, scene: '楼道', duration: 5, line: '你也算准了这会儿楼道没人？' }
+  ];
+  const origPlan = generateAutoCutPlan({
+    episode: 1,
+    shots,
+    options: { hasDubVoiceByShot: { s1: false, s2: false } }
+  });
+  assert.equal(origPlan.shots[1].audioLead, undefined, '原声对白镜不应自动添加 audioLead');
+
+  const dubPlan = generateAutoCutPlan({
+    episode: 1,
+    shots,
+    options: { hasDubVoiceByShot: { s1: false, s2: true } }
+  });
+  assert.equal(dubPlan.shots[1].audioLead, 0.35, '外挂配音镜应允许自动 J-Cut');
+
+  assert.ok(ROOM_TONE_PRESETS.indoor_quiet.defaultVolume >= 0.05);
+});
+
+test('compactMcpBody 支持 knownChecklistDigest 去重，且 Cindy 插件同会话自动复用', async t => {
+  const body = {
+    media: { id: 'm1', slot: 'shot/E001/s1/video', path: '/tmp/v.mp4' },
+    kit: 'review-1',
+    checklist: { visual: '检查画面'.repeat(50), sound: '检查声音'.repeat(50) },
+    machineRules: [{ id: 'M01', level: 'block', title: '黑场' }],
+    frames: [{ path: '/frames/0.png', time: 0 }]
+  };
+  const first = compactMcpBody('inspect_review_media', { compactFrames: true }, body);
+  assert.ok(first.checklistDigest);
+  assert.deepEqual(first.checklist, body.checklist);
+
+  const second = compactMcpBody('inspect_review_media', { compactFrames: true, knownChecklistDigest: first.checklistDigest }, body);
+  assert.equal(second.checklist, undefined);
+  assert.equal(second.machineRules, undefined);
+  assert.equal(second.checklistUnchanged, true);
+  assert.equal(second.checklistDigest, first.checklistDigest);
+
+  // Verify plugins/cindy/main.js caches checklistDigest across calls in the same session
+  const mainSrc = fs.readFileSync(new URL('../plugins/cindy/main.js', import.meta.url), 'utf8');
+  let handler;
+  const forwarded = [];
+  const ctx = {
+    BroadcastChannel: class {},
+    cindy: {
+      onHostMessage(fn) { handler ??= fn; },
+      async send() {},
+      tasks: { capabilities: async () => ({}) },
+      node: {
+        async request({ params: { name, arguments: args } }) {
+          if (!name.startsWith('_')) forwarded.push({ name, args });
+          return { ok: true, result: { structuredContent: { projectId: args.projectId, checklistDigest: 'chk-abc123' } } };
+        }
+      }
+    }
+  };
+  runInNewContext(mainSrc, ctx);
+  await handler({ type: 'tool-call', callId: 'c1', tool: 'inspect_review_media', args: { projectId: 'p1', mediaId: 'm1', session_context: { session_id: 'sess1' } } });
+  await handler({ type: 'tool-call', callId: 'c2', tool: 'inspect_review_media', args: { projectId: 'p1', mediaId: 'm2', session_context: { session_id: 'sess1' } } });
+  assert.equal(forwarded[0].args.knownChecklistDigest, undefined);
+  assert.equal(forwarded[1].args.knownChecklistDigest, 'chk-abc123');
+});
+
+test('接触表生成、成片首版默认通过 QC09、观众看片预打包及 Token 预警', { skip: !hasFfmpeg }, async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-token-opt-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const clip = path.join(dir, 'clip.mp4');
+  await run('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=720x1280:rate=24:duration=2.5',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=2.5',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k',
+    clip
+  ], { step: 'test_clip' });
+
+  // 1) buildVideoContactSheet & buildFramesContactSheet
+  const vSheet = await buildVideoContactSheet({ input: clip, output: path.join(dir, 'vsheet.jpg'), fps: 2, columns: 3, tileWidth: 160 });
+  assert.ok(vSheet && fs.existsSync(vSheet.path) && vSheet.count >= 4);
+
+  const f1 = path.join(dir, 'f1.png');
+  const f2 = path.join(dir, 'f2.png');
+  await run('ffmpeg', ['-y', '-v', 'error', '-ss', '0.2', '-i', clip, '-frames:v', '1', f1], { step: 'f1' });
+  await run('ffmpeg', ['-y', '-v', 'error', '-ss', '1.2', '-i', clip, '-frames:v', '1', f2], { step: 'f2' });
+  const fSheet = await buildFramesContactSheet({ frames: [{ path: f1, time: 0.2 }, { path: f2, time: 1.2 }], output: path.join(dir, 'fsheet.jpg') });
+  assert.ok(fSheet && fs.existsSync(fSheet.path) && fSheet.count === 2);
+
+  // 2) Full service test: inspect contactSheet, default final compose passes QC09, audienceView pre-packages contactSheet + audioSummary, episodeAudit tokenAlerts
+  const projRoot = path.join(dir, 'proj');
+  const workspace = openWorkspace(path.join(dir, 'ws'));
+  const uc = createUseCases(workspace);
+  t.after(() => uc.close());
+  const user = { kind: 'user', actor: 'user:test', canApprove: true };
+  const agent = { kind: 'host', actor: 'agent:cindy', canApprove: false };
+  const created = await uc.manageProject({ action: 'create', path: projRoot, title: '控本测试' }, user);
+  const pid = created.projectId;
+
+  const sb = await uc.saveContent({
+    projectId: pid, kind: 'storyboard', episode: 1, expectedBase: null, operationId: 'sb-1',
+    value: {
+      shots: [{
+        id: 's1', seq: 1, duration: 2.5, scene: '楼道', characters: ['甲'],
+        framing: '中景', camera: '固定', action: '甲站在楼道门前抬手打招呼',
+        line: '你好世界', speaker: '甲',
+        image_prompt: '楼道中景，甲站在门前，自然暖光',
+        video_prompt: '楼道固定中景，甲抬手说{你好世界}后停稳。',
+        end_state: '甲站在门前停稳'
+      }]
+    }
+  }, agent);
+  const sbRevId = sb.revision?.id ?? sb.revisionId ?? sb.id ?? sb.versionId;
+  await uc.approveVersion({ projectId: pid, type: 'content', versionId: sbRevId, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-sb' }, agent);
+
+  const att = await uc.attachMedia({ projectId: pid, episode: 1, shot: 1, use: 'video', path: clip, inspect: true, operationId: 'att-1' }, agent);
+  assert.ok(att.inspection?.contactSheet?.path && fs.existsSync(att.inspection.contactSheet.path), '初检应自动生成 JPEG contactSheet');
+  assert.ok(att.inspection?.audioSummary && att.inspection.audioSummary.silent === false, '初检应返回 audioSummary');
+
+  await uc.approveVersion({ projectId: pid, type: 'media', versionId: att.media.id, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-m1' }, agent);
+
+  // Default final compose without explicit channelProfile / loudnorm should automatically include cn-microdrama-vertical & pass QC09!
+  const composed = await uc.composeEpisode({ projectId: pid, episode: 1, mode: 'final', wait: 120 }, agent);
+  assert.equal(composed.render.state, 'done');
+  assert.equal(composed.techSummary.channelProfile, 'cn-microdrama-vertical');
+  assert.equal(composed.techSummary.aiMetadataApplied, true);
+  assert.notEqual(composed.techSummary.loudnormMode, 'off');
+  assert.ok(['burn_in', 'soft_srt'].includes(composed.techSummary.subtitleMode));
+
+  const verified = await uc.verifyDelivery({ projectId: pid, episode: 1, mode: 'final', mediaId: composed.media.id }, agent);
+  const qc09 = verified.receipt.items.find(i => i.ruleId === 'QC09');
+  assert.equal(qc09.verdict, 'pass', '默认成片首版即应通过 QC09 AI 隐式标识检查');
+
+  // Audience view should pre-package anonymous contactSheet and audioSummary
+  const aud = await uc.inspectReviewMedia({ projectId: pid, episode: 1, mediaId: composed.media.id, evidence: 'audience' }, agent);
+  assert.equal(aud.audience, true);
+  assert.ok(aud.files[0].contactSheet?.file && fs.existsSync(aud.files[0].contactSheet.file), '匿名看片应预打包接触表');
+  assert.ok(aud.files[0].audioSummary, '匿名看片应预打包音频摘要');
+
+  // Episode audit should surface projectTurns + tokenAlerts when cacheRead is huge
+  const p = openProject(projRoot);
+  t.after(() => p.close());
+  p.media.recordTurnUsage({
+    key: 'heavy-turn-1',
+    role: 'chat',
+    reason: 'completed',
+    targets: [{ episode: 1, stage: 'mixed' }],
+    usage: { inputTokens: 1000, outputTokens: 50000, cacheReadTokens: 16_000_000, cacheCreationTokens: 200_000 }
+  });
+  const auditRes = uc.getMedia({ projectId: pid, scope: 'episode', episode: 1, audit: true }, agent);
+  assert.ok(auditRes.audit.projectTurns?.byStage?.mixed);
+  assert.ok(auditRes.audit.tokenAlerts.some(a => a.code === 'HIGH_SINGLE_TURN_CACHE_READ'));
+  assert.ok(auditRes.audit.tokenAlerts.some(a => a.code === 'HIGH_PROJECT_TOKENS'));
+});
+
+test('主会话膨胀实时拦截提醒与逐镜隔离引导：仅对重上下文 chat 触发，不误报子 Agent', async () => {
+  const { nextPlanCall } = await import('../apps/service/tool-guidance.js');
+  const shotGuidance = nextPlanCall({
+    plan: { id: 'pl-1', state: 'running', spec: { episode: 1 } },
+    next: { action: 'generate', episode: 1, shot: 's1', seq: 1, use: 'video' },
+    status: { kind: 'ready' },
+    runner: { mode: 'chat', enabled: false }
+  }, 'proj-1');
+  assert.match(shotGuidance.message, /子 Agent/);
+  assert.match(shotGuidance.message, /wait_result/);
+
+  // Verify plugins/cindy/main.js injects contextBudgetAlert on bloated main chat session but not worker sessions
+  const mainSrc = fs.readFileSync(new URL('../plugins/cindy/main.js', import.meta.url), 'utf8');
+  let handler;
+  const sent = [];
+  const ctx = {
+    BroadcastChannel: class {},
+    cindy: {
+      onHostMessage(fn) { handler ??= fn; },
+      async send(m) { sent.push(m); },
+      tasks: { capabilities: async () => ({}) },
+      node: {
+        async request({ params: { name } }) {
+          if (name === '_turn_usage') return { ok: true, result: {} };
+          return {
+            ok: true,
+            result: {
+              content: [{ type: 'text', text: JSON.stringify({ projectId: 'p1', ok: true }) }],
+              structuredContent: { projectId: 'p1', ok: true }
+            }
+          };
+        }
+      }
+    }
+  };
+  runInNewContext(mainSrc, ctx);
+
+  // Simulate heavy cacheRead >= 80K on chat session
+  await handler({ type: 'event', name: 'did-turn-end', data: { sessionId: 'main-chat', usage: { cacheReadTokens: 120000 } } });
+  await handler({ type: 'tool-call', callId: 'c1', tool: 'prepare_generation', args: { projectId: 'p1', use: 'next', session_context: { session_id: 'main-chat', task_kind: 'chat' } } });
+  const firstPayload = JSON.parse(sent.at(-1).result.content[0].text);
+  assert.equal(firstPayload.contextBudgetAlert?.code, 'MAIN_SESSION_BLOATED');
+  assert.equal(firstPayload.contextBudgetAlert?.lastCacheReadTokens, 120000);
+
+  // Worker session with same heavy cacheRead must NOT be alerted
+  await handler({ type: 'event', name: 'did-turn-end', data: { sessionId: 'worker-1', usage: { cacheReadTokens: 120000 } } });
+  await handler({ type: 'tool-call', callId: 'c2', tool: 'prepare_generation', args: { projectId: 'p1', use: 'next', session_context: { session_id: 'worker-1', task_kind: 'orca_worker' } } });
+  const workerPayload = JSON.parse(sent.at(-1).result.content[0].text);
+  assert.equal(workerPayload.contextBudgetAlert, undefined);
+});
