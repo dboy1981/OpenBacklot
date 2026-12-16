@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { contentTarget, episodeSlot, parseSlot, ProjectError, shotSlot } from '../../packages/project/index.js';
-import { probe, run } from '../../packages/media/tools.js';
+import { measure, probe, run } from '../../packages/media/tools.js';
+import { buildVideoContactSheet } from '../../packages/media/post-repair.js';
+import { recognizer as localAsrRecognizer, transcribeOral } from '../../packages/media/oral-asr.js';
 import { parseSrtCues } from '../../packages/media/compose.js';
 import { shotIdOf } from './content.js';
 import { previewCommit, timedEvidence, guardSource, renderOnce } from './take-rescue.js';
@@ -54,7 +56,47 @@ export async function audienceView(project,m,input) {
       requireValue(info.video?.duration > 0 && Math.abs(info.video.duration-before.video.duration) < .1 &&
         Boolean(info.audio) === Boolean(before.audio) && info.subtitles.length === before.subtitles.length,
         '原片和看片文件的轨道不一致');
-      files.push({label,file,duration:info.video.duration,hasAudio:Boolean(info.audio)});
+      let contactSheet = null;
+      try {
+        const sheetFile = path.join(dir, label + '-sheet.jpg');
+        const built = await buildVideoContactSheet({ input: file, output: sheetFile, fps: 1, maxFrames: 48, columns: 6, tileWidth: 240 });
+        if (built) contactSheet = { file: built.path, fps: built.fps, columns: built.columns, rows: built.rows, count: built.count, times: built.times };
+      } catch {}
+      let audioSummary = null;
+      let transcript = null;
+      if (info.audio) {
+        try {
+          const mReport = await measure(file, { step: 'audience_measure' });
+          if (mReport?.audio) {
+            audioSummary = {
+              meanDb: mReport.audio.meanDb ?? null,
+              maxDb: mReport.audio.maxDb ?? null,
+              silent: Boolean(mReport.audio.silent),
+              silences: (mReport.audio.silences ?? []).slice(0, 20)
+            };
+          }
+          if (!mReport?.audio?.silent) {
+            const asrTool = localAsrRecognizer();
+            if (asrTool) {
+              try {
+                const asr = await transcribeOral(file, { tool: asrTool, timeout: 45_000 });
+                transcript = {
+                  engine: asr.engine || asrTool.engine,
+                  segments: (asr.segments ?? []).slice(0, 40).map(({ start, end, text }) => ({ start, end, text }))
+                };
+              } catch (err) {
+                if (err?.code === 'ASR_EMPTY') transcript = { engine: asrTool.engine, segments: [], empty: true };
+              }
+            }
+          }
+        } catch {}
+      }
+      files.push({
+        label, file, duration: info.video.duration, hasAudio: Boolean(info.audio),
+        ...(contactSheet ? { contactSheet } : {}),
+        ...(audioSummary ? { audioSummary } : {}),
+        ...(transcript ? { transcript } : {})
+      });
     }
     const viewId = randomUUID();
     project.media.saveMeasurement(m.digest,cacheKey(m,'view:'+viewId),{ ids:sources.map(s=>s.id) });

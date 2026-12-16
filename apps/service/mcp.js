@@ -322,6 +322,7 @@ export const tools = [
         transcriptText: id,
         includeRubric: { type: 'boolean' },
         includeGuidelines: { type: 'boolean' },
+        knownChecklistDigest: id,
         operationId
       },
       required: ['projectId']
@@ -348,7 +349,8 @@ export const tools = [
       transcribe: { type: 'boolean' },
       transcriptText: id,
       includeRubric: { type: 'boolean' },
-      includeGuidelines: { type: 'boolean' }
+      includeGuidelines: { type: 'boolean' },
+      knownChecklistDigest: id
     })
   },
   {

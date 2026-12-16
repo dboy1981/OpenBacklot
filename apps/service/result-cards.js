@@ -375,12 +375,12 @@ export function handInReview(args, caller, useCases, workbenchLink) {
             : '启动后就在这个对话里连续制作，只在所选协作节奏的确认节点停下来问你；若对话停下，发送「继续」即可接着推进。',
           options: [
             ...(background ? [{
-              label: `确认并${verb}（后台挂机，另开一个任务）`,
+              label: `确认并${verb}（后台挂机，独立短上下文任务更省 Token）`,
               send: `我明确确认制作单「${plan.title}」（planId: ${plan.id}）的范围、额度与音轨配置，请调用 production_plan(projectId="${args.projectId}", planId="${plan.id}", action="confirm", controlAction="${controlAction}", runner="cindy") ${verb}后台托管制作。`
             }] : []),
             {
               label: `确认并${verb}（就在这个对话里连续制作）`,
-              send: `我明确确认制作单「${plan.title}」（planId: ${plan.id}）的范围、额度与音轨配置，请调用 production_plan(projectId="${args.projectId}", planId="${plan.id}", action="confirm", controlAction="${controlAction}", runner="chat") ${verb}，然后就在这个对话里按返回的下一步连续做下去，不要另开任务。`
+              send: `我明确确认制作单「${plan.title}」（planId: ${plan.id}）的范围、额度与音轨配置，请调用 production_plan(projectId="${args.projectId}", planId="${plan.id}", action="confirm", controlAction="${controlAction}", runner="chat") ${verb}，然后就在这个对话里按返回的下一步连续推进（逐镜出图出片、wait_result 异步等待与审片优先派独立短上下文子 Agent 执行并只回精简回执，主会话勿读帧图或原地轮询），不要另开任务。`
             },
             ...(plan.spec?.episode ? [{
               label: '🎬 先看 0 成本动态故事板预演（Animatic，零付费）',

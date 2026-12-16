@@ -1,4 +1,5 @@
 // Lightweight MCP response projection for LLM hosts. structuredContent remains complete for UI.
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { videoTraceBrief } from './video-direction.js';
 import { parseSlot } from '../../packages/project/media.js';
@@ -427,6 +428,17 @@ export function compactMcpBody(toolName, args = {}, body) {
       }
     }
     if (args.compactFrames || !args.includeThresholds) delete out.thresholds;
+    if (body.checklist) {
+      const checklistDigest = createHash('sha256')
+        .update(JSON.stringify([body.kit ?? null, body.checklist, body.machineRules ?? null]))
+        .digest('hex').slice(0, 16);
+      out.checklistDigest = checklistDigest;
+      if (args.knownChecklistDigest && args.knownChecklistDigest === checklistDigest && args.includeRubric !== true) {
+        delete out.checklist;
+        delete out.machineRules;
+        out.checklistUnchanged = true;
+      }
+    }
     if (args.compactFrames && Array.isArray(out.frames)) {
       const dirs = [...new Set(out.frames.map(f => f?.path ? path.dirname(f.path) : null).filter(Boolean))];
       if (dirs.length === 1) {

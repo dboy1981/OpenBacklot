@@ -78,6 +78,8 @@ function readCacheKey(tool, args, session) {
     return JSON.stringify([session,args.projectId,tool]);
   if (tool === 'get_writing_guide' && args.includeStatic === false && !args.taskId && !args.includeSchema && !args.includeExample && !args.shot && !args.shots && !args.range && !args.mode)
     return JSON.stringify([session,args.projectId,tool,args.kind,args.episode]);
+  if ((tool === 'inspect_review_media' || (tool === 'attach_media' && args.inspect)) && args.includeRubric !== true && args.includeDetails !== true)
+    return JSON.stringify([session,args.projectId,'review_checklist',args.use ?? (args.asset ? 'asset' : 'video')]);
   return null;
 }
 var activeCards = new Map();
@@ -272,6 +274,53 @@ function buildReceiptCardPayload(body, args) {
 // No message text, tool payloads or unrelated session history enter the usage ledger.
 const usageTurns = new Map();
 const pendingUsage = new Map();
+const sessionHealth = new Map();
+const HEAVY_SHOT_TOOLS = new Set(['prepare_generation', 'attach_media', 'inspect_review_media']);
+const ALERT_TARGET_TOOLS = new Set(['prepare_generation', 'inspect_review_media', 'production_plan']);
+function getSessionHealth(id) {
+  if (!id) return null;
+  let h = sessionHealth.get(id);
+  if (!h) {
+    if (sessionHealth.size >= 128) sessionHealth.delete(sessionHealth.keys().next().value);
+    h = { lastCacheRead: 0, shotCalls: 0, lastAlertAtCall: null };
+    sessionHealth.set(id, h);
+  }
+  return h;
+}
+function checkContextBudgetAlert(tool, sessionContext) {
+  const id = sessionContext?.session_id;
+  if (!id || ['orca_worker', 'plugin_task'].includes(sessionContext?.task_kind)) return null;
+  const h = getSessionHealth(id);
+  if (HEAVY_SHOT_TOOLS.has(tool)) h.shotCalls++;
+  if (!ALERT_TARGET_TOOLS.has(tool)) return null;
+  const bloated = h.lastCacheRead >= 80000 || h.shotCalls >= 4;
+  if (!bloated) return null;
+  if (h.lastAlertAtCall != null && h.shotCalls - h.lastAlertAtCall < 3) return null;
+  h.lastAlertAtCall = h.shotCalls;
+  return {
+    level: 'warn',
+    code: 'MAIN_SESSION_BLOATED',
+    shotToolCalls: h.shotCalls,
+    ...(h.lastCacheRead > 0 ? { lastCacheReadTokens: h.lastCacheRead } : {}),
+    action: '当前主会话已累计多次逐镜操作或上下文已膨胀，严禁继续在主会话 Read 抽帧图或原地轮询出片。请将后续单镜生成、mivo-local wait_result 阻塞等待与审片委派给独立短上下文子 Agent（仅回 ≤300 字 JSON 回执），或在设置中切后台 runner="cindy"。'
+  };
+}
+function attachContextAlert(result, body, alert) {
+  if (!alert) return null;
+  if (result?.content?.length === 1 && result.content[0]?.type === 'text' && typeof result.content[0].text === 'string') {
+    try {
+      const parsed = JSON.parse(result.content[0].text);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        parsed.contextBudgetAlert = alert;
+        return { content: [{ type: 'text', text: JSON.stringify(parsed) }] };
+      }
+    } catch {}
+  }
+  if (body && typeof body === 'object' && !Array.isArray(body)) {
+    return { ...body, contextBudgetAlert: alert };
+  }
+  return null;
+}
 const usageFields = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreationTokens'];
 function measuredUsage(usage) {
   const out = {};
@@ -346,13 +395,18 @@ async function handleUsageEvent(msg) {
     return;
   }
   if (msg.name !== 'did-turn-end') return;
+  const measured = measuredUsage(data.usage);
+  if (measured.cacheReadTokens != null) {
+    const h = getSessionHealth(id);
+    if (h) h.lastCacheRead = measured.cacheReadTokens;
+  }
   const turn = usageTurns.get(id) || takeDispatch(id);
   usageTurns.delete(id);
   if (!turn || turn.mixed) return;
   const receipt = {
     projectId: turn.projectId, key: turn.key, role: turn.role,
     targets: turn.overflow ? [{stage:'mixed'}] : turn.targets,
-    engine: data.agent, model: data.model, reason: data.endReason, usage: measuredUsage(data.usage)
+    engine: data.agent, model: data.model, reason: data.endReason, usage: measured
   };
   // Idempotent even if the worker saved the row before a connection was lost.
   try { await runnerRequest('_turn_usage', receipt); }
@@ -418,7 +472,9 @@ async function runHostToolCall(msg) {
     ? { ...toolArgs, includeStatic: false }
     : toolArgs;
   const readKey = readCacheKey(msg.tool,effectiveArgs,sessionContext?.session_id);
-  const known = msg.tool === 'get_plan' ? 'knownShotContext' : 'knownGuideDigest';
+  const known = msg.tool === 'get_plan' ? 'knownShotContext'
+    : (msg.tool === 'inspect_review_media' || msg.tool === 'attach_media') ? 'knownChecklistDigest'
+    : 'knownGuideDigest';
   if (readKey && effectiveArgs[known] == null && readDigests.has(readKey))
     effectiveArgs[known] = readDigests.get(readKey);
   const response = await cindy.node.request({
@@ -455,7 +511,10 @@ async function runHostToolCall(msg) {
     return;
   }
   if (readKey) {
-    const digest = msg.tool === 'get_plan' ? body?.shotContextKey : body?.guideDigest;
+    const digest = msg.tool === 'get_plan' ? body?.shotContextKey
+      : msg.tool === 'inspect_review_media' ? body?.checklistDigest
+      : msg.tool === 'attach_media' ? body?.inspection?.checklistDigest
+      : body?.guideDigest;
     readDigests.delete(readKey);
     if (typeof digest === 'string' && digest.length <= 256) readDigests.set(readKey,digest);
     if (readDigests.size > 128) readDigests.delete(readDigests.keys().next().value);
@@ -556,11 +615,14 @@ async function runHostToolCall(msg) {
     });
     return;
   }
+  const contextAlert = checkContextBudgetAlert(msg.tool, sessionContext);
   if (result.content?.length) {
-    await cindy.send({ type: 'tool-result', callId: msg.callId, ok: true, result: { content: result.content } });
+    const patched = attachContextAlert(result, null, contextAlert);
+    await cindy.send({ type: 'tool-result', callId: msg.callId, ok: true, result: patched || { content: result.content } });
     return;
   }
-  await cindy.send({ type: 'tool-result', callId: msg.callId, ok: true, result: body });
+  const patchedBody = attachContextAlert(null, body, contextAlert);
+  await cindy.send({ type: 'tool-result', callId: msg.callId, ok: true, result: patchedBody || body });
 }
 
 cindy.onHostMessage(async function (msg) {

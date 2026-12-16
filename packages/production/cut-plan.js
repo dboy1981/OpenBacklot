@@ -337,17 +337,20 @@ export function generateAutoCutPlan({
     }
 
     // 3) 声学张力 J/L-Cut 与场间 Pre-Lap 推导（Leake SIGGRAPH + Randy Thom）
+    // 原声出镜对白镜（无独立配音轨）严禁自动加 J-Cut 提前入声，否则会造成 0.35–0.45s 声早于口型错位。
+    const hasDubVoice = Boolean(options.hasDubVoiceByShot?.[key] ?? options.hasDubVoiceByShot?.[String(shot.seq)]);
+    const isOriginalAudioDialogue = Boolean(shot.line?.trim()) && !hasDubVoice && (options.voiceMode === 'original' || options.hasDubVoiceByShot != null);
     const explicitLead = Number(shot.audio_lead ?? shot.audioLead) || 0;
     const explicitTail = Number(shot.audio_tail ?? shot.audioTail) || 0;
     if (explicitLead > 0) {
       entry.audioLead = Number(clamp(explicitLead, 0, 2).toFixed(3));
       jlCutCount++;
       notes.push(`按分镜设 J-Cut 提前入声 ${entry.audioLead}s`);
-    } else if (enableJlCut && i > 0 && sceneChanged && (pt.tension >= 6 || shot.line?.trim())) {
+    } else if (enableJlCut && !isOriginalAudioDialogue && i > 0 && sceneChanged && (pt.tension >= 6 || shot.line?.trim())) {
       entry.audioLead = 0.45;
       jlCutCount++;
       notes.push('场次切换前加 0.45s Pre-Lap J-Cut 声先于画牵引悬念');
-    } else if (enableJlCut && i > 0 && !sceneChanged && shot.line?.trim() && prev && !prev.line?.trim()) {
+    } else if (enableJlCut && !isOriginalAudioDialogue && i > 0 && !sceneChanged && shot.line?.trim() && prev && !prev.line?.trim()) {
       entry.audioLead = 0.35;
       jlCutCount++;
       notes.push('同场反应/空镜切对白镜，自动加 0.35s J-Cut 提前入声');

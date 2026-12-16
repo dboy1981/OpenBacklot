@@ -514,7 +514,7 @@ export function resolve({ capability, override, project, workspace, catalogs, mc
             `discover_capabilities：找 mediaType=${mivoMedia[capability]} 的能力` + (specNotes.length ? `；必须按用户配置：${specNotes.join('，')}` : '，按用户要求选一项') + (hasCachedMcp ? '' : '；若工作台下拉还未缓存真实清单，可顺便调 get_routing(mcpServer="mivo-tool", mcpCapabilities=...) 同步'),
             'get_capability：读该能力的参数与限制',
             'invoke_capability：提交生成（付费），记下返回的 jobId',
-            'poll_result：按原 jobId 查询直到完成，有 retryAfterSeconds 时等待相应秒数；结果未知时只查询，不重新提交'
+            'wait_result / poll_result：视频或异步长任务优先调 wait_result(jobId, workspaceDir, maxWaitSeconds=360, autoDownload=true) 在插件内部等待至终态并下载，严禁在重上下文主会话反复短调 poll_result 或每 5 分钟定时唤醒；仅即时探活或排障按原 jobId 调 poll_result，结果未知时只查询，不重新提交'
           ]
         } : { steps: [`使用会话中 MCP ${cand.server} 提供的生成工具` + (specNotes.length ? `（${specNotes.join('，')}）` : '')] }),
         ifMissing: `如果当前会话没有 MCP ${cand.server}，暂停这一步，请用户在宿主中接入它，或在“Agent 与媒体工具”为${label}选择模型`

@@ -79,6 +79,34 @@ export function episodeAudit(project, episode, board) {
     unit:'shot_video',notCounted:['image','voice'],cost:null
   };
   const usage = project.media.episodeUsage(episode);
+  const finalRenders = project.media.listRenders(episode).filter(r => r.mode === 'final').length;
+  const tokenAlerts = [];
+  const maxCacheRead = usage.projectTurns?.maxSingleTurnCacheRead ?? 0;
+  if (maxCacheRead >= 3_000_000) {
+    tokenAlerts.push({
+      code: 'HIGH_SINGLE_TURN_CACHE_READ',
+      severity: 'warn',
+      observed: maxCacheRead,
+      message: `单轮缓存读取达 ${maxCacheRead.toLocaleString('en-US')} tokens，存在主会话上下文膨胀或高频原地轮询；建议将拍摄与审片委派给独立短上下文子 Agent，并将异步轮询下沉至工具层。`
+    });
+  }
+  const projTotalTokens = usage.projectTurns?.total?.tokens ?? 0;
+  if (projTotalTokens >= 15_000_000) {
+    tokenAlerts.push({
+      code: 'HIGH_PROJECT_TOKENS',
+      severity: 'warn',
+      observed: projTotalTokens,
+      message: `本作已记录累计 ${projTotalTokens.toLocaleString('en-US')} tokens；建议优先使用单张 contactSheet 接触表、内置本机转写与精简 JSON 回执控本。`
+    });
+  }
+  if (finalRenders >= 3) {
+    tokenAlerts.push({
+      code: 'REPEATED_FINAL_RENDERS',
+      severity: 'info',
+      observed: finalRenders,
+      message: `第 ${episode} 集已渲染 ${finalRenders} 版成片；建议首版即启用默认渠道模板（含 loudnorm、硬字幕、底噪与 AI 元数据），减少反复重渲与重复验片。`
+    });
+  }
   return {shots:board.shots.length,versions:versions.length,orders,
     reviews:{records:reviews.length,versions:last.size,rechecks,afterPending,
       passed:[...last.values()].filter(r=>r.outcome==='pass').length,
@@ -86,5 +114,6 @@ export function episodeAudit(project, episode, board) {
     usableVersions:versions.filter(v => v.usableRanges?.length || last.get(v.id)?.highlights?.length).length,
     localVersions:versions.filter(reuse).length,accepted,remaining,
     reuseRate:accepted.count && !accepted.unlinked ? accepted.localReuse/accepted.count : null,
-    ...usage};
+    ...usage,
+    ...(tokenAlerts.length ? { tokenAlerts } : {})};
 }

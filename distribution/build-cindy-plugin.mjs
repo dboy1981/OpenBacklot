@@ -367,7 +367,8 @@ const enParams = {
 // manage_project already describes set_path consent. Keep the full path guidance in the locales.
 const KEEP_PARAM_DESC = new Set(['localRepair', 'webMotion', 'audience', 'cardAction', 'cardKey']);
 const OMIT_CINDY_PROPS = {
-  attach_media: new Set(['frames', 'frameCount', 'denseFrames', 'transcribe', 'transcriptText', 'includeRubric'])
+  attach_media: new Set(['frames', 'frameCount', 'denseFrames', 'transcribe', 'transcriptText', 'includeRubric', 'knownChecklistDigest']),
+  inspect_review_media: new Set(['knownChecklistDigest'])
 };
 function slimSchemaForCindy(toolName, schema) {
   if (!schema || typeof schema !== 'object') return schema;
