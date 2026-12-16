@@ -199,7 +199,7 @@ node bin/openbacklot.js host setup claude-code --dry-run
 
 OB 无需安装 Skill。接入时只签发本机凭据并更新 MCP 配置，保留外部客户端里已有的技能和个人修改。旧参数 `--skill-dir` 和 `--no-skill` 仍可传入，均不再生效。
 
-已有作品可用 `get_plan(resume=true)` 续作。生成回执提供在途订单与适用偏好，盲审回执提供检查项和登记模板。Agent 在授权范围内自行决定分工和返修方式。
+已有作品可用 `get_plan(resume=true)` 续作。生成回执提供在途订单与适用偏好。用 `attach_media(inspect=true)` 交片时可同时拿到盲审检查项和 `inspection.reviewTemplate`。若 `record_review` 返回待补证，可直接填回执里只列缺项的新模板。换会话后用 `inspect_review_media(evidence="followup")` 取回。Agent 在授权范围内自行决定分工和返修方式。
 
 下面两条命令分别配置客户端、检查接入状态与媒体工具。
 

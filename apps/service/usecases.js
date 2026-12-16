@@ -1781,7 +1781,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           out.inspection = await delivery.inspectReviewMedia({
             projectId: input.projectId,
             mediaId: m.id,
-            ...(input.dispatchPerception === true && { dispatchPerception:true }),
+            ...(input.dispatchPerception === true ? { dispatchPerception:true } : { evidence:'blind' }),
             ...(input.frames != null && { frames: input.frames }),
             ...(input.frameCount != null && { frameCount: input.frameCount }),
             ...(input.denseFrames != null && { denseFrames: input.denseFrames }),

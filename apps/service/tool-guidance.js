@@ -34,7 +34,8 @@ export function candidateGuidance(scope, item) {
     label: '审核这一版', send: '请打开作品 ' + projectId + ' 的素材版本 ' + mediaId + ' 供我审核。'
   });
   if (outcome === 'pass') return call('这一版审片通过；同批版本可用 items 或 versionIds 合并送审。', 'complete_task', { projectId, action: 'submit_for_review', type: 'media', versionId: mediaId });
-  return call('检查这版素材，按实际证据登记审片结论。', 'inspect_review_media', { projectId, mediaId });
+  return call('检查这版素材，按实际证据登记审片结论。', 'inspect_review_media',
+    { projectId, mediaId, evidence: outcome === 'pending' ? 'followup' : 'blind' });
 }
 
 export function shotStep(args, r, state = shotStateOf(r)) {
@@ -162,6 +163,10 @@ export function nextPlanCall({ plan, next, status, runner }, projectId) {
   if (plan.spec?.directorPilot && ['animatic', 'compose'].includes(next.action))
     return call(next.instruction + stay, 'compose_episode', { projectId, episode, planId: plan.id, wait: 120,
       ...(next.action === 'animatic' ? { mode: 'preview', animatic: true } : { mode: 'final' }) });
+  if (next.action === 'review' && next.mediaId) {
+    if (next.inspectionFile) return agent(next.instruction);
+    return call(next.instruction, 'inspect_review_media', {projectId, mediaId:next.mediaId, evidence:next.evidence ?? 'blind'});
+  }
   if (next.action === 'audience_review' && episode && next.mediaId)
     return call(next.instruction + stay, 'inspect_review_media', { projectId, episode, mediaId: next.mediaId, evidence: 'audience' });
   if (next.action === 'audience_cut' && episode && next.mediaId && next.planKey)
@@ -726,20 +731,25 @@ function nextFor(name, args, r, inlineCards) {
       }
       if (args.evidence === 'tail') return agent('核对本版实际镜尾后，继续原镜头的接戏检查。');
       if (r.evidence === 'sound') {
-        const pending = args.evidence === 'followup' && r.reviews?.at(-1);
         return call('听取本版音轨或核对转写，按实际秒数登记声音证据。', 'record_review', {
-          projectId: args.projectId, mediaId: r.media.id, ...(pending?.outcome === 'pending' && { baseReviewId: pending.id })
+          projectId: args.projectId, mediaId: r.media.id, ...(r.followup && {baseReviewId:r.followup.baseReviewId})
         });
       }
       if (r.denseCoverage?.incompletePage != null) return agent('本页存在缺帧；按具体时间补查或实际播放核验节奏，证据不足保留未核验。');
       if (r.denseCoverage?.nextStart != null) return call('查看本页后继续取下一页密集帧。', 'inspect_review_media',
         { projectId: args.projectId, mediaId: r.media.id, denseStart: r.denseCoverage.nextStart, ...(args.evidence && { evidence: args.evidence }) });
+      if (r.followup) return call('用 reviewTemplate 补交已核实的缺项。', 'record_review',
+        {projectId:args.projectId, mediaId:r.media.id, baseReviewId:r.followup.baseReviewId});
       return call(r.media?.kind === 'image' ? '看图后填写 checks.image 的 conclusion 和 evidence。' : '结合机器检查与实际画面或声音，按秒数填写 checks 并登记结论。','record_review',{projectId:args.projectId, mediaId:r.media?.id ?? args.mediaId});
     case 'record_review':
       if (r.reviewUsage) return finished('本次审片用量已记录。');
       if (r.replayed) return finished('已登记过本次审片与用量。');
       if (r.askUser && r.decisionCall) return { ...agent(r.next, r.decisionCall.tool), args: r.decisionCall.args };
       if (r.audienceGate && !r.audienceGate.ready && r.decisionCall) return call(r.next, r.decisionCall.tool, r.decisionCall.args);
+      if (r.review?.outcome === 'pending' && r.reviewTemplate) {
+        return call('可直接填写 reviewTemplate 补证。需重新取证时只查本版缺项。', 'inspect_review_media',
+          {projectId:args.projectId, mediaId:r.media.id, evidence:'followup'});
+      }
       if (r.autoAdopted) {
         if (r.nextStep?.nextShot?.id && r.nextStep.episode && !r.nextStep.planId && !r.media?.inputs?.planId && !args.planId)
           return call('本版已采纳，核对下一镜已有素材和订单。','prepare_generation',{

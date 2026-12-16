@@ -2,15 +2,28 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { compactMcpBody } from './mcp-compact.js';
-import { REVIEW_KIT_VERSION } from '../../packages/production/review-kit.js';
+import { AESTHETIC_DIMENSIONS, REVIEW_KIT_VERSION } from '../../packages/production/review-kit.js';
 
 // The receipt belongs to one media version and one project state. A stale or missing cache is disposable.
-const kit = 'review-handoff-v2:' + REVIEW_KIT_VERSION;
+const kit = 'review-handoff-v3:' + REVIEW_KIT_VERSION;
 const fileFor = (project, id) => path.join(project.root, '.openbacklot', 'cache', 'reviews', id + '.json');
 
 export function reviewTemplate(projectId, mediaId, keys, baseReviewId) {
   return { projectId, mediaId, ...(baseReviewId && {baseReviewId}),
     checks: Object.fromEntries(keys.map(key => [key, { conclusion: '', evidence: '' }])) };
+}
+
+// Both the write receipt and a later inspection describe the same outstanding evidence.
+export function pendingReviewTemplate(projectId, review, aestheticGate) {
+  const missing = Object.keys(review.checks).filter(key => review.checks[key].conclusion === 'unverified');
+  const template = reviewTemplate(projectId, review.media, missing, review.id);
+  const blockers = review.findings.filter(f => f.level === 'block' && !review.overrides?.[f.id]);
+  if (blockers.length) template.machineOverrides = Object.fromEntries(blockers.map(f => [f.id, '']));
+  if (aestheticGate) {
+    const scores = Object.keys(AESTHETIC_DIMENSIONS).filter(key => review.aesthetic?.scores?.[key] == null);
+    if (scores.length) template.aestheticScores = Object.fromEntries(scores.map(key => [key, '']));
+  }
+  return template;
 }
 
 export function saveReviewHandoff(project, inspection, seq) {
@@ -20,7 +33,11 @@ export function saveReviewHandoff(project, inspection, seq) {
   const tmp = file + '.' + randomUUID() + '.tmp';
   // The original inspection may have included a prior take or a cached verdict.
   const { reviews, calibration, next, perception, ...evidence } = inspection;
-  evidence.reviewTemplate = reviewTemplate(inspection.projectId, id, Object.keys(inspection.checklist));
+  if (evidence.context?.directorFocus) {
+    const {directorFocus, ...context} = evidence.context;
+    evidence.context = context;
+  }
+  evidence.reviewTemplate ??= reviewTemplate(inspection.projectId, id, Object.keys(inspection.checklist));
   const packet = compactMcpBody('inspect_review_media', { compactFrames: true, evidence: 'blind' }, evidence);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   try {
@@ -31,9 +48,9 @@ export function saveReviewHandoff(project, inspection, seq) {
 }
 
 export function reviewHandoffInstruction(project, next) {
-  if (next?.action !== 'review' || !next.mediaId) return next;
+  if (next?.action !== 'review' || !next.mediaId || next.evidence === 'followup') return next;
   const hit = project.media.measurement(next.mediaId, kit);
   const file = fileFor(project, next.mediaId);
   if (hit?.root !== project.root || hit.seq !== project.latestEventSeq() || !fs.existsSync(file) || !hit.paths.every(p => fs.existsSync(p))) return next;
-  return { ...next, instruction: next.instruction + ' 本版初检交接文件：' + file + '。已有该回执可直接看片；新会话读取该文件，缺失时再初检。' };
+  return { ...next, inspectionFile: file, instruction: next.instruction + ' 本版初检交接文件见 next.inspectionFile。' };
 }

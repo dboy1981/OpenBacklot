@@ -422,8 +422,8 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
         const hosts = onlineHosts();
         status = hosts.length ? { kind: 'waiting_claim', message: `第 ${cur.seq} 镜${frameLabel}待审片（${hosts.join('、')} 在线）` }
           : { kind: 'waiting_host', message: `第 ${cur.seq} 镜${frameLabel}待审片，没有在线的宿主 Agent`, nextStep: '回到宿主会话继续审片' };
-        next = { action: 'review', key: 'review:' + fLatest.id, use: pendingFrameUse, shot: cur.id, seq: cur.seq, mediaId: fLatest.id, auditorIsolation: true,
-          instruction: `对第 ${cur.seq} 镜${frameLabel}候选 ${fLatest.id} 复用交接的本版初检与帧；缺少初检才调用 inspect_review_media，亲自核验后用 record_review 登记（独立盲审并记录 tailState/observedAction）；审片通过后进入下一步。` };
+        next = { action: 'review', evidence: 'blind', key: 'review:' + fLatest.id, use: pendingFrameUse, shot: cur.id, seq: cur.seq, mediaId: fLatest.id, auditorIsolation: true,
+          instruction: `对第 ${cur.seq} 镜${frameLabel}候选 ${fLatest.id} 独立盲审。可复用本版初检，缺失时用 inspect_review_media(evidence="blind")，看图后用 record_review 登记。` };
       } else {
         let ffGate = null;
         let prepRef = null;
@@ -462,8 +462,8 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       const hosts = onlineHosts();
       status = hosts.length ? { kind: 'waiting_claim', message: `第 ${cur.seq} 镜待审片（${hosts.join('、')} 在线）` }
         : { kind: 'waiting_host', message: `第 ${cur.seq} 镜待审片，没有在线的宿主 Agent`, nextStep: '回到宿主会话继续审片' };
-      next = { action: 'review', key: 'review:' + cur.latestCandidate.id, shot: cur.id, seq: cur.seq, mediaId: cur.latestCandidate.id, auditorIsolation: true,
-        instruction: `对第 ${cur.seq} 镜候选 ${cur.latestCandidate.id} 复用交接的本版初检与帧；缺少初检才调用 inspect_review_media，亲自核验后用 record_review 登记（独立盲审并填写 observedAction、heardLine、tailState）；审片通过后在允许自动推进时继续下一镜，未通过则按重拍额度直接返修。` };
+      next = { action: 'review', evidence: 'blind', key: 'review:' + cur.latestCandidate.id, shot: cur.id, seq: cur.seq, mediaId: cur.latestCandidate.id, auditorIsolation: true,
+        instruction: `对第 ${cur.seq} 镜候选 ${cur.latestCandidate.id} 独立盲审。可复用本版初检，缺失时用 inspect_review_media(evidence="blind")。按实见实听用 record_review 登记动作、台词和镜尾。` };
     } else {
       let gate = shotGate(plan, rows, cur, project);
       const DEGRADABLE_LIMITS = new Set(['quota_retake', 'needs_grant', 'episode_budget', 'total_budget', 'quota_initial']);

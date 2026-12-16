@@ -15,9 +15,13 @@ function reviewWork(media, history, label, details = {}) {
   if (latest?.outcome === 'fail' || (latest?.outcome === 'pending' && history.length >= 3)) {
     return { blocked: { reason: 'review', message: label + '需要返修或补充审片证据', mediaId: media.id, review: latest } };
   }
-  const missingReasons = latest?.outcome === 'pending' && latest.reasons?.length ? `（上次待补充：${latest.reasons.join('；')}）` : '';
+  const pending = latest?.outcome === 'pending';
   return { action: 'review', key: 'review:' + media.id + ':' + history.length, mediaId: media.id, auditorIsolation: true, ...details,
-    instruction: '按 next.route 核验' + label + '，读取本版素材，复用已交接的本版初检；缺失时调用 inspect_review_media，待补证用 evidence=followup，按时间点核验所缺画面或声音，再用 record_review 记录实际证据（独立盲审，不带创作记忆先入为主，并填写 observedAction、heardLine、tailState）。' + missingReasons + 'host-evidence 仅使用会话已有的本机读片能力。无法看到或听到的项标为 unverified，不能凭机器读数推断。' };
+    evidence: pending ? 'followup' : 'blind',
+    instruction: '按 next.route 核验' + label + '。' + (pending
+      ? '用 inspect_review_media(evidence="followup") 取回缺项，沿用 reviewTemplate 补证。'
+      : '独立盲审可复用本版初检，缺失时用 inspect_review_media(evidence="blind")。') +
+      '用 record_review 登记实见实听的证据，无法核验的项保留 unverified。' };
 }
 
 export function deliveryState(project, plan, rows, { board, used, gate, cutManifest, prepare, reviewRoute, readOnly = false }) {

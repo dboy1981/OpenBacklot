@@ -17,8 +17,8 @@
 
 ## 审片和交付
 
-- 初检结果在 inspection。单版盲审用 `inspect_review_media(evidence="blind")`，隐藏历史结论。文件路径属于运行 OB 的电脑。隔离观察须具备相应宿主能力和授权。整片匿名看片用 audience。
-- `record_review` 按 checklist 登记实见、实听的证据。仅抽帧无法核验声音，另行听音时可填 checks.sound.method="listening"。未核验项保留 unverified，补证用 followup 与 baseReviewId。机器阻断项的例外依据按编号写入 machineOverrides。视频可登记实际镜尾和可用片段 highlights。
+- 用 `attach_media(inspect=true)` 交片，初检和盲审模板在 inspection。续作时 next.inspectionFile 指向本版初检文件。单版盲审用 `inspect_review_media(evidence="blind")`，隐藏历史结论。文件路径属于运行 OB 的电脑。隔离观察须具备相应宿主能力和授权。整片匿名看片用 audience。
+- `record_review` 按 checklist 登记实见、实听的证据。仅抽帧无法核验声音，另行听音时可填 checks.sound.method="listening"。未核验项保留 unverified。待补证时直接填回执中的 reviewTemplate，沿用 baseReviewId。换会话可用 evidence=followup 取回缺项。只缺评分或机器阻断依据时保留 checks={}。评分为 1–5 分，仅当阻断项确属创作要求时在 machineOverrides 逐项说明至少十字依据。视频可登记实际镜尾和可用片段 highlights。
 - 预览或成片用 `compose_episode`，进度和交付版本见 `action="status"`。质检、对照和接点联看用 qc、pair、seam。仅剪已有素材见 `workflow/references/edit.md`。
 
 用量回执 tokenReceipt 仅记录实际用量，字段为 source（agent 或 media）、receiptId、totalTokens。迟到的审片回执可用 reviewId 补录。

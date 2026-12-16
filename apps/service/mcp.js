@@ -299,7 +299,7 @@ export const tools = [
   },
   {
     name: 'attach_media', useCase: 'attachMedia',
-    description: 'Attach media or local edits. With generationId, omit operationId. For synchronous results include jobId and optional reportedModel/submission.',
+    description: 'Attach media or local edits. inspect=true returns a blind inspection and reviewTemplate. With generationId, omit operationId. For synchronous results include jobId and optional reportedModel/submission.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -353,7 +353,7 @@ export const tools = [
   },
   {
     name: 'record_review', useCase: 'recordReview',
-    description: 'Timed checks, optional highlights. reviewId + tokenReceipt adds usage only.',
+    description: 'Timed checks, optional highlights. Pending results return a reviewTemplate for missing evidence. reviewId + tokenReceipt adds usage only.',
     inputSchema: read({
       includeDetails: { type: 'boolean' },
       reviewId: id, tokenReceipt, baseReviewId: id, mediaId: id, episode, shot: SHOT, use: USE, mode: MODE,
@@ -469,7 +469,7 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
         protocolVersion: message.params?.protocolVersion === '2025-03-26' ? '2025-03-26' : protocolVersion,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'openbacklot', version: APP_VERSION },
-        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate.' +
+        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. attach_media(inspect=true) or inspect_review_media(evidence="blind") returns a checklist and reviewTemplate. Pending reviews return a template for missing evidence.' +
           (caller?.actor === 'agent:cindy'
             ? ' Grant handoffPreflight files via ghost_call(grant_only) before starting.'
             : ' Use runner="chat" for in-session work. Present choices and one-time workbench links in chat. Do not assume inline review cards or other hosts’ media tools are available.')

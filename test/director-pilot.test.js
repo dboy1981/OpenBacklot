@@ -173,6 +173,12 @@ test('导演托管在本机生成预演，确认前停住，暂停和续跑后�
   const review = await web(url);
   assert.equal(review.next?.action, 'review', JSON.stringify(review.status));
   assert.equal(review.next.mediaId, out.media.id);
+  assert.equal(review.next.evidence, 'blind');
+  project.media.addReview(out.media.id, { reviewer:'fixture', method:'manual', checks:{sound:{conclusion:'unverified'}}, findings:[], outcome:'pending', reasons:[] });
+  const follow = await web(url);
+  assert.equal(follow.next.evidence, 'followup');
+  assert.equal(follow.next.mediaId, out.media.id);
+  assert.equal(follow.next.inspectionFile, undefined);
   project.media.addReview(out.media.id, { reviewer: 'fixture', method: 'manual', checks: {}, findings: [], outcome: 'pass', reasons: [], note: '隔离测试回执' });
   const result = await web(url);
   assert.equal(result.plan.state, 'completed');

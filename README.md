@@ -83,7 +83,7 @@ node bin/openbacklot.js host setup claude-code --dry-run
 
 Setup issues a local credential and updates the MCP configuration. OpenBacklot works without installed skills. Older copies in external clients remain untouched, including any personal edits. The legacy flags `--skill-dir` and `--no-skill` have no effect.
 
-Use `get_plan(resume=true)` to recover an existing project. Generation receipts identify active orders and applicable preferences. Blind inspections return a checklist and a review template. The agent chooses how to divide the work and handle revisions within the granted permissions.
+Use `get_plan(resume=true)` to recover an existing project. Generation receipts identify active orders and applicable preferences. Use `attach_media(inspect=true)` to get a blind checklist and `inspection.reviewTemplate` in the same call. A pending `record_review` returns a new template with only the missing evidence. In a new session, retrieve it with `inspect_review_media(evidence="followup")`. The agent chooses how to divide the work and handle revisions within the granted permissions.
 
 Run setup and check the connection.
 

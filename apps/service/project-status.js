@@ -92,7 +92,14 @@ export function enrichProductionNext(projectId, activeView) {
   const decision = planDecision(activeView, projectId);
   if (decision) return { ...base, ...decision, message: st?.requiresDecision ? st.message : decision.guidance.message };
   const ready = nextPlanCall(activeView, projectId);
-  if (ready && !parkedShot(activeView)) return { ...base, label: '继续制作', action: 'continue', message: ready.message, guidance: ready };
+  if (ready && !parkedShot(activeView)) {
+    const review = planNext?.action === 'review' ? {
+      mediaId: planNext.mediaId, evidence: planNext.evidence, auditorIsolation: planNext.auditorIsolation,
+      ...(planNext.route && {route:planNext.route}),
+      ...(planNext.inspectionFile && {inspectionFile:planNext.inspectionFile})
+    } : {};
+    return { ...base, ...review, label: '继续制作', action: 'continue', message: ready.message, guidance: ready };
+  }
   let owner = 'agent';
   let message = st?.message || ('继续制作计划「' + p.title + '」，按已确认的范围处理下一步。');
   const takeover = Boolean(activeView.runner?.enabled && activeView.runner?.error && planNext);

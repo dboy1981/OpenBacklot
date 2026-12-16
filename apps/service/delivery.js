@@ -28,7 +28,7 @@ import { agreement, evaluateConfidenceGate } from '../../packages/production/aut
 import { evaluateAutoSalvage } from '../../packages/production/auto-salvage.js';
 import { calibrate, shouldAskUser } from '../../packages/production/review-calibration.js';
 import { summarizeImplicitDirectorTastes } from './feedback-learning.js';
-import { reviewTemplate } from './review-handoff.js';
+import { pendingReviewTemplate, reviewTemplate } from './review-handoff.js';
 import { REVIEW_ITEMS } from '../../packages/production/quality-guide.js';
 import { shotInputs } from '../../packages/production/shot-inputs.js';
 import { fingerprint } from '../../packages/production/frame-verdict.js';
@@ -1407,11 +1407,16 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const report = await measured(project, m);
       const findings = m.kind === 'audio' ? [] : judge(report, context);
       const duration = report.video?.duration ?? report.duration ?? 0;
-      const reviews = project.media.reviewsFor([m.id]);
+      const blind = input.evidence === 'blind';
+      const followup = input.evidence === 'followup';
+      const reviews = blind ? [] : project.media.reviewsFor([m.id]);
       const previous = reviews.at(-1);
-      const missing = previous?.outcome === 'pending'
-        ? Object.keys(previous.checks).filter(k => previous.checks[k]?.conclusion === 'unverified') : [];
-      const soundOnly = input.evidence === 'sound' || (input.evidence === 'followup' && missing.length === 1 && missing[0] === 'sound');
+      if (followup && previous?.outcome !== 'pending')
+        throw new ProjectError('CONFLICT', '本版没有待补证的审片记录。如需重新审片，可用 evidence=blind。');
+      const aestheticGate = m.kind === 'video' && project.policy?.('planDefaults')?.aestheticGate;
+      const supplement = followup && pendingReviewTemplate(input.projectId, previous, aestheticGate);
+      const missing = followup ? Object.keys(supplement.checks) : [];
+      const soundOnly = input.evidence === 'sound' || (missing.length === 1 && missing[0] === 'sound');
       const dense = input.denseFrames === true || input.denseStart != null;
       need(!(dense && (input.frames != null || input.frameCount != null || soundOnly)), '密集分页不能同时指定抽帧时间点、帧数、声音或镜尾');
       if (dense) need(m.kind === 'video' && duration > 0, '尾帧和密集取证需要有时长的视频');
@@ -1742,16 +1747,16 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           }
         }
       }
-      const blind = input.evidence === 'blind';
       const detailed = input.includeRubric ?? blind;
-      const rules = checklist(soundOnly ? 'audio' : context.kind);
+      const rules = checklist(soundOnly && !followup ? 'audio' : context.kind);
+      if (followup) for (const key of Object.keys(rules)) if (!missing.includes(key)) delete rules[key];
       if (detailed && rules.image) Object.assign(rules.image, IMAGE_RULES);
       if (detailed && rules.sound) Object.assign(rules.sound, JUDGED_RULES.sound);
-      const followup = input.evidence === 'followup' && previous?.outcome === 'pending';
-      const keys = followup ? missing : Object.keys(rules);
+      const requiredScores = followup ? Object.keys(supplement.aestheticScores ?? {}) : aestheticGate ? Object.keys(AESTHETIC_DIMENSIONS) : [];
       return { projectId: project.manifest.projectId, media: { id: m.id, slot: m.slot, number: m.number, state: m.state, kind: m.kind, path: abs(project, m) },
         fileLocation: 'service_host',
-        ...((blind || followup) && { reviewTemplate: reviewTemplate(project.manifest.projectId, m.id, keys, followup && previous.id) }),
+        ...(blind && { reviewTemplate: reviewTemplate(input.projectId, m.id, Object.keys(rules)) }),
+        ...(followup && { reviewTemplate: supplement, followup: {baseReviewId:previous.id, missing} }),
         kit: REVIEW_KIT_VERSION, context, report: { duration: report.duration, video: report.video, audio: report.audio }, findings, frames,
         ...(perception ? { perception } : {}),
         ...(shortCircuit ? { shortCircuit: true, blockingFindings: visualBlockers, shortCircuitReason: 'L1 检出严重画面阻断硬伤（黑场/高频闪烁撕裂），已零抽帧短路拦截以节省视觉审片 Token；如需强制查看抽帧请传 forceFrames=true' } : {}),
@@ -1759,9 +1764,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         ...(winRange ? { window: winRange } : {}),
         ...(denseCoverage && { denseCoverage }), ...(soundOnly && { evidence: 'sound' }),
         ...(aestheticTelemetry ? { aestheticTelemetry } : {}),
-        ...(m.kind === 'video' && project.policy?.('planDefaults')?.aestheticGate && {
-          requiredAestheticScores: Object.keys(AESTHETIC_DIMENSIONS)
-        }),
+        ...(requiredScores.length && {requiredAestheticScores:requiredScores}),
         ...(input.evidence !== 'blind' && (reviewCalibration(project, m) ?? {})),
         ...(transcript ? { transcript } : {}),
         ...(framePairCheck ? { framePairCheck } : {}),
@@ -1771,7 +1774,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         ...(audioWarnings.length ? { audioWarnings } : {}),
         checklist: rules, machineRules: MACHINE_RULES.filter(r => r.applies.includes(context.kind)).map(({ id, level, title }) => ({ id, level, title })),
         thresholds: THRESHOLDS, ...(input.evidence !== 'blind' && { reviews }),
-        next: context.kind === 'asset' ? '看图后用 record_review 提交 checks.image={conclusion,evidence}，按画面写证据，有阻断项须核对。'
+        next: followup ? '用 reviewTemplate 补交已核实的缺项。美学评分为 1–5 分，机器阻断项仅在确属创作要求时逐项说明至少十字依据。'
+          : context.kind === 'asset' ? '看图后用 record_review 提交 checks.image={conclusion,evidence}，按画面写证据，有阻断项须核对。'
           : context.kind === 'audio' || soundOnly ? '听取本版音轨后用 record_review 提交 checks.sound={conclusion,evidence}，证据含实际秒数。'
           : 'record_review 的 checks 按检查项填写结论和证据。pass/fail 需本版秒数，未核验填 unverified。机器阻断例外在 machineOverrides 按编号说明至少十字。' };
     },
@@ -1884,9 +1888,12 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       // A review without a single conclusion says nothing about the take and only uses up the review allowance.
       const concluded = Object.values(input.checks && typeof input.checks === 'object' ? input.checks : {})
         .some(c => c && typeof c === 'object' && typeof c.conclusion === 'string' && c.conclusion.trim());
-      const scoresOnly = input.baseReviewId && !Object.keys(input.checks ?? {}).length &&
-        Object.keys(AESTHETIC_DIMENSIONS).some(key => input.aestheticScores?.[key] != null);
-      if (!concluded && !scoresOnly) throw new ProjectError('INVALID', '审片结论是空的：每一项都没有 conclusion。先用 inspect_review_media 看抽帧或听音，至少对看得到的项写出 pass / fail 和证据秒数；确实看不到或听不到的项写 unverified。');
+      // Empty template fields leave existing evidence untouched.
+      const filled = values => Object.fromEntries(Object.entries(values ?? {}).filter(([,value]) => value != null && value !== ''));
+      const scores = filled(input.aestheticScores);
+      const overrides = filled(input.machineOverrides);
+      const hasScores = Object.keys(AESTHETIC_DIMENSIONS).some(key => Object.hasOwn(scores, key));
+      if (!concluded && !(input.baseReviewId && (hasScores || Object.keys(overrides).length))) throw new ProjectError('INVALID', '审片结论是空的：每一项都没有 conclusion。先用 inspect_review_media 看抽帧或听音，至少对看得到的项写出 pass / fail 和证据秒数；确实看不到或听不到的项写 unverified。');
       let m = resolveMedia(project, input);
       const context = reviewContext(project, m);
       const report = m.kind === 'video' || m.kind === 'image' ? await measured(project, m) : null;
@@ -1908,24 +1915,34 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         ? { ...recordedTranscript, agreement: dialogueAgreement(recordedTranscript.expected, recordedTranscript.text) }
         : null;
       let base;
+      const checks = {...input.checks};
       const inheritedMethods = {};
       if (input.baseReviewId != null) {
         base = project.media.reviewsFor([m.id]).at(-1);
         if (base?.id !== input.baseReviewId || base?.outcome !== 'pending')
           throw new ProjectError('CONFLICT', '补证基准已变更，读取本版最新待核验项');
         for (const key of Object.keys(input.checks ?? {})) need(base.checks[key]?.conclusion === 'unverified', '补证仅接受上次未核验项：' + key);
+        for (const key of Object.keys(scores)) {
+          need(base.aesthetic?.scores?.[key] == null, '补证不能修改已登记的美学评分：' + key);
+        }
+        for (const [id, why] of Object.entries(overrides)) {
+          need(!base.overrides?.[id] && findings.some(f => f.level === 'block' && f.id === id), '补证仅接受未处理的机器阻断项：' + id);
+          need(typeof why === 'string' && why.trim().length >= 10, '机器阻断项须提供不少于 10 个字的依据：' + id);
+        }
         for (const [key, check] of Object.entries(base.checks)) {
-          if (!Object.hasOwn(input.checks ?? {}, key)) inheritedMethods[key] = check.method ?? base.method;
+          if (!checks[key]?.conclusion && !checks[key]?.evidence) {
+            checks[key] = check;
+            inheritedMethods[key] = check.method ?? base.method;
+          }
         }
       }
       const settled = settle(m.kind === 'audio' ? 'audio' : m.kind === 'image' ? 'asset' : context.kind,
-        { ...base?.checks, ...input.checks }, findings, { ...base?.overrides, ...input.machineOverrides }, {
+        checks, findings, { ...base?.overrides, ...overrides }, {
           duration, method, inheritedMethods, denseFramesOk, transcriptCheck, expectedDialogue: context.shot?.line ?? ''
         });
       const pd = project.policy?.('planDefaults') ?? {};
       const murchPriority = pd.murchPriority ?? 'balanced';
-      const scores = input.aestheticScores && typeof input.aestheticScores === 'object' ? input.aestheticScores : null;
-      const aestheticScorecard = scores || base?.aesthetic?.scores
+      const aestheticScorecard = hasScores || base?.aesthetic?.scores
         ? evaluateAestheticScorecard({ ...base?.aesthetic?.scores, ...scores }, { priority: murchPriority })
         : base?.aesthetic ?? null;
       const aestheticGateOn = Boolean(input.enforceAestheticGate ?? pd.aestheticGate);
@@ -1958,6 +1975,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       if (observedAction || base?.observedAction) checksToStore._observedAction = observedAction || base.observedAction;
       if (typeof input.tailState === 'string' && input.tailState.trim())
         checksToStore._tailState=Array.from(input.tailState.trim()).slice(0,400).join('');
+      else if (base?.tailState) checksToStore._tailState = base.tailState;
       const blindObs = [
         observedAction ? `实见动作：${observedAction}` : '',
         typeof input.heardLine === 'string' && input.heardLine.trim() ? `实听台词：${input.heardLine.trim().slice(0, 400)}` : '',
@@ -2240,6 +2258,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         }
         : null;
       return { projectId: project.manifest.projectId, media: m, review,
+        ...(review.outcome === 'pending' && {reviewTemplate:pendingReviewTemplate(input.projectId, review, aestheticGateOn && m.kind === 'video')}),
         ...(savedPerceptualFinding ? { perceptualFinding: savedPerceptualFinding } : {}),
         ...(aestheticScorecard?.evaluated ? { aestheticScorecard } : {}),
         ...(aestheticScorecard?.repairPlan ? { aestheticRepairPlan: aestheticScorecard.repairPlan } : {}),

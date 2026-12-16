@@ -416,11 +416,6 @@ export function compactMcpBody(toolName, args = {}, body) {
     }
     if (Array.isArray(body.reviews)) out.reviews = body.reviews.slice(-1).map(slimReview);
     if (args.evidence === 'followup') {
-      const last = Array.isArray(body.reviews) ? body.reviews.at(-1) : null;
-      if (last && !out.followup) {
-        const missing = Object.entries(last.checks ?? {}).filter(([, c]) => c?.conclusion === 'unverified').map(([k]) => k);
-        out.followup = { baseReviewId: last.id, missing };
-      }
       delete out.reviews;
       if (out.report) {
         const { video: _v, ...rep } = out.report;
