@@ -329,7 +329,7 @@ export const tools = [
   },
   {
     name: 'inspect_review_media', useCase: 'inspectReviewMedia',
-    description: 'Frames. evidence=qc for mediaIds, pair for two videos, seam for a short window, audience for blind A/B.',
+    description: 'Frames. evidence=qc (mediaIds), pair (sync=true aligns audio), seam (window), audience (blind A/B).',
     inputSchema: read({
       mediaId: id, episode, shot: SHOT, use: USE, mode: MODE,
       frames: { type: 'array', items: { type: 'number' } },
@@ -342,7 +342,7 @@ export const tools = [
       forceFrames: { type: 'boolean' },
       dispatchPerception: { type: 'boolean' },
       compareFindingId: id, compareMediaId:id,
-      mediaIds:{type:'array',items:id,maxItems:12},offsetSeconds:{type:'number'},intervalOffset:{type:'integer',minimum:0},
+      mediaIds:{type:'array',items:id,maxItems:12},offsetSeconds:{type:'number'},sync:{type:'boolean'},intervalOffset:{type:'integer',minimum:0},
       evidence: { type: 'string', enum: ['blind', 'followup', 'sound', 'tail', 'audience', 'reuse', 'qc', 'pair', 'seam'] },
       includeDetails: { type: 'boolean' },
       transcribe: { type: 'boolean' },
@@ -373,7 +373,7 @@ export const tools = [
   },
   {
     name: 'compose_episode', useCase: 'composeEpisode',
-    description: 'edit: cutPlan={op:"auto",brief} for local previews, lyrics for timed lyrics, also qc, pair and trace. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). chat_edit: draft by instruction/sessionId. score: music, select id+expectedSelectedId. Compose/verify/export.',
+    description: 'edit cutPlan: auto+brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). chat_edit: draft by instruction/sessionId. score: music, select id+expectedSelectedId. Compose/verify/export.',
     inputSchema: read({
       action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'chat_edit', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit'] },
       includeDetails:{ type:'boolean' },

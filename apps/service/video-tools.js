@@ -5,6 +5,7 @@ import path from 'node:path';
 import {createHash} from 'node:crypto';
 import {ProjectError} from '../../packages/project/index.js';
 import {measure,measureLoudness,probe,run} from '../../packages/media/tools.js';
+import {audioOffset} from '../../packages/media/audio-sync.js';
 import {pairedFrames} from '../../packages/media/paired-frames.js';
 
 const need=(ok,message)=>{if(!ok)throw new ProjectError('INVALID',message)};
@@ -12,21 +13,54 @@ const ms=t=>Math.round(t*1000)/1000;
 const qcKit='local-qc-1',pairKit='paired-frames-1';
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
-async function source(item,signal){
-  const {file,digest}=item;
-  const stamp=()=>{
-    const stat=fs.lstatSync(file,{throwIfNoEntry:false});
-    if(!stat?.isFile())throw new ProjectError('CONFLICT','素材丢失或已替换');
-    return [stat.ino,stat.size,stat.mtimeMs,stat.ctimeMs].join('/');
-  };
-  const before=stamp(),h=createHash('sha256');
-  for await(const data of fs.createReadStream(file,{signal}))h.update(data);
-  const key=h.digest('hex');
+export function sourceStamp(file){
+  const stat=fs.lstatSync(file,{throwIfNoEntry:false,bigint:true});
+  if(!stat?.isFile())throw new ProjectError('CONFLICT','素材丢失或已替换');
+  return [stat.dev,stat.ino,stat.size,stat.mtimeNs,stat.ctimeNs].join('/');
+}
+
+// A second analysis of the same imported file need not read a multi-GB
+// source again. Only cache validated digests, never paths or decoded data.
+const verified=new Map();
+async function verifiedSource({file,digest},signal){
+  signal?.throwIfAborted();
+  const before=sourceStamp(file);
+  let key=digest&&verified.get(before)===digest?digest:null;
+  if(!key){
+    const h=createHash('sha256');
+    for await(const data of fs.createReadStream(file,{signal}))h.update(data);
+    key=h.digest('hex');
+  }
   const verify=()=>{
-    if((digest && key!==digest)||stamp()!==before)throw new ProjectError('CONFLICT','文件发生变化，请重新导入修改版');
+    if((digest && key!==digest)||sourceStamp(file)!==before)throw new ProjectError('CONFLICT','文件发生变化，请重新导入修改版');
   };
   verify();
+  if(digest){
+    verified.set(before,key);
+    if(verified.size>128)verified.delete(verified.keys().next().value);
+  }
   return {key,verify,file};
+}
+
+const active=new WeakMap();
+// One decode per project, source and measurement. Never publish a result if
+// the underlying file changed while FFmpeg was working.
+export async function measureSource(p,a,file,kit,compute){
+  const mark=sourceStamp(file);
+  const cached=p.media.measurement(a.digest,kit);
+  if(cached?.stamp===mark)return {report:cached.report,cached:true};
+  if(!active.has(p))active.set(p,new Map());
+  const jobs=active.get(p),key=[a.digest,mark,kit].join('/');
+  if(jobs.has(key))return {report:await jobs.get(key),cached:true};
+  const work=(async()=>{
+    const src=await verifiedSource({...a,file});
+    const report=await compute();
+    src.verify();
+    p.media.saveMeasurement(a.digest,kit,{stamp:mark,report});
+    return report;
+  })();
+  jobs.set(key,work);
+  try{return {report:await work,cached:false}}finally{jobs.delete(key)}
 }
 
 function summarize(report,loudness){
@@ -90,7 +124,7 @@ export async function localQC(project,ids,resolve,{offset=0,count=8,signal,progr
     try{
       const item=resolve(id);
       need(['audio','video','output'].includes(item.kind),'仅支持视频、声音或导出文件');
-      const {file,key,verify}=await source(item,signal);
+      const {file,key,verify}=await verifiedSource(item,signal);
       let report=project.media.measurement(key,qcKit);
       const cached=!!report;
       if(!report){
@@ -114,13 +148,42 @@ export async function localQC(project,ids,resolve,{offset=0,count=8,signal,progr
   return {qc:{items,failed:items.filter(x=>x.error).length,thresholds:{blackSeconds:.1,freezeSeconds:.5,silenceSeconds:.5,silenceDb:-50}}};
 }
 
-export async function localPair(project,left,right,resolve,{times,offsetSeconds=0}={},inline=false){
+async function syncSources(project,a,b,at){
+  const key=hash(JSON.stringify(['audio-sync-v1',a.key,b.key,Math.max(0,Math.floor(at-30))]));
+  const saved=project.media.measurement(key,'audio-sync-v1');
+  const result=saved??await audioOffset(a.file,b.file,{at});
+  a.verify();b.verify();
+  if(!saved)project.media.saveMeasurement(key,'audio-sync-v1',result);
+  return {...result,cached:!!saved};
+}
+
+export async function syncClocks(project,left,right,at){
+  const [a,b]=await Promise.all([left,right].map(item=>verifiedSource(item)));
+  return syncSources(project,a,b,at);
+}
+
+export async function localPair(project,left,right,resolve,{times,offsetSeconds,sync=false}={},inline=false){
+  need(typeof sync==='boolean'&&!(sync&&offsetSeconds!==undefined),'按声音对齐时请省略手动偏移');
+  if(offsetSeconds===undefined)offsetSeconds=0;
   need(typeof left==='string'&&typeof right==='string'&&left!==right,'请选择两份不同的视频');
   need(Number.isFinite(offsetSeconds)&&Math.abs(offsetSeconds)<=86400,'偏移量须为秒数');
   need(times===undefined||(Array.isArray(times)&&times.length>=1&&times.length<=6&&times.every(Number.isFinite)),'对照请提供 1–6 个时间点');
   const sources=[resolve(left),resolve(right)];
   need(sources.every(s=>['video','output'].includes(s.kind)),'对照仅支持视频和导出版本');
-  const [a,b]=await Promise.all(sources.map(item=>source(item)));
+  const [a,b]=await Promise.all(sources.map(item=>verifiedSource(item)));
+  let alignment;
+  if(sync){
+    need(times===undefined||times.every(t=>t>=0&&t<86400),'原声对齐时间点无效');
+    const center=times?(Math.min(...times)+Math.max(...times))/2:0;
+    alignment=await syncSources(project,a,b,center);
+    if(alignment.state!=='matched')return {sync:alignment};
+    offsetSeconds=alignment.offsetSeconds;
+    const [from,to]=alignment.checked;
+    if(times)need(times.every(t=>t>=from&&t<to),'时间点超出本次原声对齐区间，请分段核对或手动指定偏移');
+    else{
+      times=[.1,.5,.9].map(k=>ms(from+k*(to-from)));
+    }
+  }
   const key=hash(JSON.stringify([pairKit,a.key,b.key,offsetSeconds,times]));
   const relative='.openbacklot/cache/paired/'+key+'.png';
   const preview=path.join(project.root,relative);
@@ -141,14 +204,14 @@ export async function localPair(project,left,right,resolve,{times,offsetSeconds=
     project.media.saveMeasurement(key,pairKit,data);
   }
   a.verify();b.verify();
-  return {pair:{left,right,cached,...(inline?{image:'data:image/png;base64,'+pixels.toString('base64')}:{preview}),...data.meta}};
+  return {...(alignment&&{sync:alignment}),pair:{left,right,cached,...(inline?{image:'data:image/png;base64,'+pixels.toString('base64')}:{preview}),...data.meta}};
 }
 
 // Decode across the cut in one pass. Preserve gaps and the actual edited mix.
 export async function localSeam(project,item,start,end){
   need(['video','output'].includes(item.kind)&&Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&
     end-start>=.04&&end-start<=12.000001,'请选择 0.04–12 秒的视频区间');
-  const {file,key,verify}=await source(item);
+  const {file,key,verify}=await verifiedSource(item);
   const info=await probe(file);
   need(info.video&&end<=info.video.duration+.05,'联看区间超出视频');
   const relative='.openbacklot/cache/seams/'+hash(JSON.stringify(['seam-1',key,start,end]))+'.mp4';

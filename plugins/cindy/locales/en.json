@@ -54,13 +54,13 @@
       }
     },
     "inspect_review_media": {
-      "description": "Local frames. evidence=qc for mediaIds, pair for two videos, seam for a short window, audience for blind A/B."
+      "description": "Local frames. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B)."
     },
     "record_review": {
       "description": "Record timed checks, optional usable highlights and tokenReceipt; use reviewId with tokenReceipt for late usage."
     },
     "compose_episode": {
-      "description": "edit via cutPlan.op=auto and brief for local previews (qc, pair, trace and editing). viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). For interactive editing use complete_task(action=chat_edit). Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select)."
+      "description": "edit cutPlan.op=auto + brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc and trace. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). For interactive editing use complete_task(action=chat_edit). Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select)."
     },
     "production_plan": {
       "description": "Propose, inspect status, bind_board, pause, reopen, or confirm production plans."

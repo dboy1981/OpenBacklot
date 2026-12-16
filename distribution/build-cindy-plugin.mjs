@@ -273,7 +273,7 @@ const en = {
   attach_media: 'Attach file, webMotion, localRepair or previz. With generationId omit operationId. Synchronous file and jobId may include submission.',
   add_shot_note: 'Add a time-anchored note to a media version.',
   workbench_ui: 'Drive open workbench: review, compare(a,b), or focus.',
-  inspect_review_media: 'Local frames. evidence=qc for mediaIds, pair for two videos, seam for a short window, audience for blind A/B.',
+  inspect_review_media: 'Local frames. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B).',
   record_review: 'Record timed checks, optional usable highlights and tokenReceipt; use reviewId with tokenReceipt for late usage.',
   synthesize_voice: 'Synthesize offline macOS TTS candidate for a shot.',
   compose_episode: 'Local FFmpeg compose (preview/trial/final), mixing voice, BGM, subtitles, and loudnorm.',
@@ -410,8 +410,8 @@ function slimSchemaForCindy(toolName, schema) {
 // Keep the base tool list compact. Locales and manuals retain the detailed
 // instructions and the parameter schemas remain identical across languages.
 const shortDescriptions = {
-  approve_version: 'Explicit user confirmation only. Include expectedCurrent.',
-  manage_project: 'create mode=edit. repair_tools set_path/install require userConfirmation + operationId.',
+  approve_version: 'Explicit user consent + expectedCurrent.',
+  manage_project: 'mode=edit. repair_tools set_path/install need userConfirmation + operationId.',
   get_plan: 'Progress/resume.',
   get_writing_guide: 'Reuse knownGuideDigest.',
   get_content: 'Drafts or slices.',
@@ -423,7 +423,7 @@ const shortDescriptions = {
   prepare_generation: 'use=next. Authorized autoReserve.',
   record_generation: 'generationId + jobId.',
   attach_media: 'File + jobId. Authorized dispatchPerception.',
-  inspect_review_media: 'Frames, A/B. qc/pair/seam.',
+  inspect_review_media: 'Frames, A/B, qc/pair(sync)/seam.',
   record_review: 'Checks or usage receipt.',
   open_workbench: 'Review & annotate.'
 };
@@ -444,8 +444,8 @@ composeProps.action = { ...composeProps.action, enum: composeProps.action.enum.f
 cardProps.action = { ...cardProps.action, enum: [...cardProps.action.enum, 'chat_edit'] };
 for (const name of ['instruction', 'sessionId', 'revision']) cardProps[name] = composeProps[name];
 delete composeProps.instruction;
-composeTool.description = 'edit: cutPlan.op=auto + brief, lyrics. qc/batch_qc/pair/trace/seam/repair/patch. Render/export.';
-cardTool.description = 'Cards. chat_edit: episode, instruction, sessionId.';
+composeTool.description = 'edit: cutPlan.op=auto + brief, read/find/pair/recut/patch/lyrics/qc/batch_qc/trace/seam/repair.';
+cardTool.description = 'chat_edit: episode, instruction, sessionId.';
 
 // Answered by the plugin worker itself: where the service runs and whether the credential works.
 manifestTools.push({
@@ -455,7 +455,7 @@ manifestTools.push({
 });
 en.service_status = 'Show local OpenBacklot service status, workspace dir, host credential file, and Node version (starts service if stopped).';
 en.manage_project = 'Projects & config: list, open, create(title,mode=edit for editing supplied footage), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete.';
-en.compose_episode = 'edit via cutPlan.op=auto and brief for local previews (qc, pair, trace and editing). viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). For interactive editing use complete_task(action=chat_edit). Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
+en.compose_episode = 'edit cutPlan.op=auto + brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc and trace. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). For interactive editing use complete_task(action=chat_edit). Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
 en.open_workbench = 'Workbench link & UI: action=open(default, tab=settings|import|kickoff, scope=full|review_only), review|compare(a,b)|focus, or add_note(mediaId+text).';
 en.get_media = 'Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns Shot Worker packet; scans 外部编辑/), episode (format=toon|json), or asset.';
 

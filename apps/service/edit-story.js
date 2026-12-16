@@ -3,6 +3,7 @@
 import {createHash} from 'node:crypto';
 import {ProjectError} from '../../packages/project/index.js';
 import {readIndex,timelineIndex,observations} from './edit-vision.js';
+import {visualSegments} from './edit-picture.js';
 import {clipTimes} from './edit-timeline.js';
 import {mappedCues} from './edit-sound.js';
 import {goalRule,hasProduct} from './edit-goals.js';
@@ -22,7 +23,7 @@ function merge(rows){
 // Empty observations still mean these frames have already been inspected.
 export function storyCoverage(p,s,onGap){
   const active=new Map();
-  for(const c of s.plan.clips){
+  for(const t of clipTimes(s.plan.clips))for(const {source:c} of visualSegments(s.plan.clips[t.clip-1],t)){
     if(!active.has(c.id))active.set(c.id,[]);
     active.get(c.id).push(c);
   }

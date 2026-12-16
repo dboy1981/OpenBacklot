@@ -1,6 +1,9 @@
 // Subtitle timing lives in the original SRT. Each clip keeps only the mapping
 // from its source clock to the timeline where the SRT was enabled.
 import {ProjectError} from '../../packages/project/index.js';
+import {adaptivePauses} from '../../packages/media/pause-detection.js';
+import {measureSource} from './video-tools.js';
+import {paceEvidence} from './edit-beats.js';
 import {run} from '../../packages/media/tools.js';
 import {clipTimes} from './edit-timeline.js';
 
@@ -78,11 +81,15 @@ export function audioChain(c,duration,effects=[],window,fromOrigin=false){
 
 // Decode just the first original audio stream. Neither BGM nor the volume of
 // the rendered mix should decide which source frames are discarded.
-async function silences(p,asset,file){
-  const key='edit-silence-v1';
-  const cached=p.media.measurement(asset.digest,key);
-  if(cached)return cached.ranges;
-  const {stderr}=await run('ffmpeg',['-hide_banner','-nostats','-i',file(asset.id),'-map','0:a:0',
+async function silences(p,asset,file,detection){
+  const key=detection==='strict'?'edit-silence-v2':'edit-room-pauses-v1';
+  const source=file(asset.id);
+  const {report}=await measureSource(p,asset,source,key,()=>detection==='adaptive'
+    ?adaptivePauses(source,asset.duration):strictPauses(source));
+  return report;
+}
+async function strictPauses(source){
+  const {stderr}=await run('ffmpeg',['-hide_banner','-nostats','-i',source,'-map','0:a:0',
     '-af','asetpts=PTS-STARTPTS,silencedetect=n=-45dB:d=0.2','-f','null','-'],{timeoutMs:120000});
   let start;
   const ranges=[];
@@ -90,12 +97,12 @@ async function silences(p,asset,file){
     if(kind==='start')start=Math.max(0,Number(value));
     else if(start!=null){ranges.push([start,Number(value)]);start=null}
   }
-  p.media.saveMeasurement(asset.digest,key,{ranges});
   return ranges;
 }
 
 export async function pauseReport(p,s,spec,file){
-  const {min=.8,keep=.3,apply=false}=spec;
+  const {min=.8,keep=.3,apply=false,detection='adaptive'}=spec;
+  requireValid(['adaptive','strict'].includes(detection),'停顿检测请选择 adaptive 或 strict');
   requireValid(valid(min,.4,60)&&valid(keep,.2,min-.05)&&typeof apply==='boolean',
     '停顿阈值为 0.4–60 秒，保留至少 0.2 秒并短于阈值，apply 须为布尔值');
   const cuts=[],times=clipTimes(s.plan.clips);
@@ -103,7 +110,7 @@ export async function pauseReport(p,s,spec,file){
   for(const [i,c] of s.plan.clips.entries()){
     const asset=s.assets.find(a=>a.id===c.id);
     if(!asset.hasAudio||!c.volume||asset.kind!=='video')continue;
-    if(!cache.has(c.id))cache.set(c.id,await silences(p,asset,file));
+    if(!cache.has(c.id))cache.set(c.id,await silences(p,asset,file,detection));
     for(const [a,b] of cache.get(c.id)){
       // Preserve leading/trailing silence, room tone at both sides and silent B-roll.
       if(a<c.start+.05||b>c.end-.05||(b-a)/c.speed<min)continue;
@@ -112,5 +119,33 @@ export async function pauseReport(p,s,spec,file){
       if(start<end)cuts.push({start,end});
     }
   }
-  return {min,keep,cuts,removed:ms(cuts.reduce((n,r)=>n+r.end-r.start,0))};
+  return {min,keep,detection,cuts,removed:ms(cuts.reduce((n,r)=>n+r.end-r.start,0))};
+}
+
+// Apply the same dialogue/reaction guard to the direct button and polish.
+// A fixed caption clock cannot follow a cut. Keep everything before its last cue.
+export function protectPauses(plan,proposed,cues,visual,{selective=false,protectUntil=0}={}){
+  const {safe,beats}=paceEvidence(proposed.filter(r=>r.start>=protectUntil),cues,visual,selective);
+  const fixedEnd=plan.subtitleMode==='fixed'?Math.max(0,...cues.map(q=>q.end)):0;
+  const overlays=clipTimes(plan.clips).flatMap(t=>{
+    const c=plan.clips[t.clip-1];
+    return (c.visualOverrides??[]).map(o=>({start:t.from+(o.from-c.start)/c.speed,end:t.from+(o.to-c.start)/c.speed}));
+  });
+  const cuts=[];
+  let protectedCount=0,fixed=0;
+  for(const r of safe){
+    if(r.start<fixedEnd||overlays.some(o=>o.start<r.end&&o.end>r.start)){
+      if(r.start<fixedEnd)fixed++;
+      protectedCount++;continue;
+    }
+    let parts=[r];
+    for(const cue of cues){
+      const start=ms(cue.start-.12),end=ms(cue.end+.12);
+      parts=parts.flatMap(v=>v.end<=start||v.start>=end?[v]:
+        [{start:v.start,end:start},{start:end,end:v.end}].filter(x=>x.end-x.start>=.15));
+    }
+    if(parts.length!==1||parts[0]!==r)protectedCount++;
+    cuts.push(...parts);
+  }
+  return {cuts,protectedCount,beats,fixed};
 }

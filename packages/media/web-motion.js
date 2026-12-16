@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { findChrome } from './headless-page.js';
 import { formatFor } from './compose.js';
 import { run, MediaError } from './tools.js';
 
@@ -26,20 +27,7 @@ const escapeHtml = s => String(s ?? '')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
 
-export function findChrome() {
-  const candidates = [
-    process.env.OPENBACKLOT_CHROME,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium',
-    '/usr/bin/google-chrome',
-    '/usr/bin/chromium',
-    '/usr/bin/chromium-browser'
-  ].filter(Boolean);
-  for (const p of candidates) {
-    try { if (fs.existsSync(p)) return p; } catch {}
-  }
-  return null;
-}
+export {findChrome};
 
 export function buildWebMotionHtml(spec = {}, format = formatFor('final', spec.aspectRatio || 'portrait')) {
   if (spec.template === 'custom_html' && typeof spec.html === 'string' && spec.html.trim()) {

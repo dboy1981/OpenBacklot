@@ -14,8 +14,8 @@ OpenBacklot pulls up both takes and the ranges you marked. Your agent checks the
 
 Choose a client on the computer where you keep your footage. Clients connected to the same local workspace share projects, versions, and review decisions.
 
-- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Download DeepSeek ZIP](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.62/dsh-plugin-openbacklot-0.40.62.zip) · [Installation guide](plugins/deepseek/README.md)
-- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Download Cindy plugin](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.62/openbacklot-0.40.62.cindy) · [Beginner guide](plugins/cindy/GUIDE.md)
+- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Download DeepSeek ZIP](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.64/dsh-plugin-openbacklot-0.40.64.zip) · [Installation guide](plugins/deepseek/README.md)
+- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Download Cindy plugin](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.64/openbacklot-0.40.64.cindy) · [Beginner guide](plugins/cindy/GUIDE.md)
 - **Other MCP clients** — [Connect your agent](#connect-an-agent) over stdio. You can also [open the browser workbench](#run-from-source) on its own.
 
 Try this in chat. Your agent can write the script and storyboard before you set up any image or video models.
@@ -49,10 +49,14 @@ Choose **新建纯剪辑项目** (new editing project) on the workbench home pag
 | What you want to change | What to try |
 | --- | --- |
 | A reaction comes too late | Replace two seconds of picture with another take while keeping the dialogue, music, and subtitles. |
-| An interview runs long | Import an SRT file or transcribe locally with Whisper. Audition repeated lines and pauses before trimming them. |
+| Two cameras started at different times | Choose **按原声对齐** to align by shared audio. Drag over a continuous, normal-speed section and preview the other angle with the original sound and subtitles. |
+| You have a still or a frame in mind | Choose **找相似画面** to search other clips by layout and color, without tagging them. Check the actual shot before using it. |
+| An interview runs long | Preview pauses measured against room noise. Timed captions, marked reactions and previously replaced picture protect important beats. |
 | The opening feels slow | Compare cuts that start with the setting, a question, or a reaction. Preview each opening against the original. |
 | You like how another video is cut | Tell the agent to study it as a reference, not to cut it. OB measures where it cuts, holds, and brings sound in, with timecodes, and says what it could not see (no audio track, a cover image only). The reference never enters your material or your exports. |
 | Lyrics drift out of sync | Import LRC lyrics or align them to the vocal track. Correct individual words and reuse the timing across visual styles. |
+
+Audio matching checks up to 60 seconds for a stable offset within ±15 seconds. If the sound is missing or ambiguous, set the in-point manually. Shot scans use frame timestamps and suppress short flashes. These operations run locally. [Editing commands and short progress queries](plugins/cindy/manual/workflow/references/edit.md) are grouped by task.
 
 The workbench currently uses Chinese labels. The [English guide](plugins/cindy/GUIDE.md) walks you through the controls. For editing in English, describe the change to your agent in chat. The workbench’s built-in text shortcuts recognize common Chinese phrases.
 
@@ -87,7 +91,7 @@ For other stdio clients, run `node bin/openbacklot.js host add my-agent`. The te
 
 ## Media tools and project files
 
-- **Rendering** requires FFmpeg and ffprobe. Check for both with `node bin/openbacklot.js host doctor`. Some subtitle and lyric effects also use Chrome or Chromium.
+- **Rendering** requires FFmpeg and ffprobe. Check for both with `node bin/openbacklot.js host doctor`. If FFmpeg lacks its subtitles filter, OB renders the entire SRT track in a single isolated Chrome or Chromium session and reuses repeated captions. Lyric effects can also use this browser.
 - **Transcription** is optional. The built-in Whisper installer supports Apple silicon Macs running macOS 14 or later and Windows x64. You can also import timed subtitles.
 - **Cloud generation** can incur charges. Choose your providers and review which scripts, images, and other materials you authorize them to receive.
 - **Backups** should include the entire project folder under `~/OpenBacklot/`, including the hidden `.openbacklot/` directory with its version history, jobs, and review records.

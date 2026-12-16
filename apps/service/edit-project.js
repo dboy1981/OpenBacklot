@@ -6,7 +6,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {ProjectError,REFERENCE_ONLY,parseSlot} from '../../packages/project/index.js';
 import {detectMedia, MEDIA_TYPES} from '../../packages/production/media-format.js';
-import {probe,run,frameAt,measure} from '../../packages/media/tools.js';
+import {probe,run,frameAt} from '../../packages/media/tools.js';
 import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
 import {allowedRoots} from './media.js';
 import {startBatch,batchPage,runBatch} from './edit-batch.js';
@@ -23,13 +23,15 @@ import {recutPlan} from './edit-recut.js';
 import {storyPlan} from './edit-story.js';
 import {intentPlan} from './edit-intent.js';
 import {polishPlans,inspectCut,compareCuts} from './edit-decisions.js';
+import {roughCut} from './edit-trim.js';
+import {similarShots} from './edit-shots.js';
 import {nextShot,scanShots,searchLibrary,assemble} from './edit-assembly.js';
 import {sheetKey,observationSheet,evidence,storeVisual,observations,timelineIndex,searchIndex,highlight} from './edit-vision.js';
 import {selectPerceptionAgentRoute} from './perception-router.js';
 import {planVariants,voiceRanges} from './edit-variants.js';
 import {scriptLines,scriptPage,selectLines,recognizeTimeline} from './edit-script.js';
 import {Readable} from 'node:stream';
-import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport} from './edit-sound.js';
+import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses} from './edit-sound.js';
 import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
 import {referenceOperation} from './reference-film.js';
 
@@ -94,48 +96,6 @@ function validate(plan,assets){
   return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})})};
 }
 const seconds=plan=>round(plan.clips.reduce((n,c)=>n+(c.end-c.start)/c.speed,0));
-// Allocate a common cap while keeping short shots whole. Within each clip
-// prefer a continuous section away from measured black or frozen frames.
-async function roughCut(p,s,target){
-  const plans=s.plan.clips;
-  need(plans.length && number(target,.1,seconds(s.plan)),'目标时长应在 0.1 秒与当前时长之间');
-  const lens=plans.map(c=>(c.end-c.start)/c.speed);
-  let remaining=target,cap=0;
-  for(const [i,len] of [...lens].sort((a,b)=>a-b).entries()){
-    cap=remaining/(lens.length-i);
-    if(len>=cap)break;
-    remaining-=len;
-  }
-  need(cap>=.1,'目标太短，请先移除部分片段');
-  const clips=[];
-  for(const [i,c] of plans.entries()){
-    if(lens[i]<=cap){clips.push(c);continue}
-    const a=s.assets.find(x=>x.id===c.id),length=cap*c.speed;
-    let start=c.start;
-    if(a.kind==='video'){
-      const cache='edit-analysis-v1';
-      let report=p.media.measurement(a.digest,cache);
-      if(!report){
-        const {video}=await measure(mediaFile(p,s,a.id).path);
-        report={black:video.blackIntervals,freeze:video.freezeIntervals,scenes:video.sceneChanges};
-        p.media.saveMeasurement(a.digest,cache,report);
-      }
-      const center=c.start+(c.end-c.start-length)/2;
-      const points=[center,c.start,c.end-length,...report.black.map(r=>r[1]),...report.freeze.map(r=>r[1]),...report.scenes];
-      let best=Infinity;
-      for(const t of points){
-        if(t<c.start||t+length>c.end+.00001)continue;
-        const overlap=r=>Math.max(0,Math.min(t+length,r[1])-Math.max(t,r[0]));
-        const cost=report.black.reduce((v,r)=>v+3*overlap(r),0)+report.freeze.reduce((v,r)=>v+overlap(r),0)+
-          Math.abs(t-center)*.001+report.scenes.filter(x=>x>t+.05&&x<t+length-.05).length*.15;
-        if(cost<best){best=cost;start=t}
-      }
-    }
-    clips.push({...c,start:round(start),end:Math.min(c.end,round(start+length))});
-  }
-  return {...s.plan,clips};
-}
-
 function commit(p,s,plan,travel=false){
   const next=validate(plan,s.assets);
   if(!travel){
@@ -351,10 +311,51 @@ async function renderVariants(p,s,variants,job){
   }
 }
 
+// Read only the requested job. A stale poll cannot report a newer render
+// as its own or return every prior timeline, take and lyric alignment.
+function editBrief(s,job){
+  const ids=new Set(job?.results??(job?[job.id]:[]));
+  const outputs=(job?s.outputs.filter(o=>ids.has(o.id)):s.outputs.filter(o=>o.revision===s.revision).slice(-1))
+    .slice(0,6).map(({id,revision,mode,duration,file,variant,lyrics})=>({id,revision,mode,duration,file,
+      ...(variant&&{candidate:true}),...(lyrics&&{lyrics:{review:lyrics.review,style:lyrics.style,layout:lyrics.layout,
+        scan:lyrics.scan,anchorCount:lyrics.anchors?.length}})}));
+  const nav=navigation(s);
+  return {mode:'edit',projectId:s.projectId,revision:s.revision,brief:true,duration:seconds(s.plan),
+    clipCount:s.plan.clips.length,assetCount:s.assets.length,outputCount:s.outputs.length,
+    canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,...(s.plan.subtitle&&{subtitleMode:s.plan.subtitleMode}),
+    ...(s.activeLyrics&&{activeLyrics:s.activeLyrics}),...(s.picturePreview?.revision===s.revision&&{lastPreviewId:s.picturePreview.previewId}),
+    ...(outputs.length&&{outputs}),...(job&&{job:{id:job.id,kind:job.kind,state:job.state,step:job.step,
+      ...(job.results&&{results:job.results.slice(0,6)}),recommended:job.recommended,error:job.error,errorCode:job.errorCode}})};
+}
+
+function assetPage(s,{offset=0,count=10,query='',kind}){
+  need(Number.isSafeInteger(offset)&&offset>=0&&Number.isInteger(count)&&count>=1&&count<=30&&
+    typeof query==='string'&&query.length<=200&&(kind===undefined||['video','image','audio','subtitle'].includes(kind)),
+    '素材查询可按文件名和类型筛选，每页 1–30 项');
+  const text=query.trim().normalize('NFKC').toLowerCase();
+  const items=s.assets.filter(a=>(!kind||kind===a.kind)&&a.name.normalize('NFKC').toLowerCase().includes(text));
+  const assets=items.slice(offset,offset+count).map(({id,name,kind,duration,hasAudio,count})=>({id,name,kind,duration,hasAudio,count}));
+  return {projectId:s.projectId,mode:'edit',revision:s.revision,scope:'assets',total:items.length,assets,
+    ...(offset+count<items.length&&{nextOffset:offset+count})};
+}
+
 export function createEditStudio(handle,{routing,resolveReview,notify}={}){
   const jobs=new Map(),busy=new Set(),preparing=new Map();
-  const view=(s)=>{
+  const currentBrief=s=>{
     const job=jobs.get(s.projectId);
+    return editBrief(s,job?.revision===s.revision?job:null);
+  };
+  async function waitForJob(projectId,job,waitMs){
+    need(Number.isInteger(waitMs)&&waitMs>=0&&waitMs<=10000,'等待时间应为 0–10000 毫秒');
+    if(!waitMs||job?.state!=='running'||!job.completion)return;
+    let timer;
+    try{await Promise.race([job.completion,new Promise(resolve=>{timer=setTimeout(resolve,waitMs)})])}
+    finally{clearTimeout(timer)}
+    need(jobs.get(projectId)===job,'任务已变化，请读取当前进度','CONFLICT');
+  }
+  const view=(s)=>{
+    const latest=jobs.get(s.projectId);
+    const job=latest?.revision===s.revision?latest:null;
     const {navigation:internal,drafts,qcBatch,lyricTracks,picturePreview,pictureAdoption,...state}=s;
     if(picturePreview?.revision===s.revision)state.picturePreview=pictureInfo(picturePreview);
     if(lyricTracks)state.lyrics=trackList(s);
@@ -366,7 +367,10 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
   return {
     busy:id=>busy.has(id),close(){for(const j of jobs.values())j.controller.abort()},
     file({projectId,id}){const p=handle(projectId);return mediaFile(p,load(p),id)},
-    read(projectId){return view(load(handle(projectId)))},
+    read(projectId,brief=false){
+      const s=load(handle(projectId));
+      return brief&&s.revision?currentBrief(s):view(s);
+    },
     edit:async function edit({projectId,revision,cutPlan:spec={},mode='preview'},caller,upload){
       const p=handle(projectId);
       need(spec&&typeof spec==='object'&&!Array.isArray(spec),'剪辑指令应为对象');
@@ -384,14 +388,37 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
       const host=caller?.kind==='host';
       if('previewId' in spec){
         need(typeof spec.previewId==='string'&&spec.previewId&&['read','adopt','discard'].includes(op)&&
-          Object.keys(spec).every(k=>['op','previewId'].includes(k)),'请单独指定 previewId，不能同时传入 id 或其他剪辑参数');
-        if(op==='read')return pictureReceipt(p,s,spec.previewId,jobs.get(projectId),host);
+          Object.keys(spec).every(k=>['op','previewId'].includes(k)||op==='read'&&k==='waitMs'),'请单独指定 previewId，不能同时传入 id 或其他剪辑参数');
+        if(op==='read'){
+          const job=jobs.get(projectId);
+          if(spec.waitMs!==undefined)await waitForJob(projectId,job?.id===spec.previewId?job:null,spec.waitMs);
+          const r=pictureReceipt(p,spec.waitMs?load(p):s,spec.previewId,job,host);
+          if(r.state!=='running')return r;
+          const {mode,revision,previewId,state,step}=r;
+          return {projectId,mode,revision,previewId,state,step};
+        }
       }
       need(!('change' in spec)||op==='recut','换画请使用 recut');
       if(op==='auto'){
         need(!caller?.reviewOnly&&!upload,'仅可在可编辑项目中试剪','FORBIDDEN');
         return autoEdit({s,spec,revision,current:()=>jobs.get(projectId),reload:()=>load(p),
           invoke:cutPlan=>edit({projectId,revision:s.revision,cutPlan},caller)});
+      }
+      if(op==='read'&&spec.scope==='assets'){
+        need(Object.keys(spec).every(k=>['op','scope','query','kind','offset','count'].includes(k)),'请将素材检索与进度、时间点查询分开');
+        return assetPage(s,spec);
+      }
+      if(op==='read'&&(spec.brief===true||spec.jobId!==undefined||spec.waitMs!==undefined)){
+        const job=jobs.get(projectId);
+        const {jobId,waitMs=0}=spec;
+        need(spec.at===undefined&&Number.isInteger(waitMs)&&waitMs>=0&&waitMs<=10000&&(!waitMs||jobId),
+          '精简进度只接受任务编号和 0–10000 毫秒等待时间');
+        if(jobId!==undefined)need(typeof jobId==='string'&&job?.id===jobId&&job.revision===s.revision,'任务已变化，请读取当前进度','CONFLICT');
+        if(!jobId)return currentBrief(s);
+        await waitForJob(projectId,job,waitMs);
+        const fresh=waitMs?load(p):s;
+        need(job.revision===fresh.revision&&jobs.get(projectId)===job,'任务已变化，请读取当前进度','CONFLICT');
+        return editBrief(fresh,job);
       }
       if(op==='read' && spec.at!=null){
         const times=clipTimes(s.plan.clips);
@@ -427,6 +454,10 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
           return {mode:'edit',projectId,revision:s.revision,batch,comparison};
         }
         return {mode:'edit',projectId,revision:s.revision,batch,comparison:compareCuts(group,spec.target,spec.goal)};
+      }
+      if(op==='find'&&spec.scope==='similar'){
+        if(revision!=null)need(revision===s.revision,'时间线已变化，请重新读取','CONFLICT');
+        return {mode:'edit',projectId,revision:s.revision,...await similarShots(p,s,spec,id=>mediaFile(p,s,id).path)};
       }
       if(op==='find'&&spec.scope==='library'){
         return {mode:'edit',projectId,revision:s.revision,library:true,...pictureHits(s,spec,searchLibrary(s,observations(p,s),pictureSearch(spec)))};
@@ -540,7 +571,7 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
             dir:()=>folder(p,'试剪'),save:()=>persist(p,s),commit:plan=>commit(p,s,plan),reload:()=>load(p),
             render:(child,variant)=>render(p,s,'preview',child,variant),
             start:(job,work)=>{
-              jobs.set(projectId,job);
+              job.revision=revision; jobs.set(projectId,job);
               pending=true;
               job.completion=work().then(()=>{job.state='done';job.step='换画试片已就绪'},e=>{
                 job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
@@ -558,7 +589,7 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
             start:(kind,work)=>{
               const tmp=fs.mkdtempSync(path.join(folder(p),'lyrics-'));
               const job={id:randomUUID(),kind,state:'running',step:'准备歌词',controller:new AbortController()};
-              jobs.set(projectId,job);
+              job.revision=revision; jobs.set(projectId,job);
               pending=true;
               job.completion=work(job,tmp).then(()=>{
                 job.state='done';job.step=kind==='lyric_align'?'对齐完成':'歌词视频已导出';
@@ -571,11 +602,11 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
         if(op==='batch_qc'){
           const batch=startBatch(s,spec);
           const job={id:batch.id,kind:op,state:'running',step:'准备本机检查',controller:new AbortController()};
-          jobs.set(projectId,job);
+          job.revision=revision; jobs.set(projectId,job);
           s.qcBatch=batch;
           pending=true;
           const resolve=id=>({...(s.assets.find(a=>a.id===id)??s.outputs.find(a=>a.id===id)),file:mediaFile(p,s,id).path});
-          runBatch(p,batch,job,resolve,()=>persist(p,s)).then(()=>{
+          job.completion=runBatch(p,batch,job,resolve,()=>persist(p,s)).then(()=>{
             job.state='done';job.step='已检查 '+batch.items.length+' 份';
           },e=>{
             job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
@@ -621,8 +652,14 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
           return {...view(s),lineEdit:{count,removed}};
         }else if(op==='pauses'){
           const report=await pauseReport(p,s,spec,id=>mediaFile(p,s,id).path);
-          const {cuts,removed,min,keep}=report;
-          const summary={count:cuts.length,removed,min,keep,applied:false,ranges:cuts.slice(0,10)};
+          const {min,keep,detection}=report;
+          const {cuts,protectedCount,beats,fixed}=protectPauses(s.plan,report.cuts,captions(p,s),timelineIndex(s,observations(p,s)));
+          const removed=round(cuts.reduce((n,r)=>n+r.end-r.start,0));
+          const token=createHash('sha256').update(JSON.stringify([projectId,revision,min,keep,detection,cuts])).digest('hex').slice(0,20);
+          if(spec.token!==undefined)need(spec.token===token,'需保留的区间已变化，请重新核对停顿','CONFLICT');
+          const summary={count:cuts.length,removed,min,keep,detection,applied:false,ranges:cuts.slice(0,10),
+            ...(cuts.length&&!spec.apply&&{token}),
+            protectedCount:protectedCount+beats.protectedCount,...(fixed&&{fixed}),...(beats.examples.length&&{examples:beats.examples})};
           if(!spec.apply)return {mode:'edit',projectId,revision:s.revision,duration:seconds(s.plan),pauses:summary};
           if(cuts.length){
             need(cuts.length<=100,'超过 100 处停顿，请提高停顿阈值后重试');
@@ -663,7 +700,7 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
         }else if(op==='patch'){
           const plan=patchPlan(s.plan,spec.changes,plan=>validate(plan,s.assets));
           if(JSON.stringify(plan)!==JSON.stringify(s.plan))commit(p,s,plan);
-        }else if(op==='rough')commit(p,s,await roughCut(p,s,spec.seconds));
+        }else if(op==='rough')commit(p,s,await roughCut(p,s,spec.seconds,captions(p,s),id=>mediaFile(p,s,id).path));
         else if(op==='save'){
           need(spec.plan&&typeof spec.plan==='object'&&!Array.isArray(spec.plan),'缺少剪辑方案');
           const plan={...s.plan,...spec.plan};
@@ -830,10 +867,10 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
           if(existing&&fs.existsSync(path.join(p.root,existing.file)))return {...view(s),output:existing};
           const job={id:randomUUID(),kind:op,state:'running',step:asr?'准备本机转写':'准备导出',controller:new AbortController()};
           if(variants?.[0]?.story?.groupToken)job.multiStory=true;
-          jobs.set(projectId,job);
+          job.revision=revision; jobs.set(projectId,job);
           pending=true;
           const task=variants?renderVariants(p,s,variants,job):asr?transcribe(p,s,job,language):render(p,s,mode,job);
-          job.completion=task.then(()=>{job.state='done';job.step=asr?'转写完成':'导出完成'},e=>{
+          job.completion=task.then(()=>{job.revision=s.revision;job.state='done';job.step=asr?'转写完成':'导出完成'},e=>{
             job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
           }).finally(()=>busy.delete(projectId));
         }else throw new ProjectError('INVALID','未知剪辑操作');

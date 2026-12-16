@@ -2,8 +2,8 @@
 
 只读当前任务所需的章节。以下专题按需打开，沿用当前插件的安装身份。
 
-- 查黑场、静帧、静音、响度或对照两版画面，制作项目用 inspect_review_media 的 evidence=qc 或 pair，按时间窗连看切点用 seam，见 finishing.md。纯剪辑见 edit.md 第 18–24 项。长片批查用 batch_qc，切点联看用 seam，防抖、降噪、人声分离、色彩匹配、主体跟随和遮罩用 repair 试剪。检测只提供证据。
-- 只剪用户提供的素材，创建 mode=edit 的纯剪辑项目，读取 `workflow/references/edit.md`。跳过剧本、分镜和生成。只换画面、留原声用 recut 的 change.kind=picture，见 edit.md 开头。旧 brief 会连声一起换。
+- 质检、对照、切点联看用 inspect_review_media 的 evidence=qc、pair 或 seam。双机位按原声对齐用 pair 加 sync=true。制作项目见 finishing.md，纯剪辑的批查、修复和参考片见 edit-quality.md。
+- 只剪已有素材用 mode=edit，读 `workflow/references/edit.md`，按需选一章。相似画面、保留原声换画见 edit-picture.md，缩短停顿见 edit-speech.md。查进度用 read 加 jobId 和 waitMs。
 - 视频可逐镜用导演自由模式。自动适配保留镜尾结果，直传用 director.prompt，按 requestKey 预留。登记 jobId 时把真实提交稿及公开参数写入 submission，未知留空。按 generationId 回查见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/director.md"})`。
 - 新作品单镜试拍用 `save_content(kind="trial")`，输入格式和送审见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/trial.md"})`。
 - Cindy 的 `get_plan` 默认简报，续拍加 `resume=true`。同会话自动复用未变的镜头资料和写作指南，订单、授权和待审决定实时读取。缺上下文时用 `includeSteps=true` 展开，指南可用 `mode="full"`。失败镜头的精简包若有 `reusable`，先看片核对标记区间，再考虑局部拼接或补拍。

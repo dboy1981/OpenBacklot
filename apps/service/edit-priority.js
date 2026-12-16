@@ -3,6 +3,8 @@
 import {run} from '../../packages/media/tools.js';
 import {storyCoverage} from './edit-story.js';
 import {clipTimes} from './edit-timeline.js';
+import {visualSegments} from './edit-picture.js';
+import {measureSource} from './video-tools.js';
 import {mappedCues} from './edit-sound.js';
 import {isQuestion} from './edit-beats.js';
 
@@ -39,9 +41,11 @@ export function probeWindows(p,s,a,questions=[]){
 }
 
 async function measure(p,a,file,{start,end}){
-  const kit='edit-priority-v1-'+start+'-'+end;
-  const cached=p.media.measurement(a.digest,kit);
-  if(cached)return cached;
+  const kit='edit-priority-v2-'+start+'-'+end;
+  const {report}=await measureSource(p,a,file,kit,()=>sampleMotion(file,start,end));
+  return report;
+}
+async function sampleMotion(file,start,end){
   const {stdout}=await run('ffmpeg',['-v','error','-ss',String(start),'-t',String(ms(end-start)),
     '-i',file,'-map','0:v:0','-an','-vf','fps='+rate+',scale=64:36,format=gray',
     '-frames:v','96','-f','rawvideo','pipe:1']);
@@ -59,10 +63,8 @@ async function measure(p,a,file,{start,end}){
     // A flash back to black should not displace the visible frame.
     if(change>peak&&bright>=size*.01){peak=change;at=i}
   }
-  const result={dark:n>0&&dark===n,moving,peak:ms(peak),
+  return {dark:n>0&&dark===n,moving,peak:ms(peak),
     focus:peak>.3?ms(start+(at+.5)/rate):null};
-  p.media.saveMeasurement(a.digest,kit,result);
-  return result;
 }
 
 // Align a question and its response to source time after trims or speed changes.
@@ -70,12 +72,12 @@ function questionRanges(base,raw,id){
   const cues=mappedCues(base,raw).filter(q=>isQuestion(q.text));
   if(!cues.length)return [];
   const ranges=[];
-  for(const t of clipTimes(base.clips)){
-    const c=base.clips[t.clip-1];
+  for(const t of clipTimes(base.clips))for(const v of visualSegments(base.clips[t.clip-1],t)){
+    const c=v.source;
     if(c.id!==id)continue;
     for(const q of cues){
-      const from=Math.max(t.from,q.end-.2),to=Math.min(t.to,q.end+1);
-      if(from<to)ranges.push({start:c.start+(from-t.from)*c.speed,end:c.start+(to-t.from)*c.speed});
+      const from=Math.max(v.from,q.end-.2),to=Math.min(v.to,q.end+1);
+      if(from<to)ranges.push({start:c.start+(from-v.from)*c.speed,end:c.start+(to-v.from)*c.speed});
     }
   }
   return ranges;

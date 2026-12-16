@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.62",
-  "releaseNotes": "新增 DeepSeek Harness 安装包和通用 MCP 浏览器审核入口。Cindy 插件与 DeepSeek 插件现统一从 dboy1981/OpenBacklot 获取更新，支持在同一工作区接续制作。",
+  "version": "0.40.64",
+  "releaseNotes": "双机位按原声对齐，按图找相似画面，缩短停顿时保护对白。改进切镜、粗剪和字幕渲染，进度、素材和剪辑手册按需读取。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
@@ -38,7 +38,7 @@
   "tools": [
     {
       "name": "approve_version",
-      "description": "Explicit user confirmation only. Include expectedCurrent.",
+      "description": "Explicit user consent + expectedCurrent.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -94,7 +94,7 @@
     },
     {
       "name": "manage_project",
-      "description": "create mode=edit. repair_tools set_path/install require userConfirmation + operationId.",
+      "description": "mode=edit. repair_tools set_path/install need userConfirmation + operationId.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -668,7 +668,7 @@
     },
     {
       "name": "complete_task",
-      "description": "Cards. chat_edit: episode, instruction, sessionId.",
+      "description": "chat_edit: episode, instruction, sessionId.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1169,7 +1169,7 @@
     },
     {
       "name": "inspect_review_media",
-      "description": "Frames, A/B. qc/pair/seam.",
+      "description": "Frames, A/B, qc/pair(sync)/seam.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1257,6 +1257,9 @@
           },
           "offsetSeconds": {
             "type": "number"
+          },
+          "sync": {
+            "type": "boolean"
           },
           "intervalOffset": {
             "type": "integer"
@@ -1408,7 +1411,7 @@
     },
     {
       "name": "compose_episode",
-      "description": "edit: cutPlan.op=auto + brief, lyrics. qc/batch_qc/pair/trace/seam/repair/patch. Render/export.",
+      "description": "edit: cutPlan.op=auto + brief, read/find/pair/recut/patch/lyrics/qc/batch_qc/trace/seam/repair.",
       "parameters": {
         "type": "object",
         "properties": {

@@ -656,7 +656,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
   }
 
   function projectPlan(input, caller) {
-    if(handle(input.projectId).manifest.mode==='edit')return edits.read(input.projectId);
+    if(handle(input.projectId).manifest.mode==='edit')return edits.read(input.projectId,input.includeSteps===false);
     const out = content.getPlan(input);
     const project = handle(input.projectId);
     const open = project.plans.plans().filter(p => ['running', 'paused', 'draft'].includes(p.state));

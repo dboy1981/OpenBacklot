@@ -1319,6 +1319,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     },
     async inspectReviewMedia(input) {
       const project = handle(input.projectId);
+      need(input.sync===undefined||input.evidence==='pair','声音对齐仅用于两版画面对照');
       if(input.evidence==='seam'){
         need(!input.dispatchPerception&&!input.transcribe&&input.frames==null&&input.mediaIds==null&&input.compareMediaId==null&&
           Array.isArray(input.window)&&input.window.length===2,'切点联看需要一个视频和 window=[起秒,止秒]');
@@ -1343,7 +1344,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         }
         need(input.mediaIds==null&&input.intervalOffset==null,'画面对照只需两个版本和取帧时间');
         const left=resolveMedia(project,input);
-        return {...base,...await localPair(project,left.id,input.compareMediaId,resolve,{times:input.frames,offsetSeconds:input.offsetSeconds})};
+        return {...base,...await localPair(project,left.id,input.compareMediaId,resolve,{times:input.frames,offsetSeconds:input.offsetSeconds,sync:input.sync})};
       }
       const m = resolveMedia(project, input);
       if (input.evidence === 'audience') return audienceView(project,m,input);

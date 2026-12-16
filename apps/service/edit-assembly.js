@@ -2,7 +2,9 @@
 // footage removed from it. Never infer an action from a shot change alone.
 import {createHash} from 'node:crypto';
 import {ProjectError} from '../../packages/project/index.js';
-import {run} from '../../packages/media/tools.js';
+import {cutOptions} from '../../packages/media/shot-index.js';
+import {measureSource} from './video-tools.js';
+import {sceneCuts,nearestSample} from './edit-shots.js';
 import {readIndex} from './edit-vision.js';
 import {compileFootageQuery,matchFootage} from '../../packages/production/footage-query.js';
 
@@ -13,26 +15,6 @@ function page(spec){
   const {offset=0,count=12}=spec;
   need(Number.isInteger(offset)&&offset>=0&&Number.isInteger(count)&&count>0&&count<=50,'请指定有效分页范围');
   return {offset,count};
-}
-
-// Only decode the missing window for advice. Reuse a full source scan when available.
-async function sceneCuts(p,a,file,start,end){
-  const full='edit-scenes-v1';
-  const kit=start===0&&end===a.duration?full:full+'-'+start+'-'+end;
-  const saved=p.media.measurement(a.digest,full)??(kit!==full&&p.media.measurement(a.digest,kit));
-  if(saved)return {report:saved,cached:true};
-  const range=kit===full?[]:['-ss',String(start),'-t',String(ms(end-start))];
-  const {stdout}=await run('ffmpeg',['-v','error',...range,'-i',file,'-map','0:v:0','-an','-vf',
-    'setpts=PTS-STARTPTS,scale=256:-2,scdet=threshold=10,metadata=mode=print:key=lavfi.scd.time:file=-',
-    '-f','null','-']);
-  const cuts=[start];
-  for(const m of stdout.toString().matchAll(/lavfi\.scd\.time=([\d.]+)/g)){
-    const t=ms(start+Number(m[1]));
-    if(t-cuts.at(-1)>=.12&&end-t>=.12)cuts.push(t);
-  }
-  const report={cuts};
-  p.media.saveMeasurement(a.digest,kit,report);
-  return {report,cached:false};
 }
 
 export async function nextShot(p,a,file,window,focus){
@@ -63,7 +45,7 @@ export async function scanShots(p,a,file,spec){
       const start=ms(from+(to-from)*j/parts),end=ms(from+(to-from)*(j+1)/parts);
       while(cursor<seen.length&&seen[cursor].end<=start)cursor++;
       const e=seen[cursor];
-      windows.push({shot:i+1,start,end,indexed:!!e&&e.start<=start&&e.end>=end});
+      windows.push({shot:i+1,start,end,keyframe:nearestSample(report.samples,start,end),indexed:!!e&&e.start<=start&&e.end>=end});
     }
   }
   return {id:a.id,cached,shots:report.cuts.length,total:windows.length,
@@ -96,23 +78,12 @@ export function searchLibrary(s,index,spec){
     hits:rows.slice(offset,offset+count).map(({rank,level,firstTime,lastTime,...hit})=>hit)};
 }
 
-// Measure real adjacent-frame luma changes around the sampled boundary.
-// Prefer a hard edit or a nearby quiet frame. Never trim observed evidence.
+// Prefer a confirmed transition or a nearby quiet frame. Never trim observed evidence.
 async function edge(p,a,file,t,from,to){
   if(t===0||t===a.duration||to-from<.04)return t;
-  const kit='edit-edge-v1-'+t;
-  let frames=p.media.measurement(a.digest,kit);
-  if(!frames){
-    const left=Math.max(0,t-.5);
-    const {stdout}=await run('ffmpeg',['-v','error','-copyts','-start_at_zero','-ss',String(left),'-t','1',
-      '-i',file,'-map','0:v:0','-an','-vf','scale=160:-2,signalstats,metadata=mode=print:key=lavfi.signalstats.YDIF:file=-','-f','null','-']);
-    frames=[...stdout.toString().matchAll(/pts_time:([\d.e+-]+)\s+lavfi\.signalstats\.YDIF=([\d.e+-]+)/g)]
-      .slice(1).map(m=>({time:ms(Number(m[1])),motion:Number(m[2])}));
-    p.media.saveMeasurement(a.digest,kit,frames);
-  }
-  const score=f=>Math.abs(f.time-t)*3+(f.motion>28?-10:Math.min(f.motion,12));
-  return frames.filter(f=>f.time>=from&&f.time<=to&&Math.abs(f.time-t)<=.32)
-    .sort((x,y)=>score(x)-score(y))[0]?.time??t;
+  const {report}=await measureSource(p,a,file,'edit-edge-v2-'+t,()=>cutOptions(file,t,a.duration));
+  const score=f=>Math.abs(f.time-t)*3+(f.cut?-10:Math.min(f.motion,12));
+  return report.filter(f=>f.time>=from&&f.time<=to).sort((x,y)=>score(x)-score(y))[0]?.time??t;
 }
 
 export async function assemble(p,s,base,index,spec,file){

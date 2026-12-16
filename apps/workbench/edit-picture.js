@@ -7,7 +7,7 @@ const bar=(...nodes)=>h('div',{class:'ed-bar'},nodes);
 export function picturePanel({state,ui,button,choose,wrap,url,running,submit}){
   const preview=running&&state.job.kind==='picture'?null:state.picturePreview;
   if(ui.revision!==state.revision){ui.revision=state.revision;ui.selection=null}
-  const selection=ui.selection??preview;
+  let selection=ui.selection??preview;
   const panel=h('details',{class:'ed-timeline ed-picture',open:!!preview||!!ui.open},
     h('summary',{text:preview?'只换画面 · 试片已就绪':'只换画面 · 保留底版声音和字幕'}));
   panel.ontoggle=()=>{ui.open=panel.open};
@@ -26,7 +26,29 @@ export function picturePanel({state,ui,button,choose,wrap,url,running,submit}){
     const start=number(prior?.range[0]??0),end=number(prior?.range[1]??Math.min(2,batch?group[0].duration:state.duration)),at=number(prior?.source.at??0);
     const player=h('video',{controls:true,muted:true,playsInline:true,preload:'metadata','aria-label':'来源画面定位'});
     const description=h('p',{class:'small'});
+    const syncNote=h('div',{class:'small muted'});
     const ref=key=>key.startsWith('v')?group[Number(key.slice(1))]:videos.find(v=>v.id===key);
+    const fill=h('span'),rail=h('div',{class:'ed-picture-range','aria-hidden':true},fill);
+    const lengthOf=()=>base.value==='timeline'?state.duration:ref(base.value).duration;
+    const timeAt=e=>{
+      const box=rail.getBoundingClientRect();
+      return sec(Math.max(0,Math.min(1,(e.clientX-box.left)/box.width))*lengthOf());
+    };
+    let anchor;
+    rail.onpointerdown=e=>{
+      if(running||!e.isPrimary||e.button!==0)return;
+      rail.setPointerCapture(e.pointerId);
+      const t=timeAt(e),epsilon=lengthOf()*12/rail.clientWidth;
+      const a=start.valueAsNumber,b=end.valueAsNumber;
+      anchor=Math.abs(t-a)<epsilon?b:Math.abs(t-b)<epsilon?a:t;
+    };
+    rail.onpointermove=e=>{
+      if(anchor===undefined||!rail.hasPointerCapture(e.pointerId))return;
+      const t=timeAt(e);
+      if(t===anchor)return;
+      start.value=Math.min(anchor,t);end.value=Math.max(anchor,t);update();
+    };
+    rail.onlostpointercapture=()=>{anchor=undefined};
     function load(){
       player.onloadedmetadata=()=>{if(at.valueAsNumber>0)player.currentTime=at.valueAsNumber};
       player.src=url(ref(source.value).id);
@@ -34,7 +56,9 @@ export function picturePanel({state,ui,button,choose,wrap,url,running,submit}){
     }
     function update(){
       const a=start.valueAsNumber,b=end.valueAsNumber,t=at.valueAsNumber;
-      const length=base.value==='timeline'?state.duration:ref(base.value).duration;
+      const length=lengthOf();
+      fill.style.left=(length&&a>=0?Math.min(100,a/length*100):0)+'%';
+      fill.style.width=(length&&b>a&&a>=0?Math.max(0,(Math.min(length,b)-a)/length*100):0)+'%';
       const limit=ref(source.value).duration;
       const gap=sec(t+b-a-limit);
       const invalid=!(a>=0&&b>a&&b<=length&&t>=0);
@@ -42,29 +66,38 @@ export function picturePanel({state,ui,button,choose,wrap,url,running,submit}){
         gap>0?'来源还缺 '+gap+' 秒。请选择更早的起点或更长的素材。':
         '底版 '+a+'–'+b+' 秒换为来源 '+t+'–'+sec(t+b-a)+' 秒。原声、配乐、字幕和总时长沿用底版。';
       windowButton.disabled=fullButton.disabled=running||invalid||gap>0;
+      syncButton.hidden=base.value!=='timeline'||source.value.startsWith('v')||videos.length<2;
+      syncButton.disabled=running||!(a>=0&&b>a&&b<=length)||!ref(source.value).hasAudio;
+      syncNote.hidden=syncButton.hidden;
+      syncNote.textContent=ref(source.value).hasAudio?'两路录到相同声音时，可自动计算来源起点。':'来源没有音轨，请手动设置起点。';
     }
-    function request(preview){
+    function request(preview,sync=false){
       const version=key=>Number(key.slice(1))+1;
       const args={preview,...(batch&&{batch}),change:{kind:'picture',
         base:base.value==='timeline'?{timeline:true}:{version:version(base.value)},
         range:[start.valueAsNumber,end.valueAsNumber],
         source:{...(source.value.startsWith('v')?{version:version(source.value)}:{assetId:source.value}),at:at.valueAsNumber}}};
       ui.selection={...args.change,batch};ui.batch=batch;
+      if(sync)args.change.source={assetId:source.value,sync:true};
       return submit('recut',args);
     }
     const windowButton=button('试播这段',()=>request('window'),running,'primary');
+    const syncButton=button('按原声对齐并试播',()=>request('window',true),running);
     const fullButton=button('试播全片',()=>request('full'),running);
     at.onchange=()=>{if(Number.isFinite(at.valueAsNumber))player.currentTime=at.valueAsNumber};
     const chooser=batchIds.length?wrap('来源批次',choose([['','仅素材库'],...batchIds.map((id,i)=>[id,'第 '+(i+1)+' 组'])],batch??'',setup)):null;
-    form.replaceChildren(h('div',{},bar(chooser,wrap('底版',base)),bar(wrap('开始秒数',start),wrap('结束秒数',end)),
+    form.replaceChildren(h('div',{},bar(chooser,wrap('底版',base)),
+      h('span',{class:'small muted',text:'在底版时间线上拖选区间，也可输入秒数'}),rail,bar(wrap('开始秒数',start),wrap('结束秒数',end)),
       wrap('换入画面',source),bar(wrap('来源起点',at),button('取播放头位置',()=>{at.value=sec(player.currentTime);update()})),
-      description,bar(windowButton,fullButton)),player);
+      description,syncNote,bar(windowButton,syncButton,fullButton)),player);
     load();
   }
   const initial=ui.batch??selection?.batch;
   if(videos.length)setup(batchIds.includes(initial)?initial:null);
   else form.append('请先导入视频。');
   panel.append(form);
+  if(ui.warning)panel.append(h('p',{role:'status',text:ui.warning+(preview?' 下方为上一次试片。':'')}));
+  if(preview?.sync)panel.append(h('p',{class:'small',text:'按原声对齐 · 另一机位偏移 '+preview.sync.offsetSeconds+' 秒 · '+preview.sync.windows+' 段吻合'}));
   if(preview){
     const {previewId,windows,range}=preview;
     const player=h('video',{controls:true,playsInline:true,preload:'metadata','aria-label':'换画对照'});
@@ -89,7 +122,8 @@ export function picturePanel({state,ui,button,choose,wrap,url,running,submit}){
       player,bar(button('应用换画',()=>submit('adopt',{previewId}),running,'primary'),button('放弃试片',()=>submit('discard',{previewId}),running)));
     show(current,role);
   }
-  return {panel,open:batch=>{
+  return {panel,open:(batch,entry)=>{
+    if(entry)selection=ui.selection=entry;
     if(videos.length)setup(batch);
     ui.batch=batch;ui.open=true;panel.open=true;panel.scrollIntoView({block:'start'});
   }};

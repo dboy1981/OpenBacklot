@@ -345,6 +345,9 @@ test('两版失败镜头按实测时间先走本机拼镜，旧方案失效，�
   const seam=await inspect({evidence:'seam',mediaId:a.id,window:[.1,.7]});
   assert.ok(seam.seam?.preview&&seam.seam.duration>.5,JSON.stringify(seam).slice(0,260));
   assert.ok((await inspect({evidence:'seam',mediaId:a.id,window:[0,22]})).error);
+  const noAudio=await inspect({evidence:'pair',mediaId:a.id,compareMediaId:b.id,sync:true});
+  assert.equal(noAudio.sync?.state,'uncertain',JSON.stringify(noAudio).slice(0,350));
+  assert.equal(noAudio.pair,undefined);
   const paired=await inspect({evidence:'pair',mediaId:a.id,compareMediaId:b.id,frames:[.5,1.5],offsetSeconds:-.2});
   assert.equal(paired.pair?.rows.length,2,JSON.stringify(paired).slice(0,350));
   assert.ok(fs.existsSync(paired.pair.preview));

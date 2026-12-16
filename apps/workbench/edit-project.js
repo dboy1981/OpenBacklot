@@ -88,9 +88,12 @@ function reviewPanel(src,player,choices,send,button){
   panel.append(controls);
   if(choices.length&&src.kind!=='audio'){
     const pick=choose(choices.map(c=>[c.id,c.name||label(c)]),choices[0].id,()=>result.replaceChildren());
-    const offset=h('input',{type:'number',step:.01,value:0,min:-86400,max:86400});
-    const compare=button('并排取帧',()=>work('正在对齐两版画面…',async()=>{
-      const {pair}=await send('pair',{id:src.id,compareId:pick.value,offsetSeconds:offset.valueAsNumber});
+    const offset=h('input',{type:'number',step:.001,value:0,min:-86400,max:86400});
+    const compare=sync=>work(sync?'正在用原声校准两版时间…':'正在对齐两版画面…',async()=>{
+      const {pair,sync:alignment}=await send('pair',{id:src.id,compareId:pick.value,
+        ...(sync?{sync:true}:{offsetSeconds:offset.valueAsNumber})});
+      if(!pair)return [h('p',{text:alignment.reason+'。保留原偏移，可手动调整。'})];
+      if(alignment)offset.value=alignment.offsetSeconds;
       // Decode the local response without a data: image request under the workbench CSP.
       const bytes=Uint8Array.from(atob(pair.image.split(',')[1]),c=>c.charCodeAt(0));
       const bitmap=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
@@ -98,11 +101,14 @@ function reviewPanel(src,player,choices,send,button){
         'aria-label':'左列为当前视频，右列为对照视频，按时间从上到下排列'});
       canvas.getContext('2d').drawImage(bitmap,0,0);
       bitmap.close();
-      return [h('div',{class:'ed-pair-labels'},h('span',{text:src.name||label(src)}),h('span',{text:pick.selectedOptions[0].textContent})),
+      return [...(alignment?[h('p',{class:'small',text:'右侧偏移 '+alignment.offsetSeconds+' 秒 · '+alignment.windows+
+          ' 段原声吻合 · 核对区间 '+alignment.checked.join('–')+' 秒。请再核对口型。'})]:[]),
+        h('div',{class:'ed-pair-labels'},h('span',{text:src.name||label(src)}),h('span',{text:pick.selectedOptions[0].textContent})),
         canvas,
         h('div',{class:'ed-bar'},pair.rows.map((r,i)=>button('第 '+(i+1)+' 行 · '+sec(r.left)+' / '+sec(r.right),()=>seek(r.left))))];
-    }));
-    controls.append(wrap('右侧对照',pick),wrap('右侧偏移 / 秒',offset),compare);
+    });
+    controls.append(wrap('右侧对照',pick),wrap('右侧偏移 / 秒',offset),
+      button('按原声对齐',()=>compare(true)),button('并排取帧',()=>compare(false)));
     offset.oninput=()=>result.replaceChildren();
   }
   panel.append(result);
@@ -369,12 +375,14 @@ export async function editProject(project){
       button('缩短停顿',()=>perform(async()=>{
         root.querySelector('.ed-status').textContent='正在本机检测原声停顿…';
         const {pauses}=await send('pauses');
-        if(!pauses.count)return toast('未发现至少 0.8 秒的片段内部静音');
+        if(!pauses.count)return toast(pauses.fixed?'固定字幕会错位，未缩短停顿。可先改为跟随剪辑。':
+          pauses.protectedCount?'已保留对白、反应或换画区间，未发现其他可缩短的停顿':'没有检测到可安全缩短的内部停顿');
         const ranges=pauses.ranges.map(r=>Number(r.start.toFixed(2))+'–'+sec(r.end)).join('、');
-        const message='检测到 '+pauses.count+' 处内部静音，每处保留 0.3 秒。将同时剪掉对应画面和原声，可撤销。'+
+        const message='按原声底噪找到 '+pauses.count+' 处可缩短停顿，各保留至少 0.3 秒。将同时剪掉画面和原声，可撤销。'+
+          (pauses.protectedCount?'已保护 '+pauses.protectedCount+' 处对白、反应或换画。':'')+
           (pauses.count>10?'前 10 处为 ':'删除区间为 ')+ranges+'。';
         if(await confirmDialog('预计缩短 '+sec(pauses.removed),message,'应用剪辑')){
-          state=await send('pauses',{apply:true});
+          state=await send('pauses',{apply:true,token:pauses.token});
           toast('已缩短 '+sec(state.pauses.removed)+'，请试播核对');
         }
       }),running||!plan.clips.some(c=>c.volume&&asset(c.id)?.hasAudio)),
@@ -636,6 +644,33 @@ export async function editProject(project){
         }));
       }catch(e){showError(e)}
     };
+    async function similar(page=0,at){
+      const token=++request;
+      at??=media.kind==='image'?0:Math.min(media.duration-.001,player.querySelector('video')?.currentTime??0);
+      results.replaceChildren('正在本机比较构图和颜色…');
+      try{
+        const r=await send('find',{scope:'similar',id:media.id,at,offset:page});
+        if(token!==request)return;
+        results.replaceChildren(h('p',{class:'small muted',text:r.reason??('参考 '+sec(r.at)+' · 本页检查 '+r.scanned+
+          ' 段，复用 '+r.cached+' 段。'+(r.hits.length?'按画面相似度排序，动作和人物请看片确认。':'没有找到相似画面。'))}));
+        for(const hit of r.hits){
+          const thumb=h('video',{controls:true,muted:true,playsInline:true,preload:'metadata',src:url(hit.id),'aria-label':hit.name});
+          thumb.onloadedmetadata=()=>{thumb.currentTime=hit.at};
+          results.append(h('div',{class:'ed-line ed-similar'},thumb,h('div',{},
+            h('strong',{text:hit.name+' · '+sec(hit.at)}),
+            h('div',{class:'muted small',text:'镜头 '+hit.start+'–'+hit.end+' 秒'}),
+            button('用此画面试剪',()=>{
+              const t=plan.clips.slice(0,active).reduce((v,c)=>v+(c.end-c.start)/c.speed,0);
+              const c=plan.clips[active],local=player.querySelector('video')?.currentTime;
+              const from=Number((t+(c.id===media.id&&local>=c.start&&local<c.end?(local-c.start)/c.speed:0)).toFixed(3));
+              const to=Number(Math.min(state.duration,from+Math.min(2,hit.available)).toFixed(3));
+              picture.open(null,{base:{timeline:true},source:hit.source,range:[from,to]});
+            },running||!n||hit.available<.04))));
+        }
+        if(page||r.nextOffset!=null)results.append(h('div',{class:'ed-bar'},
+          page?button('从头查找',()=>similar(0,at)):null,r.nextOffset!=null?button('继续查找',()=>similar(r.nextOffset,at)):null));
+      }catch(e){if(token===request){results.replaceChildren('查找未完成');showError(e)}}
+    }
     const scan=async(page=0)=>{
       const token=++request;
       results.replaceChildren('正在本机检测镜头切换…');
@@ -645,6 +680,10 @@ export async function editProject(project){
         results.replaceChildren(h('p',{class:'small muted',text:r.shots+' 个镜头 · '+r.total+' 个分析区间 · '+r.pending+' 个待标注'+(r.cached?' · 已复用扫描结果':'')}));
         for(const w of r.windows)results.append(h('div',{class:'ed-line'},
           h('span',{text:'镜头 '+w.shot+' · '+w.start+'–'+w.end+' 秒'}),
+          w.keyframe!=null?button('看代表帧',()=>{
+            const el=player.querySelector('video');
+            if(el){el.pause();el.currentTime=w.keyframe;el.scrollIntoView({block:'nearest'})}
+          }):null,
           button('试剪区间',()=>preview([{id:media.id,start:w.start,end:w.end}]),running),
           button(w.indexed?'已标注':'标注区间',()=>analyze(w),running||w.indexed)));
         if(r.total>10)results.append(h('div',{class:'ed-bar'},button('上一页',()=>scan(page-10),!page),
@@ -652,6 +691,7 @@ export async function editProject(project){
       }catch(e){results.replaceChildren('扫描未完成');showError(e)}
     };
     finder.append(h('div',{class:'ed-bar'},box,filter,button('查询',submit),
+      button('找相似画面',()=>similar(),running||!['video','image'].includes(media?.kind)),
       button('扫描镜头',()=>scan(),running||media?.kind!=='video'),button('按动作组接',join,running||!assets.length),
       button('标注选中素材',()=>analyze(),running||!['image','video'].includes(media?.kind))),results);
     finder.ontoggle=()=>{findOpen=finder.open;if(findOpen&&!results.childNodes.length)search()};
@@ -663,6 +703,8 @@ export async function editProject(project){
       const result=await send(op,args);
       state=op==='recut'?await api(route):result;
       pictureUi.open=op==='recut';
+      pictureUi.warning=result.sync?.state==='uncertain'?result.sync.reason+'。本次未试剪，可手动指定起点。':'';
+      if(result.sync?.state==='matched')pictureUi.selection={base:result.base,source:result.source,range:result.range,batch:result.batch};
       if(op==='adopt')toast('已应用换画，可撤销');
     })});
     root.replaceChildren(top,h('div',{class:'ed-grid'},bin,monitor,settings),lyrics,...(batch?[batch]:[]),finder,script,timeline,picture.panel,versions);

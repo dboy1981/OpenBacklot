@@ -331,27 +331,36 @@ function nextFor(name, args, r, inlineCards) {
     return finished('批次进度与失败数见 qcBatch，未完成项可用 resumeId 续查。');
   }
   if(r?.qc)return finished('本机检测完成。黑场、静帧和静音区间仅供复核，未改片或登记审片结论。');
+  if(r?.sync?.state==='uncertain')return finished(r.sync.reason+'。未调整时间或生成试片。');
+  if(r?.pair&&r.sync)return finished('已按原声对齐。右侧时间为左侧加 offsetSeconds，请核对画面。');
   if(r?.pair)return finished('对照图每行左、右对应两版。rows 给出实际取帧秒数，未评判优劣。');
   if(r?.trace)return finished('已按剪辑时间线换算原片区间，切点处可能有编码帧间偏差。');
   if(r?.mode==='edit'){
     const scope={projectId:r.projectId,episode:1,action:'edit'};
+    if(r.similar)return finished(r.reason??'按构图和颜色找近似画面。核对 at 的实帧后可用 source 换画。');
+    if(r.scope==='assets')return finished(r.total?'按素材编号取帧或剪辑。':'没有匹配的素材。');
+    if(r.brief===true&&r.job?.state!=='running'&&!r.job?.kind?.startsWith('lyric_')){
+      if(r.job?.state==='cancelled'||r.job?.state==='failed')return finished(r.job.error??'任务已停止。');
+      if(r.job?.kind==='picture'&&r.lastPreviewId)return call('取回本次试片。','compose_episode',{...scope,cutPlan:{op:'read',previewId:r.lastPreviewId}});
+      return finished(r.job?.state==='done'?'任务已完成。':'已读取剪辑摘要。');
+    }
     if(r.hits&&args.cutPlan?.forPicture)return finished('source 可直接作为换画来源。observed 是标注跨度，available 是从该点到原片结束的秒数。');
     if(r.previewId){
-      if(r.state==='running')return call('正在本机渲染换画对照。','compose_episode',{...scope,cutPlan:{op:'read',previewId:r.previewId}});
+      if(r.state==='running')return call('正在本机渲染换画对照。','compose_episode',{...scope,cutPlan:{op:'read',previewId:r.previewId,waitMs:5000}});
       return finished(r.state==='done'?'可对照两版进出点。选定后用 adopt 和 previewId 应用，放弃用 discard。':'试播未完成，时间线未修改。');
     }
     if(r.state==='estimate'&&r.preserved)return finished('已核对换画范围。使用相同 change 加 preview="window" 可局部试播。');
     if(r.lyrics?.output?.lyrics)return finished('歌词视频已在成片栏。复用原时间轴即可换动效。');
     if(r.lyrics?.token)return agent('用 lyrics 的 read 按需核对逐词时间，correct 修正后用最新 token 执行 render。');
     if(r.job?.kind?.startsWith('lyric_')){
-      if(r.job.state==='running')return call('本机正在处理歌词，直接读回进度。','compose_episode',{...scope,cutPlan:{op:'read'}});
+      if(r.job.state==='running')return call('查询歌词任务。','compose_episode',{...scope,cutPlan:{op:'read',jobId:r.job.id,waitMs:5000}});
       if(r.job.state==='failed'||r.job.state==='cancelled')return agent('歌词任务已停止，核对 job.error，不自动重试。');
       if(r.job.kind==='lyric_align')return call('按需读取时间轴，review 表示需要核对的词。','compose_episode',
         {...scope,revision:r.revision,cutPlan:{op:'lyrics',action:'read',id:r.activeLyrics}});
       const lyrics=r.outputs?.find(o=>o.id===r.job.results?.[0])?.lyrics;
       return finished('歌词视频在 outputs，按 job.results 查回本次成片。'+
         (lyrics?.review?'有 '+lyrics.review+' 个待核对单元，可用 lyrics.correct 逐词修正。':'')+
-        (lyrics?.layout==='panels'?'原速分屏已导出，核对上下裁切和歌词描边。':lyrics?.layout==='gap-panels'?'清晰卡点已导出，演唱画面分段变速，前奏和间奏使用分屏。':lyrics?.style==='layer'?'已保持背景原速，按 '+lyrics.anchors.length+' 个匹配点移动歌词。请核对描边、原字残留及背景修补。':lyrics?.style==='original'?'已按 '+lyrics.anchors.length+' 个匹配点分段调整原视频速度，请核对连唱与间奏。':lyrics?.scan==='detected'?'已用实色歌词条覆盖原词，请检查画面遮挡。':lyrics?.scan?'未确认画面原词，未自动遮挡。':''));
+        (lyrics?.layout==='panels'?'原速分屏已导出，核对上下裁切和歌词描边。':lyrics?.layout==='gap-panels'?'清晰卡点已导出，演唱画面分段变速，前奏和间奏使用分屏。':lyrics?.style==='layer'?'已保持背景原速，按 '+(lyrics.anchorCount??lyrics.anchors?.length??0)+' 个匹配点移动歌词。请核对描边、原字残留及背景修补。':lyrics?.style==='original'?'已按 '+(lyrics.anchorCount??lyrics.anchors?.length??0)+' 个匹配点分段调整原视频速度，请核对连唱与间奏。':lyrics?.scan==='detected'?'已用实色歌词条覆盖原词，请检查画面遮挡。':lyrics?.scan?'未确认画面原词，未自动遮挡。':''));
     }
     if(r.auto){
       const {state,jobId,token}=r.auto;
@@ -388,7 +397,7 @@ function nextFor(name, args, r, inlineCards) {
     if(r.reused&&r.output?.variant?.story)return agent('已复用同一版粗剪试片，直接查看 output，不重复导出。');
     if(r.job?.state==='running'&&(r.job.kind==='recut'||r.job.multiStory||r.batch&&r.job.kind==='story'))return call('用原批次直接查回比较结果，不用读取整条时间线。','compose_episode',{...scope,cutPlan:{op:'compare',batch:r.job.id}});
     if(r.batch&&['story','recut'].includes(r.job?.kind)&&r.job.state!=='done')return agent('这批试剪已停止，核对 job.error，不自动重提。');
-    if(r.job?.state==='running')return call('本机正在处理，读取原任务进度。','compose_episode',{...scope,cutPlan:{op:'read'}});
+    if(r.job?.state==='running')return call('查询本次任务。','compose_episode',{...scope,cutPlan:{op:'read',jobId:r.job.id,waitMs:5000}});
     if(r.intent)return agent(r.intent.changed?'检查具体变化和未执行项。按同一 brief 和 token 试剪，保留原时间线。':'本次没有可执行的改动，请核对 notes，不要重复渲染。');
     if(r.comparison?.ranks?.length>1&&r.comparison.ranks[0].version)return agent(r.comparison.reason+'。版本号按 version，不按分数。同区间声画一起换用 recut、batch 和 brief。保留原声用 recut、batch 和 change.kind=picture。');
     if(r.comparison)return agent(r.comparison.reason+'。按 issues 的 at 秒试听或看切点，用户选定后才应用。');
@@ -406,7 +415,7 @@ function nextFor(name, args, r, inlineCards) {
     if(r.lines)return agent(r.total?'按句子编号选择要删的内容，用 cutLines 传 lines 和当前 revision。重点复核 review 标记。':r.asr?.available?'可用 transcribe 离线识别原声，或导入 SRT。':'请导入带时间码的 SRT。');
     if(r.lineEdit)return agent('已按句剪掉对应音画，句子编号已更新。可试播或撤销。');
     if(r.cues)return agent('这是当前成片的字幕时间，按 offset 分页查看。');
-    if(r.pauses)return agent(r.pauses.applied?'已缩短停顿，可试播或撤销。':r.pauses.count?'检测到原声静音，确认需要缩短后沿用当前 revision 和阈值，设 apply=true。':'没有符合条件的内部停顿，时间线未改动。');
+    if(r.pauses)return agent(r.pauses.applied?'已缩短停顿，可试播或撤销。':r.pauses.count?'已定位停顿。沿用 revision、token 和检测参数，apply=true 应用。':'没有符合条件的内部停顿，时间线未改动。');
     if(r.clips&&r.at!=null)return agent('已定位成片时间和原素材时间，可按片段序号或成片秒数提交 patch。');
     if(r.sample)return agent('按本机画面和时间码核对取舍，按当前时间线保存。');
     if(!r.plan)return call('纯剪辑已就绪。按 workflow/references/edit.md 导入用户素材，不走剧本或生成。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});

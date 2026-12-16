@@ -3,17 +3,14 @@
 import {run} from '../../packages/media/tools.js';
 import {ProjectError} from '../../packages/project/index.js';
 import {clipTimes,patchPlan} from './edit-timeline.js';
-import {pauseReport,mappedCues} from './edit-sound.js';
-
+import {pauseReport,protectPauses,mappedCues} from './edit-sound.js';
 import {goalRule,goalEvidence} from './edit-goals.js';
-import {paceEvidence} from './edit-beats.js';
 import {timelineIndex,observations} from './edit-vision.js';
 
 const ms=t=>Math.round(t*1000)/1000;
 const paceRules={calm:{keep:.65,min:1.05,short:.8},balanced:{keep:.4,min:.85,short:.5},brisk:{keep:.23,min:.6,short:.3}};
 const need=(ok,message)=>{if(!ok)throw new ProjectError('INVALID',message)};
 const length=plan=>clipTimes(plan.clips).at(-1)?.to??0;
-const intersects=(a,b)=>a.start<b.end&&a.end>b.start;
 
 function sameEdit(a,b){
   if(a.visualOverrides||b.visualOverrides)return false;
@@ -53,27 +50,9 @@ export async function polishPlans(p,s,spec,raw,file,validate,{selective=false,in
   const styles=pace==='brisk'?['brisk','balanced']:pace==='calm'?['calm','balanced']:['balanced','brisk'];
   for(const style of styles){
     const {keep,min}=paceRules[style];
-    const report=await pauseReport(p,{...s,plan:clean},{keep,min},file);
-    // Preserve a guard interval for soft consonants and imprecise SRT times.
-    const cuts=[];
-    let protectedCount=0;
-    const {safe:eligible,beats}=paceEvidence(report.cuts.filter(r=>r.start>=protectUntil),cues,visual,selective);
-    // If all cuts are protected there is no distinct version. Keep the
-    // explanation on the original so planOnly still explains the outcome.
+    const report=await pauseReport(p,{...s,plan:clean},{keep,min,detection:spec.detection},file);
+    const {cuts,protectedCount,beats}=protectPauses(clean,report.cuts,cues,visual,{selective,protectUntil});
     if(style===pace)versions[0].polish.beats=beats;
-    for(const r of eligible){
-      let safe=[r];
-      for(const cue of cues){
-        const guard={start:ms(cue.start-.12),end:ms(cue.end+.12)};
-        safe=safe.flatMap(part=>{
-          if(!intersects(part,guard))return [part];
-          return [{start:part.start,end:guard.start},{start:guard.end,end:part.end}]
-            .filter(x=>x.end-x.start>=.15);
-        });
-      }
-      if(safe.length!==1||safe[0]!==r)protectedCount++;
-      cuts.push(...safe);
-    }
     const changes=cuts.slice(0,Math.min(100,500-clean.clips.length)).reverse().map(r=>({op:'cut',...r}));
     const plan=changes.length?patchPlan(clean,changes,validate):clean;
     add(plan,style,copied.size,ms(length(clean)-length(plan)),protectedCount,beats);

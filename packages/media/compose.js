@@ -1,18 +1,17 @@
 // 成片合成：逐镜统一画幅、帧率与声道得到中间片段，支持多段可用区间、倍速、跨镜色彩拉齐、
 // 硬件加速编码、单次编码调色、视音频解耦多轨混音（J/L-Cut、微淡防爆、Room Tone 底噪、SFX 拟音、分场 BGM 情绪包络）、
 // 场间 xfade 转场与软/硬字幕封装。
-import { execFile } from 'node:child_process';
+import { subtitleLayers } from './caption-track.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { promisify } from 'node:util';
+import { findChrome } from './headless-page.js';
 import { run, probe, measureLoudnormPass1, MediaError } from './tools.js';
 import { buildAnimaticMotionFilter, classifyAnimaticMove } from './animatic.js';
 import { iso639_2 } from '../production/delivery-profiles.js';
 
 export { buildAnimaticMotionFilter, classifyAnimaticMove };
 
-const execFileAsync = promisify(execFile);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export const FORMATS = {
@@ -643,15 +642,6 @@ async function ffmpegFilters(signal) {
   return cachedFilters;
 }
 
-function findChromeBinary() {
-  const candidates = [
-    process.env.OPENBACKLOT_CHROME,
-    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
-    '/Applications/Chromium.app/Contents/MacOS/Chromium'
-  ].filter(Boolean);
-  return candidates.find(p => { try { return fs.existsSync(p); } catch { return false; } }) ?? null;
-}
-
 const parseSrtTime = raw => {
   const m = /(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/.exec(String(raw || ''));
   if (!m) return null;
@@ -674,46 +664,6 @@ export function parseSrtCues(srtText = '') {
     }
   }
   return cues;
-}
-
-const escHtml = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-async function renderCuePng({ text, width, height, htmlFile, pngFile, chrome, signal }) {
-  const fontSize = Math.max(18, Math.round(width * 0.042));
-  const padX = Math.round(fontSize * 0.6);
-  const padY = Math.round(fontSize * 0.35);
-  const html = `<!doctype html><html><head><meta charset="utf-8"><style>
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: ${width}px; height: ${height}px; background: transparent; overflow: hidden; display: flex; align-items: flex-end; justify-content: center; padding: 0 ${Math.round(width * 0.07)}px ${Math.round(height * 0.06)}px; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
-    .cap { background: rgba(0, 0, 0, 0.62); color: #ffffff; font-size: ${fontSize}px; line-height: 1.38; font-weight: 600; text-align: center; padding: ${padY}px ${padX}px; border-radius: 10px; text-shadow: 0 2px 6px rgba(0,0,0,0.85); white-space: pre-wrap; max-width: 100%; }
-  </style></head><body><div class="cap">${escHtml(text)}</div></body></html>`;
-  fs.writeFileSync(htmlFile, html);
-  await execFileAsync(chrome, [
-    '--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars',
-    '--default-background-color=00000000',
-    `--window-size=${width},${height}`,
-    `--screenshot=${pngFile}`,
-    'file://' + htmlFile
-  ], { timeout: 25_000, signal });
-}
-
-async function renderCuePngsBatched({ cues, width, height, workDir, chrome, subtitleRenderer, signal }) {
-  const files = new Array(cues.length);
-  const concurrency = subtitleRenderer ? 4 : 3;
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < cues.length) {
-      const idx = cursor++;
-      const cue = cues[idx];
-      const pngFile = path.join(workDir, `cue-${idx}.png`);
-      const htmlFile = path.join(workDir, `cue-${idx}.html`);
-      if (subtitleRenderer) await subtitleRenderer({ cue, width, height, pngFile, htmlFile });
-      else await renderCuePng({ text: cue.text, width, height, htmlFile, pngFile, chrome, signal });
-      files[idx] = pngFile;
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(concurrency, cues.length) }, () => worker()));
-  return files;
 }
 
 async function hasAudibleAudio(file, { step, signal }) {
@@ -933,19 +883,19 @@ export async function composeEpisodeMaster({
           }
           curLabel = 'vout';
         } else {
-          const chrome = subtitleRenderer ? null : findChromeBinary();
+          const chrome = subtitleRenderer ? null : findChrome();
           if (!subtitleRenderer && !chrome) {
             throw new MediaError('TOOL_MISSING', '本机 FFmpeg 缺少 subtitles(libass) 滤镜且未检测到 Chrome/Chromium，无法烧录硬字幕', { step });
           }
-          const pngFiles = await renderCuePngsBatched({
+          const layers = await subtitleLayers({
             cues, width: format.width, height: format.height, workDir, chrome, subtitleRenderer, signal
           });
-          for (let i = 0; i < cues.length; i++) {
-            const cue = cues[i];
+          for (let i = 0; i < layers.length; i++) {
+            const layer = layers[i];
             const idx = nextIdx++;
-            vInputs.push('-i', pngFiles[i]);
-            const outLabel = i === cues.length - 1 ? 'vout' : `ov${i}`;
-            vGraph.push(`[${curLabel}][${idx}:v]overlay=0:0:enable='between(t,${cue.start.toFixed(3)},${cue.end.toFixed(3)})'[${outLabel}]`);
+            vInputs.push(...layer.args);
+            const outLabel = i === layers.length - 1 ? 'vout' : `ov${i}`;
+            vGraph.push(`[${curLabel}][${idx}:v]${layer.filter}[${outLabel}]`);
             curLabel = outLabel;
           }
         }
@@ -1345,7 +1295,7 @@ export async function composeEpisodeMaster({
     };
   } finally {
     fs.rmSync(part, { force: true });
-    fs.rmSync(workDir, { recursive: true, force: true });
+    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 
@@ -1411,20 +1361,20 @@ export async function postProcessEpisode({
         graph.push(`[${subSrc}]subtitles='${escSrt}':force_style='FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H66000000,BorderStyle=3,MarginV=36'[vout]`);
         videoMap = '[vout]';
       } else {
-        const chrome = subtitleRenderer ? null : findChromeBinary();
+        const chrome = subtitleRenderer ? null : findChrome();
         if (!subtitleRenderer && !chrome) {
           throw new MediaError('TOOL_MISSING', '本机 FFmpeg 缺少 subtitles(libass) 滤镜且未检测到 Chrome/Chromium，无法烧录硬字幕', { step });
         }
         const width = format?.width || info.video?.width || 720;
         const height = format?.height || info.video?.height || 1280;
-        const pngFiles = await renderCuePngsBatched({ cues, width, height, workDir, chrome, subtitleRenderer, signal });
+        const layers = await subtitleLayers({ cues, width, height, workDir, chrome, subtitleRenderer, signal });
         let prevLabel = subSrc;
-        for (let i = 0; i < cues.length; i++) {
-          const cue = cues[i];
+        for (let i = 0; i < layers.length; i++) {
+          const layer = layers[i];
           const idx = nextInputIdx++;
-          inputs.push('-i', pngFiles[i]);
-          const outLabel = i === cues.length - 1 ? 'vout' : `ov${i}`;
-          graph.push(`[${prevLabel}][${idx}:v]overlay=0:0:enable='between(t,${cue.start.toFixed(3)},${cue.end.toFixed(3)})'[${outLabel}]`);
+          inputs.push(...layer.args);
+          const outLabel = i === layers.length - 1 ? 'vout' : `ov${i}`;
+          graph.push(`[${prevLabel}][${idx}:v]${layer.filter}[${outLabel}]`);
           prevLabel = outLabel;
         }
         videoMap = '[vout]';
@@ -1481,7 +1431,7 @@ export async function postProcessEpisode({
     };
   } finally {
     fs.rmSync(part, { force: true });
-    if (workDir) fs.rmSync(workDir, { recursive: true, force: true });
+    if (workDir) fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 3 });
   }
 }
 

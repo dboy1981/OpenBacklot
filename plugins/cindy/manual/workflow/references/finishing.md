@@ -31,7 +31,8 @@
 
 - 制作项目用 `inspect_review_media({projectId,evidence:"qc",mediaIds:[a,b]})`。一次可查 1–12 个视频或音频版本，单版可传 mediaId。qc.items 分别返回格式、时长、响度和黑场、静帧、静音区间。每项默认 8 段，includeDetails=true 取 40 段。按单版传 intervalOffset=nextOffset 续读。检查每项 error。没有音轨与有轨静音分开看。
 - `inspect_review_media({projectId,evidence:"pair",mediaId:a,compareMediaId:b,frames:[0.4,1.5],offsetSeconds:0.2})` 返回左右对照图的本机路径 pair.preview。frames 为重叠区内 1–6 个左版秒数，省略时自动取样。右版时间为左版加偏移，可为负。rows 中 left、right 是实际帧时间，先核对时间是否对应同一动作。
-- 两种操作都不提交审片记录。黑场可能是转场，静帧可能是定格。结合实际画面和声音判断后，按原流程审片。纯剪辑项目使用 edit.md 中的同名操作。
+- 两版录到相同声音时，pair 传 `sync:true` 并省略 offsetSeconds。最多核对 60 秒，查找 ±15 秒内的固定偏移。sync.state 为 uncertain 时保留手动定位。
+- 两种操作都不提交审片记录。黑场可能是转场，静帧可能是定格。结合实际画面和声音判断后，按原流程审片。纯剪辑项目见 edit-quality.md。
 
 ## 连续核对切点
 
