@@ -27,9 +27,9 @@ function providerKeyOfRoute(rt) {
 }
 
 const PRESETS = [
-  { id: 'one_click_auto', label: '全自动出片', desc: '开拍前定妆校准停一次，之后自动推进至成片。' },
-  { id: 'managed_fast', label: '托管快速（推荐）', desc: '文字稿与关键节点人工确认，逐镜自动生成与审片。' },
-  { id: 'precision_control', label: '逐步把关', desc: '每一步文字与镜头均由你手动采纳。' }
+  { id: 'one_click_auto', label: '全自动导演', desc: '0 中途确认，整片匿名盲看后直出成片（兜底镜头如实披露）。' },
+  { id: 'managed_fast', label: '联合导演（推荐）', desc: '仅开拍前 1 次定调确认角色与画风，之后全自动拍完并盲看交付。' },
+  { id: 'precision_control', label: '专业制作', desc: '每一步文字与镜头均由你手动采纳。' }
 ];
 
 const DELIVERY_PROFILES = [
@@ -46,7 +46,7 @@ export async function kickoffWizard(project, { h, api, fileBase64, toast, showEr
   let info = await api(`/projects/${encodeURIComponent(pid)}/kickoff`);
 
   const state = {
-    preset: info.policies?.kickoff?.preset || 'managed_fast',
+    preset: info.policies?.kickoff?.preset || info.recommendedPreset || 'managed_fast',
     localOnly: Boolean(info.policies?.kickoff?.localOnly || info.policies?.localAssetPolicy?.mode === 'strict_local_only'),
     ownAssets: info.policies?.assetPrepPolicy?.ownAssets || 'ai',
     deliveryProfile: info.policies?.planDefaults?.deliveryProfile || 'cn-microdrama-vertical',

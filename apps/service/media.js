@@ -1910,6 +1910,9 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
       project.media.decide(input.mediaId, verdict, options);
       const updated = project.media.getMedia(input.mediaId);
       if (verdict === 'accepted') notifyAssetAccepted(project, updated.slot, updated, caller.actor);
+      if (verdict === 'accepted' || verdict === 'rejected') {
+        hooks.onUserMediaDecision?.(project, { media: updated, verdict, actor: caller.actor });
+      }
       return { projectId: project.manifest.projectId, media: updated };
     },
     // The user resolves a generation whose outcome stayed unknown (e.g. the provider has no record of it)

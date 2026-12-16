@@ -162,6 +162,12 @@ export function nextPlanCall({ plan, next, status, runner }, projectId) {
   if (plan.spec?.directorPilot && ['animatic', 'compose'].includes(next.action))
     return call(next.instruction + stay, 'compose_episode', { projectId, episode, planId: plan.id, wait: 120,
       ...(next.action === 'animatic' ? { mode: 'preview', animatic: true } : { mode: 'final' }) });
+  if (next.action === 'audience_review' && episode && next.mediaId)
+    return call(next.instruction + stay, 'inspect_review_media', { projectId, episode, mediaId: next.mediaId, evidence: 'audience' });
+  if (next.action === 'audience_cut' && episode && next.mediaId && next.planKey)
+    return call(next.instruction + stay, 'compose_episode', { projectId, episode, action: 'viewer_cut', mediaId: next.mediaId, audience: { mode: 'preview', planKey: next.planKey } });
+  if (next.action === 'audience_compare' && episode && next.mediaId && next.compareMediaId)
+    return call(next.instruction + stay, 'inspect_review_media', { projectId, episode, mediaId: next.mediaId, compareMediaId: next.compareMediaId, evidence: 'audience' });
   if (next.action === 'gate' && next.args) return call('先核对第 ' + next.seq + ' 镜的文字检查，通过后继续。', 'inspect_stage', { ...next.args, projectId });
   if (next.action === 'prepare_reference' && next.tool && next.args && next.preparation?.owner === 'agent')
     return call(next.instruction + stay, next.tool, { ...next.args, projectId });
@@ -472,7 +478,7 @@ function nextFor(name, args, r, inlineCards) {
           return user('体检发现尚未完成云端外发授权或审片配置。请直接用 1–2 句自然语言结合当前作品进度说明将使用的模型，征得用户同意后直接调用 manage_project(action="kickoff_apply", preset="managed_fast", grantEffectiveDefaults=true, clearManualReview=true, userConfirmation=...) 生效（无需弹出多按钮开局问卷卡）。');
         }
         if (!r.policies?.kickoff?.preset && r.policies?.kickoff?.completed !== true && r.projectId) {
-          return agent('这部作品尚未锁定协作节奏。请根据用户意图直接推荐默认「托管快速」（或由用户口头指定全自动/逐步把关/离线），拿到确认后直接调用 manage_project(action="kickoff_apply", userConfirmation=...)，不必弹开局问卷卡。', 'get_plan');
+          return agent('这部作品尚未锁定协作节奏。短片且一致率达标可推荐「全自动导演（one_click_auto，0 中途确认直出成片）」，新项目/长片推荐「联合导演（managed_fast，仅开拍前 1 次定调）」，也可按用户要求选专业制作或离线；拿到确认后直接调用 manage_project(action="kickoff_apply", userConfirmation=...)。', 'get_plan');
         }
         return r.missingDecisions?.some(d => d.severity !== 'info')
           ? agent('用一两句话告诉用户体检里需要留意的项，然后按制作单继续；用户想改设置时用 open_workbench(tab="kickoff")。', 'get_plan')
@@ -722,6 +728,7 @@ function nextFor(name, args, r, inlineCards) {
       if (r.reviewUsage) return finished('本次审片用量已记录。');
       if (r.replayed) return finished('已登记过本次审片与用量。');
       if (r.askUser && r.decisionCall) return { ...agent(r.next, r.decisionCall.tool), args: r.decisionCall.args };
+      if (r.audienceGate && !r.audienceGate.ready && r.decisionCall) return call(r.next, r.decisionCall.tool, r.decisionCall.args);
       if (r.autoAdopted) {
         if (r.nextStep?.nextShot?.id && r.nextStep.episode && !r.nextStep.planId && !r.media?.inputs?.planId && !args.planId)
           return call('本版已采纳，核对下一镜已有素材和订单。','prepare_generation',{

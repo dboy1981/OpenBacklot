@@ -810,11 +810,36 @@ function paint(c, append = false) {
       el('receipt').dataset.tone = '';
     }
   }
-  if (c.shotTrafficLight?.summaryLine && !el('receipt').textContent) {
-    const tl = c.shotTrafficLight;
-    const hasAttention = (tl.yellowCount || 0) + (tl.redCount || 0) > 0;
-    el('receipt').textContent = (hasAttention ? '🟡 ' : '🟢 ') + tl.summaryLine;
-    if (el('receipt').dataset) el('receipt').dataset.tone = hasAttention ? 'warn' : 'ok';
+  if ((Array.isArray(c.degradedShots) && c.degradedShots.length || c.shotTrafficLight?.summaryLine || c.audienceSummary) && !el('receipt').textContent) {
+    const parts = [];
+    let warnTone = false;
+    if (Array.isArray(c.degradedShots) && c.degradedShots.length) {
+      warnTone = true;
+      const seqList = c.degradedShots.slice(0, 6).map(d => `第 ${d.seq} 镜${d.number ? `(第${d.number}版)` : ''}`).join('、');
+      parts.push(`⚠️ 含 ${c.degradedShots.length} 镜超限择优兜底：${seqList}${c.degradedShots.length > 6 ? ' 等' : ''}（可在工作台或对话定向重拍）`);
+    } else if (c.shotTrafficLight?.summaryLine) {
+      const tl = c.shotTrafficLight;
+      const hasAttention = (tl.yellowCount || 0) + (tl.redCount || 0) > 0;
+      if (hasAttention) warnTone = true;
+      parts.push((hasAttention ? '🟡 ' : '🟢 ') + tl.summaryLine);
+    }
+    if (c.audienceSummary) {
+      const a = c.audienceSummary;
+      const aBits = [];
+      if (a.watched === 'full') aBits.push('已整片匿名盲看');
+      if (a.cutCount > 0) aBits.push(`建议剪辑 ${a.cutCount} 处`);
+      if (a.unresolvedIssues?.length) { warnTone = true; aBits.push(`遗留观感提示 ${a.unresolvedIssues.length} 项`); }
+      if (a.comparison?.prefer) aBits.push(`A/B 盲选 ${a.comparison.prefer}`);
+      if (aBits.length) parts.push('观众视角：' + aBits.join(' · '));
+    }
+    if (c.budgetSummary?.usedCalls != null) {
+      const b = c.budgetSummary;
+      parts.push(`调用 ${b.usedCalls}${b.maxCalls ? '/' + b.maxCalls : ''} 次`);
+    }
+    if (parts.length) {
+      el('receipt').textContent = parts.join(' ｜ ');
+      if (el('receipt').dataset) el('receipt').dataset.tone = warnTone ? 'warn' : 'ok';
+    }
   }
   if (Array.isArray(c.audioWarnings) && c.audioWarnings.length && !el('receipt').textContent) {
     el('receipt').textContent = '音频提示：' + c.audioWarnings.join('；');

@@ -96,7 +96,7 @@ test('P0：默认模式聚合 missingAssets 阻塞，切换 quick_shoot 后自�
 
   // confirm_plan card offers the three tiers (quick_shoot stays available as a legacy preset below)
   const confirmCard = await agent('complete_task', { projectId: pid, action: 'confirm_plan' });
-  assert.ok(['全自动出片', '托管快速', '逐步把关'].every(name => confirmCard.choiceCard.options.some(o => o.label.includes(name))));
+  assert.ok(['全自动导演', '联合导演', '专业制作'].every(name => confirmCard.choiceCard.options.some(o => o.label.includes(name))));
 
   // 2. Apply quick_shoot preset via web user
   const applied = await web(`/projects/${pid}/kickoff`, { preset: 'quick_shoot', grantEffectiveDefaults: true });

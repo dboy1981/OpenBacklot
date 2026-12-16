@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { agreement } from '../../packages/production/autonomy.js';
 
 export function workspaceHome(explicit) {
   return path.resolve(explicit || process.env.OPENBACKLOT_HOME || path.join(os.homedir(), '.openbacklot'));
@@ -98,6 +99,44 @@ export function openWorkspace(home = workspaceHome()) {
         data.defaultKickoff = next;
         return { ...next };
       });
+    },
+    trustPairs() {
+      const rows = load().autonomyTrust;
+      return Array.isArray(rows) ? rows.slice(-100) : [];
+    },
+    trustLog() {
+      const rows = this.trustPairs();
+      const log = [];
+      rows.forEach((row, i) => {
+        const seq = i + 1;
+        log.push({ project: 1, seq, projectId: row.projectId, mediaId: row.mediaId, source: row.source ?? 'shot', at: row.reviewAt || row.at, self: row.self });
+        log.push({ project: 1, seq, projectId: row.projectId, mediaId: row.mediaId, source: row.source ?? 'shot', at: row.at, verdict: row.verdict });
+      });
+      return log;
+    },
+    recordTrustPair(entry) {
+      if (!entry || !['ok', 'no'].includes(entry.self) || !['ok', 'no'].includes(entry.verdict)) return null;
+      return update(data => {
+        const prev = Array.isArray(data.autonomyTrust) ? data.autonomyTrust : [];
+        const dedupKey = entry.key || `${entry.projectId || ''}:${entry.mediaId || ''}`;
+        const row = {
+          key: dedupKey,
+          projectId: entry.projectId ?? null,
+          mediaId: entry.mediaId ?? null,
+          episode: entry.episode ?? null,
+          source: entry.source ?? 'shot',
+          self: entry.self,
+          verdict: entry.verdict,
+          reviewAt: entry.reviewAt ?? entry.at ?? new Date().toISOString(),
+          at: entry.at ?? new Date().toISOString()
+        };
+        const next = [...prev.filter(r => r.key !== dedupKey), row].slice(-100);
+        data.autonomyTrust = next;
+        return row;
+      });
+    },
+    trustStatus() {
+      return agreement({ log: this.trustLog() });
     },
     saveRunner(record) {
       update(data => {

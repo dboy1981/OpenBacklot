@@ -125,6 +125,7 @@ export const DEFAULT_POLICIES = {
     budgetWarnRatio: 0.8, // 0.5..0.99
     enforceTextGate: false, // require submitGate pass on high-risk shots before reserve
     aestheticGate: false, // require 6-dim aesthetic scorecard pass in record_review
+    audienceGate: 'advisory', // 'off' | 'advisory' | 'required' (whole-film anonymous audience review before final auto-delivery)
     murchPriority: 'balanced', // 'emotion_first' | 'balanced' | 'continuity_strict'
     redlines: [], // project-level hard constraints / supervisor redlines
     reviewMode: 'minimal', // 'minimal' | 'milestones' | 'every_step' | 'auto_all'
@@ -166,8 +167,8 @@ export const KICKOFF_PRESETS = {
   },
   one_click_auto: {
     id: 'one_click_auto',
-    label: '一键成片（全自主无人干预）',
-    summary: '启动前严格校验插件、路由与本地工具就绪度；通过后由 Agent 自主完成大纲、设定、剧本、分镜、资产、逐镜拍片与全集成片交付，遇阻自愈、超限择优兜底，零人工中断。',
+    label: '全自动导演（0 中途确认直出成片）',
+    summary: '授权与预算确认后全程静默：由 Agent 自主完成剧本、分镜、定妆、逐镜盲审与整片匿名观众看片，遇阻预算内自愈、超限择优兜底并在成片卡如实披露。',
     policies: {
       localAssetPolicy: { mode: 'prefer_local', conflict: 'latest', autoClaimSupplied: true },
       retryPolicy: { shotChances: 5, exemptTransientCount: 2, faceRejectFallback: 'retry_no_face', fallbackToBestOnExhaust: true },
@@ -180,6 +181,7 @@ export const KICKOFF_PRESETS = {
         sampleMode: 'none', sampleSeqCustom: 1,
         defaultMaxCalls: 24, episodeMaxCalls: 60, totalMaxCalls: 240,
         voiceMode: 'original', voiceName: null,
+        calibrationMode: 'none', audienceGate: 'required',
         aspectRatio: 'portrait', reviewMode: 'auto_all', allowHostEvidenceReview: true,
         autoChainEpisodes: true, oneClickAuto: true
       }
@@ -189,8 +191,8 @@ export const KICKOFF_PRESETS = {
   },
   managed_fast: {
     id: 'managed_fast',
-    label: '全集托管高效版（推荐）',
-    summary: '优先复用本地素材，按分镜总数配足首拍额度，规则通过即自动推进，尽量减少中途停顿。',
+    label: '联合导演（开拍前 1 次定调后自动出片）',
+    summary: '文字阶段自动推进，仅在批量下单视频前停 1 次确认角色定妆与画风（可选零费用预演），通过后全自动拍完、整片盲看并交付成片。',
     policies: {
       localAssetPolicy: { mode: 'prefer_local', conflict: 'latest', autoClaimSupplied: true },
       retryPolicy: { shotChances: 3, exemptTransientCount: 2, faceRejectFallback: 'retry_no_face', fallbackToBestOnExhaust: false },
@@ -202,6 +204,7 @@ export const KICKOFF_PRESETS = {
         maxRetakesMode: 'quarter', maxRetakesCustom: 0,
         sampleMode: 'none', sampleSeqCustom: 1,
         defaultMaxCalls: 8, episodeMaxCalls: 60, totalMaxCalls: 240, voiceMode: 'original', voiceName: null,
+        calibrationMode: 'none', audienceGate: 'required',
         aspectRatio: 'portrait', reviewMode: 'minimal', allowHostEvidenceReview: true,
         autoChainEpisodes: false, oneClickAuto: false
       }
@@ -514,6 +517,7 @@ export function validatePolicyPatch(key, patch, current, invalid) {
       if (patch.deliveryResolution !== undefined) next.deliveryResolution = pickEnum(patch.deliveryResolution, ['720p', '1080p_upscale'], '成片交付分辨率策略', invalid);
       if (patch.enforceTextGate !== undefined) next.enforceTextGate = Boolean(patch.enforceTextGate);
       if (patch.aestheticGate !== undefined) next.aestheticGate = Boolean(patch.aestheticGate);
+      if (patch.audienceGate !== undefined) next.audienceGate = pickEnum(patch.audienceGate, ['off', 'advisory', 'required'], '整片观众盲看门禁', invalid);
       if (patch.murchPriority !== undefined) next.murchPriority = pickEnum(patch.murchPriority, ['emotion_first', 'balanced', 'continuity_strict'], 'Murch 剪辑选片权重', invalid);
       if (patch.budgetWarnRatio !== undefined) {
         const r = Number(patch.budgetWarnRatio);

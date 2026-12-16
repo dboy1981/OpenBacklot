@@ -84,7 +84,7 @@ Open the workbench home page (via **打开控制台** on any result card, or ask
 2. The page asks for three things only:
    - **① Your story & script**: type a one-line idea or paste/upload a `.txt` / `.md` / `.docx` script (episode count, characters, and scenes are previewed automatically). Existing portraits, scene images, voice samples or videos can be uploaded via **进入批量上传**.
    - **② Model routing, aspect & grants**: inspect effective image, video, voice, and review routes, choose the delivery aspect ratio and asset source, and tick **仅使用本地素材** only if nothing may leave this computer.
-   - **③ Collaboration pace**: pick **全自动出片**, **托管快速**, or **逐步把关** (see the next section), then start production or prepare text/storyboard first.
+   - **③ Collaboration pace**: pick **全自动导演 (Full Auto)**, **联合导演 (Co-Director)**, or **专业制作 (Pro Control)** (see the next section), then start production or prepare text/storyboard first.
 3. Fine-grained options (first frames, Blender blockouts, retry limits, audio/subtitles, and review cadence) can be tuned anytime on the project **项目设置** page.
 
 ---
@@ -93,11 +93,11 @@ Open the workbench home page (via **打开控制台** on any result card, or ask
 
 The kickoff page, project settings, and chat kickoff card share three presets:
 
-| | Full Auto (`one_click_auto`) | Managed Fast (`managed_fast`) | Step-by-Step (`precision_control`) |
+| | Full Auto (`one_click_auto`) | Co-Director (`managed_fast`) | Pro Control (`precision_control`) |
 | --- | --- | --- | --- |
-| Best for | You just want the finished film | You want to steer the key decisions (recommended) | You want control of every step |
-| Stops to ask you | Once before shooting (**Visual Lock**): prepares drafts and cast/scene anchors, then shows thumbnails + call budget before the first video order | Cast, scripts, and episode milestones (storyboard, test shot, final cut) | Every draft and every shot is yours to accept |
-| Picture control | Shoots directly | First frame for shots that open independently; blockout after repeated spatial errors | First frames, blockouts, character sheets and scene views enabled |
+| Best for | Short films and trusted workspaces straight to final cut | Longer/multi-episode works or first runs (recommended) | Full control of every step |
+| Stops to ask you | **0 mid-flight creative stops**: runs end-to-end through whole-film anonymous audience review and discloses any fallback shots on the delivery card | **1 stop before shooting (Visual Lock)**: drafts automatically, confirms character/scene anchors once before video orders, then runs through whole-film audience review | Every draft and every shot is yours to accept |
+| Picture control | Direct shoot + whole-film anonymous audience review | Visual Lock + whole-film anonymous audience review | First frames, blockouts, character sheets and scene views enabled |
 | Budget ceiling | 60 generations per episode, 240 per series | Same | Same |
 
 - **Local material only** is a separate switch that works with any preset. Images and videos come from your own files, missing ones pause for your import, nothing is sent to outside services, and earlier outbound grants are withdrawn.

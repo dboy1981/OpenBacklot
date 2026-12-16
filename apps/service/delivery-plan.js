@@ -8,6 +8,7 @@ import { shotNeedsFirstFrame, shotNeedsTailFrame } from './plan-storyboard.js';
 import { shotInputs } from '../../packages/production/shot-inputs.js';
 import { fingerprint } from '../../packages/production/frame-verdict.js';
 import { buildExceptionBatchSummary } from '../../packages/production/autonomy.js';
+import { evaluateAudienceGate } from './viewer-cut.js';
 
 function reviewWork(media, history, label, details = {}) {
   const latest = history.at(-1);
@@ -291,18 +292,57 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
     } else {
       const history = project.media.reviewsFor([final.id]);
       if (history.at(-1)?.outcome === 'pass' && final.state !== 'rejected') {
-        if (!readOnly && oneClick && final.state === 'candidate') {
-          project.media.decide(final.id, 'accepted', { actor: 'agent:one-click-auto', note: '一键成片：整集成片审片通过，自动采纳交付' });
+        const audienceGate = evaluateAudienceGate(project, final, { plan });
+        if (!audienceGate.ready) {
+          if (audienceGate.step === 'viewer_cut') {
+            next = {
+              action: 'audience_cut',
+              key: 'audience-cut:' + final.id + ':' + audienceGate.planKey,
+              mediaId: final.id,
+              planKey: audienceGate.planKey,
+              instruction: `匿名观众盲看发现 ${audienceGate.cuts?.length ?? 0} 处可安全剪除的拖沓片段。请先调用 compose_episode(episode=${episode}, action="viewer_cut", mediaId="${final.id}", audience={mode:"preview", planKey:"${audienceGate.planKey}"}) 零视频费试剪，再做 A/B 匿名对照。`
+            };
+          } else if (audienceGate.step === 'compare') {
+            next = {
+              action: 'audience_compare',
+              key: 'audience-compare:' + final.id + ':' + audienceGate.previewMediaId,
+              mediaId: final.id,
+              compareMediaId: audienceGate.previewMediaId,
+              instruction: `盲看试剪版已生成。请调用 inspect_review_media(episode=${episode}, mediaId="${final.id}", compareMediaId="${audienceGate.previewMediaId}", evidence="audience") 匿名完整对照 A/B 两版，再用 compose_episode(episode=${episode}, action="viewer_cut", mediaId="${final.id}", audience={mode:"compare", viewId, watched:"full", prefer, evidence}) 提交对照结论。`
+            };
+          } else {
+            next = {
+              action: 'audience_review',
+              key: 'audience:' + final.id,
+              mediaId: final.id,
+              auditorIsolation: true,
+              instruction: `整集成片已过技术审片，交付前须完成一次匿名观众盲看：先调用 inspect_review_media(episode=${episode}, mediaId="${final.id}", evidence="audience") 获取剥离元数据的匿名片完整观看，再用 compose_episode(episode=${episode}, action="viewer_cut", mediaId="${final.id}", audience={mode:"plan", viewId, watched:"full", story, emotion, issues}) 提交整片观众意见。`
+            };
+          }
+        } else {
+          if (!readOnly && oneClick && final.state === 'candidate') {
+            project.media.decide(final.id, 'accepted', { actor: 'agent:one-click-auto', note: '一键成片：整集成片通过常规审片与匿名观众盲看，自动采纳交付' });
+          }
+          view.plan = readOnly ? { ...plan, state: 'completed', spec: { ...plan.spec, deliveryId: final.id } }
+            : project.plans.setPlan(plan.id, { state: 'completed', spec: { ...plan.spec, deliveryId: final.id } }, { event: 'completed', detail: { mediaId: final.id } });
+          const degradedCount = Array.isArray(plan.spec?.degradedShots) ? plan.spec.degradedShots.length : 0;
+          view.status = {
+            kind: 'done',
+            message: degradedCount
+              ? `整集已通过审片与盲看，成片在交付页（含 ${degradedCount} 镜超限择优兜底，请抽检）`
+              : '整集已通过审片，成片在交付页',
+            mediaId: final.id,
+            ...(audienceGate.summary ? { audienceSummary: audienceGate.summary } : {}),
+            ...(degradedCount ? { degradedShots: plan.spec.degradedShots } : {})
+          };
+          return view;
         }
-        view.plan = readOnly ? { ...plan, state: 'completed', spec: { ...plan.spec, deliveryId: final.id } }
-          : project.plans.setPlan(plan.id, { state: 'completed', spec: { ...plan.spec, deliveryId: final.id } }, { event: 'completed', detail: { mediaId: final.id } });
-        view.status = { kind: 'done', message: '整集已通过审片，成片在交付页', mediaId: final.id };
-        return view;
+      } else {
+        const work = reviewWork(final, history, '整集成片');
+        if (final.state === 'rejected') view.blockers.push(blocked('review', '本版成片已退回，请修订对应镜头'));
+        else if (work.blocked) view.blockers.push(work.blocked);
+        else next = work;
       }
-      const work = reviewWork(final, history, '整集成片');
-      if (final.state === 'rejected') view.blockers.push(blocked('review', '本版成片已退回，请修订对应镜头'));
-      else if (work.blocked) view.blockers.push(work.blocked);
-      else next = work;
     }
   }
   const manualBlock = view.blockers.find(b => b.reason === 'manual_step_confirm');

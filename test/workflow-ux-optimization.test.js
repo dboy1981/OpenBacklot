@@ -81,7 +81,7 @@ test('Phase 1: confirm_image 提供项目级一次授权，confirm_plan 明确�
   assert.match(del1.data.shotTrafficLight.summaryLine, /第 1 镜、第 2 镜/);
 
   const card = await agent('complete_task', { projectId: pid, action: 'confirm_plan' });
-  assert.ok(card.choiceCard?.options?.some(o => o.label.includes('仅分镜 / 定妆 / 成片 3 次拍板')));
+  assert.ok(card.choiceCard?.options?.some(o => o.label.includes('仅开拍前 1 次定调后自动出片')));
 
   assert.ok(card.choiceCard.options.some(o => o.send.includes('grantEffectiveDefaults=true')), '开局由明确选定的预设授权');
 });

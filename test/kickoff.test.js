@@ -381,7 +381,7 @@ test('开局门禁：建项优先引导 kickoff_inspect，检出人工复核与�
   assert.ok(blockerCard.choiceCard);
   assert.match(blockerCard.choiceCard.message, /严格本地|外发|人工复核/);
   // 卡上只问档位：每个档位按钮都同时完成授权，并就在当前对话里启动这份草稿制作单
-  assert.match(blockerCard.choiceCard.options[0].label, /全自动出片/);
+  assert.match(blockerCard.choiceCard.options[0].label, /全自动导演/);
   const advancedOpt = blockerCard.choiceCard.options.find(o => o.send.includes('preset="managed_fast"'));
   assert.match(advancedOpt.send, /grantEffectiveDefaults=true, clearManualReview=true/);
   assert.ok(advancedOpt.send.includes(`planId="${draft.plan.id}", action="confirm", controlAction="start", runner="chat"`));
@@ -758,7 +758,7 @@ test('一键成片全自主闭环：分镜免审自动采纳、多集自动接�
   assert.equal(readyCompose.steps[0].state, 'done');
   assert.equal(readyCompose.next.action, 'compose');
 
-  // 4. 合成第 1 集 final 并通过 host-evidence 审片 -> 自动采纳成片并自动续接启动第 2 集 delivery！
+  // 4. 合成第 1 集 final 并通过 host-evidence 审片 -> 先触发整片匿名观众盲看必经关卡，完成盲看后自动采纳并自动续接第 2 集！
   const composed = await agent('compose_episode', { projectId, episode: 1, planId: ep1PlanId, mode: 'final', wait: 30 });
   assert.equal(composed.render.state, 'done');
   const revFinal = await agent('record_review', {
@@ -766,7 +766,22 @@ test('一键成片全自主闭环：分镜免审自动采纳、多集自动接�
     checks: passChecks,
     note: '第 1 集成片通过', operationId: 'oc-final-pass'
   });
-  assert.equal(revFinal.autoAdopted, true, JSON.stringify(revFinal));
+  assert.equal(revFinal.autoAdopted, false, '未完成整片匿名观众盲看前应拦截自动采纳');
+  assert.equal(revFinal.audienceGate?.reason, 'audience_review_required');
+  assert.equal(revFinal.decisionCall?.tool, 'inspect_review_media');
+  assert.equal(revFinal.decisionCall?.args?.evidence, 'audience');
+
+  const waitAudience = await agent('production_plan', { projectId, action: 'status', planId: ep1PlanId });
+  assert.equal(waitAudience.plan.state, 'running');
+  assert.equal(waitAudience.next?.action, 'audience_review');
+
+  const audView = await agent('inspect_review_media', { projectId, episode: 1, mediaId: composed.media.id, evidence: 'audience' });
+  assert.ok(audView.viewId, JSON.stringify(audView));
+  const audPlan = await agent('compose_episode', {
+    projectId, episode: 1, action: 'viewer_cut', mediaId: composed.media.id,
+    audience: { mode: 'plan', viewId: audView.viewId, watched: 'full', story: '主角登场与动作连贯清晰', emotion: '紧张悬念到位', issues: [] }
+  });
+  assert.ok(audPlan.planKey, JSON.stringify(audPlan));
 
   const ep1FinalStatus = await agent('production_plan', { projectId, action: 'status', planId: ep1PlanId });
   assert.equal(ep1FinalStatus.plan.state, 'completed');
@@ -1021,7 +1036,13 @@ test('两阶段校准闭环：bible_and_sample 筹备定调暂停 calibration_re
   const compFinal = await agent('compose_episode', { projectId, episode: 1, planId: ep1PlanId, mode: 'final', wait: 30 });
   assert.equal(compFinal.render.state, 'done', JSON.stringify(compFinal.render.error));
   const finRev = await agent('record_review', { projectId, mediaId: compFinal.media.id, method: 'host-evidence', checks: passChecks, note: '成片通过', operationId: 'tp-fin' });
-  assert.equal(finRev.autoAdopted, true);
+  assert.equal(finRev.autoAdopted, false);
+  assert.equal(finRev.audienceGate?.reason, 'audience_review_required');
+  const tpAudView = await agent('inspect_review_media', { projectId, episode: 1, mediaId: compFinal.media.id, evidence: 'audience' });
+  await agent('compose_episode', {
+    projectId, episode: 1, action: 'viewer_cut', mediaId: compFinal.media.id,
+    audience: { mode: 'plan', viewId: tpAudView.viewId, watched: 'full', story: '主线清晰', emotion: '情绪完整', issues: [] }
+  });
   const ep1Done = await agent('production_plan', { projectId, action: 'status', planId: ep1PlanId });
   assert.equal(ep1Done.plan.state, 'completed');
 });

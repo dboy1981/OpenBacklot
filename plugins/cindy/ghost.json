@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.64",
-  "releaseNotes": "双机位按原声对齐，按图找相似画面，缩短停顿时保护对白。改进切镜、粗剪和字幕渲染，进度、素材和剪辑手册按需读取。",
+  "version": "0.40.65",
+  "releaseNotes": "优化本机视频检索、双机位原声对齐、剪辑和字幕处理。统一导演协作档位，自动交付前核对整片盲看，成片卡标出达到重试上限后择优采用的镜头。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {

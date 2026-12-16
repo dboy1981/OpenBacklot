@@ -14,8 +14,8 @@ OpenBacklot pulls up both takes and the ranges you marked. Your agent checks the
 
 Choose a client on the computer where you keep your footage. Clients connected to the same local workspace share projects, versions, and review decisions.
 
-- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Download DeepSeek ZIP](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.64/dsh-plugin-openbacklot-0.40.64.zip) · [Installation guide](plugins/deepseek/README.md)
-- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Download Cindy plugin](https://github.com/dboy1981/OpenBacklot/releases/download/v0.40.64/openbacklot-0.40.64.cindy) · [Beginner guide](plugins/cindy/GUIDE.md)
+- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Find the DeepSeek ZIP on the releases page](https://github.com/dboy1981/OpenBacklot/releases/latest) · [Installation guide](plugins/deepseek/README.md)
+- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Find the Cindy plugin on the releases page](https://github.com/dboy1981/OpenBacklot/releases/latest) · [Beginner guide](plugins/cindy/GUIDE.md)
 - **Other MCP clients** — [Connect your agent](#connect-an-agent) over stdio. You can also [open the browser workbench](#run-from-source) on its own.
 
 Try this in chat. Your agent can write the script and storyboard before you set up any image or video models.
@@ -28,7 +28,7 @@ Open the one-time review link on the computer running OpenBacklot, or use the re
 
 ## Work on an episode
 
-Review each draft and take yourself, or let the agent continue within your permissions and budget. You can also pause at three milestones to approve the storyboard, the look of the film, and the rough cut.
+Choose **Full Auto** to let the agent work within your permissions and budget, or **Co-Director** to approve the characters and visual style before filming starts. Both require a blind review of the whole film before delivery. The delivery card flags any shots selected after reaching the retry limit. Choose **Pro Control** to approve each draft and take yourself. Work pauses when the agent needs new permissions or more budget.
 
 - **Plan the shots.** Turn the approved script into a storyboard. Preview the timing as an animatic and adjust the reveal before generating footage.
 - **Compare takes.** Review frames, mark usable ranges, and try a different cut. Ask the agent to find a moment by what happens in it; a search for “looks back” also finds footage logged as “turns her head” and says which wording matched. A preview can include a take you’re still considering. For the final episode render, each shot needs an approved video that matches the current storyboard.
