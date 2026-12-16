@@ -276,6 +276,7 @@ export function compactMcpBody(toolName, args = {}, body) {
         craftAdvice: body.craftAdvice,
         productionPolicies: body.productionPolicies?.rules ? { rules: body.productionPolicies.rules } : body.productionPolicies,
         preferences: body.preferences,
+        preferencePriority: body.preferencePriority,
         preferenceKey: body.preferenceKey,
         storyContext: body.storyContext,
         shotSlice: body.shotSlice,
@@ -443,6 +444,7 @@ export function compactMcpBody(toolName, args = {}, body) {
     const out = { ...body };
     if (body.preferenceKey && args.knownPreferenceKey === body.preferenceKey) {
       delete out.preferences;
+      delete out.preferencePriority;
       out.preferencesUnchanged = true;
     }
     const g = body.reservation?.generation;

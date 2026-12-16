@@ -71,7 +71,6 @@ const pluginShellFiles = [
   'main.js', 'settings.html', 'settings.js', 'settings.css', 'node/worker.cjs',
   ...listFiles(path.join(plugin, 'ui')).map(f => path.join('ui', f)),
   ...listFiles(path.join(plugin, 'manual')).filter(f => !GENERATED_MANUALS.has(f.split(/[\\/]/)[0])).map(f => path.join('manual', f)),
-  ...listFiles(path.join(plugin, 'skills')).map(f => path.join('skills', f))
 ].filter(f => fs.existsSync(path.join(plugin, f))).sort();
 
 function computeSourceHash() {
@@ -273,7 +272,7 @@ const en = {
   attach_media: 'Attach file, webMotion, localRepair or previz. With generationId omit operationId. Synchronous file and jobId may include submission.',
   add_shot_note: 'Add a time-anchored note to a media version.',
   workbench_ui: 'Drive open workbench: review, compare(a,b), or focus.',
-  inspect_review_media: 'Local frames. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B).',
+  inspect_review_media: 'evidence=blind returns checklist and reviewTemplate. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B).',
   record_review: 'Record timed checks, optional usable highlights and tokenReceipt; use reviewId with tokenReceipt for late usage.',
   synthesize_voice: 'Synthesize offline macOS TTS candidate for a shot.',
   compose_episode: 'Local FFmpeg compose (preview/trial/final), mixing voice, BGM, subtitles, and loudnorm.',
@@ -423,7 +422,7 @@ const shortDescriptions = {
   prepare_generation: 'use=next. Authorized autoReserve.',
   record_generation: 'generationId + jobId.',
   attach_media: 'File + jobId. Authorized dispatchPerception.',
-  inspect_review_media: 'Frames, A/B, qc/pair(sync)/seam.',
+  inspect_review_media: 'blind: reviewTemplate. A/B, qc/pair(sync)/seam.',
   record_review: 'Checks or usage receipt.',
   open_workbench: 'Review & annotate.'
 };
@@ -457,7 +456,7 @@ en.service_status = 'Show local OpenBacklot service status, workspace dir, host 
 en.manage_project = 'Projects & config: list, open, create(title,mode=edit for editing supplied footage), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete.';
 en.compose_episode = 'edit cutPlan.op=auto + brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music (fit to length), key (green screen) and bundle. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). For interactive editing use complete_task(action=chat_edit). Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
 en.open_workbench = 'Workbench link & UI: action=open(default, tab=settings|import|kickoff, scope=full|review_only), review|compare(a,b)|focus, or add_note(mediaId+text).';
-en.get_media = 'Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns Shot Worker packet; scans 外部编辑/), episode (format=toon|json), or asset.';
+en.get_media = 'Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns shot context; scans 外部编辑/), episode (format=toon|json), or asset.';
 
 const allTools = manifestTools.map(t => ({ name: t.name, inputSchema: t.parameters }));
 function buildLocaleTools(descMap, paramMap, lang) {
@@ -493,7 +492,7 @@ ghost.manual = {
     {
       dir: 'manual/workflow',
       name: 'workflow',
-      description: '纯剪辑项目、匿名看片与跨版本拼镜、数字人主播建档与生成、口播精剪、领取任务、写分镜、交回回执、等待采纳与读回的完整流程，以及冲突、租约过期和凭据撤销的处理'
+      description: '作品、任务、订单与审核的操作索引，含试拍、导演稿、纯剪辑、匿名看片、拼镜、主播、口播和配乐专题'
     },
     ...STATIC_GUIDE_MANUALS.map(s => ({ dir: `manual/${s.name}`, name: s.name, description: s.description })),
     {
@@ -513,20 +512,7 @@ ghost.manual = {
     }
   ]
 };
-function readSkillItem(name) {
-  const md = fs.readFileSync(path.join(plugin, 'skills', name, 'SKILL.md'), 'utf8');
-  const m = md.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  const descMatch = m?.[1]?.match(/^description:\s*(.+)$/m);
-  if (!descMatch) throw Error(`skills/${name}/SKILL.md 缺少 frontmatter description`);
-  return { dir: `skills/${name}`, name, description: descMatch[1].trim() };
-}
-ghost.skill = {
-  items: [
-    readSkillItem('openbacklot-preferences'),
-    readSkillItem('openbacklot-shot-worker'),
-    readSkillItem('openbacklot-blind-reviewer')
-  ]
-};
+delete ghost.skill;
 // Continue a plan in the conversation that started it: the host tells which conversation is calling
 // (sessionContext) and lets the plugin queue a message into it (agent.targets).
 ghost.sessionContext = true;
@@ -575,7 +561,7 @@ if (!check.ok) throw Error('Cindy 插件静态校验未通过：\n- ' + check.er
 const archivePath = path.join(plugin, currentArchive);
 fs.rmSync(archivePath, { force: true });
 const archiveFiles = listFiles(plugin).filter(file =>
-  /^(?:assets|locales|manual|node|skills|ui)[\\/]/.test(file) ||
+  /^(?:assets|locales|manual|node|ui)[\\/]/.test(file) ||
   /^(?:ghost\.json|main\.js|settings\.(?:html|css|js)|(?:README|GUIDE)(?:\.zh-CN)?\.md)$/.test(file)
 );
 execFileSync('zip', ['-q', currentArchive, ...archiveFiles], { cwd: plugin });

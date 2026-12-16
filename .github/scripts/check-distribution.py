@@ -33,9 +33,13 @@ def check_packages(version):
     with ZipFile(cindy) as plugin, ZipFile(deepseek) as bundle:
         for archive in (plugin, bundle):
             check_paths(archive.namelist())
+            if any(PurePosixPath(name).name.casefold() == "skill.md" for name in archive.namelist()):
+                raise SystemExit(f"Unexpected bundled skill in {archive.filename}")
             if archive.testzip() is not None:
                 raise SystemExit(f"Corrupt archive: {archive.filename}")
         ghost = json.loads(plugin.read("ghost.json"))
+        if "skill" in ghost:
+            raise SystemExit("Cindy manifest still declares bundled skills")
         manifest = json.loads(bundle.read(root + "package.json"))
         if ghost["version"] != version or manifest["version"] != version:
             raise SystemExit("The packaged versions must match package.json")

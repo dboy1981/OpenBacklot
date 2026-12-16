@@ -210,3 +210,25 @@ test('自动识别下一步继承文字关与原始预算，不把镜头稿改�
   assert.equal(next.use,'first_frame');
   assert.equal(next.capability,'image');
 });
+
+test('配音原单在途时不能重复预留，重放和结果未知时只返回原订单', t=>{
+  const {svc,projectId,reserve,prepare}=setup(t,[quiet]);
+  const capability='voice';
+  svc.setRouting({scope:'project',projectId,capability,value:{method:'agent-mcp',server:'test-media'}},user);
+  svc.setGrant({projectId,capability,provider:'mcp:test-media',allowed:true},user);
+  const req={use:'voice',operationId:'voice-1'};
+  const first=reserve(1,req);
+  assert.equal(first.reserved,true);
+  assert.equal(reserve(1,req).reserved,false);
+  const generationId=first.generation.id;
+  const next=()=>reserve(1,{...req,operationId:'voice-2'});
+  assert.throws(()=>reserve(1,{...req,autonomous:false,operationId:'named'}),{code:'ORDER_IN_PROGRESS'});
+  assert.throws(next,e=>e.code==='ORDER_IN_PROGRESS' && e.details.generationId===generationId);
+  svc.recordGeneration({projectId,generationId,action:'submitted',jobId:'job-voice'},agent);
+  assert.throws(next,e=>e.code==='ORDER_IN_PROGRESS' && e.details.jobId==='job-voice');
+  const retry=prepare(1,{use:'voice',autoReserve:true});
+  assert.equal(retry.reserved,false);
+  assert.equal(retry.activeOrders[0].sameRequest,true);
+  svc.recordGeneration({projectId,generationId,action:'unknown',operationId:'unknown-voice'},agent);
+  assert.throws(next,e=>e.code==='RESULT_UNKNOWN' && e.details.generationId===generationId);
+});

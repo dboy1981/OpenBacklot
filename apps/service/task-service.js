@@ -1,4 +1,5 @@
 // Host discovery/reporting and task lease lifecycle extracted from usecases.js.
+import { preferenceContext } from '../../packages/project/preferences.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ProjectError, targetInfo } from '../../packages/project/index.js';
@@ -182,11 +183,11 @@ export function createTaskService({
         projectId: project.manifest.projectId, task: explain(claim.task),
         leaseToken: claim.leaseToken, attempt: claim.attempt, leaseExpires: claim.leaseExpires,
         context: {
-          preferences: claim.task.preferences, kind, label: KIND_LABEL[kind] ?? '分镜（旧格式 Markdown）', episode,
+          ...preferenceContext(claim.task.preferences), kind, label: KIND_LABEL[kind] ?? '分镜（旧格式 Markdown）', episode,
           inputBase: claim.task.inputBase, inputContent: base ? text(base.bytes) : null, instructions: claim.task.instructions,
           ...(structured ? {
             related: content.context(project, kind, episode, { knownRevisions }),
-            guide: `先调用 get_writing_guide(kind="${kind}", projectId="${input.projectId}", taskId="${claim.task.id}") 读取本轮偏好、输出结构与规则；交稿内容${kind === 'episode' ? '为剧本全文' : '为符合输出结构的 JSON 文本'}`
+            guide: `get_writing_guide(kind="${kind}", projectId="${input.projectId}", taskId="${claim.task.id}") 提供本轮偏好、输出结构与规则；交稿内容${kind === 'episode' ? '为剧本全文' : '为符合输出结构的 JSON 文本'}`
           } : {}),
           // Author originals are locked and quoted verbatim; dialogue must match them.
           originals

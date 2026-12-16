@@ -93,7 +93,20 @@ test('离线成片：审片、配音、合成、导出；无模型、无音轨�
   const vague = await agent('record_review', { projectId, episode: 1, shot: 1, use: 'video', checks: Object.fromEntries(['visual', 'action', 'continuity', 'pacing', 'sound'].map(k => [k, { conclusion: 'pass', evidence: '看过了，没问题' }])) });
   assert.equal(vague.review.outcome, 'pending');
   assert.ok(vague.review.reasons.some(r => r.includes('秒数')));
-  const pass = await agent('record_review', { projectId, episode: 1, shot: 1, use: 'video', method: 'frames', checks: {
+  const blind = await agent('inspect_review_media',{projectId,mediaId:takes[0].id,evidence:'blind',includeDetails:true});
+  assert.equal(blind.reviews,undefined);
+  assert.equal(blind.calibration,undefined);
+  assert.equal(blind.fileLocation,'service_host');
+  assert.deepEqual(Object.keys(blind.reviewTemplate.checks),Object.keys(blind.checklist));
+  const frameOnly = await agent('record_review',{...blind.reviewTemplate,method:'frames',checks:{
+    ...blind.reviewTemplate.checks,sound:{conclusion:'pass',evidence:'1 秒听到声音'}
+  }});
+  assert.equal(frameOnly.review.checks.sound.conclusion,'unverified');
+  assert.equal(frameOnly.review.provenance.submittedBy,'host');
+  assert.equal(frameOnly.review.provenance.isolatedObservationId,undefined);
+  const follow = await agent('inspect_review_media',{projectId,mediaId:takes[0].id,evidence:'followup'});
+  assert.equal(follow.reviewTemplate.baseReviewId,frameOnly.review.id);
+  const pass = await agent('record_review', { ...follow.reviewTemplate, method: 'playback', checks: {
     visual: { conclusion: 'pass', evidence: '0—4 秒画面完整，无畸变' }, action: { conclusion: 'pass', evidence: '1.0 秒起动作完成' },
     continuity: { conclusion: 'not_applicable', evidence: '第一镜，没有前镜' }, pacing: { conclusion: 'pass', evidence: '0—4 秒节奏均匀' }, sound: { conclusion: 'not_applicable', evidence: '无对白，0—4 秒环境声正常' } } });
   assert.equal(pass.review.outcome, 'pass', JSON.stringify(pass.review?.reasons ?? pass.error));

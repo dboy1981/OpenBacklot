@@ -14,7 +14,7 @@ openbacklot web [作品目录] [集数]       启动或复用服务，打印一�
 openbacklot mcp                         stdio MCP 入口，供宿主注册；凭据取自 OPENBACKLOT_TOKEN
 openbacklot host add <宿主名>           签发宿主凭据（只显示一次）
 openbacklot host config <平台>          生成对应平台 MCP 配置模板（claude-code/codex/cursor/opencode/openclaw/hermes/antigravity）
-openbacklot host setup <平台> [选项]    签发凭据并写入平台配置与 Skill（--config/--skill-dir/--rotate/--no-skill/--dry-run）
+openbacklot host setup <平台> [选项]    签发凭据并写入平台配置（--config/--rotate/--dry-run）
 openbacklot host doctor [--json]        检查 Node、sqlite、媒体工具、Cindy 插件与宿主接入状态
 openbacklot host list | revoke <宿主名>
 
@@ -125,18 +125,15 @@ async function main(argv) {
         workspace,
         platform: name,
         configPath: flagValue('--config'),
-        skillDir: flagValue('--skill-dir'),
         rotate: hasFlag('--rotate'),
-        noSkill: hasFlag('--no-skill'),
         dryRun: hasFlag('--dry-run'),
         scriptPath: path.resolve(import.meta.dirname, 'openbacklot.js')
       });
       if (res.dryRun) {
-        return `[dry-run] 将写入 ${res.configPath}:\n${res.preview}` + (res.skill.synced ? `\n[dry-run] 将同步 Skill 到 ${res.skill.target}` : '');
+        return `[dry-run] 将写入 ${res.configPath}:\n${res.preview}`;
       }
       return `已完成 ${res.title} (${res.platform}) 配置：\n- 配置文件：${res.configPath}` +
-        (res.backupPath ? `\n- 原配置备份：${res.backupPath}` : '') +
-        (res.skill.synced ? `\n- Skill 已同步：${res.skill.target}` : '');
+        (res.backupPath ? `\n- 原配置备份：${res.backupPath}` : '');
     }
     if (action === 'doctor') {
       const { runHostDoctor, formatDoctorReport } = await import('../apps/service/host-cli.js');

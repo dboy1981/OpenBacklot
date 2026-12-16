@@ -365,6 +365,9 @@ test('两版失败镜头按实测时间先走本机拼镜，旧方案失效，�
   assert.equal(rb.guidance.tool,'attach_media');
   assert.deepEqual(rb.guidance.args,p.guidance.args);
   assert.equal(rb.splicePreview.key,p.splicePreview.key);
+  assert.ok(rb.availableActions.includes('splice'));
+  assert.equal(rb.remainingAttempts,p.facts.remaining);
+  assert.deepEqual(rb.availableActions,p.facts.availableActions);
   assert.deepEqual(p.creativeContext.priorIssues,[{check:'action',count:2,take:2,evidence:'第 3 秒右手动作偏移'}]);
   assert.equal(rb.guidance.args.inspect,true);
   assert.equal(p.guidance.tool,'attach_media',JSON.stringify([p.guidance,p.uses,ra.review.findings,rb.review.findings,ra.review.footage]));
@@ -746,6 +749,8 @@ test('短坏尾一次审片即给出有证据的试剪，重新标记后旧方�
     highlights:[{start:0,end:5.5,evidence:'车票已放稳并松手'}]},true);
   assert.equal(review.guidance.tool,'attach_media',JSON.stringify(review.guidance));
   assert.equal(review.trimPreview.end,5.5);
+  assert.ok(review.availableActions.includes('trim'));
+  assert.ok(!review.availableActions.includes('splice'));
   assert.equal(review.salvageCall,undefined);
   const args={projectId,episode:1,shot:1,use:'next',autoReserve:true};
   const peek=()=>agent('prepare_generation',args,true);

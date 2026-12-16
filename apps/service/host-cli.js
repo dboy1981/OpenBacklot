@@ -1,4 +1,4 @@
-// Cross-platform host configuration, Skill sync, and environment diagnostics for OpenBacklot.
+// Cross-platform host configuration, and environment diagnostics for OpenBacklot.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -14,55 +14,47 @@ export function supportedPlatforms(homeDir = os.homedir()) {
       title: 'Claude Code',
       format: 'json',
       rootKey: 'mcpServers',
-      defaultConfig: path.join(homeDir, '.claude.json'),
-      defaultSkillDir: path.join(homeDir, '.claude', 'skills')
+      defaultConfig: path.join(homeDir, '.claude.json')
     },
     codex: {
       title: 'Codex',
       format: 'toml',
-      defaultConfig: path.join(homeDir, '.codex', 'config.toml'),
-      defaultSkillDir: path.join(homeDir, '.codex', 'skills')
+      defaultConfig: path.join(homeDir, '.codex', 'config.toml')
     },
     cursor: {
       title: 'Cursor',
       format: 'json',
       rootKey: 'mcpServers',
-      defaultConfig: path.join(homeDir, '.cursor', 'mcp.json'),
-      defaultSkillDir: path.join(homeDir, '.cursor', 'skills')
+      defaultConfig: path.join(homeDir, '.cursor', 'mcp.json')
     },
     opencode: {
       title: 'OpenCode',
       format: 'opencode-json',
-      defaultConfig: path.join(homeDir, '.config', 'opencode', 'opencode.json'),
-      defaultSkillDir: path.join(homeDir, '.config', 'opencode', 'skills')
+      defaultConfig: path.join(homeDir, '.config', 'opencode', 'opencode.json')
     },
     openclaw: {
       title: 'OpenClaw',
       format: 'json',
       rootKey: 'mcpServers',
-      defaultConfig: path.join(homeDir, '.openclaw', 'mcp.json'),
-      defaultSkillDir: path.join(homeDir, '.openclaw', 'skills')
+      defaultConfig: path.join(homeDir, '.openclaw', 'mcp.json')
     },
     hermes: {
       title: 'Hermes',
       format: 'json',
       rootKey: 'mcpServers',
-      defaultConfig: path.join(homeDir, '.hermes', 'mcp.json'),
-      defaultSkillDir: path.join(homeDir, '.hermes', 'skills')
+      defaultConfig: path.join(homeDir, '.hermes', 'mcp.json')
     },
     antigravity: {
       title: 'Antigravity',
       format: 'json',
       rootKey: 'mcpServers',
-      defaultConfig: path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json'),
-      defaultSkillDir: path.join(homeDir, '.agents', 'skills')
+      defaultConfig: path.join(homeDir, '.gemini', 'antigravity', 'mcp_config.json')
     },
     stdio: {
       title: 'Generic Stdio MCP',
       format: 'json',
       rootKey: 'mcpServers',
-      defaultConfig: null,
-      defaultSkillDir: null
+      defaultConfig: null
     }
   };
 }
@@ -141,34 +133,11 @@ export function upsertJsonMcpServer(existing, spec, entry) {
   return JSON.stringify(data, null, 2) + '\n';
 }
 
-const PLATFORM_SKILL_NAMES = ['openbacklot-preferences', 'openbacklot-shot-worker', 'openbacklot-blind-reviewer'];
-
-export function syncPlatformSkill(skillDir, { repoRoot = REPO_ROOT, dryRun = false } = {}) {
-  if (!skillDir) return { synced: false, reason: 'no_skill_dir' };
-  const targets = [];
-  for (const name of PLATFORM_SKILL_NAMES) {
-    const source = path.join(repoRoot, 'plugins/cindy/skills', name, 'SKILL.md');
-    if (!fs.existsSync(source)) continue;
-    const targetDir = path.join(skillDir, name);
-    const target = path.join(targetDir, 'SKILL.md');
-    const content = fs.readFileSync(source, 'utf8');
-    if (!dryRun) {
-      fs.mkdirSync(targetDir, { recursive: true });
-      fs.writeFileSync(target, content);
-    }
-    targets.push(target);
-  }
-  if (!targets.length) return { synced: false, reason: 'source_missing' };
-  return { synced: true, target: targets[0], targets };
-}
-
 export function setupHost({
   workspace,
   platform,
   configPath,
-  skillDir,
   rotate = false,
-  noSkill = false,
   dryRun = false,
   homeDir = os.homedir(),
   repoRoot = REPO_ROOT,
@@ -182,7 +151,6 @@ export function setupHost({
     throw Error(`不支持一键配置的平台：${platform}。可选：${valid}`);
   }
   const targetConfig = path.resolve(configPath || spec.defaultConfig);
-  const targetSkillDir = noSkill ? null : (skillDir ? path.resolve(skillDir) : spec.defaultSkillDir);
 
   let existing = '';
   if (fs.existsSync(targetConfig)) existing = fs.readFileSync(targetConfig, 'utf8');
@@ -214,14 +182,13 @@ export function setupHost({
     fs.writeFileSync(targetConfig, nextConfig, { mode: 0o600 });
   }
 
-  const skill = syncPlatformSkill(targetSkillDir, { repoRoot, dryRun });
   return {
     platform,
     title: spec.title,
     dryRun,
     configPath: targetConfig,
     backupPath,
-    skill,
+    skill: { synced: false, reason: 'retired' },
     tokenIssued: !dryRun,
     preview: dryRun ? nextConfig : undefined
   };

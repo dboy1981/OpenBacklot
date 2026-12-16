@@ -481,6 +481,9 @@ test('Fix1+3+4+6：动态画幅 16:9、审片秒数/抽帧/听写能力约束、
   assert.equal(badTranscriptReview.review.outcome, 'pending');
   assert.ok(badTranscriptReview.review.reasons.some(r => /转写吻合度/.test(r)), JSON.stringify(badTranscriptReview.review.reasons));
 
+  assert.equal(missingDenseReview.review.checks.sound.conclusion, 'unverified');
+  // A separate listening pass can accompany visual sampling.
+  baseChecks.sound.method = 'listening';
   // 通过 denseFrames=true + 盲审三字段记录真实审片
   await agent('inspect_review_media', { projectId: pid, mediaId: att1.media.id, denseFrames: true });
   const goodReview = await agent('record_review', {
@@ -488,6 +491,8 @@ test('Fix1+3+4+6：动态画幅 16:9、审片秒数/抽帧/听写能力约束、
     observedAction: '林夏右手端杯轻抿', heardLine: '请进吧', tailState: '角色面向镜头微笑停顿'
   });
   assert.equal(goodReview.review.outcome, 'pass', JSON.stringify(goodReview.review.reasons));
+  assert.equal(goodReview.review.checks.sound.method, 'listening');
+  assert.equal(goodReview.review.checks.pacing.method, 'dense_frames');
   assert.match(goodReview.review.note, /实见动作：林夏右手端杯轻抿/);
   assert.match(goodReview.review.note, /实听台词：请进吧/);
   assert.match(goodReview.review.note, /实际镜尾：角色面向镜头微笑停顿/);
@@ -957,6 +962,8 @@ test('审片交接、分页实际帧、隔离盲审与并发补证', async t => 
   const packetFile = path.join(workDir, '.openbacklot/cache/reviews', mediaId + '.json');
   const packet = JSON.parse(fs.readFileSync(packetFile));
   assert.equal(packet.media.id, mediaId);
+  assert.equal(packet.reviewTemplate.mediaId, mediaId);
+  assert.equal(packet.perception, undefined);
   assert.equal(packet.frames.length, 6);
   for (const frame of packet.frames) assert.ok(fs.existsSync(path.join(packet.frameDirectory, frame.file)));
 

@@ -5,15 +5,22 @@ import { compactMcpBody } from './mcp-compact.js';
 import { REVIEW_KIT_VERSION } from '../../packages/production/review-kit.js';
 
 // The receipt belongs to one media version and one project state. A stale or missing cache is disposable.
-const kit = 'review-handoff:' + REVIEW_KIT_VERSION;
+const kit = 'review-handoff-v2:' + REVIEW_KIT_VERSION;
 const fileFor = (project, id) => path.join(project.root, '.openbacklot', 'cache', 'reviews', id + '.json');
+
+export function reviewTemplate(projectId, mediaId, keys, baseReviewId) {
+  return { projectId, mediaId, ...(baseReviewId && {baseReviewId}),
+    checks: Object.fromEntries(keys.map(key => [key, { conclusion: '', evidence: '' }])) };
+}
 
 export function saveReviewHandoff(project, inspection, seq) {
   if (project.latestEventSeq() !== seq || inspection.frames.some(f => !f.path)) return;
   const id = inspection.media.id;
   const file = fileFor(project, id);
   const tmp = file + '.' + randomUUID() + '.tmp';
-  const { reviews, calibration, next, ...evidence } = inspection;
+  // The original inspection may have included a prior take or a cached verdict.
+  const { reviews, calibration, next, perception, ...evidence } = inspection;
+  evidence.reviewTemplate = reviewTemplate(inspection.projectId, id, Object.keys(inspection.checklist));
   const packet = compactMcpBody('inspect_review_media', { compactFrames: true, evidence: 'blind' }, evidence);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   try {

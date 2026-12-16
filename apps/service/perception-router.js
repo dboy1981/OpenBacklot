@@ -449,7 +449,7 @@ export function perceptionQueue(db) {
             verdict: guarded.verdict,
             modalities: guarded.observedModalities,
             coverage: {
-              ...j.packet.coverage,
+              ...j.packet.coverage, origin: 'isolated',
               ...(j.packet.shotVideo && !j.packet.coverage.crop && !j.packet.coverage.window && {fullShot:true}),
               ...(guarded.visual && {visual:guarded.visual}),
               selectedModel: j.selection?.route?.modelId ?? 'host-default',

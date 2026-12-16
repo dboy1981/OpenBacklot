@@ -49,6 +49,9 @@ test('机位图在预留前识别主图依赖，复用主图候选，采纳后�
   const master = { projectId, asset: '客厅', use: 'portrait', base64 };
   const draft = await svc.attachMedia({ ...master, operationId: 'draft', inspect: true }, agent);
   assert.deepEqual(draft.inspection?.checklist?.image?.conclusions, ['pass', 'fail', 'unverified'], JSON.stringify(draft.inspectionError ?? draft.inspection?.checklist ?? Object.keys(draft)));
+  const blind = await svc.inspectReviewMedia({projectId,mediaId:draft.media.id,evidence:'blind'},agent);
+  assert.ok(blind.checklist.image.failWhen.length);
+  assert.deepEqual(blind.reviewTemplate,{projectId,mediaId:draft.media.id,checks:{image:{conclusion:'',evidence:''}}});
   assert.match(draft.inspection.next, /checks\.image/);
   assert.doesNotMatch(draft.inspection.next, /五项|秒数/);
   assert.match(receiptGuidance('attach_media', master, draft).message, /checks\.image/);

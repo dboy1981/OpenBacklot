@@ -28,6 +28,7 @@ import { agreement, evaluateConfidenceGate } from '../../packages/production/aut
 import { evaluateAutoSalvage } from '../../packages/production/auto-salvage.js';
 import { calibrate, shouldAskUser } from '../../packages/production/review-calibration.js';
 import { summarizeImplicitDirectorTastes } from './feedback-learning.js';
+import { reviewTemplate } from './review-handoff.js';
 import { REVIEW_ITEMS } from '../../packages/production/quality-guide.js';
 import { shotInputs } from '../../packages/production/shot-inputs.js';
 import { fingerprint } from '../../packages/production/frame-verdict.js';
@@ -1197,7 +1198,10 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     const out = {}, reasons = [];
     for (const [key, rule] of Object.entries(items)) {
       const given = checks?.[key] ?? {};
-      const checkMethod = Object.hasOwn(inheritedMethods, key) ? inheritedMethods[key] : method;
+      // Visual sampling and listening may take place in the same review.
+      const soundMethod = key === 'sound' && ['frames','dense_frames','listening','playback','transcript'].includes(given.method)
+        ? given.method : null;
+      const checkMethod = Object.hasOwn(inheritedMethods, key) ? inheritedMethods[key] : soundMethod ?? method;
       let conclusion = rule.conclusions.includes(given.conclusion) ? given.conclusion : 'unverified';
       const evidence = typeof given.evidence === 'string' ? given.evidence.trim().slice(0, 2000) : '';
       if (conclusion === 'pass' || conclusion === 'fail') {
@@ -1210,6 +1214,10 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             conclusion = 'unverified';
           }
         }
+      }
+      if (key === 'sound' && ['pass', 'fail'].includes(conclusion) && ['frames','dense_frames'].includes(checkMethod)) {
+        reasons.push('仅抽帧无法核验声音，可用 listening 或可核对的 transcript 补证');
+        conclusion = 'unverified';
       }
       if (conclusion === 'pass' && checkMethod === 'dense_frames' && key === 'pacing' && !denseFramesOk) {
         reasons.push('使用 method=dense_frames 须先通过 inspect_review_media 按 denseFrames=true 和 denseStart 分页取得整镜每秒 8 帧的不同原片画面，并逐页核验');
@@ -1385,6 +1393,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         need(!input.denseFrames && input.denseStart == null && input.frames == null && input.frameCount == null, '镜尾取证不能同时指定其他帧');
         return { projectId: input.projectId, kit: REVIEW_KIT_VERSION, media: { id: m.id, kind: m.kind }, frames: [await videoTail(project, m)] };
       }
+      need(input.evidence !== 'blind' || !input.compareFindingId, '盲审不接受历史对照记录');
       const context = reviewContext(project, m);
       if (context.shot && input.evidence !== 'blind') {
         const revision = m.inputs?.storyboardRevision;
@@ -1631,7 +1640,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       let perception = null;
       if ((!shortCircuit || input.dispatchPerception === true) && !dense && input.evidence !== 'tail') {
         try {
-          const slotVersions = project.media.listSlot(m.slot).versions.filter(v => v.number < m.number);
+          const slotVersions = input.evidence === 'blind' ? [] : project.media.listSlot(m.slot).versions.filter(v => v.number < m.number);
           const reference = input.compareFindingId ? project.lineage.getPerceptualFinding(input.compareFindingId) : null;
           const priorVersion = input.compareFindingId ? slotVersions.find(v => v.id === reference?.mediaId &&
             v.digest === reference.mediaSha256 && reference.slot === m.slot) : slotVersions.at(-1);
@@ -1733,7 +1742,16 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           }
         }
       }
+      const blind = input.evidence === 'blind';
+      const detailed = input.includeRubric ?? blind;
+      const rules = checklist(soundOnly ? 'audio' : context.kind);
+      if (detailed && rules.image) Object.assign(rules.image, IMAGE_RULES);
+      if (detailed && rules.sound) Object.assign(rules.sound, JUDGED_RULES.sound);
+      const followup = input.evidence === 'followup' && previous?.outcome === 'pending';
+      const keys = followup ? missing : Object.keys(rules);
       return { projectId: project.manifest.projectId, media: { id: m.id, slot: m.slot, number: m.number, state: m.state, kind: m.kind, path: abs(project, m) },
+        fileLocation: 'service_host',
+        ...((blind || followup) && { reviewTemplate: reviewTemplate(project.manifest.projectId, m.id, keys, followup && previous.id) }),
         kit: REVIEW_KIT_VERSION, context, report: { duration: report.duration, video: report.video, audio: report.audio }, findings, frames,
         ...(perception ? { perception } : {}),
         ...(shortCircuit ? { shortCircuit: true, blockingFindings: visualBlockers, shortCircuitReason: 'L1 检出严重画面阻断硬伤（黑场/高频闪烁撕裂），已零抽帧短路拦截以节省视觉审片 Token；如需强制查看抽帧请传 forceFrames=true' } : {}),
@@ -1751,12 +1769,11 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         ...(suggestedLocalRepair ? { suggestedLocalRepair } : {}),
         ...(audioSeams.length ? { audioSeams } : {}),
         ...(audioWarnings.length ? { audioWarnings } : {}),
-        checklist: input.includeRubric && context.kind === 'asset' ? { image: IMAGE_RULES }
-          : input.includeRubric && (context.kind === 'audio' || soundOnly) ? { sound: JUDGED_RULES.sound } : checklist(context.kind), machineRules: MACHINE_RULES.filter(r => r.applies.includes(context.kind)).map(({ id, level, title }) => ({ id, level, title })),
+        checklist: rules, machineRules: MACHINE_RULES.filter(r => r.applies.includes(context.kind)).map(({ id, level, title }) => ({ id, level, title })),
         thresholds: THRESHOLDS, ...(input.evidence !== 'blind' && { reviews }),
         next: context.kind === 'asset' ? '看图后用 record_review 提交 checks.image={conclusion,evidence}，按画面写证据，有阻断项须核对。'
           : context.kind === 'audio' || soundOnly ? '听取本版音轨后用 record_review 提交 checks.sound={conclusion,evidence}，证据含实际秒数。'
-          : '逐项看片听声后用 record_review 交五项结论；读取 frames[].path 抽帧图按运行环境选工具（远程/提供 cindy_exec 时必须走 cindy_exec Read，严禁内置本机文件工具；同机直连走宿主原生 Read）；每个 pass/fail 证据须写本版素材秒数，level=block 项须在 machineOverrides 写明依据，否则结论保持待审' };
+          : 'record_review 的 checks 按检查项填写结论和证据。pass/fail 需本版秒数，未核验填 unverified。机器阻断例外在 machineOverrides 按编号说明至少十字。' };
     },
     async frameFile(input) {
       const project = handle(input.projectId);
@@ -1923,11 +1940,17 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }
       // Only an explicit failed review can turn full-video observations into
       // local edit proposals. User ranges and explicit highlights (including []) win.
+      // An isolated observation is evidence available for this exact media version.
+      // Its presence alone does not prove that the submitting agent reviewed independently.
+      const visual = m.kind === 'video' && project.lineage?.shotObservation?.(m);
       const observation = settled.outcome === 'fail' && input.highlights === undefined &&
-        !base?.highlights && !m.usableRanges?.length && project.lineage?.shotObservation?.(m);
+        !base?.highlights && !m.usableRanges?.length && visual;
       const suggested = observation?.highlights?.filter(r => r.end <= duration);
       const footageInput = suggested?.length ? {...input,highlights:suggested} : input;
       const checksToStore = { ...settled.checks, ...reviewFootage(m, footageInput, report, base),
+        _provenance: { submittedBy: caller?.kind ?? 'unknown',
+          ...(visual?.origin === 'isolated' && { isolatedObservationId: visual.findingId }),
+          ...(base && { baseReviewId: base.id }) },
         ...(aestheticScorecard?.evaluated && { _aesthetic:aestheticScorecard }) };
       // Keep the actual ending independently from the bounded free-text note.
       // Long observations or a second marker in dialogue must not corrupt it.
@@ -2213,7 +2236,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           ...(salvagePlan?.eligible ? { strategy: salvagePlan.strategy, salvageCall: salvagePlan.salvageCall ?? null } : {}),
           suggestion: salvagePlan?.eligible
             ? salvagePlan.reason
-            : '若仅首尾几帧瑕疵、推镜幅度不够或尾端色偏，优先调 attach_media(repairFromMediaId, localRepair={headCut?, tailCut?, zoomEnd?, colorAnchor?}) 零费用微创修补，不扣重拍额度；动作逻辑彻底错误再重拍。'
+            : '首尾瑕疵、推镜或色偏可用 attach_media(repairFromMediaId, localRepair={headCut?, tailCut?, zoomEnd?, colorAnchor?}) 本地修补，不扣重拍额度。'
         }
         : null;
       return { projectId: project.manifest.projectId, media: m, review,
@@ -2228,7 +2251,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         next: {
           pass: '审片通过：请用户在工作台采纳这一版',
           fail: gap ? gapMessage(gap) : salvagePlan?.eligible && salvagePlan.salvageCall
-            ? `命中零费用自愈策略（${salvagePlan.strategy}）：${salvagePlan.reason}。优先直接执行 salvageCall（0 付费调用），修补后复检；无效再重拍。`
+            ? `命中零费用自愈策略（${salvagePlan.strategy}）：${salvagePlan.reason}。可用 salvageCall 生成本地修补候选。`
             : salvagePlan?.eligible && salvagePlan.cutAdvice
               ? `${salvagePlan.reason}。建议保留本版进入剪辑覆画，避免重复消耗视频额度。`
               : localRepairHint ? '先判断是否可用 attach_media(repairFromMediaId, localRepair=...) 零费用修补；确需重拍再以 repair 参数调 prepare_generation。'

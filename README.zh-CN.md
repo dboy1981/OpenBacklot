@@ -197,7 +197,11 @@ node bin/openbacklot.js web
 node bin/openbacklot.js host setup claude-code --dry-run
 ```
 
-确认后执行下面两条命令。第一条会签发本机凭据、更新客户端配置并安装随附的技能，第二条检查接入状态与媒体工具。
+OB 无需安装 Skill。接入时只签发本机凭据并更新 MCP 配置，保留外部客户端里已有的技能和个人修改。旧参数 `--skill-dir` 和 `--no-skill` 仍可传入，均不再生效。
+
+已有作品可用 `get_plan(resume=true)` 续作。生成回执提供在途订单与适用偏好，盲审回执提供检查项和登记模板。Agent 在授权范围内自行决定分工和返修方式。
+
+下面两条命令分别配置客户端、检查接入状态与媒体工具。
 
 ```sh
 node bin/openbacklot.js host setup claude-code

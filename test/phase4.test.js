@@ -309,7 +309,11 @@ test('创作偏好：两部作品、直接写稿、同一任务续领、仅本�
   assert.deepEqual((await guide(b, 'storyboard')).map(p => p.rule), [global.rule]);
   const task = (await c.web(c.P + '/tasks', { kind: 'storyboard', episode: 1, instructions: '写对白镜头' })).data;
   const claim = () => c.agent('manage_tasks', { action: 'claim',  projectId: a, taskId: task.id });
-  const snapshot = (await claim()).context.preferences;
+  const {context} = await claim();
+  const priority = ['current_request','project','global'];
+  assert.deepEqual(context.preferencePriority, priority);
+  assert.deepEqual((await c.agent('get_writing_guide',{projectId:a,kind:'storyboard'})).preferencePriority, priority);
+  const snapshot = context.preferences;
   assert.deepEqual(snapshot.map(p => p.id), ['p-1','g-1']);
   await save('project','p-1','storyboard','对白用固定中近景',{ enabled: false, expectedVersion: 1 });
   assert.equal((await save('project','p-1','storyboard','同时编辑',{ expectedVersion: 1 })).status, 409);
@@ -330,7 +334,14 @@ test('创作偏好：两部作品、直接写稿、同一任务续领、仅本�
   assert.deepEqual(first.preferences.map(p => p.rule), ['柔光']);
   const reserve = (key, op) => c.agent('record_generation', { ...input, preferenceKey: key, action: 'reserve', operationId: op });
   const paid = await reserve(first.preferenceKey, 'reserved');
+  assert.deepEqual(first.preferencePriority, priority);
   assert.deepEqual(paid.generation.inputs.preferences, first.preferences);
+  assert.equal(paid.reserved,true);
+  assert.equal((await reserve(first.preferenceKey,'reserved')).reserved,false);
+  const conflict = (await reserve(first.preferenceKey,'another')).error;
+  assert.equal(conflict.code,'ORDER_IN_PROGRESS');
+  assert.equal(conflict.details.generationId,paid.generation.id);
+  assert.equal((await prep()).activeOrders[0].sameRequest,true);
   await save('global','lighting','image','自然光',{ expectedVersion: 1 });
   assert.equal((await reserve(first.preferenceKey, 'reserved')).generation.id, paid.generation.id);
   assert.equal((await reserve(first.preferenceKey, 'changed')).error.code, 'CONFLICT');

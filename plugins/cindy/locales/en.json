@@ -34,7 +34,7 @@
       "description": "Pop 1 card/turn (chat_edit with episode, instruction and optional sessionId, confirm_plan, ask_own_assets, confirm_image, show_choices, submit_for_review) or deliver a claimed task; pass reissue=true in new chat."
     },
     "get_media": {
-      "description": "Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns Shot Worker packet; scans 外部编辑/), episode (format=toon|json), or asset."
+      "description": "Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns shot context; scans 外部编辑/), episode (format=toon|json), or asset."
     },
     "prepare_generation": {
       "description": "Use next for one shot with episode and shot. autoReserve only when authorized. director.prompt sets exact video text."
@@ -54,7 +54,7 @@
       }
     },
     "inspect_review_media": {
-      "description": "Local frames. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B)."
+      "description": "evidence=blind returns checklist and reviewTemplate. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B)."
     },
     "record_review": {
       "description": "Record timed checks, optional usable highlights and tokenReceipt; use reviewId with tokenReceipt for late usage."

@@ -1,3 +1,4 @@
+import { preferenceContext } from '../../packages/project/preferences.js';
 import { actionGap, gapMessage } from './action-gap.js';
 import { episodeAudit } from './episode-audit.js';
 import { searchFootage } from './footage-search.js';
@@ -124,12 +125,18 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
     });
   }
 
-  // Which slot an input refers to: a shot use (episode + shot + use) or an asset use (asset + use).
+  // Hash only the resolved provider request. Transport IDs and session metadata
+  // must not turn a retry into a new order.
+  function orderKey(direction, request, route) {
+    return direction?.summary.requestKey ?? createHash('sha256')
+      .update(JSON.stringify([route.route, request])).digest('hex');
+  }
   function preferenceSnapshot(project, capability) {
     const preferences = matchingPreferences(project, capability);
     const preferenceKey = createHash('sha256').update(JSON.stringify(preferences)).digest('hex');
-    return { preferences, preferenceKey };
+    return { ...preferenceContext(preferences), preferenceKey };
   }
+  // Resolve a shot or asset use.
   function slotOf(project, input) {
     const use = input.use;
     if (input.asset != null) {
@@ -1138,6 +1145,15 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
             !state.optionalPreviz && !reusable.length && !facts.actionGap && !preparation)) {
           facts.generation = {use:state.use,...(state.candidate && {repairMediaId:state.candidate.id})};
         }
+        if (failed) {
+          // Only propose edits backed by an actual, version-bound preview.
+          facts.availableActions = activeOrders.length ? ['reconcile_order'] : [
+            ...(trimPreview ? ['trim'] : []), ...(splicePreview ? ['splice'] : []),
+            ...(reusable.length ? ['inspect_ranges'] : []),
+            ...(facts.remaining > 0 && routes.video?.ok && candidate.current !== false ? ['prepare_repair'] : []),
+            'review_storyboard'
+          ];
+        }
         const contextUse = state.use === 'first_frame' ? 'first_frame' : 'video';
         const versions = view.uses[contextUse].versions;
         let context;
@@ -1327,9 +1343,10 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
       // With reference images the host call is an edit, not a text-only generation.
       if (route.ok && route.call?.capability === 'image.generate' && request.references?.length) route.call = { ...route.call, capability: 'image.edit' };
       const st = slotStatus(project, target.slot, route, caller);
-      const activeOrders = direction ? st.generations.filter(g => ['reserved','submitted','unknown'].includes(g.state))
+      const requestKey = orderKey(direction, request, route);
+      const activeOrders = st.generations.filter(g => ['reserved','submitted','unknown'].includes(g.state))
         .map(g => ({generationId:g.id, state:g.state, ...(g.jobId && {jobId:g.jobId}), ...(g.stale && {stale:true}),
-          ...(g.inputs?.requestKey && {sameRequest:g.inputs.requestKey === direction.summary.requestKey})})) : [];
+          ...(g.inputs?.requestKey && {sameRequest:g.inputs.requestKey === requestKey})}));
       if (request.repair && st.waiting?.reason === 'waiting_author') st.waiting = null;
       const previzPolicy = project.policy?.('previzPolicy') ?? { videoMode: 'on_failure', spatialFailThreshold: 2 };
       const slotVersions = target.use === 'video' && target.shot ? st.versions : [];
@@ -1583,10 +1600,12 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
         const chances = shotChancesFor(project);
         const exemptLimit = exemptLimitFor(project);
         const curSession = runtimeContext?.sessionFor?.(caller) ?? null;
-        const runtimeMeta = runtimeContext ? {
-          ...(runtimeContext.bootId && { bootId: runtimeContext.bootId }),
+        const runtimeMeta = {
+          // Existing image and voice operation IDs predate request keys. Preserve their replay digest.
+          ...(!direction && { requestKey: orderKey(direction, request, route) }),
+          ...(runtimeContext?.bootId && { bootId: runtimeContext.bootId }),
           ...(curSession && { sessionId: curSession })
-        } : null;
+        };
         const g = project.media.reserve(target.slot, { capability, videoRequest:direction?.trace, autonomous: input.autonomous !== false, route: { ...route.route, source: route.source, chain: route.chain ?? null },
           once: Boolean(input.override || permission?.confirmed), inputs, runtimeMeta, preferenceKey: input.preferenceKey,
           resolvePreferences: () => {
@@ -1594,7 +1613,7 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
             if (input.preferenceKey != null && input.preferenceKey !== snapshot.preferenceKey) throw new ProjectError('CONFLICT', '创作偏好已有更新，请重新准备生成');
             return snapshot.preferences;
           }, actor, operationId: input.operationId, limit: target.use === 'video' ? chances : null, exemptLimit });
-        return { projectId: project.manifest.projectId, generation: g, ...(g.replayed && {replayed:true}), ...(direction && { direction:direction.summary }), budget: target.use === 'video' ? project.media.budget(target.slot, chances, exemptLimit) : null,
+        return { projectId: project.manifest.projectId, generation: g, reserved: g.state === 'reserved' && !g.replayed, ...(g.replayed && {replayed:true}), ...(direction && { direction:direction.summary }), budget: target.use === 'video' ? project.media.budget(target.slot, chances, exemptLimit) : null,
           ...(g.inputs?.planAttached && { attachedPlan: { id: g.inputs.planId, title: project.plans.plan(g.inputs.planId).title, counted: g.inputs.planAttached !== 'user' } }) };
       }
       need(typeof input.generationId === 'string', '缺少 generationId');

@@ -54,7 +54,7 @@
       }
     },
     "inspect_review_media": {
-      "description": "익명 시사는 evidence=audience. record_review 전 FFmpeg 사전 검사, 추출 프레임 및 5개 검수 기준을 반환합니다."
+      "description": "evidence=blind는 검수 기준과 reviewTemplate을 반환합니다. 익명 시사는 evidence=audience. record_review 전 FFmpeg 사전 검사, 추출 프레임 및 5개 검수 기준을 반환합니다."
     },
     "record_review": {
       "description": "초 단위 근거와 검수 결과를 기록합니다. tokenReceipt는 함께 제출하거나 reviewId로 추가합니다."
