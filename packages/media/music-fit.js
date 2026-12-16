@@ -7,9 +7,10 @@
 import { run } from './tools.js';
 import { analyzeSong } from './song-analysis.js';
 
-export const MUSIC_FIT_VERSION = 1;
+export const MUSIC_FIT_VERSION = 2;
 export const MUSIC_FITS = Object.freeze(['loop', 'bars', 'ending']);
 const JOIN_SEC = 0.08;
+const LEAD_SEC = 0.08;
 const MAX_SEGMENTS = 80;
 const r3 = v => Math.round(v * 1000) / 1000;
 const r1 = v => Math.round(v * 10) / 10;
@@ -28,11 +29,22 @@ export function loudnessPerSecond(stderr, duration) {
   return Array.from({ length: n }, (_, i) => count[i] ? r1(10 * Math.log10(power[i] / count[i])) : null);
 }
 
-/** 量一首音乐：逐秒响度，外加小节线（量得出来时）。 */
+/** 开头那段静音到哪一秒结束（silencedetect 的读数）。开头不是静音时返回 0，量不出来返回 null。 */
+export function firstSoundAt(stderr) {
+  const text = String(stderr);
+  const start = text.match(/silence_start:\s*(-?[\d.]+)/);
+  if (!start) return 0;
+  if (Number(start[1]) > 0.05) return 0;
+  const end = text.match(/silence_end:\s*([\d.]+)/);
+  return end ? r3(Number(end[1])) : null;
+}
+
+/** 量一首音乐：逐秒响度、第一声出现的时间，外加小节线（量得出来时）。 */
 export async function measureMusic(file, { duration, signal } = {}) {
-  const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-map', '0:a:0', '-af', 'ebur128', '-f', 'null', '-'],
+  const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', '-i', file, '-map', '0:a:0', '-af', 'silencedetect=noise=-50dB:d=0.1,ebur128', '-f', 'null', '-'],
     { step: 'music_loudness', signal, timeoutMs: 10 * 60_000 });
   const loudness = loudnessPerSecond(stderr, duration);
+  const firstSound = firstSoundAt(stderr);
   let song = null, reason = null;
   if (!(duration >= 4)) reason = '音乐不足 4 秒，量不出节拍';
   else if (duration > 15 * 60) reason = '音乐超过 15 分钟，没有分析节拍';
@@ -48,7 +60,7 @@ export async function measureMusic(file, { duration, signal } = {}) {
       reason = '节拍分析没有完成';
     }
   }
-  return { version: MUSIC_FIT_VERSION, duration: r3(duration), loudness, song, ...(reason && { reason }) };
+  return { version: MUSIC_FIT_VERSION, duration: r3(duration), loudness, ...(firstSound != null && { firstSound }), song, ...(reason && { reason }) };
 }
 
 const percentile = (sorted, q) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))];
@@ -73,8 +85,10 @@ export function suggestStart(measure, target) {
   const heard = loudness.filter(x => x != null).sort((a, b) => a - b);
   if (!heard.length) return { silent: true, quietIntro: 0, start: 0 };
   const floor = Math.max(-60, percentile(heard, 0.9) - 24);
-  const first = loudness.findIndex(x => x != null && x >= floor);
-  const quietIntro = Math.max(0, first);
+  const first = Math.max(0, loudness.findIndex(x => x != null && x >= floor));
+  // 逐秒响度只能说出第几秒开始有声。第一声正好落在这一秒里时，用它的准确时间，并留一点起音的余量。
+  const exact = measure.firstSound;
+  const quietIntro = exact > first && exact < first + 1 ? r1(Math.max(first, exact - LEAD_SEC)) : first;
   const snap = t => {
     if (!song || !usableBars(song).ok) return r3(t);
     const near = song.bars.map(b => b[0]).filter(b => b <= t + 0.05 && t - b <= song.barSec).at(-1);
@@ -96,14 +110,26 @@ export function suggestStart(measure, target) {
   return out;
 }
 
-function loopRegion(song, start, duration) {
+/** 原曲是不是真的收了尾：最后至少一秒已经轻到几乎听不见。无缝循环素材通常满音量直接结束。 */
+export function endsQuietly(measure) {
+  const heard = measure.loudness.filter(x => x != null).sort((a, b) => a - b);
+  if (!heard.length) return false;
+  const floor = Math.max(-60, percentile(heard, 0.9) - 24);
+  const last = measure.loudness.at(-1);
+  return measure.loudness.length >= 4 && (last == null || last < floor);
+}
+
+function loopRegion(song, start, duration, ended) {
   const starts = song.bars.map(b => b[0]);
   const from = starts.find(b => b >= start - 0.03);
   // 结尾渐弱的小节不进循环，否则每一圈都会塌一下。
   let last = song.bars.length - 1;
   while (last > 0 && (song.bars[last][2] < 0.15 || song.bars[last][1] > duration - 0.05)) last--;
+  // 原曲有收尾时，最后一个响着的小节是结束和弦，循环进去听起来像放完又重来。
+  const cadence = ended && last > 0 && song.bars[last - 1][1] - (from ?? 0) >= song.barSec * 2 - 0.05;
+  if (cadence) last--;
   const to = song.bars[last][1];
-  return from != null && to - from >= song.barSec * 2 - 0.05 ? { from: r3(from), to: r3(to) } : null;
+  return from != null && to - from >= song.barSec * 2 - 0.05 ? { from: r3(from), to: r3(to), cadence } : null;
 }
 
 /**
@@ -133,12 +159,13 @@ export function planMusicFit({ measure, target, start = 0, fit = 'loop' }) {
     } else if (mode === 'ending') notes.push('音乐与成片差不多长，原曲结尾本来就在片尾');
     if (mode === 'bars') notes.push('音乐比成片长，不需要循环');
   } else {
-    const region = mode === 'loop' ? null : loopRegion(song, start, duration);
+    const region = mode === 'loop' ? null : loopRegion(song, start, duration, endsQuietly(measure));
     if (mode !== 'loop' && !region) {
       notes.push('可循环的小节不足两小节，按普通循环处理');
       mode = 'loop';
     }
     if (mode === 'ending') notes.push('音乐比成片短，先按小节循环，结尾按淡出处理');
+    if (region?.cadence) notes.push('原曲有收尾，结束和弦那一小节不进循环');
     const first = region ? { from: start, to: region.to } : { from: start, to: duration };
     // 普通循环也回到所选入点，不把跳过的前奏再放一遍。
     const again = region ?? { from: duration - start >= 1 ? start : 0, to: duration };
@@ -160,7 +187,9 @@ export function planMusicFit({ measure, target, start = 0, fit = 'loop' }) {
   const joins = [];
   let at = 0;
   for (const s of segments.slice(0, -1)) { at += s.to - s.from; joins.push(r3(at)); }
-  return { fit: mode, start: r3(start), segments, joins, notes };
+  // 入点落在第一声之前的静音里时，起音是干净的，混音时不必再做长淡入。
+  const clean = start > 0 && measure.firstSound != null && start <= measure.firstSound + 0.02;
+  return { fit: mode, start: r3(start), segments, joins, notes, ...(clean && { cleanStart: true }) };
 }
 
 // 跳过中间的小节：片头从 start 播到小节线 out，接到小节线 back，一直播到原曲结束。

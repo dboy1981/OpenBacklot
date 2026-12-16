@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {startService} from '../apps/service/server.js';
 import {run,probe,locate} from '../packages/media/tools.js';
-import {loudnessPerSecond,planMusicFit,suggestStart,usableBars} from '../packages/media/music-fit.js';
+import {loudnessPerSecond,firstSoundAt,endsQuietly,planMusicFit,suggestStart,usableBars} from '../packages/media/music-fit.js';
 import {judgeFrames,keyFilter} from '../packages/media/chroma-key.js';
 import {chapterText,chapterClock} from '../apps/service/edit-bundle.js';
 
@@ -40,6 +40,42 @@ test('音乐比成片短：按小节循环，接点落在小节线上，渐弱�
   assert.deepEqual(plan.segments[1],{from:2,to:38});
   assert.deepEqual(plan.joins,[36,72]);
   assert.ok(plan.segments.every(s=>s.to<=38),'最后一小节在渐弱');
+});
+
+test('第一声的准确时间：入点贴着起音，不留半秒空白，也不把起音淡掉',()=>{
+  const log=at=>'[silencedetect @ 0x1] silence_start: 0\n[silencedetect @ 0x1] silence_end: '+at+' | silence_duration: '+at+'\n[silencedetect @ 0x1] silence_start: 47.9';
+  assert.equal(firstSoundAt(log(1.68)),1.68);
+  assert.equal(firstSoundAt('[silencedetect @ 0x1] silence_start: 12.5\n[silencedetect @ 0x1] silence_end: 13'),0,'开头不是静音');
+  assert.equal(firstSoundAt(''),0);
+  assert.equal(firstSoundAt('[silencedetect @ 0x1] silence_start: 0'),null,'整首都没出声');
+  // 逐秒响度只能说"第 1 秒开始有声"，实际在 1.68 秒。小节线在 2.1 秒，前面是弱起。
+  const bars=Array.from({length:20},(_,i)=>[2.1+i*2,4.1+i*2,.8]);
+  const m={duration:44,firstSound:1.68,song:song(20,2,{bars}),loudness:Array.from({length:44},(_,i)=>i<1?null:-18)};
+  const hint=suggestStart(m,20);
+  assert.equal(hint.quietIntro,1.6);
+  assert.equal(hint.start,1.6,'不吸到 2.1 秒的小节线上，弱起要保留');
+  assert.equal(planMusicFit({measure:m,target:20,start:hint.start}).cleanStart,true);
+  assert.equal(planMusicFit({measure:m,target:20,start:8}).cleanStart,undefined,'从曲子中间进仍然淡入');
+  assert.equal(planMusicFit({measure:m,target:20,start:0}).cleanStart,undefined);
+  // 渐强的前奏：很早就有极轻的声音，仍按听得见的那一秒算。
+  assert.equal(suggestStart({...measure(),firstSound:.4},12).quietIntro,3);
+});
+
+test('原曲有收尾时，结束和弦那一小节不进循环；满音量直接结束的循环素材不受影响',()=>{
+  // 40 秒的小节之后还有 3 秒余音，最后一小节是响着的结束和弦。
+  const loud=song(20,2,{bars:Array.from({length:20},(_,i)=>[i*2,(i+1)*2,.8])});
+  const ended={duration:43,song:loud,loudness:Array.from({length:43},(_,i)=>i>=41?-62:-18)};
+  assert.equal(endsQuietly(ended),true);
+  const plan=planMusicFit({measure:ended,target:100,start:0,fit:'bars'});
+  assert.deepEqual(plan.segments[0],{from:0,to:38});
+  assert.deepEqual(plan.segments[1],{from:0,to:38});
+  assert.ok(plan.notes.some(n=>/收尾/.test(n)),JSON.stringify(plan.notes));
+  assert.equal(sum(plan.segments),100);
+  const seamless={duration:40,song:loud,loudness:Array(40).fill(-18)};
+  assert.equal(endsQuietly(seamless),false);
+  const kept=planMusicFit({measure:seamless,target:100,start:0,fit:'bars'});
+  assert.deepEqual(kept.segments[0],{from:0,to:38},'末小节贴着文件结尾，本来就不进循环');
+  assert.deepEqual(kept.notes,[]);
 });
 
 test('音乐比成片长：跳过中间小节，让原曲结尾落在片尾，两段相加正好等于成片',()=>{
@@ -233,6 +269,15 @@ test('绿幕抠像：先查可行性和对照图，再换上背景，原片不�
   assert.ok(fs.statSync(found.preview).size>500);
   const shape=await probe(found.preview);
   assert.equal(shape.video.width,960,'左右各 480');
+  // 不在帧边界上取样时，对照图右半边也要有抠出来的主体，而不是只剩垫底色。
+  const between=(await edit('key',1,{clip:1,at:1.01})).key;
+  const dot=async(x,y)=>{
+    const {stdout}=await run('ffmpeg',['-v','error','-i',between.preview,'-vf','crop=2:2:'+x+':'+y+',scale=1:1:flags=area,format=rgb24','-f','rawvideo','-']);
+    return [stdout[0],stdout[1],stdout[2]];
+  };
+  const kept=await dot(720,135),pad=await dot(500,10);
+  assert.ok(kept[0]>kept[1]+60&&kept[0]>kept[2]+60,'右半边主体还在 '+kept);
+  assert.ok(pad[0]>pad[1]+60&&pad[2]>pad[1]+40,'幕布处是洋红垫底 '+pad);
   assert.deepEqual(Object.keys(found.suggest.fx.key).sort(),['blend','color','similarity']);
   const no=(await edit('key',1,{id:plain.id})).key;
   assert.equal(no.usable,false);
@@ -313,4 +358,28 @@ test('发布包：只收正式导出，带字幕、章节、说明和封面，�
   assert.equal(fs.existsSync(path.join(dir,'章节.txt')),false);
   assert.equal(fs.readFileSync(path.join(dir,'备注.txt'),'utf8'),'用户自己的');
   assert.equal((await edit('read')).revision,2,'打包不改时间线');
+});
+
+test('各段色彩标记不同时，后期合成不丢后面的字幕、不跳配乐',async t=>{
+  if(!locate().ffmpeg||!locate().ffprobe)return t.skip('需要 FFmpeg');
+  const {p,edit,render,f,ff}=await setup(t);
+  const tagged=(color,space,name)=>ff(['-f','lavfi','-i','color=c='+color+':s=160x90:d=5:r=30','-an','-pix_fmt','yuv420p',
+    '-colorspace',space,'-color_primaries',space,'-color_trc',space==='bt709'?'bt709':'gamma28',f(name)]);
+  await tagged('red','bt470bg','a.mp4');await tagged('blue','bt709','b.mp4');
+  assert.notEqual((await probe(f('a.mp4'))).video.colorSpace??'a',(await probe(f('b.mp4'))).video.colorSpace??'b');
+  // 配乐只在第 8 秒响一声，落在第二段里。
+  await ff(['-f','lavfi','-i',"aevalsrc='0.8*sin(2*PI*880*t)*between(t,8,8.3)':s=44100:d=10",'-ac','2',f('beep.wav')]);
+  const imported=await edit('import',0,{sources:[f('a.mp4'),f('b.mp4'),f('beep.wav')]});
+  assert.equal(imported.duration,10,JSON.stringify(imported).slice(0,300));
+  // 调色让画面进滤镜图，不依赖本机有没有字幕滤镜或浏览器。
+  const graded=await edit('save',1,{plan:{grade:'natural_film',volume:1}});
+  assert.equal(graded.revision,2,JSON.stringify(graded).slice(0,300));
+  const file=path.join(p.path,(await render(2,'preview')).file);
+  const peak=async(from,len)=>{
+    const {stderr}=await run('ffmpeg',['-hide_banner','-nostats','-ss',String(from),'-t',String(len),'-i',file,'-af','volumedetect','-f','null','-']);
+    return Number(stderr.match(/max_volume:\s*(-?[\d.]+)/)[1]);
+  };
+  const on=await peak(8.05,.2),early=await peak(7.2,.6);
+  assert.ok(on>-20,'那一声还在第 8 秒 '+on);
+  assert.ok(on-early>20,'没有被提前 '+on+' / '+early);
 });

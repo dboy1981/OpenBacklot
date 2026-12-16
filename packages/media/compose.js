@@ -1304,7 +1304,7 @@ export async function composeEpisodeMaster({
  */
 export async function postProcessEpisode({
   input, output, format = FORMATS.final,
-  bgm = null, bgmVolume = 0.16, bgmEnvelopes = [], bgmSidechain = true, bgmSpeech = [], bgmWindow = null, loudnorm = false, burnSrt = null,
+  bgm = null, bgmVolume = 0.16, bgmEnvelopes = [], bgmSidechain = true, bgmSpeech = [], bgmWindow = null, bgmFadeIn = null, loudnorm = false, burnSrt = null,
   colorGradePreset = 'none', grainStrength = 0, vignette = false,
   duration = null, manifestDigest = null, signal, step = 'postprocess', subtitleRenderer = null
 }) {
@@ -1331,7 +1331,9 @@ export async function postProcessEpisode({
   const filtersText = await ffmpegFilters(signal);
   const hasSubFilter = /\bsubtitles\b/.test(filtersText);
   const hasSidechain = /\bsidechaincompress\b/.test(filtersText);
-  const inputs = ['-i', input];
+  // 拼接后的各段可能带着不同的色彩标记（来源或抠像背景不同）。标记中途变化时 FFmpeg 默认重建整张滤镜图，
+  // 已读入的字幕轨和排在前面的配乐会被丢掉：后面的字幕不再出现，配乐被跳掉一截。画幅不变，不需要重建。
+  const inputs = ['-reinit_filter', '0', '-i', input];
   let nextInputIdx = 1;
   let bgmIdx = null;
   if (hasBgm) {
@@ -1392,7 +1394,7 @@ export async function postProcessEpisode({
         volExpr = "'"+volExpr.replaceAll("'",'')+"*(1-0.7*min(1,"+terms.join('+')+"))'";
       }
       const fadeOutStart = Math.max(0, totalDur - Math.min(1.2, totalDur * 0.35));
-      const bgmChain = `[${bgmIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volExpr}:eval=frame,afade=t=in:st=0:d=${Math.min(0.8, totalDur * 0.25).toFixed(3)},afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${Math.min(1.2, totalDur * 0.35).toFixed(3)},atrim=duration=${totalDur.toFixed(3)}[bgm]`;
+      const bgmChain = `[${bgmIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volExpr}:eval=frame,afade=t=in:st=0:d=${Math.min(bgmFadeIn ?? 0.8, totalDur * 0.25).toFixed(3)},afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${Math.min(1.2, totalDur * 0.35).toFixed(3)},atrim=duration=${totalDur.toFixed(3)}[bgm]`;
       graph.push(bgmWindow ? bgmChain.replace('[bgm]', ',atrim=start='+bgmWindow.offset+':duration='+duration+',asetpts=PTS-STARTPTS[bgm]') : bgmChain);
       const norm = applyLoudnorm ? ',loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100' : '';
       if (hasSidechain && bgmSidechain) {

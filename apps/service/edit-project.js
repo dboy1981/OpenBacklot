@@ -292,7 +292,7 @@ async function render(p,s,mode,job,variant=null){
       }
     }
     await postProcessEpisode({input:joined,output:result,format,duration:seconds(plan),signal,
-      bgm,bgmVolume:plan.volume,burnSrt,
+      bgm,bgmVolume:plan.volume,burnSrt,...(fitted?.segments&&fitted.cleanStart&&{bgmFadeIn:.03}),
       colorGradePreset:plan.grade??'none',bgmSidechain:ducking==='auto',bgmSpeech:ranges,bgmWindow:w&&{offset:w.start,duration:seconds(full)}});
     const info=await probe(result,{signal});
     need(info.video&&info.audio&&info.duration>0,'输出音视频校验失败');

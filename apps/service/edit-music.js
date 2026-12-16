@@ -25,7 +25,7 @@ export async function musicReport(p,track,file,{target,current,start,fit}){
   const best=!bars.ok?'loop':short?'bars':track.duration-from>target+bars.barSec*2?'ending':'loop';
   const plan=planMusicFit({measure,target,start:from,fit:fit??current?.musicFit??best});
   const reason=hint.silent?'整首几乎没有声音，请确认文件':
-    (hint.start?'前 '+hint.quietIntro+' 秒几乎听不见，建议从 '+hint.start+' 秒进。':'')+
+    (hint.start?'前 '+hint.quietIntro+' 秒几乎听不见，'+(from===hint.start?'建议从 '+hint.start+' 秒进。':'量出来的建议入点是 '+hint.start+' 秒，这里按 '+from+' 秒排。'):'')+
     (best==='bars'?'音乐比成片短 '+round(target-(track.duration-from))+' 秒，建议在小节线上循环。':
       best==='ending'?'音乐比成片长，可跳过中间几小节，让原曲结尾落在片尾。':
       short?'音乐比成片短，'+(measure.reason??bars.reason)+'，只能普通循环。':'音乐够长，从入点顺着放即可。');

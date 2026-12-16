@@ -7,12 +7,13 @@
 默认从 0 秒放，放完从头循环。前奏太长、音乐比片子短、或想让原曲结尾落在片尾时，先量再改。
 
 1. `{op:"music"}` 量当前启用的配乐，`{op:"music",id:"音频编号"}` 可在启用前先看另一首。只读，不改时间线。
-    - quietIntro 是开头几乎听不见的秒数，loudest 是与成片等长的最响一段的起点，needsLoop 和 shortfall 表示够不够长、差多少。
+    - quietIntro 是开头几乎听不见的秒数（第一声落在那一秒里时精确到 0.1 秒，建议的入点贴着起音并保留弱起），loudest 是与成片等长的最响一段的起点，needsLoop 和 shortfall 表示够不够长、差多少。
     - beat 给出速度和小节数。beat.unavailable 表示量不出可靠的小节线，只能普通循环。
     - suggest 是建议的 musicStart 和 musicFit，reason 写明依据。plan.segments 是按顺序播放的音乐区间，plan.joins 是接点在成片里的秒数，plan.notes 写明退回或挪动。可加 `start`、`fit` 预排别的方案，例如 `{op:"music",start:8,fit:"ending"}`。
 2. 确定后用 `{op:"patch",changes:[{op:"settings",musicStart:2,musicFit:"bars"}]}` 写入，可撤销。
-    - `loop` 从入点顺着放，不够再回到入点。`bars` 在小节线上循环，接点有很短的交叉淡化，渐弱的结尾小节不进循环。`ending` 跳过中间几小节，让原曲结尾落在片尾，为对齐小节线入点最多挪一小节。
+    - `loop` 从入点顺着放，不够再回到入点。`bars` 在小节线上循环，接点有很短的交叉淡化，渐弱的结尾小节不进循环；原曲有收尾时结束和弦那一小节也不进循环，plan.notes 会写明。`ending` 跳过中间几小节，让原曲结尾落在片尾，为对齐小节线入点最多挪一小节。
     - 音乐够长时 bars 等同 loop。音乐比成片短时 ending 按 bars 处理，结尾淡出。量不出小节线时都退回 loop。实际采用的方式和接点记在导出版本的 music 里。
+    - 入点落在第一声之前时，混音不再做长淡入，第一拍保持原样；从曲子中间进仍有短淡入。
     - 换一首音乐后入点和方式回到默认。musicStart 须早于音乐结束前 1 秒。
 3. 建议只依据响度和节拍。副歌位置、歌词是否被切断、接点听感要试播 plan.joins 附近再决定。有人声的歌慎用 bars 和 ending。
 

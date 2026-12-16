@@ -102,7 +102,8 @@ export async function keyPreview(file, output, key, { at = null, background = nu
     ? ['-i', background.file]
     : ['-f', 'lavfi', '-i', `color=c=0x${hex(parseHex(backdrop)).slice(1)}:s=16x16`];
   const graph = [
-    `[0:v]${size},split[left][src]`,
+    // 定位后的第一帧时间戳未必是 0，不归零的话叠加会先输出一帧只有背景的画面。
+    `[0:v]setpts=PTS-STARTPTS,${size},split[left][src]`,
     `[src]${keyFilter(key)}[fg]`,
     `[1:v][fg]scale2ref=flags=bicubic[bg0][fg1]`,
     `[bg0]setsar=1[bg]`,
