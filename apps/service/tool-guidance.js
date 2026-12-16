@@ -432,6 +432,12 @@ function nextFor(name, args, r, inlineCards) {
     case 'create_project':
       if (r.trial && r.quickCreated) return call(r.next, 'save_content', { projectId: r.projectId, kind: 'trial', expectedBase: null });
       if (r.quickCreated && r.projectId) {
+        if (r.preset === 'one_click_auto') {
+          const autoHint = r.readiness?.needUserSetup
+            ? '（已启用全自动导演：大纲/设定/剧本/分镜通过规则即自动采纳，不要发中间文字卡；首次出图前再一次确认授权与工具）'
+            : '（已启用全自动导演且授权与工具齐全：大纲/设定/剧本/分镜、定妆与出片全程自动推进并自动采纳，禁止发中间审核卡，经整片匿名观众盲看后仅交付最终成片卡）';
+          return call(`作品已极速创建并落盘创意简述${autoHint}。立即开始写大纲并连续推进。`, 'get_writing_guide', { projectId: r.projectId, kind: 'outline' });
+        }
         const setupHint = r.readiness?.needUserSetup
           ? '（写稿阶段无需等待模型授权或 FFmpeg；出片前你再用 1–2 句自然语言告知模型并征得用户同意后直接调 kickoff_apply，不要先弹开局问卷卡）'
           : '（模型与授权已就绪）';

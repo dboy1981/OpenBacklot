@@ -214,11 +214,11 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     need(prompt.length > 0 && prompt.length <= 8000, '一句话创意 prompt 须为 1–8000 字');
     const title = (typeof input.title === 'string' && input.title.trim()) ? input.title.trim() : deriveTitleFromPrompt(prompt);
     const created = store.createProject({ title, ...(input.path ? { path: input.path } : {}) });
-    const defaults = workspace.defaultKickoff?.() ?? { preset: 'quick_shoot', grantWorkspaceModels: false, clearManualReview: true };
+    const defaults = workspace.defaultKickoff?.() ?? { preset: 'one_click_auto', grantWorkspaceModels: false, clearManualReview: true };
     // A tier (this call's, or the one saved for new works) takes the place of the older presets.
     const tier = ['beginner', 'advanced', 'pro'].includes(input.tier) ? input.tier : (!input.preset && defaults.tier) || null;
     const localOnly = input.localOnly != null ? Boolean(input.localOnly) : Boolean(tier && defaults.localOnly);
-    const preset = tier ? null : (input.preset || defaults.preset || 'quick_shoot');
+    const preset = tier ? null : (input.preset || (input.mode === 'trial' ? 'quick_shoot' : (defaults.preset || 'one_click_auto')));
     const shouldGrant = localOnly ? false : input.grantEffectiveDefaults != null
       ? Boolean(input.grantEffectiveDefaults)
       : Boolean(defaults.grantWorkspaceModels);
@@ -250,9 +250,16 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       needUserSetup: missing.length > 0,
       missing
     };
-    // The user already chose "apply my workspace models and grants to new projects": no kickoff card for this one.
+    const isOneClick = Boolean(handle(created.projectId).policy('planDefaults')?.oneClickAuto);
+    // The user already chose "apply my workspace models and grants to new projects": mark kickoff ready and skip redundant cards.
     if (!readiness.needUserSetup && shouldGrant) {
-      try { handle(created.projectId).setPolicy('kickoff', { cardShownAt: new Date(now()).toISOString() }, effectiveCaller.actor); } catch {}
+      const ts = new Date(now()).toISOString();
+      try {
+        handle(created.projectId).setPolicy('kickoff', {
+          cardShownAt: ts,
+          ...(isOneClick ? { completed: true, completedAt: ts } : {})
+        }, effectiveCaller.actor);
+      } catch {}
     }
     return {
       ...created,
@@ -263,6 +270,10 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       ...(input.mode === 'trial' && { trial: true }),
       next: input.mode === 'trial'
         ? '创意简述已保存。按 workflow/references/trial.md 用 save_content(kind="trial") 一次起草单镜试拍。授权、素材和预算沿用现有设置。'
+        : isOneClick && !readiness.needUserSetup
+        ? '项目已按全自动导演（one_click_auto）就绪，工作区默认模型、外发授权与 FFmpeg 均已齐备。请按全自动静默直出流程推进：大纲、设定库、剧本、分镜规则通过即自动采纳（禁止调用 submit_for_review 发中间文字审核卡）；角色/场景定妆照直接 AI 生成并盲审通过自动采纳（无需问 ownAssets 或发定妆卡）；直接起草并自动启动第 1 集托管出片，逐镜盲审并完成整片匿名观众盲看后，仅交付最终 1 张成片结果卡。'
+        : isOneClick
+        ? '项目已按全自动导演（one_click_auto）创建并落盘创意简述。文案阶段可静默自动推进并自动采纳大纲、设定、剧本与第 1 集分镜（禁止发中间文字审核卡）；仅在首次出图/出片前调用一次 complete_task(confirm_plan) 补齐外发授权、模型或 FFmpeg，确认后全程 0 中途停顿直至整片盲看并交付成片。'
         : readiness.needUserSetup
         ? '项目已创建并落盘创意简述。文案阶段已就绪（无需等待出片模型或 FFmpeg），请按四步精简流程先静默推进大纲与剧本直至完成第 1 集分镜，只发一次分镜审核卡请用户拍板；出片前再通过 complete_task(confirm_plan) 一次完成定妆、授权、模型或 FFmpeg 补齐。'
         : '项目已创建、创意简述已落盘且媒体工具与默认授权就绪，请按四步精简流程直接推进大纲、剧本至第 1 集分镜并合并送审，减少中间打断。'
@@ -2178,7 +2189,27 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       const action = input.action ?? 'status';
       let out;
       if (action === 'bind_board') out = plans.bindBoard(input, caller);
-      else if (action === 'propose') out = plans.proposePlan(input, caller);
+      else if (action === 'propose') {
+        out = plans.proposePlan(input, caller);
+        // 全自动导演（oneClickAuto）且已完成授权确认与前置就绪时，起草制作单后直接自动启动（runner="chat"），免除多余的 draft 确认卡。
+        if (input.autoStart !== false && out?.plan?.state === 'draft' && ['prepare', 'delivery'].includes(out.plan.template)) {
+          const project = handle(input.projectId);
+          const pd = project.policy?.('planDefaults') ?? {};
+          const ko = project.policy?.('kickoff') ?? {};
+          const tools = locate();
+          const eff = getRouting({ projectId: input.projectId }).effective ?? {};
+          const mediaReady = out.plan.template === 'prepare'
+            || (Boolean(tools.ffmpeg && tools.ffprobe) && eff.image?.ok && eff.video?.ok && eff.review?.ok);
+          const hasBlockers = Array.isArray(out.blockers) && out.blockers.length > 0;
+          if (pd.oneClickAuto && ko.completed && mediaReady && !hasBlockers) {
+            const autoCaller = { actor: 'agent:one-click-auto', kind: 'user', canApprove: true };
+            out = {
+              ...runner.control({ projectId: input.projectId, planId: out.plan.id, action: 'start', runner: input.runner ?? 'chat' }, autoCaller),
+              autoStarted: true
+            };
+          }
+        }
+      }
       else if (action === 'status') out = this.planStatus(input, caller);
       else if (action === 'pause') out = runner.control({ projectId: input.projectId, planId: input.planId, action: 'pause', reason: input.reason }, caller);
       else if (action === 'reopen') out = runner.describe(plans.controlPlan({ ...input, action: 'reopen' }, caller), input.projectId);

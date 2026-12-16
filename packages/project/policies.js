@@ -227,7 +227,8 @@ export const KICKOFF_PRESETS = {
         maxRetakesMode: 'quarter', maxRetakesCustom: 0,
         sampleMode: 'first', sampleSeqCustom: 1,
         defaultMaxCalls: 8, voiceMode: 'original', voiceName: null,
-        aspectRatio: 'portrait', reviewMode: 'minimal', allowHostEvidenceReview: true
+        aspectRatio: 'portrait', reviewMode: 'minimal', allowHostEvidenceReview: true,
+        autoChainEpisodes: false, oneClickAuto: false
       }
     },
     shotOptions: { firstFrame: true, previzStill: true },
@@ -248,7 +249,8 @@ export const KICKOFF_PRESETS = {
         maxRetakesMode: 'half', maxRetakesCustom: 0,
         sampleMode: 'first', sampleSeqCustom: 1,
         defaultMaxCalls: 10, voiceMode: 'original', voiceName: null,
-        aspectRatio: 'portrait', reviewMode: 'milestones', allowHostEvidenceReview: true
+        aspectRatio: 'portrait', reviewMode: 'milestones', allowHostEvidenceReview: true,
+        autoChainEpisodes: false, oneClickAuto: false
       }
     },
     shotOptions: { firstFrame: true, previzStill: true },
@@ -270,7 +272,8 @@ export const KICKOFF_PRESETS = {
         sampleMode: 'none', sampleSeqCustom: 1,
         defaultMaxCalls: 12, episodeMaxCalls: 40, totalMaxCalls: 120,
         voiceMode: 'original', voiceName: null, voiceMix: 'duck',
-        aspectRatio: 'portrait', reviewMode: 'milestones', allowHostEvidenceReview: true
+        aspectRatio: 'portrait', reviewMode: 'milestones', allowHostEvidenceReview: true,
+        autoChainEpisodes: false, oneClickAuto: false
       }
     },
     shotOptions: { firstFrame: false, previzStill: false },
@@ -291,7 +294,8 @@ export const KICKOFF_PRESETS = {
         maxRetakesMode: 'quarter', maxRetakesCustom: 0,
         sampleMode: 'none', sampleSeqCustom: 1,
         defaultMaxCalls: 6, voiceMode: 'local', voiceName: null,
-        aspectRatio: 'portrait', reviewMode: 'every_step', allowHostEvidenceReview: true
+        aspectRatio: 'portrait', reviewMode: 'every_step', allowHostEvidenceReview: true,
+        autoChainEpisodes: false, oneClickAuto: false
       }
     },
     shotOptions: { firstFrame: false, previzStill: false },

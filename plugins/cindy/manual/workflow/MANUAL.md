@@ -27,17 +27,17 @@
 - 对照最终发送的文字与参考图顺序，核对原句、说话人和关键动作。精简镜头包的 `facts` 汇总状态、可用额度和审片出处。`acceptedRefs` 是采纳版，`passedRefs` 是当前计划允许使用的审片通过候选，重名项见 `facts.ambiguousRefs`。按原编号查在途单。返修视频时以 `repairMediaId` 指明来源，可用 `repairFocus` 写 1–260 字调整重点，分步预留沿用相同参数。原审片意见留在 `request.repair.feedback`。
 - 检查结果出现 requiredAestheticScores 时，按列出的六项给出 1 到 5 分的 aestheticScores。已有完整的五项审片证据、仅缺美学分时，用 record_review 带 mediaId、最新待补的 baseReviewId、checks={} 和缺项评分。无法核验时保留待补状态。
 
-作品保存在本机目录；Agent 交付均为待审候选，仅用户采纳或确认后调 `approve_version` 生效；用户上传与 `外部编辑/` 文件直接生效。
+作品保存在本机目录；全自动（`one_click_auto`，短片默认）获授权后文字、定妆与镜头经规则/盲审自动采纳，整片盲看后直出成片卡；非全自动下交付为待审候选；用户上传与 `外部编辑/` 直接生效。
 
 ## 核心原则
 
-- **审核节奏**　按用户选定的把关方式执行。托管可合并为故事与分镜、视觉定调与开拍预算、初剪成片三次审核。中间稿只保存，最终候选再送审。逐步把关保留每次确认。
+- **审核节奏**　`one_click_auto`（全自动导演）获授权后 0 停顿：大纲/设定/剧本/分镜规则通过即自动采纳（禁发中间文字卡），默认 AI 出定妆且盲审自动采纳，制作单起草即自动启动，整片经匿名观众盲看（`evidence="audience"`）后仅交付最终成片卡；`managed_fast` 仅开拍前定调 1 次；`precision_control` 逐步确认。
 - **续拍**。作品编号未知时才用 `manage_project(action="list")`。换会话用 `get_plan(projectId, resume=true)` 取进度、已采纳引用、在途单和待决定项。已有本版回执可复用其中的参数。核对个别角色或场景时用 `get_media(scope="asset", assetNames=[名称])`，需查订单与版本详情再加 `includeDetails=true`。有未提交预留先核对，有在途 jobId 只查原单。已读稿件与规则复用 `knownRevisionId` / `knownRevisions` / `knownGuideDigest` / `knownPreferenceKey`。局部返修用 `get_content(mode="slice", revisionId, shot|shots|range)` 配合 `edit_storyboard(patch|batch_patch)`、`save_content(patches|replacements|patch)` 或 `complete_task(patchOps=...)`。
 - **按工作量分工**。可隔离时按 `openbacklot-shot-worker` 把整段写稿检查与返修、拍摄或单图盲审交给独立子 Agent，三镜短片也适用。只传必要编号、范围与约束，回收版本、结论和阻断项。用户决定与授权留在主会话。独立任务可并行，同一制作单、接戏或参考图依赖按顺序推进。简单查询直接做。
 - **跨平台与远程桥接工具约束**：按执行环境条件选工具——若提示工程在另一台电脑、自带工具被禁用或注入了 `cindy_exec`（如手机远程操作本机 Cindy），看 `frames[].path` 抽帧图、读写文件与执行命令**必须走 `cindy_exec`（`Read` / `Bash`）**，严禁调内置 `read_file`/`run_command` 或无 MCP 权限的子 Agent（如 `research`）；Antigravity 派生子 Agent 须设 `define_subagent(..., EnableMCPTools=true)` 且禁内置文件工具，Claude Code 须选含 MCP 的通用子 Agent，不支持带 MCP 隔离子 Agent 或不确定的平台**直接在主会话用 `get_media(packet=true)` 执行**；非 Cindy 直连 Stdio MCP 宿主（Claude Code/Codex/Cursor/OpenCode/Hermes 等）无 `ghost_manual` / `ghost_call`，写稿规范与审片清单改用 `get_writing_guide` 与 `inspect_review_media(includeRubric=true)`。
 - **开局**　在独立作品目录用 `manage_project(action="create", prompt=...)` 建项。按已有剧本、素材和用户意图简短说明协作方式。付费或外发前核对范围和模型，获明确同意后用 `manage_project(action="kickoff_apply", userConfirmation, operationId)` 记录。定调或核对草稿预算用 `confirm_plan`。
 - **本机工具**　用 `manage_project(action="repair_tools", repairAction="inspect")` 查 ffmpegReady。获授权后带用户原话和操作号，可信路径用 `repairAction="set_path", customPath`，没有路径用 `repairAction="install", method="auto"`。确认 ffmpegReady 后继续。
-- **推进与定妆**　`get_plan.next` 和 `guidance` 提供操作入口。Agent 根据创作目标、素材和实际授权选做法。缺角色或场景图时可复用已有素材或准备生成。同批选定的候选合并送审。`ask_own_assets` 未选定前不出图。
+- **推进与定妆**　按 `get_plan.next` 与 `guidance` 推进。`one_click_auto` 下默认 AI 生定妆并自动采纳、起草即启动，不发中间卡；非全自动下同批候选合并送审，`ask_own_assets` 未选前不出图。
 - **连续制作**：启动/恢复制作单默认 `runner="chat"`，在当前对话按步骤连续做，仅在回执要求用户决定（待审、试拍、次数用完、校准）时停下；已知制作单时用 `production_plan(status)` 恢复上下文，换会话时先读 `get_plan(resume=true)`，按当前授权与实际进度继续。若制作单已暂停且用户已明确要求恢复，用其原话确认恢复，不要反复询问。用户没有要求重新显示时避免重复发卡。仅用户选择后台挂机才用 `runner="cindy"`；受阻（`runner.takeover`）由当前对话直接接手。
 - **试拍确认**。遇到 `sample_review`，按回执调用 `complete_task(action="confirm_plan", planId)` 展示可播放的试拍卡。看片不代表通过。用户同意后用当前卡的 `mediaId` 和 `planId` 确认 `confirm_sample`，要求重拍时用 `reject_sample` 并保留具体意见。若已换版，展示最新片段重新确认。手动逐镜审核则按回执用普通送审卡。
 - **卡片重试**。每部作品分别保留待审卡。用户要求重发时核对当前版本后传 `reissue=true`。发送失败时提示在原卡重试，勿重复登记许可或重新下单。

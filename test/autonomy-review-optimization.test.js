@@ -113,11 +113,11 @@ test('P2: agreementLog 排除全部 agent:* 自动采纳防自循环；真实用
   }
   assert.equal(svc.workspace.trustStatus().pairs, 0, 'Agent 自动采纳不得污染工作区一致率');
 
-  // 新建项目二：初始冷启动未达标，应默认推荐 managed_fast（联合导演）
+  // 新建项目二：单集短片冷启动直接推荐 one_click_auto（全自动导演），不再被 0 组冷启动死锁
   const p2 = await createWork('项目二');
   const P2 = `/projects/${p2}`;
   const preKickoff = await agent('manage_project', { projectId: p2, action: 'kickoff_inspect' });
-  assert.equal(preKickoff.recommendedPreset, 'managed_fast', '一致率未达标时默认推荐联合导演');
+  assert.equal(preKickoff.recommendedPreset, 'one_click_auto', '短片冷启动默认推荐全自动导演');
 
   // 用真实用户身份裁决 10 组一致样本 -> 沉淀到工作区级一致率
   await web(`${P2}/kickoff`, {
@@ -221,7 +221,8 @@ test('P0 + P1: 全自动整片匿名观众盲看门禁（samples 拦截、drag �
   }
 
   const proposed = await agent('production_plan', { projectId, action: 'propose', template: 'delivery', episode: 1 });
-  await web(`${P}/plans/${proposed.plan.id}/control`, { action: 'start' });
+  assert.equal(proposed.autoStarted, true, '已授权全自动导演起草制作单应自动启动，不再停在 draft 确认卡');
+  assert.equal(proposed.plan.state, 'running');
   const planId = proposed.plan.id;
   const st0 = await agent('production_plan', { projectId, action: 'status', planId });
   const shotId = st0.steps[0].key.slice(5);
@@ -333,4 +334,63 @@ test('P0 + P1: 全自动整片匿名观众盲看门禁（samples 拦截、drag �
   assert.equal(cardRes.data.audienceSummary?.watched, 'full');
   assert.equal(cardRes.data.audienceSummary?.comparison?.prefer, 'A');
   assert.ok(cardRes.data.budgetSummary?.usedCalls >= 2);
+});
+
+test('P3: 一句话极速起盘（工作区已授权默认模型）真正 0 中途审核直通开拍，且一致率跌破 80% 时自动回退推荐联合导演', async t => {
+  if (!hasFfmpeg()) t.skip('需要 FFmpeg');
+  const { dir, svc, agent, web } = await setup(t, 'p3-zero-stop-quick');
+  const { portPng } = makeMediaFiles(dir);
+  const projectsDir = path.join(dir, 'works');
+  fs.mkdirSync(projectsDir, { recursive: true });
+  await web('/workspace', { path: projectsDir });
+  await web('/routing', { scope: 'workspace', capability: 'image', value: { method: 'agent-mcp', server: 'mivo', capabilityId: 'img-1' } });
+  await web('/routing', { scope: 'workspace', capability: 'video', value: { method: 'agent-mcp', server: 'mivo', capabilityId: 'vid-1' } });
+  await web('/routing', { scope: 'workspace', capability: 'review', value: { method: 'host-evidence' } });
+  svc.workspace.setDefaultKickoff({ grantWorkspaceModels: true, clearManualReview: true });
+
+  // 1. 一句话新建短片：默认就是 one_click_auto 且 kickoff.completed = true
+  const created = await agent('manage_project', {
+    action: 'create',
+    title: '对门邻居零停顿',
+    prompt: '雨夜公寓楼道里的悬疑短片，共一集一分钟。'
+  });
+  assert.equal(created.preset, 'one_click_auto');
+  assert.equal(created.readiness.needUserSetup, false);
+  assert.match(created.next, /禁止调用 submit_for_review/);
+  const pid = created.projectId;
+
+  // 2. 大纲、设定库、剧本、分镜全部自动采纳（0 审核卡），且设定库不触发 ownAssets 追问
+  const outRev = await agent('save_content', { kind: 'outline', projectId: pid, expectedBase: null, value: writingGuide('outline').example, operationId: 'zs-out' });
+  assert.equal(outRev.autoApproved, true, JSON.stringify(outRev));
+  const assRev = await agent('save_content', { kind: 'assets', projectId: pid, expectedBase: null, value: writingGuide('assets').example, operationId: 'zs-ass' });
+  assert.equal(assRev.autoApproved, true, JSON.stringify(assRev));
+  const epEx = writingGuide('episode').example;
+  const epRev = await agent('save_content', { kind: 'episode', projectId: pid, episode: 1, expectedBase: null, text: typeof epEx === 'string' ? epEx : epEx.script, operationId: 'zs-ep' });
+  assert.equal(epRev.autoApproved, true, JSON.stringify(epRev));
+  const sbEx = { ...writingGuide('storyboard').example.shots[0], prop_refs: [], scene_view: '', first_frame_source: 'independent', line: '' };
+  const sbRev = await agent('save_content', { kind: 'storyboard', projectId: pid, episode: 1, expectedBase: null, value: { shots: [sbEx] }, operationId: 'zs-sb' });
+  assert.equal(sbRev.autoApproved, true, JSON.stringify(sbRev));
+
+  // 3. 起草第 1 集托管出片计划 -> 无需 draft 确认卡，直接自动启动为 running！
+  const planRes = await agent('production_plan', { projectId: pid, action: 'propose', template: 'delivery', episode: 1 });
+  assert.equal(planRes.autoStarted, true, JSON.stringify(planRes));
+  assert.equal(planRes.plan.state, 'running');
+
+  // 4. 定妆照盲审通过即自动采纳（0 定妆审核卡）
+  const names = [...new Set([...(sbEx.characters ?? []), sbEx.scene].filter(Boolean))];
+  for (const [i, name] of names.entries()) {
+    const att = await agent('attach_media', { projectId: pid, asset: name, use: 'portrait', path: portPng, operationId: `zs-p-${i}` });
+    const rv = await agent('record_review', { projectId: pid, mediaId: att.media.id, method: 'host-evidence', checks: { image: { conclusion: 'pass', evidence: '0.0s 清晰' } }, note: '通过', operationId: `zs-pr-${i}` });
+    assert.equal(rv.autoAdopted, true, JSON.stringify(rv));
+  }
+
+  // 5. 当工作区积累 >=10 组真实反馈且一致率跌破 80% 时，自动降级推荐 managed_fast（联合导演）
+  for (let i = 1; i <= 10; i++) {
+    svc.workspace.recordTrustPair({
+      key: `drop:${i}`, projectId: pid, mediaId: `m-${i}`, source: 'shot_decision',
+      self: 'ok', verdict: i <= 6 ? 'ok' : 'no', at: new Date(1_700_000_000_000 + i * 1000).toISOString()
+    });
+  }
+  const inspectDrop = await agent('manage_project', { projectId: pid, action: 'kickoff_inspect' });
+  assert.equal(inspectDrop.recommendedPreset, 'managed_fast', '一致率跌破 80% 时应自动回退推荐联合导演');
 });

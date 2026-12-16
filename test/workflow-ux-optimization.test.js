@@ -62,7 +62,7 @@ test('Phase 1: confirm_image 提供项目级一次授权，confirm_plan 明确�
 
   const created = await agent('manage_project', { action: 'create', title: '末班车', path: path.join(projectsDir, '末班车'), prompt: '雨夜末班车悬疑短剧' });
   assert.ok(created.projectId, JSON.stringify(created));
-  assert.match(created.next, /四步精简流程/);
+  assert.match(created.next, /全自动导演/);
   const pid = created.projectId;
 
   const sub = await web(`/projects/${pid}/content/storyboard?episode=1`, { value: sampleBoard });

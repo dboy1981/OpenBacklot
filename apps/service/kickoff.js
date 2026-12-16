@@ -509,7 +509,10 @@ export function createKickoff({
         const trust = workspace?.trustStatus?.() ?? null;
         const epCount = projectInfo.episodes?.length ?? 0;
         const isShortSingle = epCount <= 1 && (firstEpisodeShots === 0 || firstEpisodeShots <= 12);
-        return (isShortSingle && trust?.mayAdopt) ? 'one_click_auto' : 'managed_fast';
+        // 短片默认直推全自动导演（由预算上限 + 逐镜盲审 + 整片匿名观众盲看 + 兜底披露把关）；
+        // 长片/多集或真实用户对照 >=10 组且一致率跌破 80% 时，降级推荐联合导演（开拍前 1 次定调）。
+        const trustDropped = Boolean(trust && trust.pairs >= 10 && !trust.mayAdopt);
+        return (isShortSingle && !trustDropped) ? 'one_click_auto' : 'managed_fast';
       })(),
       missingDecisions: missingDecisions({ routing, tools: pre.tools, policies, shotOptions, supplied, projectInfo })
     };

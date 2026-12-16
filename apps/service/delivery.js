@@ -2040,7 +2040,29 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           if (slot.scope === 'asset' && ['portrait', 'sheet'].includes(slot.use)) {
             hooks.onAssetMediaAccepted?.(project, { slot, media: m, actor: 'agent:one-click-auto' });
           }
+          let goldenAnchorsSaved = 0;
+          if (slot.scope === 'shot' && (slot.use === 'first_frame' || slot.use === 'last_frame') && m.file && project.lineage?.saveVisualAnchor) {
+            try {
+              const b = storyboard(project, slot.episode, m.inputs?.planId);
+              const tShot = (b?.shots ?? []).find(s => s.id === slot.shotId || String(s.seq) === String(slot.shotId)) ?? null;
+              const cg = evaluateConfidenceGate({ review, aestheticScores: aestheticScorecard?.scores ?? null, shotTier: m.inputs?.costTier ?? 'standard_i2v', salvageEligible: false });
+              if (tShot && cg?.autoAdopt) {
+                const scoreAvg = aestheticScorecard?.evaluated ? aestheticScorecard.average : 4.5;
+                const lightingTag = tShot.lighting ?? tShot.time_of_day ?? null;
+                const angleTag = tShot.framing ?? null;
+                for (const ch of tShot.characters ?? []) {
+                  project.lineage.saveVisualAnchor({ assetName: ch, assetKind: 'character', angleTag, lightingTag, episode: slot.episode, shotId: tShot.id ?? String(slot.shotId), mediaId: m.id, frameFile: m.file, aestheticAvg: scoreAvg, actor: caller?.name ?? null });
+                  goldenAnchorsSaved++;
+                }
+                if (tShot.scene) {
+                  project.lineage.saveVisualAnchor({ assetName: tShot.scene, assetKind: 'scene', angleTag, lightingTag, episode: slot.episode, shotId: tShot.id ?? String(slot.shotId), mediaId: m.id, frameFile: m.file, aestheticAvg: scoreAvg, actor: caller?.name ?? null });
+                  goldenAnchorsSaved++;
+                }
+              }
+            } catch {}
+          }
           return { projectId: project.manifest.projectId, media: m, review, autoAdopted: true,
+            ...(goldenAnchorsSaved > 0 ? { goldenAnchorsSaved } : {}),
             next: slot.scope === 'episode' ? '整集成片已通过审片并自动采纳交付。' : '审片通过并已自动采纳，继续制作单或下一环节。' };
         }
         if (slot.scope === 'shot' && slot.use === 'video' && project.automationOptions().autoAdopt && !isSampleShot) {
