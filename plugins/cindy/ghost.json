@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.74",
-  "releaseNotes": "新增漫剧整集制作模式（原画预演、台词测时与自动分配本机 2.5D/视频）；移除聊天内嵌入式结果/剪辑卡统一走对话摘要与工作台；精简 kickoff_apply 与 routing 回执并增加游标批跑控本引导；支持全自动零停顿出片、本机 ASR 字幕与独立短上下文审片。",
+  "version": "0.40.75",
+  "releaseNotes": "新增独立视频 Studio，短剧和自由剪辑共用多轨时间线。新版控制台支持作品封面、分镜审阅、按文稿试听剪辑和可视化动效预览。新增逐词字幕、要点弹卡、逐帧网页动效和可复用的 Blueprint.md 节奏蓝图。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
