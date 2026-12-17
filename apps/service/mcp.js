@@ -322,6 +322,7 @@ export const tools = [
         includeRubric: { type: 'boolean' },
         includeGuidelines: { type: 'boolean' },
         knownChecklistDigest: id,
+        knownGuidelinesDigest: id,
         operationId
       },
       required: ['projectId']
@@ -349,7 +350,8 @@ export const tools = [
       transcriptText: id,
       includeRubric: { type: 'boolean' },
       includeGuidelines: { type: 'boolean' },
-      knownChecklistDigest: id
+      knownChecklistDigest: id,
+      knownGuidelinesDigest: id
     })
   },
   {
@@ -426,6 +428,7 @@ export const tools = [
       directorPilot: { type: 'boolean' },
       motionComic: { type: 'boolean', description: 'Delivery only. Preview artwork and measured speech before routing stills, subtle motion and video.' },
       maxCalls: { type: 'integer' },
+      includeDetails: { type: 'boolean' },
       userConfirmation: id,
       operationId
     }, ['action'])
