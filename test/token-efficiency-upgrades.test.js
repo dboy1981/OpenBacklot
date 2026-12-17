@@ -256,4 +256,129 @@ test('主会话膨胀实时拦截提醒与逐镜隔离引导：仅对重上下�
   await handler({ type: 'tool-call', callId: 'c2', tool: 'prepare_generation', args: { projectId: 'p1', use: 'next', session_context: { session_id: 'worker-1', task_kind: 'orca_worker' } } });
   const workerPayload = JSON.parse(sent.at(-1).result.content[0].text);
   assert.equal(workerPayload.contextBudgetAlert, undefined);
+
+  // Subagent session must also not trigger main-session bloat alert
+  await handler({ type: 'event', name: 'did-turn-end', data: { sessionId: 'sub-1', usage: { cacheReadTokens: 120000 } } });
+  await handler({ type: 'tool-call', callId: 'c3', tool: 'prepare_generation', args: { projectId: 'p1', use: 'next', session_context: { session_id: 'sub-1', task_kind: 'subagent' } } });
+  const subPayload = JSON.parse(sent.at(-1).result.content[0].text);
+  assert.equal(subPayload.contextBudgetAlert, undefined);
+});
+
+test('episodeAudit 区分本集与全剧历史单轮峰值，并自动检测未入账子 Agent 消耗', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-ep-audit-split-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const projRoot = path.join(dir, 'work');
+  createProject(projRoot);
+  const p = openProject(projRoot);
+  t.after(() => p.close());
+
+  const board2 = {
+    shots: [
+      { id: 's21', seq: 1, scene: '教室', duration: 4, action: '站立', image_prompt: '图', video_prompt: '动' },
+      { id: 's22', seq: 2, scene: '教室', duration: 4, action: '转身', image_prompt: '图', video_prompt: '动' }
+    ]
+  };
+  const b1 = p.submit('03-分集/E001/分镜.json', Buffer.from(JSON.stringify({
+    shots: [{ id: 's11', seq: 1, scene: '教室', duration: 4, action: '站立', image_prompt: '图', video_prompt: '动' }]
+  })), null, { actor: 'agent' });
+  p.approve(b1.id, { expectedCurrent: null, actor: 'user' });
+  const b2 = p.submit('03-分集/E002/分镜.json', Buffer.from(JSON.stringify(board2)), null, { actor: 'agent' });
+  p.approve(b2.id, { expectedCurrent: null, actor: 'user' });
+
+  // Episode 1 had a huge single-turn cacheRead (16M)
+  p.media.recordTurnUsage({
+    key: 'ep1-heavy',
+    role: 'chat',
+    reason: 'completed',
+    targets: [{ episode: 1, stage: 'mixed' }],
+    usage: { inputTokens: 2000, outputTokens: 20000, cacheReadTokens: 16_000_000 }
+  });
+  // Episode 2 stayed lean (500K cacheRead)
+  p.media.recordTurnUsage({
+    key: 'ep2-lean',
+    role: 'chat',
+    reason: 'completed',
+    targets: [{ episode: 2, stage: 'mixed' }],
+    usage: { inputTokens: 5000, outputTokens: 8000, cacheReadTokens: 500_000 }
+  });
+
+  // Simulate 4 unattributed subagent generations + reviews on episode 2 without tokenReceipt
+  let lastReview = null;
+  for (const sid of ['s21', 's22']) {
+    for (const use of ['first_frame', 'video']) {
+      const slot = `shot/E002/${sid}/${use}`;
+      const g = p.media.reserve(slot, { capability: use === 'video' ? 'video' : 'image' });
+      p.media.updateGeneration(g.id, 'submitted', { jobId: `job-${sid}-${use}` });
+      const m = p.media.addMedia(slot, Buffer.from('data'), { kind: use === 'video' ? 'video' : 'image', ext: use === 'video' ? 'mp4' : 'png', generation: g.id });
+      lastReview = p.media.addReview(m.id, { outcome: 'pass', checks: {}, reasons: [] });
+    }
+  }
+
+  const ep2Audit = episodeAudit(p, 2, board2);
+  assert.equal(ep2Audit.turns.maxSingleTurnCacheRead, 500_000);
+  assert.equal(ep2Audit.turns.tokens, 513_000);
+  assert.ok(!ep2Audit.tokenAlerts.some(a => a.code === 'HIGH_SINGLE_TURN_CACHE_READ'), '第2集自身未超3M不应报本集单轮缓存告警');
+  const hist = ep2Audit.tokenAlerts.find(a => a.code === 'HISTORICAL_SINGLE_TURN_CACHE_READ');
+  assert.ok(hist && hist.severity === 'info' && hist.scope === 'project' && hist.observed === 16_000_000 && hist.episodeObserved === 500_000);
+  const projAlert = ep2Audit.tokenAlerts.find(a => a.code === 'HIGH_PROJECT_TOKENS');
+  assert.ok(projAlert && projAlert.scope === 'project' && projAlert.episodeObserved === 513_000);
+  const unrep = ep2Audit.tokenAlerts.find(a => a.code === 'UNREPORTED_SUBAGENT_USAGE');
+  assert.ok(unrep && unrep.unattributedGenerations === 4 && unrep.unattributedReviews === 4);
+
+  // Once a tokenReceipt is recorded for episode 2, UNREPORTED_SUBAGENT_USAGE should clear
+  p.media.reportReviewUsage(lastReview.id, { source: 'agent', receiptId: 'sub-rev-1', totalTokens: 4200 });
+  const ep2AfterReceipt = episodeAudit(p, 2, board2);
+  assert.ok(!ep2AfterReceipt.tokenAlerts.some(a => a.code === 'UNREPORTED_SUBAGENT_USAGE'));
+});
+
+test('get_content 支持 digest 设定索引与多余历史修订裁剪，get_writing_guide 提示按需查单节', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-content-slim-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const ws = openWorkspace(path.join(dir, 'ws'));
+  const uc = createUseCases(ws);
+  t.after(() => uc.close());
+  const user = { kind: 'user', actor: 'user:test', canApprove: true };
+  const agent = { kind: 'host', actor: 'agent:cindy', canApprove: false };
+  const projRoot = path.join(dir, 'p');
+  const { projectId } = await uc.manageProject({ action: 'create', path: projRoot, title: '控本测试' }, user);
+
+  // Save 6 asset revisions to build up superseded history
+  let base = null;
+  for (let i = 1; i <= 6; i++) {
+    const saved = await uc.saveContent({
+      projectId,
+      kind: 'assets',
+      expectedBase: base,
+      operationId: `assets-v${i}`,
+      value: [
+        { type: 'style', name: '整体画风', description: '2D赛璐珞热血漫剧风格' },
+        { type: 'character', name: '神崎凛', appearance: `男，17岁，第${i}版描述`, costume: '黑校服', personality: '冷淡护短', voice: '低沉男声', catchphrase: '别动我同桌', look_from: '07f18a7d-402e-4e64-af72-b2ddfd1dc365' },
+        { type: 'scene', name: '教室', description: '傍晚教室' }
+      ]
+    }, agent);
+    const revId = saved.revision?.id ?? saved.revisionId ?? saved.id ?? saved.versionId;
+    await uc.approveVersion({ projectId, type: 'content', versionId: revId, expectedCurrent: base, userConfirmation: '确认', operationId: `ap-v${i}` }, agent);
+    base = revId;
+  }
+
+  const digestRes = uc.getContent({ projectId, kind: 'assets', mode: 'digest' });
+  assert.equal(digestRes.accepted.locked, true);
+  assert.deepEqual(digestRes.accepted.assetIndex, [
+    { type: 'style', name: '整体画风' },
+    { type: 'character', name: '神崎凛', hasLook: true },
+    { type: 'scene', name: '教室' }
+  ]);
+
+  const slimmed = compactMcpBody('get_content', { kind: 'assets', mode: 'digest' }, digestRes);
+  assert.equal(slimmed.revisionsTruncated, 6);
+  assert.equal(slimmed.revisions.length, 3, '默认应只保留 accepted + 最近2条历史');
+
+  const fullHistory = compactMcpBody('get_content', { kind: 'assets', mode: 'digest', includeAllRevisions: true }, digestRes);
+  assert.equal(fullHistory.revisions.length, 6);
+  assert.equal(fullHistory.revisionsTruncated, undefined);
+
+  const deltaGuide = compactMcpBody('get_writing_guide', { kind: 'storyboard', includeStatic: false }, {
+    kind: 'storyboard', title: '分镜', manualRef: 'guide-storyboard', staticGuideHash: 'abc123', mode: 'delta'
+  });
+  assert.match(deltaGuide.staticHint, /勿在主会话全量通读多份手册/);
 });
