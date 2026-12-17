@@ -243,31 +243,40 @@ async function localVoiceDialog(data, onDone) {
 async function webMotionDialog(data, onDone) {
   const brief = S.shotMap?.get(data.address.shot) ?? S.shotMap?.get(data.seq);
   const defaultTitle = brief?.line || brief?.action || S.project?.title || `第 ${data.seq} 镜`;
-  const form = await formDialog(`代码渲染镜头 · 第 ${data.seq} 镜（免费本机合成）`, [
+  const form = await formDialog(`代码渲染镜头 · 第 ${data.seq} 镜（免费本机逐帧合成）`, [
     { name: 'template', label: '镜头模板', type: 'select', value: 'title_card', options: [
       ['title_card', '片头 / 剧名卡（title_card）'],
       ['chapter_card', '章节 / 地点字幕卡（chapter_card）'],
+      ['kinetic_title', '大字卡点标题（kinetic_title）'],
+      ['feature_showcase', '产品界面推镜高亮（feature_showcase）'],
+      ['metric_counter', '数据滚动对比卡（metric_counter）'],
       ['chat_bubble', '手机聊天气泡（chat_bubble）'],
       ['countdown', '倒计时（countdown）'],
-      ['custom_html', '自定义 HTML（custom_html）']
+      ['lower_third_callout', '角标 / 头衔弹层（lower_third_callout）'],
+      ['custom_html', '自定义 HTML 动效（custom_html）']
     ] },
     { name: 'theme', label: '视觉主题', type: 'select', value: 'midnight', options: [
       ['midnight', '深夜冷蓝（midnight）'],
       ['amber_noir', '琥珀胶片（amber_noir）'],
       ['crimson_alert', '警报红（crimson_alert）'],
-      ['clean_paper', '简约米白（clean_paper）']
+      ['clean_paper', '简约米白（clean_paper）'],
+      ['apple_light', '极简浅白（apple_light）'],
+      ['terminal_dark', '终端霓虹绿（terminal_dark）']
     ] },
     { name: 'title', label: '主标题 / 手机顶部联系人', value: String(defaultTitle).slice(0, 80) },
     { name: 'subtitle', label: '副标题 / 第二条消息', value: '' },
-    { name: 'duration', label: '时长（秒，1–15）', type: 'number', value: String(brief?.duration || 3) },
+    { name: 'badge', label: '顶部小标（feature_showcase / chapter_card 可用）', value: '' },
+    { name: 'beats', label: '节拍卡点秒数（可选，逗号分隔，如 0.2,1.0,1.8）', value: '' },
+    { name: 'duration', label: '时长（秒，1–30）', type: 'number', value: String(brief?.duration || 3) },
     { name: 'engine', label: '渲染引擎', type: 'select', value: 'auto', options: [
-      ['auto', '自动（优先快速渲染，自定义 HTML 启用 Chrome）'],
-      ['builtin', '内置快速渲染（毫秒级）'],
-      ['chrome', 'Headless Chrome（完整中文排版）']
+      ['auto', '自动（优先本机 Chrome 逐帧渲染，无 Chrome 回退内置）'],
+      ['chrome', 'Headless Chrome（逐帧 CSS/JS 动效 + 离线沙箱）'],
+      ['builtin', '内置快速渲染（毫秒级回退）']
     ] },
-    { name: 'html', label: '自定义 HTML（仅选择 custom_html 时填写）', type: 'textarea', code: true, placeholder: '<!doctype html><html>...</html>' }
+    { name: 'html', label: '自定义 HTML（仅 custom_html 填写，支持 __obRender(t) 或 CSS @keyframes）', type: 'textarea', code: true, placeholder: '<!doctype html><html>...</html>' }
   ], '立即渲染');
   if (!form) return;
+  const beats = (form.beats || '').split(/[,，\s]+/).map(Number).filter(Number.isFinite);
   try {
     const res = await api(`/projects/${S.project.projectId}/media/web-motion`, {
       method: 'POST',
@@ -278,13 +287,15 @@ async function webMotionDialog(data, onDone) {
         theme: form.theme,
         title: form.title,
         subtitle: form.subtitle,
+        ...(form.badge?.trim() ? { badge: form.badge.trim(), kicker: form.badge.trim() } : {}),
+        ...(beats.length ? { beats } : {}),
         duration: Number(form.duration) || 3,
         engine: form.engine,
         ...(form.template === 'custom_html' ? { html: form.html } : {}),
         operationId: opId()
       }
     });
-    toast(res.duplicate ? '已有相同代码镜头' : `代码镜头已渲染（${res.engine}）`);
+    toast(res.duplicate ? '已有相同代码镜头' : (res.checkSheet ? `代码镜头已渲染（${res.engine}），已生成 3 帧自检图` : `代码镜头已渲染（${res.engine}）`));
     onDone?.();
   } catch (error) { showError(error); }
 }

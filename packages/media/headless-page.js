@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import {spawn} from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 export function findChrome() {
   const candidates = [
@@ -9,7 +9,10 @@ export function findChrome() {
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
     '/usr/bin/google-chrome',
     '/usr/bin/chromium',
-    '/usr/bin/chromium-browser'
+    '/usr/bin/chromium-browser',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'
   ].filter(Boolean);
   for (const p of candidates) {
     try { if (fs.existsSync(p)) return p; } catch {}
@@ -17,49 +20,184 @@ export function findChrome() {
   return null;
 }
 
-// A fresh, offline canvas owned by this job. Connect over inherited pipes only.
-// Text enters as JSON data, never HTML. No desktop browser session is used.
-export async function canvasSession(dir,signal,chrome=findChrome()){
-  signal?.throwIfAborted();
-  if(!chrome)throw Error('文字渲染需要本机 Chrome 或 Chromium');
-  const child=spawn(chrome,['--headless=new','--disable-gpu','--disable-extensions','--disable-background-networking',
-    '--no-first-run','--no-default-browser-check','--user-data-dir='+path.join(dir,'canvas'),
-    '--remote-debugging-pipe','about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe'],signal});
-  const pending=new Map();
-  let buffer='',seq=0,sessionId,closed;
-  const fail=e=>{closed=e;for(const v of pending.values())v.reject(e);pending.clear()};
-  const exit=new Promise(resolve=>child.once('close',()=>{fail(Error('本机画布已关闭'));resolve()}));
-  child.on('error',fail);child.stdio[3].on('error',fail);
-  child.stdio[4].on('error',fail).setEncoding('utf8').on('data',chunk=>{
-    const parts=(buffer+chunk).split('\0');buffer=parts.pop();
-    for(const part of parts){
+function createPipeSession({ chrome, args, signal, onEvent }) {
+  const child = spawn(chrome, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], signal });
+  const pending = new Map();
+  let buffer = '', seq = 0, sessionId = null, closed = null;
+  const fail = e => {
+    if (closed) return;
+    closed = e;
+    for (const v of pending.values()) v.reject(e);
+    pending.clear();
+  };
+  const exit = new Promise(resolve => child.once('close', () => { fail(Error('本机画布已关闭')); resolve(); }));
+  child.on('error', fail);
+  child.stdio[3].on('error', fail);
+  child.stdio[4].on('error', fail).setEncoding('utf8').on('data', chunk => {
+    const parts = (buffer + chunk).split('\0');
+    buffer = parts.pop();
+    for (const part of parts) {
+      if (!part) continue;
       let msg;
-      try{msg=JSON.parse(part)}catch{return fail(Error('本机画布返回无效数据'))}
-      const item=pending.get(msg.id);
-      if(!item)continue;
-      pending.delete(msg.id);
-      if(msg.error||msg.result?.exceptionDetails)item.reject(Error(msg.error?.message??'文字绘制失败'));
-      else item.resolve(msg.result);
+      try { msg = JSON.parse(part); } catch { return fail(Error('本机画布返回无效数据')); }
+      if (msg.id != null) {
+        const item = pending.get(msg.id);
+        if (!item) continue;
+        pending.delete(msg.id);
+        if (msg.error || msg.result?.exceptionDetails) {
+          const desc = msg.result?.exceptionDetails?.exception?.description || msg.result?.exceptionDetails?.text || msg.error?.message || '页面执行失败';
+          item.reject(Error(desc));
+        } else {
+          item.resolve(msg.result);
+        }
+      } else if (msg.method && onEvent) {
+        onEvent(msg.method, msg.params, msg.sessionId);
+      }
     }
   });
-  function send(method,params){
-    if(closed)throw closed;
-    return new Promise((resolve,reject)=>{
-      const id=++seq;
-      const timer=setTimeout(()=>{pending.delete(id);reject(Error('本机画布响应超时'))},30000);
-      pending.set(id,{resolve:v=>{clearTimeout(timer);resolve(v)},reject:e=>{clearTimeout(timer);reject(e)}});
-      child.stdio[3].write(JSON.stringify({id,method,params,sessionId})+'\0');
+
+  function send(method, params = {}, { timeoutMs = 30000, useSession = true } = {}) {
+    if (closed) return Promise.reject(closed);
+    return new Promise((resolve, reject) => {
+      const id = ++seq;
+      const timer = setTimeout(() => { pending.delete(id); reject(Error('本机画布响应超时')); }, timeoutMs);
+      pending.set(id, {
+        resolve: v => { clearTimeout(timer); resolve(v); },
+        reject: e => { clearTimeout(timer); reject(e); }
+      });
+      const payload = { id, method, params, ...(useSession && sessionId ? { sessionId } : {}) };
+      try {
+        child.stdio[3].write(JSON.stringify(payload) + '\0');
+      } catch (err) {
+        clearTimeout(timer);
+        pending.delete(id);
+        reject(err);
+      }
     });
   }
-  async function close(){
-    if(child.exitCode!==null||child.signalCode)return exit;
+
+  async function close() {
+    if (child.exitCode !== null || child.signalCode) return exit;
     child.kill();
-    const timer=setTimeout(()=>child.kill('SIGKILL'),2000);
-    try{await exit}finally{clearTimeout(timer)}
+    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 2000);
+    try { await exit; } finally { clearTimeout(timer); }
   }
-  try{
-    const {targetId}=await send('Target.createTarget',{url:'about:blank'});
-    ({sessionId}=await send('Target.attachToTarget',{targetId,flatten:true}));
-    return {close,evaluate:async expression=>(await send('Runtime.evaluate',{expression,returnByValue:true})).result.value};
-  }catch(e){await close();throw e}
+
+  return {
+    send,
+    close,
+    setSessionId(id) { sessionId = id; }
+  };
+}
+
+// A fresh, offline canvas owned by this job. Connect over inherited pipes only.
+// Text enters as JSON data, never HTML. No desktop browser session is used.
+export async function canvasSession(dir, signal, chrome = findChrome()) {
+  signal?.throwIfAborted();
+  if (!chrome) throw Error('文字渲染需要本机 Chrome 或 Chromium');
+  const pipe = createPipeSession({
+    chrome,
+    args: [
+      '--headless=new', '--disable-gpu', '--disable-extensions', '--disable-background-networking',
+      '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + path.join(dir, 'canvas'),
+      '--remote-debugging-pipe', 'about:blank'
+    ],
+    signal
+  });
+  try {
+    const { targetId } = await pipe.send('Target.createTarget', { url: 'about:blank' }, { useSession: false });
+    const { sessionId } = await pipe.send('Target.attachToTarget', { targetId, flatten: true }, { useSession: false });
+    pipe.setSessionId(sessionId);
+    return {
+      close: pipe.close,
+      evaluate: async expression => (await pipe.send('Runtime.evaluate', { expression, returnByValue: true })).result.value
+    };
+  } catch (e) {
+    await pipe.close();
+    throw e;
+  }
+}
+
+const ALLOWED_SCHEMES = /^(?:about:|data:|blob:)/i;
+
+// Sandboxed, strictly offline headless Chrome page session for deterministic frame-by-frame HTML/CSS/JS rendering.
+// Blocks all network and arbitrary file:// requests via CDP Fetch interception + --proxy-server=127.0.0.1:0.
+export async function pageSession(dir, { width, height, transparent = false, signal, chrome = findChrome() } = {}) {
+  signal?.throwIfAborted();
+  if (!chrome) throw Error('逐帧网页动效渲染需要本机 Chrome 或 Chromium');
+  let blockedRequests = [];
+  let pipeRef = null;
+  const pipe = createPipeSession({
+    chrome,
+    args: [
+      '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-extensions',
+      '--disable-background-networking', '--disable-sync', '--disable-translate',
+      '--hide-scrollbars', '--mute-audio',
+      '--proxy-server=http://127.0.0.1:0',
+      '--no-first-run', '--no-default-browser-check',
+      '--user-data-dir=' + path.join(dir, 'page'),
+      '--remote-debugging-pipe', 'about:blank'
+    ],
+    signal,
+    onEvent(method, params) {
+      if (method === 'Fetch.requestPaused' && pipeRef) {
+        const url = String(params?.request?.url ?? '');
+        if (ALLOWED_SCHEMES.test(url)) {
+          pipeRef.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
+        } else {
+          blockedRequests.push(url.slice(0, 200));
+          pipeRef.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+        }
+      }
+    }
+  });
+  pipeRef = pipe;
+
+  try {
+    const { targetId } = await pipe.send('Target.createTarget', { url: 'about:blank' }, { useSession: false });
+    const { sessionId } = await pipe.send('Target.attachToTarget', { targetId, flatten: true }, { useSession: false });
+    pipe.setSessionId(sessionId);
+
+    await pipe.send('Page.enable');
+    await pipe.send('Runtime.enable');
+    await pipe.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+    await pipe.send('Emulation.setDeviceMetricsOverride', {
+      width: Math.max(2, Math.round(width || 1080)),
+      height: Math.max(2, Math.round(height || 1920)),
+      deviceScaleFactor: 1,
+      mobile: false
+    });
+    if (transparent) {
+      await pipe.send('Emulation.setDefaultBackgroundColorOverride', {
+        color: { r: 0, g: 0, b: 0, a: 0 }
+      });
+    }
+    const { frameTree } = await pipe.send('Page.getFrameTree');
+    const frameId = frameTree.frame.id;
+
+    return {
+      close: pipe.close,
+      blockedRequests: () => [...blockedRequests],
+      async setHtml(html) {
+        blockedRequests = [];
+        await pipe.send('Page.setDocumentContent', { frameId, html });
+        await pipe.send('Runtime.evaluate', {
+          expression: '(async()=>{try{if(document.fonts&&document.fonts.ready)await document.fonts.ready}catch{};await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true})()',
+          awaitPromise: true,
+          returnByValue: true
+        }, { timeoutMs: 15000 });
+      },
+      async evaluate(expression, { awaitPromise = false, timeoutMs = 8000 } = {}) {
+        const res = await pipe.send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true }, { timeoutMs });
+        return res.result?.value;
+      },
+      async screenshot() {
+        const { data } = await pipe.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, { timeoutMs: 15000 });
+        return Buffer.from(data, 'base64');
+      }
+    };
+  } catch (e) {
+    await pipe.close();
+    throw e;
+  }
 }

@@ -1,95 +1,25 @@
 // Deterministic local Web/Code Motion Shot renderer.
-// Supports built-in declarative templates (title_card, chapter_card, chat_bubble, countdown)
-// and custom_html via headless Chrome (when available) or zero-dependency RGBA+FFmpeg builtin fallback.
+// Supports built-in declarative templates and custom_html via frame-by-frame sandboxed headless Chrome
+// (with alpha channel support for overlays) or zero-dependency RGBA+FFmpeg builtin fallback.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { findChrome } from './headless-page.js';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { findChrome, pageSession } from './headless-page.js';
 import { formatFor } from './compose.js';
-import { run, MediaError } from './tools.js';
+import { locate, run, MediaError } from './tools.js';
+import {
+  WEB_MOTION_TEMPLATES,
+  WEB_MOTION_THEMES,
+  buildWebMotionHtml,
+  wrapMotionDocument
+} from './web-motion-templates.js';
 
-const execFileAsync = promisify(execFile);
+export { findChrome, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES, buildWebMotionHtml };
 
-export const WEB_MOTION_TEMPLATES = ['title_card', 'chapter_card', 'chat_bubble', 'countdown', 'custom_html'];
-
-export const WEB_MOTION_THEMES = {
-  midnight: { bg1: [10, 18, 42], bg2: [3, 6, 16], accent: [96, 165, 250], text: '#f8fafc', muted: '#94a3b8', cssBg: 'linear-gradient(160deg, #0a122a 0%, #030610 100%)', cssAccent: '#60a5fa' },
-  amber_noir: { bg1: [34, 22, 12], bg2: [8, 8, 12], accent: [245, 158, 11], text: '#fef3c7', muted: '#d6d3d1', cssBg: 'linear-gradient(160deg, #22160c 0%, #08080c 100%)', cssAccent: '#f59e0b' },
-  crimson_alert: { bg1: [48, 10, 18], bg2: [10, 4, 8], accent: [239, 68, 68], text: '#fef2f2', muted: '#fca5a5', cssBg: 'linear-gradient(160deg, #300a12 0%, #0a0408 100%)', cssAccent: '#ef4444' },
-  clean_paper: { bg1: [244, 241, 234], bg2: [226, 221, 212], accent: [24, 24, 27], text: '#18181b', muted: '#52525b', cssBg: 'linear-gradient(160deg, #f4f1ea 0%, #e2ddd4 100%)', cssAccent: '#18181b' }
-};
-
-const escapeHtml = s => String(s ?? '')
-  .replace(/&/g, '&amp;')
-  .replace(/</g, '&lt;')
-  .replace(/>/g, '&gt;')
-  .replace(/"/g, '&quot;');
-
-export {findChrome};
-
-export function buildWebMotionHtml(spec = {}, format = formatFor('final', spec.aspectRatio || 'portrait')) {
-  if (spec.template === 'custom_html' && typeof spec.html === 'string' && spec.html.trim()) {
-    return spec.html;
-  }
-  const theme = WEB_MOTION_THEMES[spec.theme] ?? WEB_MOTION_THEMES.midnight;
-  const title = escapeHtml(spec.title || 'OpenBacklot');
-  const subtitle = escapeHtml(spec.subtitle || '');
-  const lines = Array.isArray(spec.lines) ? spec.lines : [];
-  const tpl = WEB_MOTION_TEMPLATES.includes(spec.template) ? spec.template : 'title_card';
-
-  const baseCss = `
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body { width: ${format.width}px; height: ${format.height}px; overflow: hidden; background: ${theme.cssBg}; color: ${theme.text}; font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif; }
-    .stage { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 10%; }
-    .glow { position: absolute; width: 65%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, ${theme.cssAccent}33 0%, transparent 70%); top: 18%; left: 18%; filter: blur(28px); }
-    .bar { width: 72px; height: 5px; border-radius: 999px; background: ${theme.cssAccent}; margin-bottom: 24px; }
-    h1 { font-size: ${Math.round(format.width * 0.072)}px; line-height: 1.25; font-weight: 700; text-align: center; letter-spacing: 0.03em; z-index: 1; }
-    p.sub { margin-top: 18px; font-size: ${Math.round(format.width * 0.036)}px; line-height: 1.5; color: ${theme.muted}; text-align: center; max-width: 86%; z-index: 1; }
-  `;
-
-  if (tpl === 'chapter_card') {
-    return `<!doctype html><html><head><meta charset="utf-8"><style>${baseCss}
-      .stage { align-items: flex-start; padding: 14%; }
-      h1 { text-align: left; font-size: ${Math.round(format.width * 0.068)}px; }
-      p.sub { text-align: left; }
-    </style></head><body><div class="stage"><div class="glow"></div><div class="bar"></div><h1>${title}</h1>${subtitle ? `<p class="sub">${subtitle}</p>` : ''}</div></body></html>`;
-  }
-
-  if (tpl === 'chat_bubble') {
-    const bubbles = (lines.length ? lines : [
-      { sender: '对方', text: title || '今晚末班车见', side: 'left' },
-      ...(subtitle ? [{ sender: '我', text: subtitle, side: 'right' }] : [])
-    ]).slice(0, 8).map(item => {
-      const side = item.side === 'right' ? 'right' : 'left';
-      const sender = item.sender ? `<div class="sender">${escapeHtml(item.sender)}</div>` : '';
-      return `<div class="msg ${side}">${sender}<div class="bubble">${escapeHtml(item.text ?? item)}</div></div>`;
-    }).join('');
-    return `<!doctype html><html><head><meta charset="utf-8"><style>${baseCss}
-      .stage { justify-content: flex-start; padding: 10% 7%; gap: 18px; }
-      .phone-head { width: 100%; text-align: center; padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.14); font-size: ${Math.round(format.width * 0.038)}px; font-weight: 600; color: ${theme.muted}; }
-      .chat { width: 100%; display: flex; flex-direction: column; gap: 16px; margin-top: 10px; z-index: 1; }
-      .msg { display: flex; flex-direction: column; max-width: 80%; }
-      .msg.left { align-self: flex-start; align-items: flex-start; }
-      .msg.right { align-self: flex-end; align-items: flex-end; }
-      .sender { font-size: ${Math.round(format.width * 0.026)}px; color: ${theme.muted}; margin-bottom: 5px; }
-      .bubble { padding: 14px 18px; border-radius: 18px; font-size: ${Math.round(format.width * 0.036)}px; line-height: 1.45; background: rgba(255,255,255,0.12); color: ${theme.text}; }
-      .msg.right .bubble { background: ${theme.cssAccent}; color: #09090b; font-weight: 500; }
-    </style></head><body><div class="stage"><div class="phone-head">${title}</div><div class="chat">${bubbles}</div></div></body></html>`;
-  }
-
-  if (tpl === 'countdown') {
-    const countText = escapeHtml(spec.countdownText || spec.startSeconds || '00:03');
-    return `<!doctype html><html><head><meta charset="utf-8"><style>${baseCss}
-      .timer { font-size: ${Math.round(format.width * 0.16)}px; font-weight: 800; letter-spacing: 0.06em; color: ${theme.cssAccent}; font-variant-numeric: tabular-nums; z-index: 1; }
-    </style></head><body><div class="stage"><div class="glow"></div><div class="timer">${countText}</div>${title ? `<p class="sub">${title}</p>` : ''}</div></body></html>`;
-  }
-
-  return `<!doctype html><html><head><meta charset="utf-8"><style>${baseCss}</style></head><body><div class="stage"><div class="glow"></div><div class="bar"></div><h1>${title}</h1>${subtitle ? `<p class="sub">${subtitle}</p>` : ''}</div></body></html>`;
-}
-
-// Minimal 5x7 bitmap glyphs for builtin fallback (digits, uppercase/ASCII punctuation).
 const GLYPHS_5X7 = {
   '0': [0x0e, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0e],
   '1': [0x04, 0x0c, 0x04, 0x04, 0x04, 0x04, 0x0e],
@@ -151,7 +81,6 @@ async function renderBuiltinFrames({ spec, format, duration, output, signal, ste
     size: 2 + (i % 3) * 2
   }));
 
-  // Precompute static gradient background for speed.
   const baseBg = Buffer.alloc(w * h * 4);
   for (let y = 0; y < h; y++) {
     const t = y / Math.max(1, h - 1);
@@ -169,140 +98,284 @@ async function renderBuiltinFrames({ spec, format, duration, output, signal, ste
   fs.rmSync(part, { force: true });
 
   const frameBytes = w * h * 4;
-  const rawFrames = Buffer.alloc(frameBytes * totalFrames);
-  for (let f = 0; f < totalFrames; f++) {
-    const tSec = f / fps;
-    const progress = f / Math.max(1, totalFrames - 1);
-    const fadeIn = Math.min(1, tSec / 0.5);
-    const fadeOut = Math.min(1, (duration - tSec) / 0.5);
-    const vis = Math.max(0, Math.min(fadeIn, fadeOut));
-
-    const frame = rawFrames.subarray(f * frameBytes, (f + 1) * frameBytes);
-    baseBg.copy(frame);
-
-    // Floating light particles
-    for (const p of particles) {
-      const py = ((p.y - tSec * p.speed) % 1 + 1) % 1;
-      const px = p.x + Math.sin(tSec * 1.4 + p.x * 6) * 0.015;
-      drawRect(frame, w, h, px * w, py * h, p.size, p.size, theme.accent, 0.35 * vis);
-    }
-
-    // Accent reveal bar and stylized layout blocks
-    const barW = Math.round(w * 0.22 * Math.min(1, progress * 2.5));
-    if (tpl === 'chat_bubble') {
-      const count = Math.min(4, Math.max(2, (spec.lines?.length ?? 2)));
-      for (let i = 0; i < count; i++) {
-        const appear = Math.max(0, Math.min(1, (progress * (count + 0.6) - i * 0.7)));
-        if (appear <= 0) continue;
-        const isRight = i % 2 === 1;
-        const bw = Math.round(w * 0.62);
-        const bh = Math.round(h * 0.08);
-        const bx = isRight ? w - Math.round(w * 0.08) - bw : Math.round(w * 0.08);
-        const by = Math.round(h * 0.2 + i * (bh + h * 0.04));
-        drawRect(frame, w, h, bx, by, bw, bh, isRight ? theme.accent : [255, 255, 255], (isRight ? 0.75 : 0.16) * appear * vis);
-      }
-    } else if (tpl === 'countdown') {
-      const startSec = Math.max(1, Number(spec.startSeconds) || Math.ceil(duration));
-      const rem = Math.max(0, Math.ceil(startSec - tSec));
-      const label = `00:${String(rem).padStart(2, '0')}`;
-      drawGlyphText(frame, w, h, label, w / 2, h * 0.46, Math.max(6, Math.round(w / 70)), theme.accent, vis);
-      drawRect(frame, w, h, (w - barW) / 2, h * 0.58, barW, 5, theme.accent, 0.85 * vis);
-    } else {
-      // title_card / chapter_card / custom_html fallback card
-      const cardW = Math.round(w * 0.76);
-      const cardH = Math.round(h * 0.22);
-      const cardX = tpl === 'chapter_card' ? Math.round(w * 0.1) : Math.round((w - cardW) / 2);
-      const cardY = Math.round((h - cardH) / 2);
-      drawRect(frame, w, h, cardX, cardY, cardW, cardH, [255, 255, 255], 0.08 * vis);
-      drawRect(frame, w, h, cardX, cardY, barW, 5, theme.accent, 0.9 * vis);
-    }
-
-    // Subtle overall fade to black at boundaries
-    if (vis < 1) {
-      for (let i = 0; i < frame.length; i += 4) {
-        frame[i] = Math.round(frame[i] * vis);
-        frame[i + 1] = Math.round(frame[i + 1] * vis);
-        frame[i + 2] = Math.round(frame[i + 2] * vis);
-      }
-    }
-  }
-
-  await run('ffmpeg', [
-    '-y', '-v', 'error',
+  const encoder = spawn(locate().ffmpeg, [
+    '-nostdin', '-y', '-v', 'error',
     '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${w}x${h}`, '-r', String(fps), '-i', 'pipe:0',
     '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=44100:cl=stereo',
     '-map', '0:v', '-map', '1:a',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(format.crf ?? 22), '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
     '-movflags', '+faststart', part
-  ], { step, signal, input: rawFrames });
+  ], { signal, stdio: ['pipe', 'ignore', 'pipe'] });
+  let stderr = '';
+  encoder.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-900); });
+  const done = once(encoder, 'close');
+
+  function* streamFrames() {
+    for (let f = 0; f < totalFrames; f++) {
+      signal?.throwIfAborted();
+      const tSec = f / fps;
+      const progress = f / Math.max(1, totalFrames - 1);
+      const fadeIn = Math.min(1, tSec / 0.5);
+      const fadeOut = Math.min(1, (duration - tSec) / 0.5);
+      const vis = Math.max(0, Math.min(fadeIn, fadeOut));
+
+      const frame = Buffer.allocUnsafe(frameBytes);
+      baseBg.copy(frame);
+
+      for (const p of particles) {
+        const py = ((p.y - tSec * p.speed) % 1 + 1) % 1;
+        const px = p.x + Math.sin(tSec * 1.4 + p.x * 6) * 0.015;
+        drawRect(frame, w, h, px * w, py * h, p.size, p.size, theme.accent, 0.35 * vis);
+      }
+
+      const barW = Math.round(w * 0.22 * Math.min(1, progress * 2.5));
+      if (tpl === 'chat_bubble') {
+        const count = Math.min(4, Math.max(2, (spec.lines?.length ?? 2)));
+        for (let i = 0; i < count; i++) {
+          const appear = Math.max(0, Math.min(1, (progress * (count + 0.6) - i * 0.7)));
+          if (appear <= 0) continue;
+          const isRight = i % 2 === 1;
+          const bw = Math.round(w * 0.62);
+          const bh = Math.round(h * 0.08);
+          const bx = isRight ? w - Math.round(w * 0.08) - bw : Math.round(w * 0.08);
+          const by = Math.round(h * 0.2 + i * (bh + h * 0.04));
+          drawRect(frame, w, h, bx, by, bw, bh, isRight ? theme.accent : [255, 255, 255], (isRight ? 0.75 : 0.16) * appear * vis);
+        }
+      } else if (tpl === 'countdown') {
+        const startSec = Math.max(1, Number(spec.startSeconds) || Math.ceil(duration));
+        const rem = Math.max(0, Math.ceil(startSec - tSec));
+        const label = `00:${String(rem).padStart(2, '0')}`;
+        drawGlyphText(frame, w, h, label, w / 2, h * 0.46, Math.max(6, Math.round(w / 70)), theme.accent, vis);
+        drawRect(frame, w, h, (w - barW) / 2, h * 0.58, barW, 5, theme.accent, 0.85 * vis);
+      } else {
+        const cardW = Math.round(w * 0.76);
+        const cardH = Math.round(h * 0.22);
+        const cardX = tpl === 'chapter_card' ? Math.round(w * 0.1) : Math.round((w - cardW) / 2);
+        const cardY = Math.round((h - cardH) / 2);
+        drawRect(frame, w, h, cardX, cardY, cardW, cardH, [255, 255, 255], 0.08 * vis);
+        drawRect(frame, w, h, cardX, cardY, barW, 5, theme.accent, 0.9 * vis);
+      }
+
+      if (vis < 1) {
+        for (let i = 0; i < frame.length; i += 4) {
+          frame[i] = Math.round(frame[i] * vis);
+          frame[i + 1] = Math.round(frame[i + 1] * vis);
+          frame[i + 2] = Math.round(frame[i + 2] * vis);
+        }
+      }
+      yield frame;
+    }
+  }
+
+  try {
+    const [, [code]] = await Promise.all([
+      pipeline(Readable.from(streamFrames()), encoder.stdin),
+      done
+    ]);
+    if (code !== 0) {
+      throw new MediaError('FFMPEG_FAILED', stderr || '内置动效编码失败', { step });
+    }
+  } catch (e) {
+    encoder.kill();
+    await done.catch(() => {});
+    fs.rmSync(part, { force: true });
+    throw e instanceof MediaError ? e : new MediaError('FFMPEG_FAILED', stderr || e.message, { step });
+  }
   fs.renameSync(part, output);
-  return { engine: 'builtin', duration, width: w, height: h, fps };
+  return { engine: 'builtin', duration, width: w, height: h, fps, transparent: false, blockedRequests: [] };
 }
 
-async function renderViaChrome({ chromePath, html, format, duration, output, signal, step }) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-web-motion-'));
+async function buildCheckSheet(samples, sheetPath, { signal, step }) {
+  if (!sheetPath || !samples.length) return null;
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-wm-sheet-'));
   try {
-    const htmlFile = path.join(tmpDir, 'scene.html');
-    const pngFile = path.join(tmpDir, 'frame.png');
-    fs.writeFileSync(htmlFile, html, 'utf8');
-    await execFileAsync(chromePath, [
-      '--headless=new',
-      '--disable-gpu',
-      '--no-sandbox',
-      '--hide-scrollbars',
-      `--window-size=${format.width},${format.height}`,
-      `--screenshot=${pngFile}`,
-      'file://' + htmlFile
-    ], { timeout: 45_000, signal });
-    if (!fs.existsSync(pngFile)) throw new Error('Chrome 未生成截图');
-
-    fs.mkdirSync(path.dirname(output), { recursive: true });
-    const part = output + '.part.mp4';
-    fs.rmSync(part, { force: true });
-    const fadeOutSt = Math.max(0, duration - 0.45).toFixed(3);
-    const vf = `scale=${format.width}:${format.height}:force_original_aspect_ratio=decrease,pad=${format.width}:${format.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fade=t=in:st=0:d=0.4,fade=t=out:st=${fadeOutSt}:d=0.45,format=yuv420p`;
+    const files = samples.map((buf, i) => {
+      const f = path.join(tmp, `s${i}.png`);
+      fs.writeFileSync(f, buf);
+      return f;
+    });
+    fs.mkdirSync(path.dirname(sheetPath), { recursive: true });
+    const inputs = files.flatMap(f => ['-i', f]);
+    const scaleChain = files.map((_, i) => `[${i}:v]scale=360:-2:flags=lanczos[s${i}]`).join(';');
+    const stack = files.length > 1
+      ? `;${files.map((_, i) => `[s${i}]`).join('')}hstack=inputs=${files.length}[out]`
+      : '';
     await run('ffmpeg', [
-      '-y', '-v', 'error',
-      '-loop', '1', '-t', duration.toFixed(3), '-i', pngFile,
-      '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=44100:cl=stereo',
-      '-vf', vf, '-map', '0:v', '-map', '1:a',
-      '-r', String(format.fps || 24),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(format.crf ?? 20), '-pix_fmt', 'yuv420p',
-      '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
-      '-movflags', '+faststart', part
+      '-nostdin', '-v', 'error', '-y',
+      ...inputs,
+      '-filter_complex', scaleChain + stack,
+      '-map', stack ? '[out]' : '[s0]',
+      '-frames:v', '1',
+      sheetPath
     ], { step, signal });
-    fs.renameSync(part, output);
-    return { engine: 'chrome', duration, width: format.width, height: format.height, fps: format.fps || 24 };
+    return sheetPath;
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+async function renderViaChromeFrames({
+  chromePath, html, format, duration, output, transparent = false,
+  assets = {}, template = 'title_card', previewSheet = null, signal, step, onProgress
+}) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-web-motion-'));
+  const fps = format.fps || 24;
+  const totalFrames = Math.max(1, Math.round(duration * fps));
+  const ext = path.extname(output).toLowerCase();
+  const isMov = ext === '.mov';
+  const isWebm = ext === '.webm';
+  const part = output + '.part' + (ext || '.mp4');
+  fs.mkdirSync(path.dirname(output), { recursive: true });
+  fs.rmSync(part, { force: true });
+
+  const sampleIndices = new Set([
+    Math.min(totalFrames - 1, Math.floor(totalFrames * 0.15)),
+    Math.min(totalFrames - 1, Math.floor(totalFrames * 0.5)),
+    Math.min(totalFrames - 1, Math.floor(totalFrames * 0.85))
+  ]);
+  const samples = [];
+
+  let session;
+  try {
+    session = await pageSession(tmpDir, {
+      width: format.width,
+      height: format.height,
+      transparent,
+      signal,
+      chrome: chromePath
+    });
+    const wrapped = wrapMotionDocument(html, {
+      meta: { duration, fps, width: format.width, height: format.height, template },
+      assets,
+      transparent
+    });
+    await session.setHtml(wrapped);
+    const hasKeyFn = Boolean(await session.evaluate('typeof window.__obFrameKey === "function"'));
+
+    const ffArgs = ['-nostdin', '-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', 'pipe:0'];
+    if (transparent) {
+      if (isWebm) {
+        ffArgs.push('-map', '0:v', '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '26', '-auto-alt-ref', '0', part);
+      } else if (isMov) {
+        ffArgs.push('-map', '0:v', '-c:v', 'qtrle', '-pix_fmt', 'argb', part);
+      } else {
+        ffArgs.push('-map', '0:v', '-c:v', 'png', '-pix_fmt', 'rgba', part);
+      }
+    } else {
+      ffArgs.push(
+        '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=44100:cl=stereo',
+        '-map', '0:v', '-map', '1:a',
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(format.crf ?? 20), '-pix_fmt', 'yuv420p',
+        '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+        '-movflags', '+faststart', part
+      );
+    }
+
+    const encoder = spawn(locate().ffmpeg, ffArgs, { signal, stdio: ['pipe', 'ignore', 'pipe'] });
+    let stderr = '';
+    encoder.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-900); });
+    const done = once(encoder, 'close');
+
+    async function* frames() {
+      let prevKey = null;
+      let prevBuf = null;
+      for (let f = 0; f < totalFrames; f++) {
+        signal?.throwIfAborted();
+        const t = f / fps;
+        if (f % fps === 0 && onProgress) onProgress(Math.floor(t), Math.ceil(duration));
+        let key = null;
+        if (hasKeyFn) {
+          key = await session.evaluate(`String(window.__obFrameKey(${t}))`);
+        }
+        if (key !== null && key === prevKey && prevBuf) {
+          if (previewSheet && sampleIndices.has(f)) samples.push(prevBuf);
+          yield prevBuf;
+          continue;
+        }
+        await session.evaluate(`window.__obStep(${t})`);
+        const png = await session.screenshot();
+        prevKey = key;
+        prevBuf = png;
+        if (previewSheet && sampleIndices.has(f)) samples.push(png);
+        yield png;
+      }
+    }
+
+    try {
+      const [, [code]] = await Promise.all([
+        pipeline(Readable.from(frames()), encoder.stdin),
+        done
+      ]);
+      if (code !== 0) {
+        throw new MediaError('FFMPEG_FAILED', stderr || '网页动效编码失败', { step });
+      }
+    } catch (e) {
+      encoder.kill();
+      await done.catch(() => {});
+      throw e instanceof MediaError ? e : new MediaError('FFMPEG_FAILED', stderr || e.message, { step });
+    }
+
+    fs.renameSync(part, output);
+    const blockedRequests = session.blockedRequests();
+    const checkSheet = previewSheet ? await buildCheckSheet(samples, previewSheet, { signal, step }) : null;
+    return {
+      engine: 'chrome',
+      duration,
+      width: format.width,
+      height: format.height,
+      fps,
+      transparent,
+      blockedRequests,
+      ...(checkSheet && { checkSheet })
+    };
+  } finally {
+    if (session) await session.close().catch(() => {});
+    fs.rmSync(part, { force: true });
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 }
 
 /**
- * Render a deterministic Web/Code Motion MP4 locally.
+ * Render a deterministic Web/Code Motion video locally.
+ * Supports opaque MP4 shots and transparent overlay layers (MOV qtrle / WebM VP9 alpha).
  */
-export async function renderWebMotion({ spec = {}, output, signal, step = 'web_motion' }) {
-  const duration = Math.min(15, Math.max(1, Number(spec.duration) || 3));
-  const format = formatFor(spec.mode || 'final', spec.aspectRatio || 'portrait');
+export async function renderWebMotion({
+  spec = {}, output, signal, step = 'web_motion', assets = {}, previewSheet = null, onProgress = null
+}) {
+  const duration = Math.min(30, Math.max(1, Number(spec.duration) || 3));
+  const mode = spec.mode === 'preview' ? 'preview' : 'final';
+  const aspectRatio = spec.aspectRatio || 'portrait';
+  const baseFmt = formatFor(mode, aspectRatio);
+  const fps = Math.min(30, Math.max(12, Math.round(Number(spec.fps) || (mode === 'preview' ? 24 : 30))));
+  const format = { ...baseFmt, fps };
+  const template = WEB_MOTION_TEMPLATES.includes(spec.template) ? spec.template : 'title_card';
+  const transparent = Boolean(spec.transparent ?? (template === 'lower_third_callout'));
   const requested = spec.engine || process.env.OPENBACKLOT_WEB_MOTION_ENGINE || 'auto';
   if (!['auto', 'builtin', 'chrome'].includes(requested)) {
     throw new MediaError('INPUT_INVALID', 'engine 须为 auto、builtin 或 chrome', { step });
   }
-  const html = buildWebMotionHtml(spec, format);
+  const html = buildWebMotionHtml({ ...spec, template, transparent }, format);
   const chromePath = findChrome();
-  const useChrome = requested === 'chrome' || (requested === 'auto' && spec.template === 'custom_html' && Boolean(chromePath));
-  if (requested === 'chrome' && !chromePath) {
-    throw new MediaError('TOOL_MISSING', '未检测到本机 Chrome/Chromium，请改用 builtin 引擎或设置 OPENBACKLOT_CHROME', { step });
+
+  if (transparent && requested === 'builtin') {
+    throw new MediaError('INPUT_INVALID', '透明叠加动效仅支持 chrome 引擎', { step });
   }
+  const mustChrome = requested === 'chrome' || transparent || template === 'custom_html';
+  if (mustChrome && !chromePath) {
+    throw new MediaError('TOOL_MISSING', '未检测到本机 Chrome/Chromium，请安装 Chrome/Chromium 或设置 OPENBACKLOT_CHROME', { step });
+  }
+  const useChrome = requested === 'chrome' || (requested === 'auto' && Boolean(chromePath));
   if (useChrome && chromePath) {
     try {
-      const res = await renderViaChrome({ chromePath, html, format, duration, output, signal, step });
+      const res = await renderViaChromeFrames({
+        chromePath, html, format, duration, output, transparent, assets, template, previewSheet, signal, step, onProgress
+      });
       return { ...res, html };
     } catch (error) {
-      if (requested === 'chrome') throw error;
+      if (mustChrome || signal?.aborted) throw error;
     }
   }
-  const res = await renderBuiltinFrames({ spec, format, duration, output, signal, step });
+  const res = await renderBuiltinFrames({ spec: { ...spec, template }, format, duration, output, signal, step });
   return { ...res, html };
 }

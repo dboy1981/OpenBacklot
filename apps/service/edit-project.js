@@ -34,7 +34,11 @@ import {Readable} from 'node:stream';
 import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses} from './edit-sound.js';
 import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
 import {referenceOperation} from './reference-film.js';
+import {blueprintOperation} from './blueprint-studio.js';
 import {MUSIC_FITS,planMusicFit,renderMusicBed} from '../../packages/media/music-fit.js';
+import {normalizeCaptionStyle,normalizeCallouts,estimateWordsFromCues,markEmphasisWords} from '../../packages/media/caption-motion.js';
+import {applyCaptionOverlayToVideo} from '../../packages/media/overlay-render.js';
+import {normalizeMotionOverlays,applyMotionOverlaysToVideo,runEditMotion} from './edit-motion.js';
 import {musicReport,musicMeasure} from './edit-music.js';
 import {keyReport} from './edit-key.js';
 import {buildBundle} from './edit-bundle.js';
@@ -101,7 +105,13 @@ function validate(plan,assets){
   need(['none','cold_noir','warm_cinema','natural_film'].includes(grade),'未知的剪辑调色选项');
   const ducking=plan.ducking??'auto';
   need(['auto','speech','off'].includes(ducking),'配乐避让模式无效');
-  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})})};
+  let captionStyle=null,callouts=[],motionOverlays=[];
+  try{
+    captionStyle=plan.captionStyle?normalizeCaptionStyle(plan.captionStyle):null;
+    callouts=plan.callouts?normalizeCallouts(plan.callouts):[];
+    motionOverlays=plan.motionOverlays?normalizeMotionOverlays(plan.motionOverlays):[];
+  }catch(e){throw new ProjectError('INVALID',e.message)}
+  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays})};
 }
 const seconds=plan=>round(plan.clips.reduce((n,c)=>n+(c.end-c.start)/c.speed,0));
 function commit(p,s,plan,travel=false){
@@ -270,14 +280,20 @@ async function render(p,s,mode,job,variant=null){
     fs.writeFileSync(list,parts.join('\n')+'\n');
     await run('ffmpeg',['-v','error','-f','concat','-safe','1','-i',list,'-c','copy','-movflags','+faststart',joined],{signal});
     const result=path.join(dir,'done.mp4');
-    const timed=full.burnCaptions!==false||full.ducking==='speech'?captions(p,{...s,plan:full}):[];
+    const timed=full.burnCaptions!==false||full.ducking==='speech'||(full.captionStyle?.preset&&full.captionStyle.preset!=='none')?captions(p,{...s,plan:full}):[];
     const cues=full.burnCaptions===false?[]:!w?timed:timed.filter(q=>q.start<w.end&&q.end>w.start)
       .map(q=>({...q,start:round(Math.max(q.start,w.start)-w.start),end:round(Math.min(q.end,w.end)-w.start)}));
+    const useMotionCaption=Boolean(full.captionStyle?.preset&&full.captionStyle.preset!=='none'&&cues.length);
+    const totalDur=seconds(plan);
+    const activeCallouts=(full.callouts??[])
+      .map(c=>!w?c:{...c,start:round(Math.max(c.start,w.start)-w.start),end:round(Math.min(c.end,w.end)-w.start)})
+      .filter(c=>c.end>0&&c.start<totalDur&&c.end>c.start)
+      .map(c=>({...c,start:round(Math.max(0,c.start)),end:round(Math.min(totalDur,c.end))}));
     const ranges=full.ducking==='speech'?voiceRanges(full,timed,s.assets):[];
     const ducking=plan.ducking==='speech'&&!ranges.length?'auto':plan.ducking??'auto';
-    const burnSrt=cues.length?path.join(dir,'timeline.srt'):null;
+    const burnSrt=!useMotionCaption&&cues.length?path.join(dir,'timeline.srt'):null;
     if(burnSrt)fs.writeFileSync(burnSrt,toSrt(cues));
-    else need(w||plan.burnCaptions===false||!plan.subtitle||plan.subtitleMode==='follow','字幕均超出成片时长');
+    else if(!useMotionCaption)need(w||plan.burnCaptions===false||!plan.subtitle||plan.subtitleMode==='follow','字幕均超出成片时长');
     // 入点或适配方式不是默认值时，先在本机排出一条与整片等长的配乐，再照常混音。
     let bgm=plan.music&&plan.volume?file(plan.music):null,fitted;
     if(bgm&&(full.musicStart||full.musicFit)){
@@ -291,9 +307,34 @@ async function render(p,s,mode,job,variant=null){
         bgm=bed;
       }
     }
-    await postProcessEpisode({input:joined,output:result,format,duration:seconds(plan),signal,
+    const activeMotionOverlays=(full.motionOverlays??[])
+      .map(o=>!w?o:{...o,start:round(Math.max(o.start,w.start)-w.start),end:round(Math.min(o.end,w.end)-w.start)})
+      .filter(o=>o.end>0&&o.start<totalDur&&o.end>o.start);
+    const hasPostLayers=useMotionCaption||activeCallouts.length>0||activeMotionOverlays.length>0;
+    const postOut=hasPostLayers?path.join(dir,'post.mp4'):result;
+    await postProcessEpisode({input:joined,output:postOut,format,duration:totalDur,signal,
       bgm,bgmVolume:plan.volume,burnSrt,...(fitted?.segments&&fitted.cleanStart&&{bgmFadeIn:.03}),
       colorGradePreset:plan.grade??'none',bgmSidechain:ducking==='auto',bgmSpeech:ranges,bgmWindow:w&&{offset:w.start,duration:seconds(full)}});
+    let currentVideo=postOut;
+    if(activeMotionOverlays.length){
+      job.step='合成透明动效层';
+      const moOut=(useMotionCaption||activeCallouts.length)?path.join(dir,'post-mo.mp4'):result;
+      const applied=await applyMotionOverlaysToVideo({
+        p,input:currentVideo,output:moOut,overlays:activeMotionOverlays,
+        width:format.width,height:format.height,duration:totalDur,crf:format.crf,preset:format.preset,signal
+      });
+      if(applied)currentVideo=moOut;
+      else if(moOut===result)fs.renameSync(currentVideo,result);
+    }
+    if(useMotionCaption||activeCallouts.length){
+      job.step='合成荧光字幕与弹卡';
+      const words=useMotionCaption?markEmphasisWords(estimateWordsFromCues(cues),full.captionStyle?.emphasisWords):[];
+      await applyCaptionOverlayToVideo({
+        input:currentVideo,output:result,width:format.width,height:format.height,fps:format.fps,duration:totalDur,
+        captionStyle:useMotionCaption?full.captionStyle:null,words,callouts:activeCallouts,
+        crf:format.crf,preset:format.preset,signal
+      });
+    }
     const info=await probe(result,{signal});
     need(info.video&&info.audio&&info.duration>0,'输出音视频校验失败');
     const output={id:job.id,kind:'output',ext:'.mp4',mode,revision:s.revision,duration:info.duration,
@@ -358,6 +399,9 @@ function editBrief(s,job){
   return {mode:'edit',projectId:s.projectId,revision:s.revision,brief:true,duration:seconds(s.plan),
     clipCount:s.plan.clips.length,assetCount:s.assets.length,outputCount:s.outputs.length,
     canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,...(s.plan.subtitle&&{subtitleMode:s.plan.subtitleMode}),
+    ...(s.plan.captionStyle&&{captionPreset:s.plan.captionStyle.preset}),
+    ...(s.plan.callouts?.length&&{calloutCount:s.plan.callouts.length}),
+    ...(s.plan.motionOverlays?.length&&{motionOverlayCount:s.plan.motionOverlays.length}),
     ...(s.activeLyrics&&{activeLyrics:s.activeLyrics}),...(s.picturePreview?.revision===s.revision&&{lastPreviewId:s.picturePreview.previewId}),
     ...(outputs.length&&{outputs}),...(job&&{job:{id:job.id,kind:job.kind,state:job.state,step:job.step,
       ...(job.results&&{results:job.results.slice(0,6)}),recommended:job.recommended,error:job.error,errorCode:job.errorCode}})};
@@ -374,7 +418,7 @@ function assetPage(s,{offset=0,count=10,query='',kind}){
     ...(offset+count<items.length&&{nextOffset:offset+count})};
 }
 
-export function createEditStudio(handle,{routing,resolveReview,notify}={}){
+export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
   const jobs=new Map(),busy=new Set(),preparing=new Map();
   const currentBrief=s=>{
     const job=jobs.get(s.projectId);
@@ -417,6 +461,9 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
         const videos=p.manifest.mode==='edit'?load(p).assets.filter(a=>a.kind==='video').length:
           p.media.listSlots('shot/').filter(x=>parseSlot(x.slot)?.use==='video'&&x.versions.some(v=>v.id===x.accepted||v.state==='candidate')).length;
         return {projectId,...out,material:{videos}};
+      }
+      if(spec.op==='blueprint'&&(spec.action!=='apply'||p.manifest.mode!=='edit')){
+        return await blueprintOperation(p,spec,caller,{home});
       }
       const s=load(p);
       const op=spec.op??'read';
@@ -700,6 +747,40 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
           need(o&&s.drafts?.[o.id]&&!o.variant.repair?.original,'找不到可应用的候选剪辑');
           need(o.revision===s.revision,'候选来自旧版本，请重新生成后再应用','CONFLICT');
           commit(p,s,s.drafts[o.id]);
+        }else if(op==='blueprint'){
+          return await blueprintOperation(p,spec,caller,{
+            home,
+            editHooks:{
+              s,folder:part=>folder(p,part),
+              fileOf:id=>mediaFile(p,s,id),
+              ingestFile:async(filePath,name)=>{
+                const created=await ingest(p,s,name,fs.createReadStream(filePath));
+                if(created)return created;
+                const digest=createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+                const existing=s.assets.find(a=>a.digest===digest);
+                need(existing,'无法入库蓝图动效素材');
+                return existing;
+              },
+              commit:plan=>commit(p,s,plan),
+              seconds
+            }
+          });
+        }else if(op==='motion'){
+          const motion=await runEditMotion({
+            p,s,spec,folder:part=>folder(p,part),
+            fileOf:id=>mediaFile(p,s,id),
+            ingestFile:async(filePath,name)=>{
+              const created=await ingest(p,s,name,fs.createReadStream(filePath));
+              if(created)return created;
+              const digest=createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+              const existing=s.assets.find(a=>a.digest===digest);
+              need(existing,'无法入库代码动效素材');
+              return existing;
+            },
+            commit:plan=>commit(p,s,plan),
+            seconds
+          });
+          return {...view(s),motion};
         }else if(op==='bundle'){
           const bundle=await buildBundle(p,s,spec,{file:id=>mediaFile(p,s,id).path,root:folder(p,'发布包'),
             cues:id=>parseSrtCues(fs.readFileSync(mediaFile(p,s,id).path,'utf8'))});

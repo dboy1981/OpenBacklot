@@ -1,0 +1,417 @@
+// Structured rhythm & motion blueprint (OB Blueprint.md) parser, validator, serializer,
+// reference-film draft generator, and curated built-in templates.
+// Contains only abstract timing, roles, audio cues, and template slots — never copyrighted source media.
+import { invalid } from './errors.js';
+import { WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../media/web-motion-templates.js';
+import { CAPTION_PRESETS } from '../media/caption-motion.js';
+
+export const BLUEPRINT_SCHEMA = 'openbacklot.blueprint/v1';
+export const BLUEPRINT_CATEGORIES = ['launch', 'oral', 'trailer', 'qa', 'recap', 'custom'];
+export const BLUEPRINT_CARRIERS = ['footage', 'ai_shot', 'motion'];
+export const BLUEPRINT_RATIOS = ['16:9', '9:16', '1:1'];
+
+const ID_RE = /^(?:builtin:)?[a-z0-9][a-z0-9_-]{1,63}$/;
+const round3 = n => Math.round(n * 1000) / 1000;
+
+function need(ok, message) {
+  if (!ok) throw invalid(message);
+}
+
+function cleanCell(v) {
+  return String(v ?? '').replace(/\|/g, '/').replace(/[\r\n]+/g, ' ').trim();
+}
+
+export function normalizeBlueprint(raw) {
+  need(raw && typeof raw === 'object' && !Array.isArray(raw), '蓝图须为对象');
+  const schema = raw.schema ?? BLUEPRINT_SCHEMA;
+  need(schema === BLUEPRINT_SCHEMA, '蓝图 schema 须为 ' + BLUEPRINT_SCHEMA);
+  const id = String(raw.id ?? '').trim();
+  need(ID_RE.test(id), '蓝图 id 须为 2–64 位小写字母、数字、连字符或下划线');
+  const name = String(raw.name ?? '').trim();
+  need(name.length >= 1 && name.length <= 100, '蓝图名称须为 1–100 字');
+  const category = raw.category ?? 'custom';
+  need(BLUEPRINT_CATEGORIES.includes(category), '蓝图分类须为 ' + BLUEPRINT_CATEGORIES.join(' / '));
+  const aspectRatio = String(raw.aspectRatio ?? '9:16').trim();
+  need(BLUEPRINT_RATIOS.includes(aspectRatio), '蓝图画幅须为 ' + BLUEPRINT_RATIOS.join(' / '));
+  const theme = raw.theme ?? 'midnight';
+  need(Object.hasOwn(WEB_MOTION_THEMES, theme), '蓝图主题须为 ' + Object.keys(WEB_MOTION_THEMES).join(' / '));
+  const captionPreset = raw.captionPreset ?? 'none';
+  need(CAPTION_PRESETS.includes(captionPreset), '蓝图字幕预设须为 ' + CAPTION_PRESETS.join(' / '));
+
+  const rules = Array.isArray(raw.rules)
+    ? raw.rules.map(r => String(r ?? '').trim()).filter(Boolean).slice(0, 20)
+    : [];
+
+  need(Array.isArray(raw.shots) && raw.shots.length >= 1 && raw.shots.length <= 80, '蓝图镜头序列须包含 1–80 段');
+  const shots = raw.shots.map((s, idx) => {
+    need(s && typeof s === 'object' && !Array.isArray(s), `第 ${idx + 1} 段蓝图镜头须为对象`);
+    const duration = Number(s.duration);
+    need(Number.isFinite(duration) && duration >= 0.4 && duration <= 60, `第 ${idx + 1} 段蓝图时长须为 0.4–60 秒`);
+    const carrier = s.carrier ?? 'footage';
+    need(BLUEPRINT_CARRIERS.includes(carrier), `第 ${idx + 1} 段载体类型须为 ${BLUEPRINT_CARRIERS.join(' / ')}`);
+    const template = String(s.template ?? (carrier === 'motion' ? 'kinetic_title' : '-')).trim() || '-';
+    if (carrier === 'motion') {
+      need(WEB_MOTION_TEMPLATES.includes(template), `第 ${idx + 1} 段 motion 模板无效：${template}`);
+    }
+    const role = String(s.role ?? 'beat').trim().slice(0, 40) || 'beat';
+    const overlay = String(s.overlay ?? 'none').trim().slice(0, 120) || 'none';
+    const audioCue = String(s.audioCue ?? '-').trim().slice(0, 120) || '-';
+    const slot = String(s.slot ?? `slot_${idx + 1}`).trim().replace(/^\{\{|\}\}$/g, '').slice(0, 64) || `slot_${idx + 1}`;
+    return {
+      seq: idx + 1,
+      role,
+      duration: round3(duration),
+      carrier,
+      template,
+      overlay,
+      audioCue,
+      slot
+    };
+  });
+
+  const computedTotal = round3(shots.reduce((sum, s) => sum + s.duration, 0));
+  const targetDuration = raw.targetDuration != null && Number.isFinite(Number(raw.targetDuration))
+    ? round3(Number(raw.targetDuration))
+    : computedTotal;
+  need(targetDuration >= 1 && targetDuration <= 600, '蓝图目标时长须为 1–600 秒');
+
+  const sourceReference = raw.sourceReference && typeof raw.sourceReference === 'object'
+    ? {
+      ...(Number.isFinite(Number(raw.sourceReference.measuredDuration)) && { measuredDuration: round3(Number(raw.sourceReference.measuredDuration)) }),
+      ...(Number.isInteger(Number(raw.sourceReference.shots)) && { shots: Number(raw.sourceReference.shots) }),
+      ...(Number.isFinite(Number(raw.sourceReference.medianShotSec)) && { medianShotSec: round3(Number(raw.sourceReference.medianShotSec)) })
+    }
+    : null;
+
+  return {
+    schema: BLUEPRINT_SCHEMA,
+    id,
+    name,
+    category,
+    aspectRatio,
+    targetDuration,
+    theme,
+    captionPreset,
+    ...(sourceReference && Object.keys(sourceReference).length ? { sourceReference } : {}),
+    rules,
+    shots
+  };
+}
+
+export function serializeBlueprintMarkdown(raw) {
+  const bp = normalizeBlueprint(raw);
+  const fm = [
+    '---',
+    `schema: ${bp.schema}`,
+    `id: ${bp.id}`,
+    `name: ${bp.name}`,
+    `category: ${bp.category}`,
+    `aspectRatio: "${bp.aspectRatio}"`,
+    `targetDuration: ${bp.targetDuration}`,
+    `theme: ${bp.theme}`,
+    `captionPreset: ${bp.captionPreset}`
+  ];
+  if (bp.sourceReference) {
+    fm.push('sourceReference:');
+    if (bp.sourceReference.measuredDuration != null) fm.push(`  measuredDuration: ${bp.sourceReference.measuredDuration}`);
+    if (bp.sourceReference.shots != null) fm.push(`  shots: ${bp.sourceReference.shots}`);
+    if (bp.sourceReference.medianShotSec != null) fm.push(`  medianShotSec: ${bp.sourceReference.medianShotSec}`);
+  }
+  fm.push('---', '', '## 节奏与声画规则');
+  if (bp.rules.length) {
+    for (const r of bp.rules) fm.push(`- ${r.replace(/[\r\n]+/g, ' ')}`);
+  } else {
+    fm.push('- 按镜头表时长与声画落点控制节奏，保留原片有效气口');
+  }
+  fm.push('', '## 镜头与包装序列',
+    '| seq | role | duration | carrier | template | overlay | audioCue | slot |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |');
+  for (const s of bp.shots) {
+    fm.push(`| ${s.seq} | ${cleanCell(s.role)} | ${s.duration} | ${s.carrier} | ${cleanCell(s.template)} | ${cleanCell(s.overlay)} | ${cleanCell(s.audioCue)} | {{${cleanCell(s.slot)}}} |`);
+  }
+  return fm.join('\n') + '\n';
+}
+
+function unquote(v) {
+  const s = v.trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) return s.slice(1, -1);
+  return s;
+}
+
+export function parseBlueprintMarkdown(markdown) {
+  need(typeof markdown === 'string' && markdown.trim().length > 0 && markdown.length <= 120_000, 'Blueprint.md 内容须为 1–120000 字');
+  const text = markdown.replace(/\r\n/g, '\n');
+  const fmMatch = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/.exec(text);
+  need(fmMatch, 'Blueprint.md 缺少 YAML Frontmatter（需以 --- 包裹）');
+  const [, fmText, body] = fmMatch;
+
+  const meta = {};
+  let currentNested = null;
+  for (const rawLine of fmText.split('\n')) {
+    const line = rawLine.replace(/\s+$/, '');
+    if (!line || line.trim().startsWith('#')) continue;
+    if (line.startsWith('  ') && currentNested) {
+      const m = /^\s+([a-zA-Z0-9_]+)\s*:\s*(.*)$/.exec(line);
+      if (m) {
+        const val = unquote(m[2]);
+        meta[currentNested][m[1]] = /^\d+(?:\.\d+)?$/.test(val) ? Number(val) : val;
+      }
+      continue;
+    }
+    const m = /^([a-zA-Z0-9_]+)\s*:\s*(.*)$/.exec(line);
+    need(m, `Frontmatter 语法无效：${line}`);
+    const [, key, rest] = m;
+    if (!rest.trim()) {
+      meta[key] = {};
+      currentNested = key;
+    } else {
+      currentNested = null;
+      const val = unquote(rest);
+      meta[key] = (key === 'targetDuration' && /^\d+(?:\.\d+)?$/.test(val)) ? Number(val) : val;
+    }
+  }
+
+  const rules = [];
+  const shots = [];
+  let section = null;
+  let tableHeader = null;
+
+  for (const rawLine of body.split('\n')) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (/^##\s+/.test(line)) {
+      if (line.includes('规则')) section = 'rules';
+      else if (line.includes('镜头') || line.includes('序列')) section = 'shots';
+      else section = null;
+      continue;
+    }
+    if (section === 'rules' && /^[-*]\s+/.test(line)) {
+      rules.push(line.replace(/^[-*]\s+/, '').trim());
+      continue;
+    }
+    if (line.startsWith('|') && line.endsWith('|')) {
+      const cells = line.slice(1, -1).split('|').map(c => c.trim());
+      if (cells.every(c => /^:?-{2,}:?$/.test(c))) continue;
+      if (!tableHeader) {
+        tableHeader = cells.map(c => c.toLowerCase());
+        continue;
+      }
+      const row = {};
+      tableHeader.forEach((col, i) => { row[col] = cells[i] ?? ''; });
+      shots.push({
+        seq: Number(row.seq) || shots.length + 1,
+        role: row.role || 'beat',
+        duration: Number(row.duration),
+        carrier: row.carrier || 'footage',
+        template: row.template || '-',
+        overlay: row.overlay || 'none',
+        audioCue: row.audiocue || row['audio_cue'] || '-',
+        slot: row.slot || `slot_${shots.length + 1}`
+      });
+    }
+  }
+
+  return normalizeBlueprint({ ...meta, rules, shots });
+}
+
+/**
+ * Convert a registered reference-film observation record into an editable Blueprint draft.
+ * Only uses measured timing, cuts, sound cues, and notes — never copies source frames or files.
+ */
+export function draftBlueprintFromReference(film, options = {}) {
+  need(film && film.record, '参考片分析记录无效');
+  const rec = film.record;
+  const total = Number(rec.duration) || 0;
+  need(total >= 0.5, '参考片缺少有效时长，无法生成蓝图');
+
+  const cuts = (rec.cuts ?? []).filter(t => Number.isFinite(t) && t > 0.2 && t < total - 0.2).sort((a, b) => a - b);
+  const edges = [0, ...cuts, total];
+  const segments = [];
+  for (let i = 0; i < edges.length - 1; i++) {
+    const start = edges[i], end = edges[i + 1], dur = round3(end - start);
+    if (dur < 0.4) continue;
+    segments.push({ start: round3(start), end: round3(end), duration: dur });
+  }
+  if (!segments.length) segments.push({ start: 0, end: round3(total), duration: round3(Math.max(1, total)) });
+
+  const againstCuts = rec.sound?.againstCuts ?? [];
+  const notes = rec.notes ?? [];
+  const shots = segments.slice(0, 60).map((seg, i) => {
+    const cueNearCut = againstCuts.find(x => Math.abs(x.cut - seg.start) < 0.25);
+    const noteInSeg = notes.find(n => n.at >= seg.start - 0.15 && n.at < seg.end);
+    const role = i === 0 ? 'hook' : i === segments.length - 1 ? 'outro' : noteInSeg?.kind || 'beat';
+    const audioCue = cueNearCut
+      ? (cueNearCut.gap > 0 ? `先声后画 +${cueNearCut.gap}s` : cueNearCut.gap < 0 ? `先画后声 ${cueNearCut.gap}s` : '声画齐切')
+      : (noteInSeg?.kind === 'sound' ? noteInSeg.note.slice(0, 40) : '-');
+    return {
+      seq: i + 1,
+      role,
+      duration: seg.duration,
+      carrier: 'footage',
+      template: '-',
+      overlay: 'none',
+      audioCue,
+      slot: `shot_${i + 1}`
+    };
+  });
+
+  const rules = [];
+  if (rec.rhythm) {
+    rules.push(`参考节奏：共 ${rec.rhythm.shots} 镜，镜头时长中位数 ${rec.rhythm.median ?? '-'} 秒，开场前 ${rec.rhythm.opening?.seconds ?? 10} 秒硬切 ${rec.rhythm.opening?.cuts ?? 0} 次`);
+  }
+  if (againstCuts.length) {
+    const preSound = againstCuts.filter(x => x.gap > 0.08).length;
+    if (preSound) rules.push(`声音引导：检测到 ${preSound} 处声先画后（L-cut），建议沿用声画错位过渡`);
+  }
+  if (rec.holds?.length) {
+    rules.push(`留白停顿：包含 ${rec.holds.length} 处明显停留/长镜，注意保留节奏呼吸感`);
+  }
+  if (notes.length) {
+    for (const n of notes.slice(0, 5)) rules.push(`${n.at}s [${n.kind}] ${n.note}`);
+  }
+  if (!rules.length) rules.push('按参考片实测切点分配镜头时长，结合画面抽帧补充各段角色与动效槽位');
+
+  const safeId = (options.id || `ref_${String(film.id || 'film').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 20)}`).slice(0, 64);
+  const bp = normalizeBlueprint({
+    schema: BLUEPRINT_SCHEMA,
+    id: safeId,
+    name: options.name || `参考蓝图 · ${String(film.name || '未命名').replace(/\.[^.]+$/, '').slice(0, 40)}`,
+    category: options.category || 'custom',
+    aspectRatio: options.aspectRatio || '9:16',
+    targetDuration: round3(total),
+    theme: options.theme || 'midnight',
+    captionPreset: options.captionPreset || 'none',
+    sourceReference: {
+      measuredDuration: round3(total),
+      shots: rec.rhythm?.shots ?? shots.length,
+      ...(rec.rhythm?.median != null && { medianShotSec: rec.rhythm.median })
+    },
+    rules,
+    shots
+  });
+
+  return {
+    blueprint: bp,
+    markdown: serializeBlueprintMarkdown(bp),
+    forAgent: [
+      '结合参考片抽帧补全各段 role（如 hook / pain / demo / reveal / cta）',
+      '将图文/片头/数据展示段把 carrier 改为 motion 并选定内置模板',
+      '为口播或说明段落补全 captionPreset 与 overlay（如 callout:badge）'
+    ]
+  };
+}
+
+export const BUILTIN_BLUEPRINTS = [
+  normalizeBlueprint({
+    id: 'builtin:oral-highlight-60s',
+    name: '真人口播荧光卡点（60s）',
+    category: 'oral',
+    aspectRatio: '9:16',
+    targetDuration: 60,
+    theme: 'midnight',
+    captionPreset: 'neon_highlight',
+    rules: [
+      '前 2.5 秒用大字钩子卡定题，随即切入真人口播并开启荧光逐词字幕',
+      '每讲到一个核心结论或数据，在右上角弹出要点弹卡（3–4 秒）并避开底部字幕区',
+      '结尾 3 秒用标题卡收口，强化行动号召'
+    ],
+    shots: [
+      { seq: 1, role: 'hook', duration: 2.5, carrier: 'motion', template: 'kinetic_title', overlay: 'none', audioCue: '0.0s 重音开场', slot: 'hook_title' },
+      { seq: 2, role: 'setup', duration: 15, carrier: 'footage', template: '-', overlay: 'callout:badge', audioCue: '人声直进', slot: 'oral_part_1' },
+      { seq: 3, role: 'proof', duration: 18, carrier: 'footage', template: '-', overlay: 'callout:stat', audioCue: '关键数据弹卡', slot: 'oral_part_2' },
+      { seq: 4, role: 'demo', duration: 21.5, carrier: 'footage', template: '-', overlay: 'callout:bullet_list', audioCue: '要点清单同步', slot: 'oral_part_3' },
+      { seq: 5, role: 'cta', duration: 3, carrier: 'motion', template: 'title_card', overlay: 'none', audioCue: '音乐渐弱收尾', slot: 'cta_title' }
+    ]
+  }),
+  normalizeBlueprint({
+    id: 'builtin:product-launch-30s',
+    name: '快节奏产品发布片（30s）',
+    category: 'launch',
+    aspectRatio: '16:9',
+    targetDuration: 30,
+    theme: 'apple_light',
+    captionPreset: 'minimal_bar',
+    rules: [
+      '开场 2 秒极简大字定调，节奏紧凑，每镜控制在 2–5 秒',
+      '产品界面展示使用 feature_showcase 轻推镜并聚光高亮核心功能区',
+      '高潮段用 metric_counter 数字滚动放大效果对比，最后 2.5 秒品牌收口'
+    ],
+    shots: [
+      { seq: 1, role: 'hook', duration: 2.5, carrier: 'motion', template: 'kinetic_title', overlay: 'none', audioCue: '0.0s 节拍重音', slot: 'launch_hook' },
+      { seq: 2, role: 'pain', duration: 4.5, carrier: 'footage', template: '-', overlay: 'callout:badge', audioCue: 'L-cut +0.3s 先声后画', slot: 'clip_problem' },
+      { seq: 3, role: 'reveal', duration: 3.0, carrier: 'motion', template: 'chapter_card', overlay: 'none', audioCue: '转场重音', slot: 'product_name' },
+      { seq: 4, role: 'demo_1', duration: 5.5, carrier: 'motion', template: 'feature_showcase', overlay: 'none', audioCue: '1.2s 聚光高亮', slot: 'img_feature_1' },
+      { seq: 5, role: 'demo_2', duration: 5.5, carrier: 'motion', template: 'feature_showcase', overlay: 'none', audioCue: '1.2s 聚光高亮', slot: 'img_feature_2' },
+      { seq: 6, role: 'metric', duration: 4.0, carrier: 'motion', template: 'metric_counter', overlay: 'none', audioCue: '数据递增卡点', slot: 'metric_headline' },
+      { seq: 7, role: 'social_proof', duration: 2.5, carrier: 'footage', template: '-', overlay: 'callout:quote', audioCue: '原声或配乐推高', slot: 'clip_ending' },
+      { seq: 8, role: 'cta', duration: 2.5, carrier: 'motion', template: 'kinetic_title', overlay: 'none', audioCue: '收拍留白', slot: 'cta_brand' }
+    ]
+  }),
+  normalizeBlueprint({
+    id: 'builtin:drama-trailer-45s',
+    name: '短剧悬疑预告（45s）',
+    category: 'trailer',
+    aspectRatio: '9:16',
+    targetDuration: 45,
+    theme: 'amber_noir',
+    captionPreset: 'none',
+    rules: [
+      '先听见关键环境音效再出主画面（L-cut 0.3–0.5s），前 6 秒建立异常事件',
+      '用黑底章节卡切分“异常—升级—悬念反转”三段，关键反转前留 0.5 秒静音',
+      '末尾只抛核心悬念不剧透谜底，片名卡压轴'
+    ],
+    shots: [
+      { seq: 1, role: 'hook', duration: 4.0, carrier: 'ai_shot', template: '-', overlay: 'none', audioCue: '环境声早入 0.4s', slot: 'shot_anomaly' },
+      { seq: 2, role: 'chapter_1', duration: 2.0, carrier: 'motion', template: 'chapter_card', overlay: 'none', audioCue: '低频重击', slot: 'chapter_1_title' },
+      { seq: 3, role: 'setup', duration: 8.0, carrier: 'ai_shot', template: '-', overlay: 'none', audioCue: '压低配乐突出台词', slot: 'shot_conflict' },
+      { seq: 4, role: 'clue', duration: 5.0, carrier: 'motion', template: 'chat_bubble', overlay: 'none', audioCue: '消息提示音', slot: 'clue_messages' },
+      { seq: 5, role: 'escalation', duration: 10.0, carrier: 'ai_shot', template: '-', overlay: 'none', audioCue: '鼓点加速', slot: 'shot_chase' },
+      { seq: 6, role: 'twist', duration: 8.0, carrier: 'ai_shot', template: '-', overlay: 'none', audioCue: '反转前 0.5s 骤静', slot: 'shot_twist' },
+      { seq: 7, role: 'cliffhanger', duration: 4.5, carrier: 'ai_shot', template: '-', overlay: 'none', audioCue: '尾句回响', slot: 'shot_cliffhanger' },
+      { seq: 8, role: 'title', duration: 3.5, carrier: 'motion', template: 'title_card', overlay: 'none', audioCue: '剧名重音收尾', slot: 'drama_title' }
+    ]
+  }),
+  normalizeBlueprint({
+    id: 'builtin:qa-split-45s',
+    name: '问答拆条与聊天气泡（45s）',
+    category: 'qa',
+    aspectRatio: '9:16',
+    targetDuration: 45,
+    theme: 'clean_paper',
+    captionPreset: 'box_pop',
+    rules: [
+      '开场用手机聊天气泡直接抛出观众提问，3.5 秒内直奔主题',
+      '实拍解答开启 box_pop 块状弹窗逐词字幕，强调关键词',
+      '总结段叠加要点清单弹卡，方便截图收藏'
+    ],
+    shots: [
+      { seq: 1, role: 'question', duration: 3.5, carrier: 'motion', template: 'chat_bubble', overlay: 'none', audioCue: '气泡弹出音效', slot: 'qa_question' },
+      { seq: 2, role: 'answer_core', duration: 18.0, carrier: 'footage', template: '-', overlay: 'callout:badge', audioCue: '直接切入结论', slot: 'clip_answer_1' },
+      { seq: 3, role: 'answer_detail', duration: 20.5, carrier: 'footage', template: '-', overlay: 'callout:bullet_list', audioCue: '总结三要点', slot: 'clip_answer_2' },
+      { seq: 4, role: 'cta', duration: 3.0, carrier: 'motion', template: 'title_card', overlay: 'none', audioCue: '轻快收口', slot: 'qa_cta' }
+    ]
+  }),
+  normalizeBlueprint({
+    id: 'builtin:fast-recap-20s',
+    name: '纯剪辑 20 秒卡点混剪',
+    category: 'recap',
+    aspectRatio: '9:16',
+    targetDuration: 20,
+    theme: 'terminal_dark',
+    captionPreset: 'clean_karaoke',
+    rules: [
+      '全片 8 镜快切，平均每镜 2.2 秒，适合活动回顾或高光集锦',
+      '首尾用动效标题卡包边，中间实拍片段尽量保留运动瞬间'
+    ],
+    shots: [
+      { seq: 1, role: 'intro', duration: 2.0, carrier: 'motion', template: 'kinetic_title', overlay: 'none', audioCue: '起拍进入', slot: 'recap_title' },
+      { seq: 2, role: 'beat_1', duration: 2.5, carrier: 'footage', template: '-', overlay: 'none', audioCue: '第一拍', slot: 'clip_1' },
+      { seq: 3, role: 'beat_2', duration: 2.5, carrier: 'footage', template: '-', overlay: 'none', audioCue: '第二拍', slot: 'clip_2' },
+      { seq: 4, role: 'beat_3', duration: 2.5, carrier: 'footage', template: '-', overlay: 'none', audioCue: '第三拍', slot: 'clip_3' },
+      { seq: 5, role: 'beat_4', duration: 2.5, carrier: 'footage', template: '-', overlay: 'callout:stat', audioCue: '高光数据', slot: 'clip_4' },
+      { seq: 6, role: 'beat_5', duration: 2.5, carrier: 'footage', template: '-', overlay: 'none', audioCue: '第五拍', slot: 'clip_5' },
+      { seq: 7, role: 'beat_6', duration: 3.0, carrier: 'footage', template: '-', overlay: 'none', audioCue: '情绪拉升', slot: 'clip_6' },
+      { seq: 8, role: 'outro', duration: 2.5, carrier: 'motion', template: 'title_card', overlay: 'none', audioCue: '收拍定格', slot: 'recap_outro' }
+    ]
+  })
+];

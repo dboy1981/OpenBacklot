@@ -312,7 +312,7 @@ export const tools = [
         localRepair: { type: 'object', description: '{autoTrim?,headCut?,tailCut?,cutRanges?,speed?,zoomEnd?,colorAnchor?,spliceTakes?,spliceProposal?,static25d?,sliceGrid?}' },
         static25d: { type: 'object' },
         sliceGrid: { type: 'object' },
-        webMotion: { type: 'object', description: '{template,title?,subtitle?,lines?,html?,theme?,duration?}' },
+        webMotion: { type: 'object', description: '{template,title?,subtitle?,badge?,kicker?,lines?,beats?,metrics?,highlight?,assetId?,html?,theme?,duration?,engine?,mode?}' },
         inspect: { type: 'boolean' }, dispatchPerception: { type: 'boolean' }, compactFrames: { type: 'boolean' },
         frames: { type: 'array', items: { type: 'number' } },
         frameCount: { type: 'integer' },

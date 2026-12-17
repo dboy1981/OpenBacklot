@@ -1,6 +1,12 @@
 // 口播剪辑清单。输入和输出均为秒，内部按毫秒计算，避免很多小切口累计漂移。
 // 只提取有可靠边界的整句，绝不按字数猜测一句里口误的时间。
 import { invalid } from './errors.js';
+import {
+  normalizeCaptionStyle,
+  normalizeCallouts,
+  estimateWordsFromCues,
+  markEmphasisWords
+} from '../media/caption-motion.js';
 
 const defaults = {
   trimSilence: true, minPause: 0.85, keepPause: 0.36,
@@ -186,20 +192,23 @@ function placeImages(images, positions, captions, opts) {
   return planned.sort(byTime).map(({ imageId, start, end }) => ({ imageId, start: sec(start), end: sec(end) }));
 }
 
-export function planOralCut({ sources, options = {}, remove = [], protect = [], images = [], overlays = [] } = {}) {
+export function planOralCut({ sources, options = {}, remove = [], protect = [], images = [], overlays = [], captionStyle = null, callouts = [] } = {}) {
   const opts = settings(options);
   const files = index(sources, 'sources'), pictures = index(images, 'images');
+  const style = normalizeCaptionStyle(captionStyle);
+  const normalizedCallouts = normalizeCallouts(callouts, { requireSourceId: true });
   if (!files.size) throw invalid('至少需要一段口播素材');
   for (const img of images) {
     if (img.label !== undefined && typeof img.label !== 'string') throw invalid('图片 label 须为文字');
   }
-  for (const list of [remove, protect, overlays]) {
+  for (const list of [remove, protect, overlays, normalizedCallouts]) {
     for (const r of array(list, '时间区间')) if (!files.has(r?.sourceId)) throw invalid('时间区间引用了未知源片');
   }
-  const keeps = [], cuts = [], flags = [], captions = [], positions = [];
+  const keeps = [], cuts = [], flags = [], captions = [], positions = [], rawCaptionWords = [], mappedCallouts = [];
+  let hasMeasuredWords = false;
   let output = 0;
   for (const [sourceId, source] of files) {
-    const { duration, segments = [], silences = [] } = source;
+    const { duration, segments = [], silences = [], words: sourceWords = [] } = source;
     if (!Number.isFinite(duration) || !Number.isSafeInteger(ms(duration)) || ms(duration) <= 0) throw invalid('源片时长无效');
     const length = ms(duration);
     const here = r => r.sourceId === sourceId;
@@ -232,11 +241,12 @@ export function planOralCut({ sources, options = {}, remove = [], protect = [], 
       cursor = cut.end;
     }
     keepUntil(length);
-    // 同一映射同时处理字幕和插图。被删区间内任意时刻均坍缩至对应的拼接点。
+    // 同一映射同时处理字幕、逐词时间、弹卡和插图。被删区间内任意时刻均坍缩至对应的拼接点。
     const project = t => {
       const span = spans[after(spans, t)];
       return span ? Math.max(t, span.start) + span.offset : output;
     };
+    const lineStartIdx = captions.length;
     for (const line of lines) {
       const start = Math.max(project(line.start), captions.at(-1)?.end ?? 0), end = project(line.end);
       if (start >= end) continue;
@@ -246,6 +256,20 @@ export function planOralCut({ sources, options = {}, remove = [], protect = [], 
       }
       captions.push({ start, end, text: line.text, sourceEnd: output });
     }
+    if (Array.isArray(sourceWords) && sourceWords.length) {
+      for (const w of sourceWords) {
+        if (!w || typeof w.text !== 'string' || !w.text.trim()) continue;
+        if (!Number.isFinite(w.start) || !Number.isFinite(w.end) || w.start < 0 || ms(w.end) > length || ms(w.start) >= ms(w.end)) continue;
+        const wStart = project(ms(w.start)), wEnd = project(ms(w.end));
+        if (wEnd <= wStart) continue;
+        const mid = (wStart + wEnd) / 2;
+        let lineIndex = captions.findIndex((c, idx) => idx >= lineStartIdx && mid >= c.start - 40 && mid <= c.end + 40);
+        if (lineIndex < 0) lineIndex = Math.max(lineStartIdx, captions.length - 1);
+        if (lineIndex < 0) lineIndex = 0;
+        rawCaptionWords.push({ text: w.text.trim(), start: sec(wStart), end: sec(wEnd), lineIndex });
+        hasMeasuredWords = true;
+      }
+    }
     for (const position of overlays.filter(here)) {
       const { imageId } = position;
       if (!pictures.has(imageId)) throw invalid('插图引用了未知图片');
@@ -254,11 +278,56 @@ export function planOralCut({ sources, options = {}, remove = [], protect = [], 
       if (start >= end) throw invalid('插图时间已全部剪除，请重新定位');
       positions.push({ imageId, start, end });
     }
+    for (const item of normalizedCallouts.filter(here)) {
+      const span = range(item, length, '弹卡');
+      const start = project(span.start), end = project(span.end);
+      if (start >= end) throw invalid('弹卡时间已全部剪除，请重新定位');
+      const { sourceId: _drop, ...rest } = item;
+      mappedCallouts.push({ ...rest, start: sec(start), end: sec(end) });
+    }
   }
   if (!output) throw invalid('不能删除全部口播内容');
+  const finalOverlays = placeImages(images, positions, captions, opts);
+  const finalCaptions = captions.map(({ start, end, text }) => ({ start: sec(start), end: sec(end), text }));
+
+  // Check callout overlap with fullscreen image overlays and note in flags without blocking render.
+  for (const c of mappedCallouts) {
+    if (finalOverlays.some(o => o.start < c.end && c.start < o.end)) {
+      flags.push({ start: c.start, end: c.end, reason: '弹卡与全屏配图时间重叠，建议错开或调整锚点', text: c.title.slice(0, 60) });
+    }
+  }
+
+  // Build output-timeline word array (use measured Whisper words where available; estimate missing lines).
+  let captionWords = rawCaptionWords;
+  let captionWordsEstimated = false;
+  if (!captionWords.length && finalCaptions.length) {
+    captionWords = estimateWordsFromCues(finalCaptions);
+    captionWordsEstimated = true;
+  } else if (captionWords.length && finalCaptions.length) {
+    const covered = new Set(captionWords.map(w => w.lineIndex));
+    const missingCues = [];
+    finalCaptions.forEach((c, idx) => {
+      if (!covered.has(idx)) missingCues.push({ ...c, _idx: idx });
+    });
+    if (missingCues.length) {
+      for (const mc of missingCues) {
+        const est = estimateWordsFromCues([mc]).map(w => ({ ...w, lineIndex: mc._idx }));
+        captionWords.push(...est);
+      }
+      captionWords.sort((a, b) => a.start - b.start || a.end - b.end);
+      captionWordsEstimated = true;
+    }
+  }
+  if (style?.emphasisWords?.length) {
+    captionWords = markEmphasisWords(captionWords, style.emphasisWords);
+  }
+
   return {
     keeps, cuts, flags, duration: sec(output),
-    overlays: placeImages(images, positions, captions, opts),
-    captions: captions.map(({ start, end, text }) => ({ start: sec(start), end: sec(end), text }))
+    overlays: finalOverlays,
+    captions: finalCaptions,
+    ...(captionWords.length ? { captionWords, captionWordsEstimated } : {}),
+    ...(style && style.preset !== 'none' ? { captionStyle: style } : {}),
+    ...(mappedCallouts.length ? { callouts: mappedCallouts } : {})
   };
 }

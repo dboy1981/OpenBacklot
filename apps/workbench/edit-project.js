@@ -1,5 +1,6 @@
 import {picturePanel} from './edit-picture.js';
 import {lyricsPanel} from './edit-lyrics.js';
+import {motionStudioPanel} from './edit-motion-panel.js';
 import {lyricStyles} from './lyric-motion.js';
 import {repairPanel,batchPanel} from './edit-repair.js';
 import {scriptPanel} from './edit-script.js';
@@ -121,7 +122,7 @@ export async function editProject(project){
   const url=id=>'/api'+route+'/'+id;
   const root=h('section',{class:'ed-work'});
   let state=await api(route),selected=state.outputs.findLast(o=>!o.variant&&o.revision===state.revision)?.id??state.plan.clips[0]?.id;
-  const reviews=new Map(),lyricUi={},pictureUi={};
+  const reviews=new Map(),lyricUi={},pictureUi={},motionUi={};
   let active=0,locked=false,timer,scriptOpen=false,findOpen=false,query='',scope='all',offset=0;
   const send=(op,extra={},mode)=>api(route,{method:'POST',body:{revision:state.revision,cutPlan:{op,...extra},mode}});
   function button(text,fn,disabled=false,css=''){
@@ -256,6 +257,13 @@ export async function editProject(project){
         subtitleMode=>patch({op:'settings',subtitleMode}))):null,
       plan.subtitle?wrap('字幕输出',choose([['on','烧录到成片'],['off','仅用于剪辑']],plan.burnCaptions===false?'off':'on',
         v=>patch({op:'settings',burnCaptions:v==='on'}))):null,
+      plan.subtitle&&plan.burnCaptions!==false?wrap('荧光字幕动效',choose([
+        ['none','默认静态字幕'],
+        ['neon_highlight','荧光逐词高亮'],
+        ['box_pop','胶囊弹窗逐词'],
+        ['clean_karaoke','清爽卡拉 OK'],
+        ['minimal_bar','极简底部细条']
+      ],plan.captionStyle?.preset??'none',preset=>patch({op:'settings',captionStyle:preset==='none'?null:{...(plan.captionStyle??{}),preset}}))):null,
       wrap('恢复历史版本',choose([['','当前版本 V'+revision],...state.history.slice(0,-1).reverse().map(r=>[String(r),'恢复 V'+r])],
         '',v=>v&&perform(async()=>{state=await send('restore',{revision:Number(v)})}))));
     const tryBrief=brief=>perform(async()=>{
@@ -418,7 +426,9 @@ export async function editProject(project){
       const chip=button('',()=>{
         selected=c.id;active=i;draw();
       },false,'ed-clip'+(i===active?' ed-current':''));
-      chip.append(h('strong',{text:(i+1)+'  '+a.name}),h('small',{text:Number(from.toFixed(3))+' – '+Number(cursor.toFixed(3))+' 秒'}));
+      chip.append(h('strong',{text:(i+1)+'  '+a.name}),
+        a.motionSpec?h('span',{class:'em-clip-badge',text:'代码动效'}):null,
+        h('small',{text:Number(from.toFixed(3))+' – '+Number(cursor.toFixed(3))+' 秒'}));
       chip.title=a.name;
       track.append(chip);
     });
@@ -711,6 +721,8 @@ export async function editProject(project){
       run:args=>perform(async()=>{state=await send('batch_qc',args)}),label,select:id=>{selected=id;draw();const panel=root.querySelector('.ed-review');if(panel)panel.open=true}});
     const lyrics=lyricsPanel({state,send,url,button,choose,wrap,running,ui:lyricUi,
       refresh:id=>perform(async()=>{state=await api(route);if(id)selected=id})});
+    const motionStudio=motionStudioPanel({state,send,patch,perform,button,choose,wrap,running,ui:motionUi,
+      reload:async()=>{state=await api(route);draw()}});
     const picture=picturePanel({state,ui:pictureUi,button,choose,wrap,url,running,submit:(op,args)=>perform(async()=>{
       const result=await send(op,args);
       state=op==='recut'?await api(route):result;
@@ -719,7 +731,7 @@ export async function editProject(project){
       if(result.sync?.state==='matched')pictureUi.selection={base:result.base,source:result.source,range:result.range,batch:result.batch};
       if(op==='adopt')toast('已应用换画，可撤销');
     })});
-    root.replaceChildren(top,h('div',{class:'ed-grid'},bin,monitor,settings),lyrics,...(batch?[batch]:[]),finder,script,timeline,picture.panel,versions);
+    root.replaceChildren(top,h('div',{class:'ed-grid'},bin,monitor,settings),motionStudio,lyrics,...(batch?[batch]:[]),finder,script,timeline,picture.panel,versions);
     const activeChip=track.querySelector('.ed-current');
     if(activeChip)track.scrollLeft=Math.max(0,activeChip.offsetLeft-track.offsetLeft-32);
     if(running)timer=setTimeout(()=>{if(root.isConnected)refresh()},1200);
