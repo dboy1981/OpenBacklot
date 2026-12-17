@@ -4,7 +4,15 @@
 // channel. Requests are retried by the page, so answers are cached by reqId.
 var channel = new BroadcastChannel('openbacklot');
 var answered = new Map();
-var SETTINGS_ACTIONS = { load: '_settings_load', save: '_settings_save', catalog: '_catalog_report', agentModels: '_agent_models_report' };
+var SETTINGS_ACTIONS = {
+  load: '_settings_load',
+  save: '_settings_save',
+  catalog: '_catalog_report',
+  agentModels: '_agent_models_report',
+  openWorkbench: '_workbench_open',
+  mintTicket: '_workbench_ticket',
+  revokeSessions: '_sessions_revoke'
+};
 channel.onmessage = async function (event) {
   var m = event.data || {};
   if (m.type !== 'req' || !m.reqId || !SETTINGS_ACTIONS[m.action]) return;

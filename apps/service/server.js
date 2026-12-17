@@ -80,7 +80,7 @@ const statusOf = { PLAN_NOT_RUNNING: 409, PLAN_CURSOR: 409, PLAN_QUOTA: 409, COM
   RESULT_UNKNOWN: 409, AUTONOMY_EXHAUSTED: 409, PREFLIGHT_FAILED: 409, ROUTE_MISSING: 409, ROUTE_UNVERIFIED: 409, ROUTE_UNAVAILABLE: 409, PRIVACY_BLOCKED: 409, ROUTE_OTHER_HOST: 409,
   UNAVAILABLE: 503, FETCH_FAILED: 502 };
 const TICKET_TTL = 5 * 60_000;
-const SESSION_TTL = 12 * 3600_000;
+const SESSION_TTL = 30 * 24 * 3600_000;
 
 class HttpError extends Error {
   constructor(code, message) { super(message); this.code = code; }
@@ -215,7 +215,7 @@ export async function startService({
   // Cookies are shared by every port on 127.0.0.1; name the session after this service's port so two services never log each other out.
   const cookieName = () => 'ob_session_' + new URL(origin).port;
 
-  function mintTicket({ projectId, episode, type, versionId, tab, localOnly, scope = 'full' } = {}) {
+  function mintTicket({ projectId, episode, type, versionId, tab, localOnly, scope = 'full', internal = false } = {}) {
     if (projectId != null) useCases.getProject({ projectId });
     const ticketScope = scope === 'review_only' ? 'review_only' : 'full';
     if (scope != null && !['full', 'review_only'].includes(scope)) throw new HttpError('INVALID', 'scope 须为 full 或 review_only');
@@ -234,7 +234,7 @@ export async function startService({
       next.set('type', type); next.set('version', versionId);
     }
     if (episode != null) next.set('episode', String(Number(episode)));
-    tickets.set(ticket, { expires: Date.now() + TICKET_TTL, next: next.toString(), scope: ticketScope });
+    tickets.set(ticket, { expires: Date.now() + TICKET_TTL, next: next.toString(), scope: ticketScope, ...(internal ? { internal: true } : {}) });
     const { primaryRemote } = lanAccess(new URL(origin).port);
     const includeRemote = Boolean(primaryRemote && !localOnly);
     return {
@@ -242,9 +242,10 @@ export async function startService({
       ...(includeRemote ? { remoteUrl: `${primaryRemote}/?ticket=${ticket}` } : {}),
       ...(ticketScope !== 'full' ? { scope: ticketScope } : {}),
       expiresInSeconds: TICKET_TTL / 1000,
+      sessionTtlDays: Math.round(SESSION_TTL / 86400_000),
       note: ticketScope === 'review_only'
         ? '一次性只读审片链接（仅可看片与添加批注），打开后失效'
-        : (includeRemote ? '一次性链接（含局域网访问地址），打开后失效' : '一次性本机链接，打开后失效')
+        : (includeRemote ? '一次性链接（含局域网访问地址），登录后 30 天免重复验证' : '一次性本机链接，登录后 30 天免重复验证')
     };
   }
 
@@ -336,7 +337,7 @@ export async function startService({
           res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
           return res.end('链接已失效。请重新运行 openbacklot web，或让宿主重新生成链接。');
         }
-        const session = workspace.createSession(SESSION_TTL, { scope: entry.scope });
+        const session = workspace.createSession(SESSION_TTL, { scope: entry.scope, ...(entry.internal ? { internal: true } : {}) });
         const sameSite = (publicUrl || lanMode) ? 'Lax' : 'Strict';
         res.writeHead(303, {
           location: '/' + (entry.next ? '?' + entry.next : ''),
@@ -374,9 +375,23 @@ export async function startService({
 
     if (req.method === 'POST' && pathname === '/api/tickets') {
       if (who.kind === 'user') throw new HttpError('FORBIDDEN', '网页会话不能签发链接');
-      return send(res, 200, mintTicket(await readJson(req)));
+      const reqBody = await readJson(req);
+      return send(res, 200, mintTicket({ ...reqBody, internal: who.kind === 'admin' && reqBody.internal === true }));
     }
-    if (who.kind === 'admin') throw new HttpError('FORBIDDEN', '启动器凭据只能签发链接');
+    if (req.method === 'GET' && pathname === '/api/sessions') {
+      if (who.kind !== 'admin' && (who.kind !== 'user' || who.reviewOnly)) {
+        throw new HttpError('FORBIDDEN', '仅工作台或本机启动器可查看会话状态');
+      }
+      return send(res, 200, { activeCount: workspace.sessionCount(), ttlDays: Math.round(SESSION_TTL / 86400_000) });
+    }
+    if (req.method === 'POST' && pathname === '/api/sessions/revoke') {
+      if (who.kind !== 'admin' && (who.kind !== 'user' || who.reviewOnly)) {
+        throw new HttpError('FORBIDDEN', '仅工作台或本机启动器可注销已登录设备');
+      }
+      const { revoked } = workspace.clearSessions();
+      return send(res, 200, { ok: true, revoked, activeCount: 0 });
+    }
+    if (who.kind === 'admin') throw new HttpError('FORBIDDEN', '启动器凭据只能签发链接或管理会话');
     if (req.method === 'GET' && pathname === '/api/whoami') return send(res, 200, { actor: who.actor, canApprove: who.canApprove, reviewOnly: Boolean(who.reviewOnly), hostsOnline: useCases.hostsOnline(), platform: process.platform, lan: lanMode || Boolean(publicUrl) });
     if (req.method === 'GET' && pathname.startsWith('/api/writing-guide/')) {
       return send(res, 200, useCases.getWritingGuide({ kind: decodeURIComponent(pathname.split('/')[3]), projectId: url.searchParams.get('projectId') || undefined }));
