@@ -3,6 +3,7 @@
 // - 剪辑 (edit)：全屏剧院监视器 + 胶片帧条/WebAudio波形多轨时间轴 + 首尾入出点拖拽手柄 + 中段删帧 + 跨版拼镜 (spliceTakes) + A/B 同屏对比
 // - 返修 (mask)：画面定格局部重绘黑白二值遮罩 (Inpaint Mask) + 蓝绿双角色运镜/主体动势画笔 + 一键派发 Agent 返修
 // 严格遵循 CSP（无任何行内 style 属性）。
+import { timelineColors } from './studio-timeline.js';
 import { h, opId, toast, mediaUrl, copyText } from './dom.js';
 import { compileMotionVectors } from '/stage-math.js';
 
@@ -115,6 +116,7 @@ export function drawMediaNleTimeline({
   shotMeta,
   autoFoleyCues = []
 }) {
+  const { dark, bg, rulerBg, trackBg, lineCol, textCol, mutedCol, activeCol } = timelineColors();
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const cssW = canvas.clientWidth || 960;
   const dur = Math.max(0.5, Number(duration) || 5);
@@ -140,26 +142,26 @@ export function drawMediaNleTimeline({
   const trackW = Math.max(140, cssW - labelColW - 20);
   const timeToX = t => labelColW + (clamp(t, 0, dur) / dur) * trackW;
 
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.95)';
+  ctx.fillStyle = bg;
   ctx.fillRect(0, 0, cssW, cssH);
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.96)';
+  ctx.fillStyle = rulerBg;
   ctx.fillRect(0, 0, labelColW, cssH);
 
   // 顶部时间刻度尺
-  ctx.fillStyle = '#64748b';
+  ctx.fillStyle = mutedCol;
   ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   ctx.fillText(`轨道 · ${fps}fps`, 12, 16);
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)';
+  ctx.strokeStyle = lineCol;
   ctx.beginPath(); ctx.moveTo(0, headerH); ctx.lineTo(cssW, headerH); ctx.stroke();
 
   const stepSec = dur <= 6 ? 1 : dur <= 16 ? 2 : 5;
   for (let s = 0; s <= dur + 0.001; s += stepSec * 0.25) {
     const x = timeToX(s);
     const major = Math.abs(s % stepSec) < 0.01 || Math.abs((s % stepSec) - stepSec) < 0.01;
-    ctx.strokeStyle = major ? 'rgba(15, 23, 42, 0.16)' : 'rgba(15, 23, 42, 0.06)';
+    ctx.strokeStyle = major ? mutedCol : lineCol;
     ctx.beginPath(); ctx.moveTo(x, major ? 13 : 19); ctx.lineTo(x, cssH); ctx.stroke();
     if (major) {
-      ctx.fillStyle = '#64748b';
+      ctx.fillStyle = mutedCol;
       ctx.font = '500 10.5px ui-monospace, SFMono-Regular, Menlo, monospace';
       ctx.fillText(`${s.toFixed(dur < 4 ? 1 : 0)}s`, x + 3, 14);
     }
@@ -172,9 +174,9 @@ export function drawMediaNleTimeline({
   const cutRanges = Array.isArray(editDraft?.cutRanges) ? editDraft.cutRanges : [];
 
   // ── 轨道 1：胶片帧条 + 黄柄入出点裁切手柄 ────────────────────────
-  ctx.fillStyle = '#334155';
+  ctx.fillStyle = textCol;
   ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(`🎞  画面帧条${activeVideo ? ` · v${activeVideo.number}` : ''}`, 12, curY + 26);
+  ctx.fillText(`V1  画面${activeVideo ? ` · v${activeVideo.number}` : ''}`, 12, curY + 26);
 
   drawPill(ctx, labelColW, curY + 3, trackW, filmH - 6, 6);
   ctx.save();
@@ -182,11 +184,11 @@ export function drawMediaNleTimeline({
   if (filmstrip?.img) {
     ctx.drawImage(filmstrip.img, labelColW, curY + 3, trackW, filmH - 6);
   } else {
-    ctx.fillStyle = activeVideo ? '#cbd5e1' : '#e2e8f0';
+    ctx.fillStyle = trackBg;
     ctx.fillRect(labelColW, curY + 3, trackW, filmH - 6);
-    ctx.fillStyle = '#475569';
+    ctx.fillStyle = textCol;
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText(activeVideo ? `视频 第 ${activeVideo.number} 版（拖动下方黄柄裁首尾，按 I/O 设入出点）` : '本镜尚未生成视频（可先在 3D 舞台摆机位或右侧让小影派发生成）', labelColW + 10, curY + 26);
+    ctx.fillText(activeVideo ? `视频 第 ${activeVideo.number} 版（拖动下方黄柄裁首尾，按 I/O 设入出点）` : '等待本镜视频', labelColW + 10, curY + 26);
   }
   // 首尾裁掉暗区遮罩
   const inX = timeToX(headCut);
@@ -213,10 +215,10 @@ export function drawMediaNleTimeline({
   ctx.restore();
 
   // 黄色专业 NLE 入出点边框与拖拽手柄
-  ctx.strokeStyle = '#f59e0b';
+  ctx.strokeStyle = activeCol;
   ctx.lineWidth = 2;
   ctx.strokeRect(inX, curY + 3, Math.max(4, outX - inX), filmH - 6);
-  ctx.fillStyle = '#f59e0b';
+  ctx.fillStyle = activeCol;
   drawPill(ctx, inX - 4, curY + 2, 8, filmH - 4, 3); ctx.fill();
   drawPill(ctx, outX - 4, curY + 2, 8, filmH - 4, 3); ctx.fill();
   ctx.fillStyle = '#ffffff';
@@ -228,14 +230,14 @@ export function drawMediaNleTimeline({
     outHandle: { x: outX, yTop: curY, yBot: curY + filmH }
   };
   curY += filmH;
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.06)';
+  ctx.strokeStyle = lineCol;
   ctx.beginPath(); ctx.moveTo(0, curY); ctx.lineTo(cssW, curY); ctx.stroke();
 
   // ── 轨道 2（可选）：跨版本拼镜轨 (spliceTakes) ───────────────────
   if (hasSplice) {
     const cutSec = clamp(Number(editDraft.spliceCutSeconds) || dur * 0.5, 0.2, dur - 0.2);
     const sx = timeToX(cutSec);
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = textCol;
     ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.fillText('🔀  跨版拼镜', 12, curY + 17);
 
@@ -252,14 +254,14 @@ export function drawMediaNleTimeline({
 
     handles.spliceHandle = { x: sx, yTop: curY, yBot: curY + spliceH };
     curY += spliceH;
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.06)';
+    ctx.strokeStyle = lineCol;
     ctx.beginPath(); ctx.moveTo(0, curY); ctx.lineTo(cssW, curY); ctx.stroke();
   }
 
   // ── 轨道 3：原片音频真实波形轨 ──────────────────────────────────
-  ctx.fillStyle = '#334155';
+  ctx.fillStyle = textCol;
   ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText('🔊  原片波形', 12, curY + 21);
+  ctx.fillText('A1  原片', 12, curY + 21);
   const midY = curY + waveH / 2;
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
   ctx.beginPath(); ctx.moveTo(labelColW, midY); ctx.lineTo(labelColW + trackW, midY); ctx.stroke();
@@ -274,21 +276,21 @@ export function drawMediaNleTimeline({
       ctx.fillRect(labelColW + i * barW, midY - amp, Math.max(1, barW * 0.76), amp * 2);
     }
   } else {
-    ctx.fillStyle = '#94a3b8';
+    ctx.fillStyle = mutedCol;
     ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     ctx.fillText(activeVideo ? '原片音轨包络已就绪' : '尚无原片音轨', labelColW + 8, curY + 20);
   }
   curY += waveH;
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.06)';
+  ctx.strokeStyle = lineCol;
   ctx.beginPath(); ctx.moveTo(0, curY); ctx.lineTo(cssW, curY); ctx.stroke();
 
   // ── 轨道 4：角色台词与情绪配音轨 ─────────────────────────────────
-  ctx.fillStyle = '#334155';
+  ctx.fillStyle = textCol;
   ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(`🎙  ${shotMeta?.speaker ? shotMeta.speaker + '配音' : '角色配音'}`, 12, curY + 18);
+  ctx.fillText(`A2  ${shotMeta?.speaker ? shotMeta.speaker + '配音' : '角色配音'}`, 12, curY + 18);
   const vDur = voiceWave?.duration ? Math.min(dur, voiceWave.duration) : dur;
   drawPill(ctx, labelColW, curY + 4, Math.max(36, timeToX(vDur) - labelColW), voiceH - 8, 5);
-  ctx.fillStyle = activeVoice ? '#dcfce7' : '#f1f5f9';
+  ctx.fillStyle = activeVoice ? (dark ? '#25514b' : '#dcfce7') : trackBg;
   ctx.fill();
   if (voiceWave?.peaks?.length) {
     const vMid = curY + voiceH / 2;
@@ -300,7 +302,7 @@ export function drawMediaNleTimeline({
       ctx.fillRect(labelColW + i * bW, vMid - amp, Math.max(1, bW * 0.75), amp * 2);
     }
   }
-  ctx.fillStyle = activeVoice ? '#14532d' : '#64748b';
+  ctx.fillStyle = activeVoice ? textCol : mutedCol;
   ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   const lineSummary = activeVoice
     ? `配音 v${activeVoice.number} (${({ accepted: '已采纳', rejected: '已退回', superseded: '历史版' })[activeVoice.state] || '候选'}) · ${activeVoice.inputs?.text || '外部配音'}`
@@ -310,11 +312,11 @@ export function drawMediaNleTimeline({
 
   // ── 轨道 5（可选）：程序化动作拟音轨 (V2A Foley) ──────────────────
   if (foleyH > 0) {
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.06)';
+    ctx.strokeStyle = lineCol;
     ctx.beginPath(); ctx.moveTo(0, curY); ctx.lineTo(cssW, curY); ctx.stroke();
-    ctx.fillStyle = '#334155';
+    ctx.fillStyle = textCol;
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText('⚡  动作拟音', 12, curY + 15);
+    ctx.fillText('A3  拟音', 12, curY + 15);
     for (const cue of autoFoleyCues) {
       const fx = timeToX(cue.at ?? 0.4);
       drawPill(ctx, fx, curY + 3, 118, foleyH - 6, 4);
@@ -326,7 +328,7 @@ export function drawMediaNleTimeline({
   }
 
   // 左列分隔线与红色播放头指针
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.10)';
+  ctx.strokeStyle = lineCol;
   ctx.beginPath(); ctx.moveTo(labelColW, 0); ctx.lineTo(labelColW, cssH); ctx.stroke();
 
   const px = timeToX(playhead);

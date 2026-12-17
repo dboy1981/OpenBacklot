@@ -42,7 +42,8 @@ const DELIVERY_PROFILES = [
 
 export async function kickoffWizard(project, { h, api, fileBase64, toast, showError, go }) {
   const pid = project.projectId;
-  const root = h('div', { class: 'stack' });
+  const root = h('div', { class: 'kickoff-wizard' });
+  const openTab = tab => go(`#/p/${encodeURIComponent(pid)}/${tab}`);
   let info = await api(`/projects/${encodeURIComponent(pid)}/kickoff`);
 
   const state = {
@@ -124,7 +125,7 @@ export async function kickoffWizard(project, { h, api, fileBase64, toast, showEr
         }
       });
       toast(res.message || '开局配置已保存');
-      go('plan');
+      openTab('plan');
     } catch (err) {
       showError(err);
     } finally {
@@ -138,7 +139,7 @@ export async function kickoffWizard(project, { h, api, fileBase64, toast, showEr
     const stats = analyzeLocalScript(state.scriptText);
     const hasOriginals = (info.originals?.length ?? 0) > 0;
 
-    const storyCard = h('section', { class: 'card stack' },
+    const storyCard = h('section', { class: 'card stack kickoff-story' },
       h('h3', { text: '1. 故事与剧本' }),
       hasOriginals
         ? h('div', { class: 'muted small', text: `项目已有 ${info.originals.length} 份原稿：${info.originals.map(o => o.name).join('、')}` })
@@ -154,10 +155,10 @@ export async function kickoffWizard(project, { h, api, fileBase64, toast, showEr
       h('div', { class: 'row' },
         h('label', { class: 'btn small' },
           h('span', { text: '上传剧本文件（.txt / .md / .docx）' }),
-          h('input', { type: 'file', accept: '.txt,.md,.docx', hidden: true, onchange: e => handleScriptFile(e.target.files?.[0]) })),
+          h('input', { type: 'file', accept: '.txt,.md,.docx', class: 'sr-only-copy', onchange: e => handleScriptFile(e.target.files?.[0]) })),
         state.scriptText ? h('span', { class: 'badge ok', text: `${state.scriptName} · ${stats?.length ?? 0} 字 · 约 ${stats?.episodeCount ?? 1} 集` }) : null),
       h('textarea', {
-        rows: 5,
+        rows: 5, 'aria-label': '完整剧本原文',
         value: state.scriptText,
         placeholder: '也可直接粘贴完整剧本原文…',
         oninput: e => { state.scriptText = e.target.value; }
@@ -170,7 +171,7 @@ export async function kickoffWizard(project, { h, api, fileBase64, toast, showEr
     const routeCard = h('section', { class: 'card stack' },
       h('div', { class: 'row between' },
         h('h3', { text: '2. 模型路由、画幅与授权' }),
-        h('button', { class: 'small', text: '前往模型设置', onclick: () => go('settings') })),
+        h('button', { class: 'small', text: '前往模型设置', onclick: () => openTab('settings?section=models') })),
       h('div', { class: 'row' },
         ...['image', 'video', 'voice', 'review'].map(cap => {
           const r = eff[cap];
@@ -199,20 +200,20 @@ export async function kickoffWizard(project, { h, api, fileBase64, toast, showEr
       h('h3', { text: '3. 协作节奏' }),
       h('div', { class: 'row' },
         ...PRESETS.map(p => h('button', {
-          class: state.preset === p.id ? 'primary' : '',
+          class: 'kickoff-preset', 'aria-pressed': String(state.preset === p.id),
           onclick: () => { state.preset = p.id; paint(); }
         }, h('b', { text: p.label })))),
       h('div', { class: 'muted small', text: PRESETS.find(p => p.id === state.preset)?.desc || '' })
     );
 
-    const footer = h('div', { class: 'row' },
+    const footer = h('div', { class: 'row kickoff-footer' },
       h('button', { class: 'primary', disabled: state.busy, text: state.busy ? '保存中…' : '确认配置并开始制作', onclick: () => submit({ textOnly: false }) }),
       h('button', { disabled: state.busy, text: '仅先准备文字与分镜', onclick: () => submit({ textOnly: true }) }),
-      h('button', { class: 'small', text: '进入批量上传', onclick: () => go('import') })
+      h('button', { class: 'small', text: '进入批量上传', onclick: () => openTab('import') })
     );
 
     root.replaceChildren(
-      h('h2', { text: `开局配置 · ${project.title || info.title}` }),
+      h('h1', { text: '开局引导' }),
       storyCard,
       routeCard,
       modeCard,

@@ -1,6 +1,6 @@
 // Media slots, side-by-side player, timecoded notes, generation settlement/release, and review panel.
 import {
-  S, h, api, opId, fileBase64, when, toast, clickable, showError, act, formDialog, copyText, formatContextMention, go,
+  S, h, api, opId, fileBase64, when, toast, clickable, showError, act, formDialog, copyText, formatContextMention, go, icon,
   SOURCE, USE_LABEL, MEDIA_STATE, GEN_STATE, WAIT_TONE, CONCLUSION, OUTCOME, mediaUrl, secs
 } from './dom.js';
 import { rememberFeedback, routeOptions } from './settings-view.js';
@@ -38,13 +38,15 @@ export function shotMediaCell(entry, open) {
   const slots = Object.entries(entry.uses).filter(([use]) => use !== 'first_frame' || entry.shotOptions.firstFrame);
   const video = acceptedOf(entry.uses.video), frame = entry.shotOptions.firstFrame ? acceptedOf(entry.uses.first_frame) : null;
   const shown = video ?? frame ?? latestOf(entry.uses.video) ?? (entry.shotOptions.firstFrame ? latestOf(entry.uses.first_frame) : null);
-  const preview = shown ? mediaElement(shown, { controls: shown.kind !== 'video' }) : h('div', { class: 'shot-empty', text: entry.shotOptions.firstFrame ? '还没有首帧或视频' : '还没有镜头视频' });
+  const preview = shown ? mediaElement(shown, { controls: shown.kind !== 'video' })
+    : h('span', { class: 'shot-empty' }, icon(entry.shotOptions.firstFrame ? 'assets' : 'final'), entry.shotOptions.firstFrame ? '添加首帧或视频' : '添加镜头视频');
   const pending = slots.reduce((n, [, u]) => n + pendingCandidates(u).length, 0);
   const generating = slots.some(([, u]) => u.waiting?.reason === 'in_progress');
-  return h('button', { class: 'shot-media media-open' + (generating ? ' is-generating' : ''), title: '打开素材', onclick: () => open() }, preview,
-    generating ? h('span', { class: 'media-gen-badge', text: '生成中…' }) : null,
-    shown && shown.state !== 'accepted' ? h('span', { class: 'media-flag', text: '待审' }) : null,
-    pending ? h('span', { class: 'media-count', text: `${pending} 待审` }) : null);
+  const label = `第 ${entry.seq} 镜素材${generating ? ' · 生成中' : ''}${pending ? ' · ' + pending + ' 待审' : ''}`;
+  return h('button', { class: 'shot-media media-open' + (generating ? ' is-generating' : ''), title: label, 'aria-label': label, onclick: () => open() }, preview,
+    shown && shown.state !== 'accepted' && shown.state !== 'candidate'
+      ? h('span', { class: 'media-count', text: MEDIA_STATE[shown.state]?.[0] ?? shown.state })
+      : pending && (video || generating) ? h('span', { class: 'media-count', text: `${pending} 待审` }) : null);
 }
 
 export function shotMediaStatus(entry, onOpen = null) {
@@ -692,8 +694,8 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
           }
         })
       : null;
-    const actionBar = h('div', { class: 'row' },
-      !frameOff && h('button', { class: 'small' + (u.versions.length ? '' : ' primary'), text: '+ 让 Agent 生成', onclick: e => act(e.currentTarget, () => agentGenerateDialog(data, use), '准备中…') }),
+    const actionBar = h('div', { class: 'row mp-actions' },
+      !frameOff && h('button', { class: 'small' + (u.versions.length ? '' : ' primary'), onclick: e => act(e.currentTarget, () => agentGenerateDialog(data, use), '准备中…') }, icon('spark'), '让 Agent 生成'),
       acceptedVoice ? h('button', { class: 'small', text: '取消配音（改回原声）', onclick: decideVersion(acceptedVoice, 'clear', { expectedCurrent: acceptedVoice.id }) }) : null,
       launchStageBtn,
       h('button', { class: 'small', text: '导入文件', onclick: async e => {
@@ -785,7 +787,9 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
         subPanelContent));
 
     const stageCol = h('div', { class: 'mp-stage-col' },
-      player ? player.node : h('div', { class: 'empty', text: frameOff ? '首帧图已关闭，可在项目设置的「镜头制作」中开启。' : `还没有${USE_LABEL[use]}。可点击右侧「让 Agent 生成」或「导入文件」。` }));
+      player ? player.node : h('div', { class: 'empty mp-placeholder' }, icon(isVideo ? 'final' : use.startsWith('voice') ? 'volume' : 'assets'),
+        h('b', { text: frameOff ? '首帧图已关闭' : `还没有${USE_LABEL[use]}` }),
+        h('p', { text: frameOff ? '可在项目设置的「镜头制作」中开启。' : '可以导入文件，或让 Agent 生成。' })));
 
     const activePending = pendingCandidates(u);
     const newestPending = activePending.at(-1) ?? null;

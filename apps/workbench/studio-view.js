@@ -8,7 +8,6 @@ import { moveDialog, deleteDialog } from './settings-view.js';
 
 const setChildren = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false));
 
-let projectsOpen = true;
 let searchText = '';
 const groupOpen = {
   drama: preferences.getItem('openbacklot.studioGroup.drama') !== '0',
@@ -37,6 +36,7 @@ function toggleThemeButton() {
       btn.title = labelOf[next];
       btn.setAttribute('aria-label', labelOf[next]);
       setChildren(btn, icon(icOf[next]));
+      btn.closest('.vs-shell')?.querySelector('.vs-tl-canvas, .st-timeline-canvas')?.dispatchEvent(new Event('studio-theme'));
     }
   }, icon(icOf[current]));
   return btn;
@@ -79,31 +79,33 @@ export async function studioView(r) {
     } catch (e) { showError(e); }
   };
 
-  // Left narrow icon rail (OpenMotion far-left bar)
+  // Project browsing is a temporary task. Keep the full width available for editing.
+  const openProjects = () => {
+    drawer.showModal();
+    searchInput.focus();
+    searchInput.select();
+  };
+  const railLink = (href, glyph, label) => h('a', {
+    class: 'vs-rail-btn', href, title: label, 'aria-label': label
+  }, icon(glyph));
   const rail = h('nav', { class: 'vs-rail', 'aria-label': '视频 Studio 模块导航' },
     h('div', { class: 'vs-rail-top' },
-      h('a', { class: 'vs-rail-brand', href: '#/studio', title: 'OpenBacklot Video Studio' },
-        h('img', { src: '/favicon.svg', alt: '', width: 24, height: 24 })
-      ),
+      h('a', { class: 'vs-rail-brand', href: '#/', title: '返回剧集作品', 'aria-label': '返回剧集作品' },
+        h('img', { src: '/favicon.svg', alt: '', width: 28, height: 28 })),
       h('button', {
-        type: 'button',
-        class: 'vs-rail-btn' + (projectsOpen ? ' is-active' : ''),
-        title: projectsOpen ? '收起工程列表' : '展开工程列表',
-        onclick: () => {
-          projectsOpen = !projectsOpen;
-          drawer.classList.toggle('is-collapsed', !projectsOpen);
-        }
-      }, icon('studio')),
-      h('a', { class: 'vs-rail-btn', href: '#/', title: '切换到剧集管理' }, icon('home')),
-      h('a', { class: 'vs-rail-btn', href: '#/library', title: '全局资源库' }, icon('assets'))
+        type: 'button', class: 'vs-rail-btn vs-show-projects', title: '切换工程',
+        'aria-haspopup': 'dialog', 'aria-controls': 'vs-projects', onclick: openProjects
+      }, icon('folder'), h('span', { text: '工程' })),
+      h('button', { type: 'button', class: 'vs-rail-btn', title: '新建自由剪辑工程',
+        'aria-label': '新建自由剪辑工程', onclick: createStudioProject }, icon('plus')),
+      railLink('#/library', 'assets', '全局资源库')
     ),
     h('div', { class: 'vs-rail-bottom' },
       toggleThemeButton(),
-      h('a', { class: 'vs-rail-btn', href: '#/settings/routing', title: '工具与宿主设置' }, icon('settings'))
+      railLink('#/settings/routing', 'settings', '工具与宿主设置')
     )
   );
 
-  // Secondary Projects Drawer (Both Drama Projects + Standalone Edit Projects)
   const searchInput = h('input', {
     type: 'search',
     class: 'vs-proj-search',
@@ -118,18 +120,20 @@ export async function studioView(r) {
     const href = kind === 'drama'
       ? `#/studio/drama/${encodeURIComponent(p.projectId)}/${isCurrent ? (r.episode || 1) : 1}`
       : `#/studio/edit/${encodeURIComponent(p.projectId)}`;
+    const ep = isCurrent ? (r.episode || 1) : 1;
     const menu = moreMenu([
       h('div', { class: 'project-location small muted' }, h('b', { text: p.title }), h('div', { text: p.path })),
-      kind === 'drama' && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/board/1`, text: '打开剧集分镜管理' }) : null,
-      kind === 'drama' && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/final/1`, text: '打开剧集成片交付' }) : null,
+      kind === 'drama' && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/board/${ep}`, text: '打开剧集分镜管理' }) : null,
+      kind === 'drama' && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/final/${ep}`, text: '打开剧集成片交付' }) : null,
       p.available ? h('button', { text: '在文件夹中显示', onclick: () => api(`/projects/${p.projectId}/reveal`, { method: 'POST', body: {} }).catch(showError) }) : null,
       p.available ? h('button', { text: '迁移位置', onclick: () => moveDialog(p) }) : null,
       h('button', { class: 'danger', text: p.available ? '删除工程' : '从列表移除', onclick: () => deleteDialog(p) })
     ], '工程操作');
     return h('div', { class: 'vs-proj-item' + (isCurrent ? ' is-active' : '') + (!p.available ? ' is-offline' : '') },
-      h('a', { class: 'vs-proj-link', href, title: p.title },
+      h('a', { class: 'vs-proj-link', href, title: p.title, 'aria-current': isCurrent ? 'page' : null },
+        icon(kind === 'drama' ? 'studio' : 'scissors'),
         h('span', { class: 'vs-proj-name', text: p.title }),
-        h('small', { class: 'muted', text: !p.available ? '目录离线' : (kind === 'drama' ? '短剧 · 点击切集剪辑' : '自由剪辑') })
+        !p.available ? h('small', { class: 'muted', text: '目录离线' }) : null
       ),
       menu
     );
@@ -144,7 +148,7 @@ export async function studioView(r) {
       h('div', { class: 'vs-proj-group-body' }, items.map(p => renderProjectRow(p, key)))
     );
     det.addEventListener('toggle', () => {
-      if (!searchText.trim()) {
+      if (!searchText.trim() && det.isConnected) {
         groupOpen[key] = det.open;
         preferences.setItem('openbacklot.studioGroup.' + key, det.open ? '1' : '0');
       }
@@ -167,27 +171,21 @@ export async function studioView(r) {
   searchInput.oninput = () => { searchText = searchInput.value; renderList(); };
   renderList();
 
-  const drawer = h('aside', { class: 'vs-projects-drawer' + (projectsOpen ? '' : ' is-collapsed') },
+  const drawer = h('dialog', { class: 'vs-projects-drawer', id: 'vs-projects', 'aria-label': '切换工程' },
     h('div', { class: 'vs-drawer-head' },
-      h('div', { class: 'vs-drawer-title' },
-        h('strong', { text: 'Video Studio' }),
-        h('span', { class: 'vs-mini-count', text: String(all.length) })
-      ),
-      h('button', { type: 'button', class: 'vs-icon-btn', title: '新建自由剪辑工程', onclick: createStudioProject }, icon('plus'))
-    ),
+      h('h2', {}, '切换工程', h('span', { class: 'vs-mini-count', text: String(all.length) })),
+      h('button', { type: 'button', class: 'vs-icon-btn', 'aria-label': '关闭工程列表', onclick: () => drawer.close() }, icon('close'))),
     h('div', { class: 'vs-drawer-search' }, icon('search'), searchInput),
     listEl,
     h('div', { class: 'vs-drawer-foot' },
-      h('a', { class: 'vs-back-drama', href: '#/' }, icon('back'), h('span', { text: '返回剧集管理' }))
-    )
+      h('button', { type: 'button', class: 'primary', onclick: createStudioProject }, icon('plus'), '新建自由剪辑工程'),
+      h('a', { class: 'vs-back-drama', href: '#/' }, icon('back'), '返回剧集管理'))
   );
-
-  // Main editor slot
+  drawer.addEventListener('click', e => {
+    if (e.target.closest('a[href]')) drawer.close();
+    else if (e.target === drawer && e.clientX > drawer.getBoundingClientRect().right) drawer.close();
+  });
   const mainSlot = h('main', { class: 'vs-main' });
-  const toggleProjects = () => {
-    projectsOpen = !projectsOpen;
-    drawer.classList.toggle('is-collapsed', !projectsOpen);
-  };
 
   if (target && target.available) {
     S.project = await api('/projects/' + encodeURIComponent(target.projectId));
@@ -196,16 +194,15 @@ export async function studioView(r) {
         episode: r.episode || 1,
         seq: r.seq ?? null,
         tool: r.tool ?? null,
-        mediaId: r.mediaId ?? null,
-        toggleProjects
+        mediaId: r.mediaId ?? null
       })
-      : await editProject(S.project, { toggleProjects });
+      : await editProject(S.project);
     setChildren(mainSlot, editor);
   } else if (target && !target.available) {
     setChildren(mainSlot, h('div', { class: 'vs-welcome' },
       icon('folder'),
       h('h1', { text: `工程「${target.title}」目录离线` }),
-      h('p', { class: 'muted', text: '找不到原文件夹：' + target.path }),
+      h('p', { class: 'muted', text: '找不到原文件夹 · ' + target.path }),
       h('div', { class: 'vs-empty-actions' },
         h('button', { type: 'button', class: 'primary', text: '新建自由剪辑工程', onclick: createStudioProject }),
         h('a', { class: 'btn', href: '#/', text: '返回剧集管理' })
@@ -215,10 +212,10 @@ export async function studioView(r) {
     setChildren(mainSlot, h('div', { class: 'vs-welcome' },
       icon('studio'),
       h('h1', { text: 'OpenBacklot Video Studio' }),
-      h('p', { class: 'muted', text: '统一的视频编辑工作室：直接编辑短剧各集的镜头、时间轴、配乐、字幕与单镜精修，也支持独立的自由剪辑与 HTML 动效制作。' }),
+      h('p', { class: 'muted', text: '新建剪辑工程，或从工程列表打开一部短剧。' }),
       h('div', { class: 'vs-empty-actions' },
-        h('button', { type: 'button', class: 'primary', text: '+ 新建自由剪辑工程', onclick: createStudioProject }),
-        h('a', { class: 'btn', href: '#/', text: '前往剧集管理' })
+        h('button', { type: 'button', class: 'primary', onclick: createStudioProject }, icon('plus'), '新建自由剪辑工程'),
+        all.length ? h('button', { type: 'button', text: '打开工程', onclick: openProjects }) : h('a', { class: 'btn', href: '#/', text: '前往剧集管理' })
       )
     ));
   }

@@ -2,6 +2,78 @@
 // Zero external dependencies, strict CSP (no inline style attributes).
 import { h, icon } from './dom.js';
 
+const studioPaths = {
+  person: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 7 0 0 1 16 0',
+  tree: 'M12 2 5 10h3l-5 7h18l-5-7h3zM12 17v5',
+  mic: 'M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5 10v1a7 7 0 1 0 14 0v-1M12 18v4',
+  brush: 'm9 13 9-10a2 2 0 0 1 3 3L11 16M10 14c-6-2-4 5-8 6 3 2 12 1 8-6z',
+  contrast: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM12 3v18m4-15v12',
+  prev: 'M6 5v14M18 5 8 12l10 7z',
+  next: 'M18 5v14M6 5l10 7-10 7z',
+  forward: 'M5 12h14m-6-6 6 6-6 6',
+  copy: 'M9 9h11v11H9zM15 5V3H3v12h2',
+  remove: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  focus: 'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5',
+  restore: 'M8 4v5H3m18 0h-5V4m0 16v-5h5M3 15h5v5',
+  loop: 'M4 11V9a3 3 0 0 1 3-3h12m-3-3 3 3-3 3m4 4v2a3 3 0 0 1-3 3H5m3 3-3-3 3-3',
+  snap: 'M4 4v9a8 8 0 0 0 16 0V4h-5v9a3 3 0 0 1-6 0V4zM4 9h5m6 0h5'
+};
+
+export function studioIcon(name) {
+  const svg = icon(name);
+  if (studioPaths[name]) svg.querySelector('path').setAttribute('d', studioPaths[name]);
+  return svg;
+}
+
+// Mutate only panel visibility. An inspector toggle should never interrupt playback,
+// drop a draft, or recreate a WebGL scene.
+export function studioPanes(root, leftName) {
+  const compact = window.matchMedia('(max-width: 880px)').matches;
+  if (compact) root.classList.add('vs-hide-left', 'vs-hide-right');
+  const labels = { left: leftName, right: '检查器' };
+  const sync = (key, btn) => {
+    const focus = root.classList.contains('vs-focus');
+    const shown = key === 'focus' ? focus : !focus && !root.classList.contains('vs-hide-' + key);
+    btn.title = key === 'focus' ? (focus ? '退出专注预览' : '专注预览') : (shown ? '收起' : '展开') + labels[key];
+    btn.setAttribute('aria-label', btn.title);
+    btn.setAttribute(key === 'focus' ? 'aria-pressed' : 'aria-expanded', String(shown));
+    if (key === 'focus') btn.replaceChildren(studioIcon(focus ? 'restore' : 'focus'));
+  };
+  const refresh = () => root.querySelectorAll('[data-studio-control]').forEach(b => sync(b.dataset.studioControl, b));
+  const reveal = key => {
+    root.classList.remove('vs-focus', 'vs-hide-' + key);
+    refresh();
+  };
+  const button = key => {
+    const b = h('button', {
+      type: 'button', class: 'vs-icon-btn', 'data-studio-control': key,
+      onclick: () => {
+        if (key === 'focus') root.classList.toggle('vs-focus');
+        else if (root.classList.contains('vs-focus')) reveal(key);
+        else root.classList.toggle('vs-hide-' + key);
+        refresh();
+      }
+    }, icon(key === 'left' ? 'panel' : 'sliders'));
+    sync(key, b);
+    return b;
+  };
+  root.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !e.defaultPrevented && root.classList.contains('vs-focus')) {
+      root.classList.remove('vs-focus');
+      refresh();
+    }
+  });
+  return { button, reveal };
+}
+
+export function timelineColors() {
+  const dark = document.documentElement.dataset.theme === 'dark' ||
+    (!document.documentElement.dataset.theme && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  return dark
+    ? { dark, bg: '#17181a', rulerBg: '#1e2023', trackBg: '#24262a', lineCol: '#383b40', textCol: '#f0f0f1', mutedCol: '#a1a4ad', activeCol: '#f8c557' }
+    : { dark, bg: '#f6f6f5', rulerBg: '#fcfcfb', trackBg: '#ececeb', lineCol: '#d8d8d6', textCol: '#262729', mutedCol: '#67686b', activeCol: '#af6500' };
+}
+
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const round3 = v => Math.round((Number(v) || 0) * 1000) / 1000;
 
@@ -215,13 +287,15 @@ export function createStudioTimeline({
     type: 'button',
     class: 'vs-icon-btn' + (snap ? ' is-active' : ''),
     title: '片段边缘吸附',
-    text: '吸附',
+    'aria-label': '片段边缘吸附',
     onclick: () => {
       snap = !snap;
       prefs.snap = snap;
       snapBtn.classList.toggle('is-active', snap);
+      snapBtn.setAttribute('aria-pressed', String(snap));
     }
-  });
+  }, studioIcon('snap'));
+  snapBtn.setAttribute('aria-pressed', String(snap));
 
   const hasClips = layout.rows.length > 0;
   const curRow = layout.rows[active] ?? null;
@@ -239,10 +313,10 @@ export function createStudioTimeline({
     h('div', { class: 'vs-tl-tools-left' },
       timecodeEl,
       splitBtn,
-      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active <= 0, title: '前移片段', text: '← 前移', onclick: () => onMove?.(active, active - 1) }),
-      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active >= layout.rows.length - 1, title: '后移片段', text: '后移 →', onclick: () => onMove?.(active, active + 1) }),
-      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips, title: '复制选中片段', text: '复制', onclick: () => onDuplicate?.(active) }),
-      h('button', { type: 'button', class: 'vs-icon-btn is-danger', disabled: running || !hasClips, title: '移出选中片段', text: '移出', onclick: () => onRemove?.(active) })
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active <= 0, title: '前移片段', onclick: () => onMove?.(active, active - 1) }, icon('back')),
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active >= layout.rows.length - 1, title: '后移片段', onclick: () => onMove?.(active, active + 1) }, studioIcon('forward')),
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips, title: '复制选中片段', onclick: () => onDuplicate?.(active) }, studioIcon('copy')),
+      h('button', { type: 'button', class: 'vs-icon-btn is-danger', disabled: running || !hasClips, title: '移出选中片段', onclick: () => onRemove?.(active) }, studioIcon('remove'))
     ),
     h('div', { class: 'vs-tl-tools-right' },
       snapBtn,
@@ -296,10 +370,10 @@ export function createStudioTimeline({
 
   function metrics() {
     const rect = canvas.getBoundingClientRect();
-    const cssW = Math.max(320, Math.floor(rect.width || 640));
-    const basePxPerSec = Math.max(24, (cssW - 36) / Math.max(total, 6));
+    const cssW = Math.max(1, Math.floor(rect.width || 640));
+    const basePxPerSec = Math.max(0.01, (cssW - 36) / Math.max(total, 6));
     const pxPerSec = basePxPerSec * zoom;
-    const contentW = Math.max(cssW, total * pxPerSec + 48);
+    const contentW = Math.max(cssW, total * pxPerSec + 36);
     const maxScrollSec = Math.max(0, (contentW - cssW) / pxPerSec);
     return { cssW, pxPerSec, maxScrollSec };
   }
@@ -333,15 +407,7 @@ export function createStudioTimeline({
     const ctx = canvas.getContext('2d');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const dark = document.documentElement.dataset.theme === 'dark'
-      || (!document.documentElement.dataset.theme && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-
-    const bg = dark ? '#11161b' : '#f8fafc';
-    const rulerBg = dark ? '#161c23' : '#f1f5f9';
-    const trackBg = dark ? '#182028' : '#eef2f6';
-    const lineCol = dark ? '#2a3440' : '#dce3ec';
-    const textCol = dark ? '#cbd5e1' : '#334155';
-    const mutedCol = dark ? '#7c8ea3' : '#64748b';
+    const { dark, bg, rulerBg, trackBg, lineCol, textCol, mutedCol, activeCol } = timelineColors();
 
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cssW, CANVAS_H);
@@ -357,7 +423,7 @@ export function createStudioTimeline({
 
     const rawStep = 80 / pxPerSec;
     const steps = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60];
-    const major = steps.find(s => s >= rawStep) || 60;
+    const major = steps.find(s => s >= rawStep) || Math.ceil(rawStep / 60) * 60;
     const minor = major / 5;
     const startTick = Math.floor(scrollSec / minor) * minor;
     const endTick = scrollSec + cssW / pxPerSec + major;
@@ -389,7 +455,7 @@ export function createStudioTimeline({
       ctx.fillStyle = mutedCol;
       ctx.font = '12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.textBaseline = 'middle';
-      ctx.fillText('将视频、图片或 HTML 动效拖入此处，或从左侧素材库点击 + 加入时间线', 20, V_Y + V_H / 2);
+      ctx.fillText('拖入素材开始剪辑', 20, V_Y + V_H / 2);
     } else {
       for (const row of layout.rows) {
         let from = row.from, to = row.to;
@@ -406,7 +472,7 @@ export function createStudioTimeline({
         ctx.clip();
 
         // Background fill
-        ctx.fillStyle = isMotion ? (dark ? '#1f364d' : '#dbeafe') : (dark ? '#253141' : '#cbd5e1');
+        ctx.fillStyle = isMotion ? (dark ? '#304254' : '#d7e2ef') : (dark ? '#383d47' : '#dae0e8');
         ctx.fillRect(x, V_Y + 2, w, V_H - 4);
 
         // Filmstrip / thumbnail tiling
@@ -447,14 +513,14 @@ export function createStudioTimeline({
         ctx.restore();
 
         // Clip border
-        ctx.strokeStyle = isSel ? '#f59e0b' : (dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.18)');
+        ctx.strokeStyle = isSel ? activeCol : (dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.18)');
         ctx.lineWidth = isSel ? 2 : 1;
         roundRect(ctx, x + 0.5, V_Y + 2.5, w - 1, V_H - 5, 6);
         ctx.stroke();
 
         // Trim handles on selected clip
         if (isSel && !prefs.lockedV && !running) {
-          ctx.fillStyle = '#f59e0b';
+          ctx.fillStyle = activeCol;
           if (row.asset?.kind === 'video') {
             roundRect(ctx, x, V_Y + 2, 6, V_H - 4, 3); ctx.fill();
           }
@@ -466,7 +532,7 @@ export function createStudioTimeline({
       if (drag?.kind === 'move' && Number.isInteger(drag.targetIndex)) {
         const ref = layout.rows[drag.targetIndex];
         const dropX = ref ? timeToX(drag.targetIndex > drag.index ? ref.to : ref.from, pxPerSec) : timeToX(layout.total, pxPerSec);
-        ctx.fillStyle = '#3b82f6';
+        ctx.fillStyle = activeCol;
         ctx.fillRect(dropX - 1.5, V_Y - 2, 3, V_H + 4);
       }
     }
@@ -478,7 +544,7 @@ export function createStudioTimeline({
       ctx.save();
       roundRect(ctx, ax, A_Y + 2, aw, A_H - 4, 6);
       ctx.clip();
-      ctx.fillStyle = dark ? '#312e81' : '#4338ca';
+      ctx.fillStyle = dark ? '#49466c' : '#59558c';
       ctx.fillRect(ax, A_Y + 2, aw, A_H - 4);
       const peaks = loadWaveform(musicAsset, url(musicAsset.id), paint);
       const barCount = Math.max(20, Math.min(360, Math.floor(aw / 3)));
@@ -506,7 +572,7 @@ export function createStudioTimeline({
     if (subAsset && layout.total > 0) {
       const tx = timeToX(0, pxPerSec);
       const tw = Math.max(24, layout.total * pxPerSec);
-      ctx.fillStyle = dark ? '#134e4a' : '#0f766e';
+      ctx.fillStyle = dark ? '#254f4c' : '#316c63';
       roundRect(ctx, tx, T_Y + 2, tw, T_H - 4, 5);
       ctx.fill();
       ctx.fillStyle = '#ccfbf1';
@@ -518,14 +584,14 @@ export function createStudioTimeline({
     // Playhead (OpenMotion green vertical line + triangle cap)
     const px = timeToX(curTime, pxPerSec);
     if (px >= 0 && px <= cssW) {
-      ctx.fillStyle = '#16a34a';
+      ctx.fillStyle = activeCol;
       ctx.beginPath();
       ctx.moveTo(px - 6, 2);
       ctx.lineTo(px + 6, 2);
       ctx.lineTo(px, 12);
       ctx.closePath();
       ctx.fill();
-      ctx.strokeStyle = '#16a34a';
+      ctx.strokeStyle = activeCol;
       ctx.lineWidth = 1.75;
       ctx.beginPath();
       ctx.moveTo(px + 0.5, 11);
@@ -707,6 +773,7 @@ export function createStudioTimeline({
     if (!running && e.dataTransfer?.files?.length) onDropFiles?.(e.dataTransfer.files);
   });
 
+  canvas.addEventListener('studio-theme', paint);
   const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { syncScrollRange(); paint(); }) : null;
   ro?.observe(trackWrap);
 

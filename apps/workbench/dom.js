@@ -18,6 +18,9 @@ export function h(tag, attrs, ...kids) {
 }
 
 export const ICONS = {
+  down: 'm6 9 6 6 6-6',
+  prev: 'm15 6-6 6 6 6',
+  star: 'm12 2.8 2.9 6 6.6.9-4.8 4.7 1.2 6.6-5.9-3.1L6.1 21l1.2-6.6-4.8-4.7 6.6-.9Z',
   chevron: 'M9 6l6 6-6 6',
   home: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',
   production: 'M9 4h6v3H9zM6 5H4v16h16V5h-2M8 12l2 2 4-4M8 17h8',
@@ -184,10 +187,10 @@ export function showError(error, extraActions = []) {
     openModals().forEach(d => d.close?.());
   };
   if (['ROUTE_MISSING', 'ROUTE_UNAVAILABLE', 'ROUTE_UNVERIFIED'].includes(code)) {
-    const href = S.project ? `#/p/${S.project.projectId}/settings` : '#/settings/routing';
+    const href = S.project ? `#/p/${S.project.projectId}/settings?section=models` : '#/settings/routing';
     fixes.push(h('a', { class: 'btn small primary', href, text: '去配置工具', onclick: closeModals }));
   } else if (code === 'PRIVACY_BLOCKED' && S.project) {
-    fixes.push(h('a', { class: 'btn small primary', href: `#/p/${S.project.projectId}/settings`, text: '去允许外发', onclick: closeModals }));
+    fixes.push(h('a', { class: 'btn small primary', href: `#/p/${S.project.projectId}/settings?section=models`, text: '去允许外发', onclick: closeModals }));
   }
   const box = h('div', { id: 'action-error', role: 'alert' }, h('b', { text: '操作失败' }), h('span', { text: error.message }),
     details ? h('details', {}, h('summary', { class: 'muted small', text: '查看完整错误' }), h('pre', { class: 'diff', text: JSON.stringify(details, null, 2) })) : null,
@@ -229,7 +232,7 @@ export const S = {
   panelSummary: { active: 0, blocked: 0 }
 };
 
-if (typeof document?.addEventListener === 'function' && !globalThis.__obMenuListenersBound) {
+if (typeof globalThis.document?.addEventListener === 'function' && !globalThis.__obMenuListenersBound) {
   globalThis.__obMenuListenersBound = true;
   document.addEventListener('toggle', e => {
     const menu = e.target;

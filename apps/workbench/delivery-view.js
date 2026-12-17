@@ -41,9 +41,17 @@ export async function finalTab(r) {
       x.state === 'running' ? h('button', { class: 'small', text: '中断', onclick: async e => act(e.target, async () => { await api(`/projects/${pid}/renders/${x.id}/cancel`, { method: 'POST', body: {} }); S.render?.({ quiet: true }); }) }) : null),
       x.error ? h('div', { class: 'why ' + (x.state === 'interrupted' ? 'waiting_author' : 'waiting_config'), text: `停在“${x.error.stepLabel ?? x.stepLabel}”：${x.error.message}${x.state !== 'done' ? '。重新合成会接着已完成的镜头继续，不会重复生成版本。' : ''}` }) : null);
   };
-  const renderSection = list => list.length
-    ? h('section', { class: 'stack', id: 'renders-section' }, h('h2', { text: '合成记录' }), list.slice(0, 6).map(renderRow))
-    : null;
+  const renderSection = list => {
+    if (!list.length) return null;
+    const active = list.filter(x => x.state === 'running');
+    const history = list.filter(x => x.state !== 'running');
+    return h('section', { class: 'stack', id: 'renders-section' },
+      active.map(renderRow),
+      history.length ? h('details', { class: 'render-history', 'data-keep': 'render-history',
+        open: ['interrupted', 'failed'].includes(history[0].state) || document.querySelector('#renders-section .render-history')?.open },
+        h('summary', {}, icon('chevron'), '合成记录', h('span', { class: 'small muted', text: history.length })),
+        h('div', { class: 'stack' }, history.map(renderRow))) : null);
+  };
 
   clearTimeout(finalTab.timer);
   if (running.length) {
@@ -132,7 +140,7 @@ export async function finalTab(r) {
     const qcBadge = v.qcReceipt?.verdict ? QC_VERDICT[v.qcReceipt.verdict] : null;
     return h('article', { class: 'card delivery' },
       h('div', { class: 'delivery-player' }, mediaElement(v)),
-      h('div', { class: 'stack' },
+      h('div', { class: 'stack delivery-info' },
         h('div', { class: 'row' }, h('b', { text: `${MODE_NAME[mode]} 第 ${v.number} 版` }), h('span', { class: 'badge ' + tone, text: label }),
           hasCandidate ? h('span', { class: 'badge warn', text: '含未采纳的候选视频' }) : null,
           emptyPreview ? h('span', { class: 'badge warn', text: '旧预览仅有灰色占位，请重新合成' }) : null,
@@ -146,7 +154,7 @@ export async function finalTab(r) {
             text: reviewLabel
           }) : null,
           h('span', { class: 'muted small', text: `${(v.inputs?.duration ?? 0).toFixed(1)} 秒 · ${when(v.created)}` })),
-        h('div', { class: 'muted small mono', text: v.file }),
+        h('div', { class: 'muted small mono delivery-path', title: v.file, text: v.file }),
         review?.note ? h('p', { class: 'muted small', text: `审片说明：${review.note}` }) : null,
         v.decision?.note ? h('div', {}, v.decision.note, ' ', rememberFeedback(v.decision.note, 'video', { kind: 'media', id: v.id })) : null,
         renderQcBlock(v.qcReceipt),
@@ -156,7 +164,7 @@ export async function finalTab(r) {
             h('tbody', {}, timeline.map(s => h('tr', {}, h('td', { text: '#' + s.seq }), h('td', { text: `${s.start.toFixed(1)}–${s.end.toFixed(1)}s` }),
               h('td', { text: s.take.kind === 'video' ? `${s.take.candidate ? '候选视频' : '视频'}第 ${s.take.number} 版` : s.take.kind === 'image' ? `首帧第 ${s.take.number} 版（占位）` : v.inputs?.animatic?.slateShots ? '分镜场记卡' : '灰色占位' }),
               h('td', { text: s.voice ? `配音第 ${s.voice.number} 版` : s.silent ? '静音（无音轨）' : '原声' })))))),
-        h('div', { class: 'row' },
+        h('div', { class: 'row delivery-actions' },
           v.state === 'candidate' || v.state === 'superseded' ? h('button', {
             class: 'small primary', text: mode === 'final' ? '采纳为交付版' : '采纳',
             onclick: async e => act(e.target, async () => {
@@ -171,8 +179,7 @@ export async function finalTab(r) {
             }
           }) : null,
           h('button', { class: 'small', text: '审片', onclick: () => reviewPanel(v.id, { title: `审片 · ${MODE_NAME[mode]}第 ${v.number} 版`, onDone: () => S.render?.({ quiet: true }) }) }),
-          h('a', { class: 'btn small', href: `#/studio/drama/${encodeURIComponent(pid)}/${r.episode}`, title: '直接在独立视频 Studio 中编辑本集时间轴、镜头、配乐与字幕' }, icon('studio'), '在 Studio 编辑'),
-          h('a', { class: 'btn small', href: mediaUrl(v.id), download: v.file.split('/').pop(), text: '下载视频' }),
+          h('a', { class: 'btn small', href: mediaUrl(v.id), download: v.file.split('/').pop() }, icon('export'), '下载视频'),
           moreMenu([
             h('button', { text: '母版质检…', onclick: () => verifyMasterVersion(mode, v) }),
             h('button', { text: '另存为独立自由剪辑副本', onclick: handoffToStudio({ scope: 'final', mediaId: v.id }) }),
@@ -184,7 +191,12 @@ export async function finalTab(r) {
   const nleUrl = (fmt, mode = d.delivered ? 'final' : 'preview') =>
     `/api/projects/${encodeURIComponent(pid)}/delivery/${r.episode}/nle?format=${encodeURIComponent(fmt)}&mode=${encodeURIComponent(mode)}`;
 
+  const animaticButton = () => h('button', {
+    type: 'button', title: '🎞 0 费用动态故事板 · 用分镜和本机临时配音预看节奏',
+    onclick: compose('preview', { animatic: true, animaticMotion: true, animaticSlate: true, scratchVoice: true })
+  }, icon('board'), '动态故事板');
   const moreExportMenu = moreMenu([
+    animaticButton(),
     h('button', { text: '另存本集素材为独立自由剪辑副本', onclick: handoffToStudio({ scope: 'shots' }) }),
     h('a', { role: 'menuitem', href: nleUrl('fcpxml'), download: '', text: '导出 Final Cut Pro / 达芬奇 (.fcpxml)' }),
     h('a', { role: 'menuitem', href: nleUrl('otio'), download: '', text: '导出 OpenTimelineIO (.otio)' }),
@@ -208,7 +220,7 @@ export async function finalTab(r) {
   const degradedList = Array.isArray(d.degradedShots) ? d.degradedShots : (tl?.degradedShots ?? []);
   const audienceStrip = d.audienceSummary ? h('section', { class: 'card flat stack' },
     h('div', { class: 'row between' },
-      h('b', { class: 'small', text: '👁️ 整片匿名观众盲看摘要' }),
+      h('b', { class: 'small', text: '匿名观众盲看摘要' }),
       h('span', { class: 'badge ' + (d.audienceSummary.unresolvedIssues?.length ? 'warn' : 'ok'), text: d.audienceSummary.watched === 'full' ? '完整盲看' : '抽查' })),
     d.audienceSummary.story ? h('div', { class: 'small', text: '故事理解：' + d.audienceSummary.story }) : null,
     d.audienceSummary.emotion ? h('div', { class: 'small muted', text: '情绪落点：' + d.audienceSummary.emotion }) : null,
@@ -217,8 +229,8 @@ export async function finalTab(r) {
   const trafficStrip = tl ? h('section', { class: 'card flat stack traffic-strip' },
     h('div', { class: 'row between' },
       h('div', { class: 'row' },
-        h('span', { class: 'badge ' + ((tl.yellowCount + tl.redCount) ? 'warn' : 'ok'), text: (tl.yellowCount + tl.redCount) ? `🟡 ${tl.yellowCount + tl.redCount} 镜待复核` : `🟢 全部通过` }),
-        degradedList.length ? h('span', { class: 'badge warn', text: `⚠️ ${degradedList.length} 镜超限兜底` }) : null,
+        h('span', { class: 'badge ' + ((tl.yellowCount + tl.redCount) ? 'warn' : 'ok'), text: (tl.yellowCount + tl.redCount) ? `${tl.yellowCount + tl.redCount} 镜待复核` : '全部通过' }),
+        degradedList.length ? h('span', { class: 'badge warn', text: `${degradedList.length} 镜超限兜底` }) : null,
         h('b', { class: 'small', text: tl.summaryLine })),
       h('a', { class: 'small', href: `#/p/${pid}/board/${r.episode}`, text: '前往分镜总览 →' })),
     tl.yellowShots?.length ? h('div', { class: 'traffic-chips' },
@@ -226,41 +238,73 @@ export async function finalTab(r) {
         h('a', {
           href: `#/p/${pid}/board/${r.episode}`,
           title: `查看第 ${item.seq} 镜：${item.reason}`,
-          text: `${item.status === 'red' ? '🔴' : (item.degraded ? '⚠️' : '🟡')} 第 ${item.seq} 镜 · ${item.reason}`,
+          text: `第 ${item.seq} 镜 · ${item.degraded ? '已降级 · ' : ''}${item.reason}`,
           onclick: () => { S.boardDetailSeq = item.seq; S.boardDetailMode = 'media'; }
         }),
         S.quickDirectorNote ? h('button', {
           type: 'button',
           class: 'small',
-          text: '⚡ 修',
+          text: '返修',
           title: `直接把第 ${item.seq} 镜交给 Cindy Agent 修改`,
           onclick: () => S.quickDirectorNote({ episode: r.episode, seq: item.seq, shotId: item.shotId, defaultAction: 'retake_video', defaultNote: item.reason })
         }) : null))) : null) : null;
 
   const tastesBar = d.implicitDirectorTastes?.length
     ? h('div', { class: 'card flat row' },
-      h('span', { class: 'small muted', text: '✨ 已自动学习的导演口味：' }),
+      h('span', { class: 'small muted', text: '导演偏好' }),
       ...d.implicitDirectorTastes.map(t => h('span', { class: 'badge info', title: t.advice, text: `${t.label} ×${t.count}` })))
     : null;
 
   const toolsNote = tools && !tools.ready ? h('div', { class: 'why waiting_config', text: '本机没有找到 FFmpeg，无法合成。' + (tools.nextStep ?? '') }) : null;
-  const hasAnyVersion = Object.values(d.slots).some(s => s.versions.length > 0);
+  // Rebuild only the selected player. Its review and approval handlers close over
+  // the same slot, media ID and accepted version that supplied the visible frame.
+  const groups = ['final', 'preview', 'trial'].filter(mode => d.slots[mode]?.versions.length);
+  const screeningRoom = () => {
+    if (!groups.length) return running.length ? null : h('div', { class: 'empty content-empty delivery-empty' },
+      icon('final'), h('h2', { text: '本集还没有成片' }),
+      h('p', { text: '用分镜和临时配音预看节奏，或在有视频后合成预览。' }), animaticButton());
+    const selections = new Map();
+    const scope = `${pid}/${r.episode}`;
+    const player = h('div', { class: 'screening-slot', 'aria-live': 'polite' });
+    const picker = h('select', { 'aria-label': '切换播放版本' }, groups.map(mode => {
+      const slot = d.slots[mode];
+      return h('optgroup', { label: MODE_NAME[mode] }, [...slot.versions].reverse().map(v => {
+        selections.set(v.id, { mode, slot, v });
+        return h('option', { value: v.id, text: `${MODE_NAME[mode]} V${v.number} · ${MEDIA_STATE[v.state]?.[0] ?? v.state}` });
+      }));
+    }));
+    const showVersion = () => {
+      const { mode, slot, v } = selections.get(picker.value);
+      player.querySelector('video')?.pause();
+      player.replaceChildren(versionCard(mode, slot, v));
+    };
+    const saved = S.deliverySelection;
+    if (saved?.scope === scope && selections.has(saved.id)) picker.value = saved.id;
+    picker.addEventListener('change', () => {
+      S.deliverySelection = { scope, id: picker.value };
+      showVersion();
+    });
+    showVersion();
+    return h('section', { class: 'screening-room' },
+      h('div', { class: 'screening-bar' }, h('h2', {}, icon('play'), '播放版本'),
+        h('span', { class: 'small muted', text: `共 ${selections.size} 版` }), picker),
+      player);
+  };
 
   const headBar = h('header', { class: 'page-heading' },
     h('div', { class: 'page-head-title' },
       h('h1', {}, `第 ${r.episode} 集 · 成片`, d.delivered ? h('span', { class: 'badge ok', text: STATE.accepted[0] }) : null)),
     h('div', { class: 'toolbar' },
       h('a', {
-        class: 'btn small',
+        class: 'btn',
         href: `#/studio/drama/${encodeURIComponent(pid)}/${r.episode}`,
         title: '直接在独立视频 Studio 中编辑本集时间轴、镜头、配乐与字幕'
       }, icon('studio'), '在视频 Studio 编辑'),
-      h('button', { class: 'small', title: '零视频费用：用分镜/定妆 + 本机免费配音快速预看节奏', text: '🎞 0 费用动态故事板', onclick: compose('preview', { animatic: true, animaticMotion: true, animaticSlate: true, scratchVoice: true }) }),
-      h('button', { class: 'small', text: '合成预览', onclick: compose('preview') }),
+      h('button', { text: '合成预览', onclick: compose('preview') }),
       h('button', { class: 'primary', text: '合成成片', onclick: compose('final') }),
       moreExportMenu));
 
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack production-page delivery-page' },
     headBar,
     d.previewNotice?.blocked ? h('div', { class: 'why waiting_config', role: 'status', text: d.previewNotice.blocked })
       : d.previewNotice?.candidates?.length ? h('div', {
@@ -268,18 +312,13 @@ export async function finalTab(r) {
         text: `第 ${d.previewNotice.candidates.slice(0, 8).join('、')} 镜${d.previewNotice.candidates.length > 8 ? '等' : ''}将使用候选视频预览。预览不会采纳素材，正式成片仍需按原规则采纳。`
       }) : null,
     toolsNote,
+    running.length ? renderSection(d.renders) : null,
+    screeningRoom(),
     trafficStrip,
     audienceStrip,
     tastesBar,
     legacyCutNote,
-    h('p', { class: 'muted small', text: '成片页专注整集合成、审片质检与最终交付（文件保存在作品文件夹 04-交付）。时间轴剪辑、配乐、字幕编辑与单镜精修请点击右上角「在视频 Studio 编辑」。' }),
-    renderSection(d.renders),
-    ['final', 'preview', 'trial'].map(mode => {
-      const slot = d.slots[mode];
-      if (!slot.versions.length) return null;
-      return h('section', { class: 'stack' }, h('h2', { text: MODE_NAME[mode] }), [...slot.versions].reverse().slice(0, mode === 'final' ? 10 : 3).map(v => versionCard(mode, slot, v)));
-    }),
-    !d.renders.length && !hasAnyVersion ? h('div', { class: 'empty', text: '还没有合成过。有候选视频就能预览；只有分镜时可用「0 费用动态故事板」预看节奏。' }) : null);
+    !running.length ? renderSection(d.renders) : null);
 }
 
 export async function deliveredVersion(r) {

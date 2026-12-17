@@ -1,7 +1,43 @@
 // Settings, creative preferences, feedback suggestions, routing, and project location views.
-import { $, S, h, api, opId, toast, act, showError, formDialog, confirmDialog, heading, scopeLabel, go } from './dom.js';
+import { S, h, icon, api, opId, toast, act, showError, formDialog, confirmDialog, heading, scopeLabel, go } from './dom.js';
 
 import {engineCard} from './engine-setup.js';
+
+// Keep current fields mounted when switching sections. Quiet page refreshes and
+// links to authorization / local tools both use the same fragment parameter.
+function settingsSections(label, entries) {
+  const [path, search] = (globalThis.location?.hash ?? '').split('?');
+  const query = new URLSearchParams(search);
+  const initial = Math.max(0, entries.findIndex(([key]) => key === query.get('section')));
+  const panels = entries.map(([key, , , content], index) => h('div', {
+    id: 'settings-panel-' + key, class: 'settings-panel stack', role: 'tabpanel',
+    'aria-labelledby': 'settings-tab-' + key, hidden: initial !== index
+  }, content));
+  const tabs = entries.map(([key, name, glyph], index) => h('button', {
+    type: 'button', role: 'tab', id: 'settings-tab-' + key,
+    'aria-controls': 'settings-panel-' + key, 'aria-selected': String(index === initial),
+    tabindex: index === initial ? '0' : '-1',
+    onclick: () => activate(index),
+    onkeydown: event => {
+      const to = { ArrowRight: (index + 1) % entries.length, ArrowLeft: (index + entries.length - 1) % entries.length,
+        Home: 0, End: entries.length - 1 }[event.key];
+      if (typeof to !== 'number') return;
+      event.preventDefault();
+      activate(to);
+      tabs[to].focus();
+    }
+  }, icon(glyph), name));
+  function activate(index) {
+    tabs.forEach((tab, i) => {
+      panels[i].hidden = i !== index;
+      tab.tabIndex = i === index ? 0 : -1;
+      tab.setAttribute('aria-selected', String(i === index));
+    });
+    query.set('section', entries[index][0]);
+    history.replaceState(history.state, '', path + '?' + query);
+  }
+  return [h('div', { class: 'settings-tabs', role: 'tablist', 'aria-label': label }, tabs), panels];
+}
 
 export async function preferenceDialog(pid, initial = {}) {
   const url = `/projects/${pid}/preferences`;
@@ -199,13 +235,13 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
       h('span', { class: 'setting-toggle-text' }, h('b', { text: label })));
   };
 
-  const group = (title, hint, fields, cls = '') => h('section', { class: 'settings-group' },
-    h('div', { class: 'settings-group-head' }, h('h3', { text: title }), hint ? h('small', { text: hint }) : null),
+  const group = (title, hint, fields, cls = '') => h('details', { class: 'settings-group', 'data-keep': 'policies-' + title },
+    h('summary', { class: 'settings-group-head' }, h('strong', { text: title }), h('small', { text: hint }), icon('chevron')),
     h('div', { class: 'settings-fields' + (cls ? ' ' + cls : '') }, fields));
 
   const p = policies ?? {};
   const policySections = policies ? h('div', { class: 'settings-groups' },
-    group('首帧图与 Blender 白模预演', '首帧白模与视频白模独立控制，关闭视频白模不会影响首帧构图锁位', [
+    group('首帧与白模预演', '首帧锁位、Blender 视频白模与触发阈值', [
       policySelect('首帧图模式', [
         ['off', '关闭首帧图'],
         ['independent_only', '仅独立起幅镜头出首帧'],
@@ -226,7 +262,7 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
         ['1', '1 次'], ['2', '2 次（默认）'], ['3', '3 次']
       ], p.previzPolicy?.spatialFailThreshold ?? 2, v => ({ previzPolicy: { spatialFailThreshold: Number(v) } }))
     ]),
-    group('参考设定与本地素材', '控制缺失参考图、角色三视图及场景多机位图的补齐方式', [
+    group('参考设定与素材', '本地素材、角色三视图和场景机位', [
       policySelect('本地素材策略', [
         ['prefer_local', '优先本地，缺失时 AI 补齐'],
         ['strict_local_only', '严格仅用本地（不自动 AI 生图）'],
@@ -256,16 +292,80 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
         ['auto', 'Agent 审片通过就用']
       ], p.assetPrepPolicy?.castReview ?? 'user', v => ({ assetPrepPolicy: { castReview: v } }))
     ], 'cols-3'),
-    group('拍片额度、成片规格与审核粒度', '新建制作单与成片导出默认沿用这里的设置', [
+    group('拍摄与审核', '单镜额度、审核节点、并发与模型选择', [
       policySelect('单镜自主出片上限', [
         ['1', '1 次'], ['3', '3 次（默认）'], ['5', '5 次'], ['8', '8 次'], ['10', '10 次']
       ], p.retryPolicy?.shotChances ?? 3, v => ({ retryPolicy: { shotChances: Number(v) } })),
+      policySelect('开拍前细粒度校准闸门', [
+        ['none', '零停顿全自动到底（筹备完直接开拍）'],
+        ['visual_lock', '先出角色定妆照，看图确认 1 次再全自动拍视频（推荐）'],
+        ['bible_only', '筹备定调后暂停 1 次校准模型/音色/机位'],
+        ['bible_and_sample', '筹备校准 1 次 + 试拍第 1 镜确认后再全集']
+      ], p.planDefaults?.calibrationMode ?? 'none', v => ({ planDefaults: { calibrationMode: v } })),
+      policySelect('托管审核确认粒度', [
+        ['minimal', '仅开局与最终成片送审'],
+        ['milestones', '关键里程碑确认（试拍/阶段交付）'],
+        ['every_step', '每步正文/分镜先送审再推进']
+      ], p.planDefaults?.reviewMode ?? 'minimal', v => ({ planDefaults: { reviewMode: v } })),
+      policySelect('6 维美学评分卡硬门禁', [
+        ['false', '关闭（仅作审片参考）'],
+        ['true', '开启（低分维度自动判退并生成返修方案）']
+      ], String(Boolean(p.planDefaults?.aestheticGate)), v => ({ planDefaults: { aestheticGate: v === 'true' } })),
+      policySelect('场景分机位规划模板', [
+        ['auto', '随剧本动态生成机位'],
+        ['master_only', '每场仅主场景定调图'],
+        ['shot_reverse', '主场景 + 正反打机位'],
+        ['full_coverage', '主全景 + 正反打 + 关键特写']
+      ], p.planDefaults?.sceneViewTemplate ?? 'auto', v => ({ planDefaults: { sceneViewTemplate: v } })),
+      policySelect('分镜并发合批策略', [
+        ['auto', '随模型能力自动决定'],
+        ['force_single', '逐镜单独生成（最高可控性）'],
+        ['prefer_batch', '优先同场景并发生成']
+      ], p.planDefaults?.batchPolicy ?? 'auto', v => ({ planDefaults: { batchPolicy: v } })),
+      policySelect('多模型智能路由矩阵', [
+        ['false', '关闭（统一使用所选默认出片模型）'],
+        ['true', '开启（按打斗/对白/连场风险自动推荐最优视频模型）']
+      ], String(Boolean(p.planDefaults?.multiModelRouting)), v => ({ planDefaults: { multiModelRouting: v === 'true' } })),
+      policySelect('专业创作建议', [
+        ['true', '开启（命中时随分镜指南给一条可跳过的建议，标明是否试过片）'],
+        ['false', '关闭（不再附带创作建议）']
+      ], String(p.planDefaults?.craftAdvice !== false), v => ({ planDefaults: { craftAdvice: v === 'true' } }))
+    ]),
+    group('成片规格与剪辑', '画幅、字幕、剪辑取舍和交付渠道', [
       policySelect('默认成片画幅', [
         ['portrait', '竖屏 9:16（720×1280）'],
         ['landscape', '横屏 16:9（1280×720）'],
         ['cinema_21_9', '电影宽银幕 21:9（1680×720）'],
         ['square', '方形 1:1（720×720）']
       ], p.planDefaults?.aspectRatio ?? 'portrait', v => ({ planDefaults: { aspectRatio: v } })),
+      policySelect('异比例镜头画幅适配', [
+        ['pad', '完整保留画面（黑边填充，默认）'],
+        ['crop', '居中裁切满屏（无黑边）']
+      ], p.planDefaults?.aspectFit ?? 'pad', v => ({ planDefaults: { aspectFit: v } })),
+      policySelect('成片字幕封装模式', [
+        ['soft_srt', '合成软字幕轨 + 外挂 .srt 文件'],
+        ['burn_in', '烧录硬字幕到画面 + .srt 文件（推荐发手机）'],
+        ['srt_only', '仅导出外挂 .srt 字幕'],
+        ['none', '不输出字幕']
+      ], p.planDefaults?.subtitleMode ?? 'soft_srt', v => ({ planDefaults: { subtitleMode: v } })),
+      policySelect('Murch 剪辑选片权重', [
+        ['emotion_first', '情感与表演优先（Murch 向上牺牲，推荐）'],
+        ['balanced', '情感与连续性平衡（默认）'],
+        ['continuity_strict', '严格物理连续性优先']
+      ], p.planDefaults?.murchPriority ?? 'balanced', v => ({ planDefaults: { murchPriority: v } })),
+      policySelect('交付渠道与合规模板', [
+        ['cn-microdrama-vertical', '国内竖屏微短剧（抖音/红果 9:16）'],
+        ['global-vertical-ott', '出海竖屏短剧（ReelShort/TikTok 9:16）'],
+        ['broadcast-ebu-r128', '广电/长视频母版（16:9 EBU R128）'],
+        ['preview-internal', '内部试剪预览（快速核验）']
+      ], p.planDefaults?.deliveryProfile ?? 'cn-microdrama-vertical', v => ({ planDefaults: { deliveryProfile: v } }))
+    ]),
+    group('对白与混音', '配音、环境声和整集响度', [
+      policySelect('对白发声主策略', [
+        ['auto', '优先模型原生人声，缺口本机补音'],
+        ['native_audio', '强制视频模型原生同期人声'],
+        ['tts_dub', '统一后期外挂配音对齐']
+      ], p.planDefaults?.dialoguePolicy ?? 'auto', v => ({ planDefaults: { dialoguePolicy: v } })),
       policySelect('整集对白音轨策略', [
         ['original', '沿用已有配音或原声'],
         ['local', '缺配音时用本机系统语音']
@@ -275,72 +375,12 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
         ['duck', '压低原片环境声并平滑混入（推荐）'],
         ['keep_ambient', '保留较多原片环境声并混入配音']
       ], p.planDefaults?.voiceMix ?? 'replace', v => ({ planDefaults: { voiceMix: v } })),
-      policySelect('开拍前细粒度校准闸门', [
-        ['none', '零停顿全自动到底（筹备完直接开拍）'],
-        ['visual_lock', '先出角色定妆照，看图确认 1 次再全自动拍视频（推荐）'],
-        ['bible_only', '筹备定调后暂停 1 次校准模型/音色/机位'],
-        ['bible_and_sample', '筹备校准 1 次 + 试拍第 1 镜确认后再全集']
-      ], p.planDefaults?.calibrationMode ?? 'none', v => ({ planDefaults: { calibrationMode: v } })),
-      policySelect('交付渠道与合规模板', [
-        ['cn-microdrama-vertical', '国内竖屏微短剧（抖音/红果 9:16）'],
-        ['global-vertical-ott', '出海竖屏短剧（ReelShort/TikTok 9:16）'],
-        ['broadcast-ebu-r128', '广电/长视频母版（16:9 EBU R128）'],
-        ['preview-internal', '内部试剪预览（快速核验）']
-      ], p.planDefaults?.deliveryProfile ?? 'cn-microdrama-vertical', v => ({ planDefaults: { deliveryProfile: v } })),
-      policySelect('多模型智能路由矩阵', [
-        ['false', '关闭（统一使用所选默认出片模型）'],
-        ['true', '开启（按打斗/对白/连场风险自动推荐最优视频模型）']
-      ], String(Boolean(p.planDefaults?.multiModelRouting)), v => ({ planDefaults: { multiModelRouting: v === 'true' } })),
-      policySelect('专业创作建议', [
-        ['true', '开启（命中时随分镜指南给一条可跳过的建议，标明是否试过片）'],
-        ['false', '关闭（不再附带创作建议）']
-      ], String(p.planDefaults?.craftAdvice !== false), v => ({ planDefaults: { craftAdvice: v === 'true' } })),
-      policySelect('成片字幕封装模式', [
-        ['soft_srt', '合成软字幕轨 + 外挂 .srt 文件'],
-        ['burn_in', '烧录硬字幕到画面 + .srt 文件（推荐发手机）'],
-        ['srt_only', '仅导出外挂 .srt 字幕'],
-        ['none', '不输出字幕']
-      ], p.planDefaults?.subtitleMode ?? 'soft_srt', v => ({ planDefaults: { subtitleMode: v } })),
-      policySelect('异比例镜头画幅适配', [
-        ['pad', '完整保留画面（黑边填充，默认）'],
-        ['crop', '居中裁切满屏（无黑边）']
-      ], p.planDefaults?.aspectFit ?? 'pad', v => ({ planDefaults: { aspectFit: v } })),
       policySelect('整集成片响度均衡', [
         ['false', '保持原始音量（默认）'],
         ['true', '开启 EBU R128 响度统一（-16 LUFS）']
-      ], String(Boolean(p.planDefaults?.loudnorm)), v => ({ planDefaults: { loudnorm: v === 'true' } })),
-      policySelect('分镜并发合批策略', [
-        ['auto', '随模型能力自动决定'],
-        ['force_single', '逐镜单独生成（最高可控性）'],
-        ['prefer_batch', '优先同场景并发生成']
-      ], p.planDefaults?.batchPolicy ?? 'auto', v => ({ planDefaults: { batchPolicy: v } })),
-      policySelect('对白发声主策略', [
-        ['auto', '优先模型原生人声，缺口本机补音'],
-        ['native_audio', '强制视频模型原生同期人声'],
-        ['tts_dub', '统一后期外挂配音对齐']
-      ], p.planDefaults?.dialoguePolicy ?? 'auto', v => ({ planDefaults: { dialoguePolicy: v } })),
-      policySelect('场景分机位规划模板', [
-        ['auto', '随剧本动态生成机位'],
-        ['master_only', '每场仅主场景定调图'],
-        ['shot_reverse', '主场景 + 正反打机位'],
-        ['full_coverage', '主全景 + 正反打 + 关键特写']
-      ], p.planDefaults?.sceneViewTemplate ?? 'auto', v => ({ planDefaults: { sceneViewTemplate: v } })),
-      policySelect('托管审核确认粒度', [
-        ['minimal', '仅开局与最终成片送审'],
-        ['milestones', '关键里程碑确认（试拍/阶段交付）'],
-        ['every_step', '每步正文/分镜先送审再推进']
-      ], p.planDefaults?.reviewMode ?? 'minimal', v => ({ planDefaults: { reviewMode: v } })),
-      policySelect('Murch 剪辑选片权重', [
-        ['emotion_first', '情感与表演优先（Murch 向上牺牲，推荐）'],
-        ['balanced', '情感与连续性平衡（默认）'],
-        ['continuity_strict', '严格物理连续性优先']
-      ], p.planDefaults?.murchPriority ?? 'balanced', v => ({ planDefaults: { murchPriority: v } })),
-      policySelect('6 维美学评分卡硬门禁', [
-        ['false', '关闭（仅作审片参考）'],
-        ['true', '开启（低分维度自动判退并生成返修方案）']
-      ], String(Boolean(p.planDefaults?.aestheticGate)), v => ({ planDefaults: { aestheticGate: v === 'true' } }))
+      ], String(Boolean(p.planDefaults?.loudnorm)), v => ({ planDefaults: { loudnorm: v === 'true' } }))
     ]),
-    group('视觉媒介与角色服装锁', '写入编剧/分镜指导与人物资产约束', [
+    group('画面与服装', '视觉风格、角色外貌与服装一致性', [
       policySelect('默认画面媒介基调', [
         ['', '随创意或剧本自由发挥'],
         ['真人电影感实拍', '真人电影感实拍'],
@@ -350,11 +390,9 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
         ['复古港风胶片', '复古港风胶片'],
         ['新中式国风', '新中式国风']
       ], p.planDefaults?.mediaStylePreset?.medium ?? '', v => ({ planDefaults: { mediaStylePreset: { medium: v } } })),
-      policyToggle('严格锁定角色服装与外貌不飘（costumeLock）', Boolean(p.planDefaults?.mediaStylePreset?.costumeLock), v => ({ planDefaults: { mediaStylePreset: { costumeLock: v } } }))
+      policyToggle('锁定角色服装与外貌', Boolean(p.planDefaults?.mediaStylePreset?.costumeLock), v => ({ planDefaults: { mediaStylePreset: { costumeLock: v } } }))
     ]),
-    h('section', { class: 'settings-group' },
-      h('div', { class: 'settings-group-head' }, h('h3', { text: '自动化与容错开关' }), h('small', { text: '开启后减少托管制作中的人工打断' })),
-      toggleList)
+    group('自动化与重试', '自动推进、失败豁免和镜头采纳', [toggleList])
   ) : toggleList;
 
   const presetId = p.kickoff?.preset ?? (p.kickoff?.tier ? LEGACY_TIER_TO_PRESET[p.kickoff.tier] : null);
@@ -365,28 +403,29 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
   const applyKickoff = async (el, body, done) => {
     el.disabled = true;
     try { await api(`/projects/${projectId}/kickoff`, { method: 'POST', body }); toast(done); S.render?.({ quiet: true }); }
-    catch (error) { showError(error); }
+    catch (error) { if (el.type === 'checkbox') el.checked = !el.checked; showError(error); }
     finally { el.disabled = false; }
   };
   const localBox = h('input', { type: 'checkbox', class: 'check', checked: Boolean(p.kickoff?.localOnly) });
   localBox.addEventListener('change', () => applyKickoff(localBox, { localOnly: localBox.checked }, localBox.checked ? '已改为只用本地素材，不外发' : '已允许按需使用 AI 生成'));
-  const paceRow = h('div', { class: 'stack' },
-    h('div', { class: 'row' }, PACE_PRESETS.map(([id, label, desc]) => h('button', {
-      type: 'button', class: 'small ' + (presetId === id ? 'primary' : ''), text: label + (presetId === id ? '（当前）' : ''),
+  const paceRow = h('div', { class: 'stack settings-pace' },
+    h('div', { class: 'pace-options', role: 'group', 'aria-label': '选择协作节奏' }, PACE_PRESETS.map(([id, label, desc]) => h('button', {
+      type: 'button', 'aria-pressed': String(presetId === id), title: desc,
       onclick: async e => {
         const btn = e.currentTarget;
         if (!await confirmDialog('切换到「' + label + '」', desc + ' 切换会把下面的素材、画面、预算和审核节点重置为该预设的起始值；已经做好的内容不受影响，只影响还没做的步骤。', '切换')) return;
         applyKickoff(btn, { preset: id }, '已切换到「' + label + '」');
       }
-    }))),
-    h('label', { class: 'row small' }, localBox, h('span', { text: '只用本地素材，不外发' })),
-    h('small', { class: 'muted', text: '协作节奏决定在哪些节点停下来等你确认；下面每一项策略都可以随时单独调整。' }));
+    }, h('b', { text: label }), h('span', { text: {
+      one_click_auto: '全程自动制作与审片', managed_fast: '确认角色与画风后自动制作', precision_control: '逐稿、逐镜由你采纳'
+    }[id] })))),
+    h('label', { class: 'setting-toggle-row' }, localBox, h('span', { text: '只用本地素材，不外发' })));
   return h('section', { class: 'card stack', id: 'sec-shot-options' },
     h('div', { class: 'row between' },
-      h('div', { class: 'row' }, h('h2', { text: '协作节奏与细项设置' }), presetBadge),
+      h('div', { class: 'row' }, h('h2', { text: '协作节奏' }), PACE_PRESETS.some(([id]) => id === presetId) ? null : presetBadge),
       h('a', { class: 'small btn', href: `#/p/${projectId}/kickoff`, text: '打开开局设置' })),
     paceRow,
-    policySections);
+    h('h3', { class: 'settings-caption', text: '制作细项' }), policySections);
 }
 
 export async function moveDialog(p) {
@@ -590,9 +629,17 @@ export function routeOptions(capability, data) {
   return out;
 }
 
-function routingTable(data, scope) {
+function routingTable(data, scope, onUpdate) {
   const pid = scope === 'project' ? S.project?.projectId : undefined;
-  const rerender = next => { $('#routing-table').replaceWith(routingTable(next, scope)); };
+  const container = h('div', { class: 'route-list', id: 'routing-table' });
+  const rerender = next => {
+    // Do not reset expanded model controls after saving a single parameter.
+    const expanded = [...container.querySelectorAll('details[open]')].map(item => item.id);
+    const replacement = routingTable(next, scope, onUpdate);
+    for (const details of replacement.querySelectorAll('details')) details.open = expanded.includes(details.id);
+    if (onUpdate) onUpdate(next, replacement);
+    else container.replaceWith(replacement);
+  };
   // Keep stale assignments editable even after a host is revoked.
   const showAgent = data.hosts.length > 1 || data.effective.agent?.ok === false;
   const rows = Object.entries(data.effective).filter(([capability]) => capability !== 'agent' || showAgent).map(([capability, eff]) => {
@@ -658,9 +705,18 @@ function routingTable(data, scope) {
         b.onchange = () => saveMcp({ nativeAudio: b.checked });
         return h('label', { class: 'row small' }, b, '原生同期声');
       })() : null;
-      mcpFine = h('div', { class: 'stack small mcp-options', role: 'group', 'aria-label': `${eff.label}参数` },
-        submodelCtl,
-        tierSel || durSel || audioBox ? h('div', { class: 'row mcp-video' }, tierSel, durSel, audioBox) : null);
+      const modelId = base.capabilityId || base.modelHint || '';
+      const model = mcpModelOptions(capability, data.mcpCatalogs, base.server).items
+        .find(item => item.id === modelId || item.modelHint === modelId);
+      const summary = [model?.label || modelId || '自动选择',
+        tierSel && tierSel.value !== 'auto' && tierSel.selectedOptions[0]?.textContent,
+        durSel && durSel.value !== 'auto' && durSel.selectedOptions[0]?.textContent,
+        audioBox && base.nativeAudio && '原生同期声'].filter(Boolean).join(' · ');
+      mcpFine = h('details', { id: 'route-model-' + capability, 'data-keep': 'route-model-' + capability },
+        h('summary', {}, icon('chevron'), '模型参数', h('span', { class: 'muted', text: summary })),
+        h('div', { class: 'stack small mcp-options', role: 'group', 'aria-label': `${eff.label}参数` },
+          submodelCtl,
+          tierSel || durSel || audioBox ? h('div', { class: 'row mcp-video' }, tierSel, durSel, audioBox) : null));
     }
     if (capability === 'review' && own?.method === 'agent-route') {
       const model = data.agentModels?.find(m => m.modelId === own.modelId && m.providerId === own.providerId);
@@ -682,11 +738,17 @@ function routingTable(data, scope) {
     const guidance = eff.code === 'PRIVACY_BLOCKED' && !eff.localOnly && grant
       ? '确认材料去向后，可在下方授权。'
       : eff.code === 'ROUTE_MISSING' ? '请在此选择工具或模型。' : eff.nextStep;
-    return h('tr', {},
-      h('td', {}, h('b', { text: eff.label })),
-      h('td', {}, select),
-      h('td', {}, h('div', { class: 'stack' }, h('div', { class: 'row' }, status, eff.source ? h('span', { class: 'badge', text: SOURCE_LABEL[eff.source] }) : null),
-        h('span', { class: 'small ' + (eff.ok ? '' : 'muted'), text: eff.ok ? (eff.chain ?? '') + (eff.needsGrant ? '。会把材料发往外部，各项目需先允许' : '') : `${eff.reason}。${guidance ?? ''}` }), mcpFine, grant)));
+    const detail = eff.ok
+      ? [eff.chain, eff.needsGrant ? '外发材料前需获得项目授权' : ''].filter(Boolean).join(' · ')
+      : [eff.reason, guidance].filter(Boolean).join('。');
+    const glyph = { image: 'assets', video: 'studio', agent: 'agents', review: 'eye', voice: 'volume' }[capability] ?? 'models';
+    return h('section', { class: 'route-line', 'aria-label': eff.label },
+      h('div', { class: 'route-kind' }, icon(glyph), h('h3', { text: eff.label })),
+      h('div', { class: 'route-pick' }, select, status),
+      h('div', { class: 'route-detail' },
+        eff.source ? h('span', { class: 'route-source', text: SOURCE_LABEL[eff.source] ?? eff.source }) : null,
+        detail ? h('span', { class: eff.ok ? 'muted' : 'route-advice', text: detail }) : null),
+      mcpFine ? h('div', { class: 'route-fine' }, mcpFine) : null, grant);
   });
   const fbRow = scope === 'workspace' ? (() => {
     const server = data.fallback.value?.server ?? 'mivo-tool';
@@ -694,21 +756,24 @@ function routingTable(data, scope) {
       h('option', { value: 'on', text: `未配置时使用 Agent 的 MCP ${server}` }),
       h('option', { value: 'unavailable', text: `未配置或原模型不可用时均自动回退到 MCP ${server}` }),
       h('option', { value: 'off', text: '暂停这一步，提示去配置' }));
-    select.value = !data.fallback.value ? 'off' : data.fallback.value.onUnavailable ? 'unavailable' : 'on';
+    const original = !data.fallback.value ? 'off' : data.fallback.value.onUnavailable ? 'unavailable' : 'on';
+    select.value = original;
     select.addEventListener('change', async () => {
       const val = select.value === 'off' ? { disabled: true } : select.value === 'unavailable' ? { server, onUnavailable: true } : null;
       try { rerender(await api('/routing', { method: 'POST', body: { scope: 'workspace', capability: 'fallback', value: val } })); }
-      catch (error) { showError(error); }
+      catch (error) { select.value = original; showError(error); }
     });
-    return h('tr', {}, h('td', {}, h('b', { text: '回退策略' })), h('td', {}, select),
-      h('td', { class: 'small muted', text: '出图、出片、配音未配置或主模型离线时的处理。MCP 由执行任务的 Agent 在它自己的会话里调用；实片审查不回退。' }));
+    return h('section', { class: 'route-line' },
+      h('div', { class: 'route-kind' }, icon('undo'), h('h3', { text: '回退策略' })),
+      h('div', { class: 'route-pick' }, select),
+      h('div', { class: 'route-detail muted', text: '适用于出图、出片与配音。Agent 在自己的会话中调用 MCP。实片审查不会回退。' }));
   })() : null;
-  return h('div', { class: 'table-wrap', id: 'routing-table' }, h('table', {},
-    h('thead', {}, h('tr', {}, ['环节', '工具与模型', '状态'].map(t => h('th', { text: t })))),
-    h('tbody', {}, rows, fbRow)));
+  container.append(...rows);
+  if (fbRow) container.append(fbRow);
+  return container;
 }
 
-function localToolsRepairCard(initialRepair, onUpdated) {
+function localToolsRepairCard(initialRepair) {
   const card = h('section', { class: 'card stack', id: 'sec-local-tools' });
   let busy = false;
   let repair = initialRepair;
@@ -737,7 +802,6 @@ function localToolsRepairCard(initialRepair, onUpdated) {
         repair = res;
         if ((res.manualRequired || !res.ffmpegReady) && res.message) manualNote = res.message;
         else toast(res.message || '工具检查完成');
-        onUpdated?.(res);
       } catch (error) {
         showError(error);
       } finally {
@@ -760,7 +824,7 @@ function localToolsRepairCard(initialRepair, onUpdated) {
         type: 'button',
         class: 'small primary',
         disabled: busy,
-        text: busy ? '正在安装 FFmpeg…' : `⚡ 一键自动安装 FFmpeg（${repair.autoInstallLabel || repair.preferredMethod}）`,
+        text: busy ? '正在安装 FFmpeg…' : `安装 FFmpeg（${repair.autoInstallLabel || repair.preferredMethod}）`,
         onclick: () => runAction({ action: 'install', tool: 'ffmpeg', method: 'auto' })
       }));
     }
@@ -797,12 +861,10 @@ function localToolsRepairCard(initialRepair, onUpdated) {
           h('h2', { text: `本机媒体工具（${repair?.platformLabel || '本机'}）` }),
           badge(ffmpegOk, 'FFmpeg & ffprobe 就绪', '待补齐 FFmpeg（仅影响审片与合片）')),
         h('div', { class: 'row' }, ...actions)),
-      h('div', { class: 'row' },
-        badge(Boolean(t.ffmpeg), `ffmpeg：${t.ffmpeg}`, 'ffmpeg：未找到'),
-        badge(Boolean(t.ffprobe), `ffprobe：${t.ffprobe}`, 'ffprobe：未找到'),
-        badge(Boolean(t.say || t.edgeTts || t.windowsSapi),
-          t.say ? 'macOS say 可用' : t.windowsSapi ? 'Windows SAPI 可用' : 'edge-tts 可用',
-          '离线语音：未检测到（可用模型原声）')),
+      h('dl', { class: 'machine-facts' },
+        h('dt', { text: 'FFmpeg' }), h('dd', { text: t.ffmpeg || '未找到' }),
+        h('dt', { text: 'ffprobe' }), h('dd', { text: t.ffprobe || '未找到' }),
+        h('dt', { text: '语音合成' }), h('dd', { text: t.say ? 'macOS say' : t.windowsSapi ? 'Windows SAPI' : t.edgeTts ? 'edge-tts' : '未检测到，可用模型原声' })),
       manualNote ? h('p', { class: 'why waiting_grant small', text: manualNote }) : null,
       advancedBox
     ].filter(Boolean));
@@ -828,6 +890,8 @@ function workspaceDefaultsCard(data, onData) {
       toast('新建作品默认策略已保存');
       onData(res.routing);
     } catch (error) {
+      presetSel.value = currentPreset;
+      autoGrantBox.checked = Boolean(dk.grantWorkspaceModels);
       showError(error);
     } finally {
       el.disabled = false;
@@ -837,8 +901,21 @@ function workspaceDefaultsCard(data, onData) {
   presetSel.addEventListener('change', () => saveDefaults(presetSel, { preset: presetSel.value, tier: null }));
   autoGrantBox.addEventListener('change', () => saveDefaults(autoGrantBox, { grantWorkspaceModels: autoGrantBox.checked }));
 
+  return h('section', { class: 'card flat stack', id: 'sec-workspace-defaults' },
+    h('h2', { text: '新建作品默认策略' }),
+    h('p', { class: 'small muted', text: '以下更改只对新作品生效。已有作品的选择与授权保持不变。' }),
+    h('div', { class: 'settings-fields' },
+      h('label', { class: 'field' }, h('span', { text: '新建作品默认协作节奏' }), presetSel)),
+    h('label', { class: 'setting-toggle-row policy-toggle' },
+      autoGrantBox,
+      h('span', { class: 'setting-toggle-text' },
+        h('b', { text: '新建作品默认沿用工作区模型并自动允许外发' }),
+        h('small', { text: '开启后，新作品可直接把材料发给默认云端工具。关闭后，每部作品单独授权。' }))));
+}
+
+function recommendTools(data, onData) {
   const unsetCount = ['image', 'video', 'voice', 'review'].filter(c => !data.workspace?.[c]?.value && (c !== 'voice' || data.localEngines?.voice?.some(v => v.engine !== 'edge-tts'))).length;
-  const recommendBtn = h('button', {
+  return h('button', {
     type: 'button',
     class: 'small ' + (unsetCount ? 'primary' : ''),
     text: '补齐未配置的工具', hidden: !unsetCount,
@@ -856,75 +933,74 @@ function workspaceDefaultsCard(data, onData) {
       }
     }
   });
-
-  return h('section', { class: 'card flat stack', id: 'sec-workspace-defaults' },
-    h('div', { class: 'row between' },
-      h('h2', { text: '新建作品默认策略' }),
-      recommendBtn),
-    h('div', { class: 'settings-fields' },
-      h('label', { class: 'field' }, h('span', { text: '新建作品默认协作节奏' }), presetSel)),
-    h('label', { class: 'setting-toggle-row policy-toggle' },
-      autoGrantBox,
-      h('span', { class: 'setting-toggle-text' },
-        h('b', { text: '新建作品默认沿用工作区模型并自动允许外发' }),
-        h('small', { text: '开启后，新作品可直接把材料发给默认云端工具。关闭后，每部作品单独授权。' }))));
 }
 
 export async function projectSettingsTab() {
-  const data = await api('/routing?projectId=' + encodeURIComponent(S.project.projectId));
-  const jump = (id, label) => h('button', { type: 'button', class: 'small chip', text: label,
-    onclick: () => document.getElementById(id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }) });
+  const pid = S.project.projectId;
+  const [data, prefs] = await Promise.all([api('/routing?projectId=' + encodeURIComponent(pid)), preferencesCard(pid)]);
   const toolsAlert = data.tools && !data.tools.ffmpegReady
     ? h('div', { class: 'why waiting_grant row between' },
-      h('span', { text: '本机尚未检测到完整的 FFmpeg / ffprobe（写剧本与出图不受影响，但抽帧审片与合片前需要补齐）。' }),
-      h('a', { class: 'btn small primary', href: '#/settings/routing', text: '去工具自检一键补齐' }))
+      h('span', { text: '审片和合片需要 FFmpeg 与 ffprobe，当前未全部就绪。' }),
+      h('a', { class: 'btn small', href: '#/settings/routing?section=local', text: '检查本机工具' }))
     : null;
-  return h('div', { class: 'stack' },
-    heading('项目设置', null, jump('sec-shot-options', '镜头策略'), jump('sec-preferences', '创作偏好'), jump('sec-routing', '模型与外发授权'), jump('project-location', '作品位置')),
-    toolsAlert,
-    shotOptionsCard(data.projectId, data.shotOptions, data.automationOptions, data.autonomy, data.policies),
-    await preferencesCard(S.project.projectId),
-    h('section', { class: 'stack', id: 'sec-routing' },
-      h('h2', { text: '模型覆盖与材料去向' }),
-      h('p', { class: 'muted', text: '本项目默认严格本地（除非已在全局开启新建默认自动授权）：云端或执行位置未知的工具需允许“哪一环节发给谁”。调用顺序：本次指定 → 项目覆盖 → 工作区默认。' }),
-      routingTable(data, 'project')),
-    projectLocationCard());
+  const models = h('section', { class: 'stack', id: 'sec-routing' },
+    h('p', { class: 'muted small', text: '在这里为本作品指定工具和外发范围。单次指定优先，其次是本作品设置，最后沿用工作区默认。' }),
+    routingTable(data, 'project'));
+  return h('div', { class: 'manage-settings stack' }, heading('项目设置'), toolsAlert,
+    settingsSections('项目设置', [
+      ['shots', '镜头策略', 'sliders', shotOptionsCard(data.projectId, data.shotOptions, data.automationOptions, data.autonomy, data.policies)],
+      ['preferences', '创作偏好', 'director', prefs],
+      ['models', '模型与外发授权', 'lock', models],
+      ['location', '作品位置', 'folder', projectLocationCard()]
+    ]));
+}
+
+function hostConnections(data) {
+  return h('div', { class: 'manage-settings stack' }, heading('宿主与连接'),
+    h('div', { class: 'host-list' },
+      data.hosts.length ? data.hosts.map(host => {
+        const online = data.online.includes(host.name);
+        const supported = host.report?.supports;
+        return h('article', { class: 'host-connection' },
+          h('div', { class: 'route-kind' }, icon('agents'), h('h2', { text: host.name }),
+            h('span', { class: 'badge ' + (online ? 'ok' : ''), text: online ? '在线' : '离线' })),
+          h('dl', { class: 'machine-facts' },
+            h('dt', { text: '客户端' }), h('dd', { text: host.client ? [host.client.title ?? host.client.name, host.client.version].filter(Boolean).join(' ') : '—' }),
+            h('dt', { text: '握手状态' }), h('dd', { text: host.advice || '待验证' }),
+            h('dt', { text: '执行能力' }), h('dd', { text: host.report ? [
+              host.report.executionLocation === 'local' ? '本机执行' : '云端',
+              supported?.sessionClaim ? '支持会话内领取' : '会话内领取待验证',
+              supported?.autoClaim ? '支持自动接单' : '自动接单待验证'
+            ].join(' · ') : '待验证' })));
+      }) : h('div', { class: 'empty', text: '还没有连接到本机的宿主。' })),
+    h('p', { class: 'muted small' }, '每个宿主使用独立凭据。要撤销连接，请在本机终端执行 ', h('code', { text: 'openbacklot host revoke <名称>' })));
 }
 
 export async function settingsView(r, frame) {
   let body;
   if (r.page === 'hosts') {
-    const data = await api('/hosts');
-    body = h('div', { class: 'stack' }, heading('宿主与连接'),
-      h('p', { class: 'muted', text: '每个宿主使用独立的本机凭据。撤销在命令行执行：openbacklot host revoke <名称>。' }),
-      h('div', { class: 'table-wrap' }, h('table', {},
-        h('thead', {}, h('tr', {}, ['宿主', '客户端', '握手', '能力', '在线'].map(t => h('th', { text: t })))),
-        h('tbody', {}, data.hosts.map(x => h('tr', {},
-          h('td', {}, h('b', { text: x.name })),
-          h('td', { class: 'small', text: x.client ? `${x.client.title ?? x.client.name} ${x.client.version ?? ''}` : '—' }),
-          h('td', { class: 'small', text: x.advice }),
-          h('td', { class: 'small', text: x.report ? `${x.report.executionLocation === 'local' ? '本机执行' : '云端'} · 会话内领取 ${x.report.supports.sessionClaim ? '✓' : '待验证'} · 自动接单 ${x.report.supports.autoClaim ? '✓' : '待验证'}` : '待验证' }),
-          h('td', {}, h('span', { class: 'badge ' + (data.online.includes(x.name) ? 'ok' : ''), text: data.online.includes(x.name) ? '在线' : '离线' }))))))));
+    body = hostConnections(await api('/hosts'));
   } else {
     const [routing, status] = await Promise.all([api('/routing'), api('/tools').catch(() => null)]);
-    let data = routing;
-    let verifiedTools = status?.repair ?? routing.tools;
-    const engines = engineCard(status?.engines);
-    const hostWrap = h('div', { class: 'stack' });
-    const renderRoutingPage = nextData => {
-      if (nextData) data = nextData;
-      hostWrap.replaceChildren(...[
-        routingTable(data, 'workspace'),
-        workspaceDefaultsCard(data, renderRoutingPage),
-        localToolsRepairCard(verifiedTools, result => { verifiedTools = result; }),
-        engines,
-        Object.keys(data.catalogs).length ? null : h('p', { class: 'muted small', text: '尚未收到宿主的模型目录。如需使用 Cindy 内置模型，请打开 OpenBacklot 插件设置页同步目录。' })
-      ].filter(Boolean));
-    };
-    renderRoutingPage(data);
-    body = h('div', { class: 'stack' }, heading('Agent 与媒体工具'),
-      h('p', { class: 'muted', text: 'OB 会自动选择可用工具。可在这里修改默认值，或直接告诉 Agent。单部作品可在项目设置中另选模型和调整外发授权。' }),
-      hostWrap);
+    const tools = status?.repair ?? routing.tools;
+    const models = h('div', { class: 'stack' });
+    const defaults = h('div');
+    function renderRoutingPage(data, replacement) {
+      models.replaceChildren(
+        h('div', { class: 'row between' },
+          h('p', { class: 'muted small', text: '设置工作区默认工具。单部作品可在项目设置中另选模型和管理外发授权。' }),
+          recommendTools(data, renderRoutingPage)),
+        replacement ?? routingTable(data, 'workspace', renderRoutingPage));
+      if (!Object.keys(data.catalogs).length) models.append(h('p', { class: 'muted small', text: '尚未收到宿主的模型目录。需要使用 Cindy 内置模型时，请在 OpenBacklot 插件设置中同步目录。' }));
+      defaults.replaceChildren(workspaceDefaultsCard(data, renderRoutingPage));
+    }
+    renderRoutingPage(routing);
+    body = h('div', { class: 'manage-settings stack' }, heading('Agent 与媒体工具'),
+      settingsSections('工作区工具设置', [
+        ['models', '工具与模型', 'models', models],
+        ['defaults', '新作品默认', 'sliders', defaults],
+        ['local', '本机工具', 'system', [localToolsRepairCard(tools), engineCard(status?.engines)]]
+      ]));
   }
   frame(r, [['设置'], [r.page === 'hosts' ? '宿主与连接' : 'Agent 与媒体工具']], body);
 }

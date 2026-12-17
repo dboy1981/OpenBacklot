@@ -1,12 +1,13 @@
-// OpenBacklot 工作台。外壳与页面结构参照 aiduanju 后台；与 MCP 共用同一套用例（同源 HTTP）。
+// OpenBacklot 工作台。与 MCP 共用同一套用例（同源 HTTP）。
 // 无框架；全部节点由 h() 生成，事件用 addEventListener，不写行内脚本与行内样式（CSP）。
 
 import {
   $, S, h, icon, preferences, api, opId, fileBase64, short, when, toast, clickable, showError, act,
   KIND, PRIMARY_TABS, TABS, STATE, SOURCE, USE_LABEL, WAIT_TONE, scopeLabel, textOf, route, go, mediaUrl,
-  confirmDialog, formDialog, heading, moreMenu, episodePicker, checksBar, warningGroups, boardFixInstructions,
+  confirmDialog, formDialog, heading, moreMenu, checksBar, warningGroups, boardFixInstructions,
   modKey, pathJoin, copyText, fieldLabel, formatContextMention
 } from './dom.js';
+import { projectGallery, isFavorite, rememberStill } from './project-gallery.js';
 import { studioView } from './studio-view.js';
 import { importWizard } from './import-wizard.js';
 import { openBatchUploadDialog } from './batch-upload.js';
@@ -104,20 +105,18 @@ const brandIcon = () => h('img', { class: 'brand-icon', src: '/favicon.svg', alt
 
 function sidebar(r) {
   const closeMobile = () => { if (narrowScreen.matches) setMobileSidebar(false); };
-  const link = (href, label, ic, current, count, { countTone = '', stepNum = null, extraClass = '' } = {}) => h('a', {
+  const link = (href, label, ic, current, count, { countTone = '', extraClass = '' } = {}) => h('a', {
     class: 'sb-link' + (extraClass ? ' ' + extraClass : ''),
     href,
     'aria-current': current ? 'page' : null,
-    title: label,
+    title: label, 'aria-label': label,
     onclick: closeMobile
   },
     icon(ic),
-    stepNum ? h('span', { class: 'sb-step-num', text: stepNum }) : null,
     h('span', { class: 'sb-label', text: label }),
     count != null ? h('span', { class: 'count' + (countTone ? ' ' + countTone : ''), text: String(count) }) : null);
   const groups = [];
-  const dramaCount = S.projects.filter(p => p.mode !== 'edit').length;
-  const studioCount = S.projects.length;
+  const favorites = S.projects.filter(p => p.mode !== 'edit' && p.available && isFavorite(p.projectId));
   if (r.view === 'project' && S.project) {
     const pid = S.project.projectId;
     const badges = S.project.tabBadges ?? {};
@@ -126,12 +125,12 @@ function sidebar(r) {
       h('span', { class: 'sb-project-name', title: S.project.title, text: S.project.title })));
     groups.push(h('div', { class: 'sb-group sb-stage-group' },
       h('div', { class: 'sb-group-label', text: '创作主线' }),
-      stageLinks(r).map(({ tab, label, glyph, href, current }, idx) => {
+      stageLinks(r).map(({ tab, label, glyph, href, current }) => {
         const b = badges[tab];
         return link(
           href, label, glyph, current,
           b?.count || null,
-          { countTone: b?.tone || '', stepNum: String(idx + 1).padStart(2, '0'), extraClass: 'sb-stage-link' }
+          { countTone: b?.tone || '', extraClass: 'sb-stage-link' }
         );
       })));
     if (S.project.mode !== 'edit') groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: '制片管理' }),
@@ -145,10 +144,13 @@ function sidebar(r) {
       link('#/settings/routing', '工具与宿主', 'models', false)));
   } else {
     groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: '工作台' }),
-      link('#/', '剧集作品', 'home', r.view === 'home', dramaCount || null),
-      link('#/studio', '视频 Studio', 'studio', r.view === 'studio', studioCount || null),
+      link('#/', '剧集作品', 'home', r.view === 'home'),
+      link('#/studio', '视频 Studio', 'studio', r.view === 'studio'),
       link('#/library', '全局资源库', 'assets', r.view === 'library')));
-    groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: '设置' }),
+    if (favorites.length) groups.push(h('div', { class: 'sb-group sb-favorites' },
+      h('div', { class: 'sb-group-label', text: '已收藏' }),
+      favorites.map(p => link(`#/p/${encodeURIComponent(p.projectId)}/board/1`, p.title, 'star', false))));
+    groups.push(h('div', { class: 'sb-group sb-config' }, h('div', { class: 'sb-group-label', text: '设置' }),
       link('#/settings/routing', 'Agent 与媒体工具', 'models', r.view === 'settings' && r.page === 'routing'),
       link('#/settings/hosts', '宿主与连接', 'agents', r.view === 'settings' && r.page === 'hosts')));
   }
@@ -156,93 +158,51 @@ function sidebar(r) {
     h('div', { class: 'sb-brand-row' },
       h('a', { class: 'sb-brand', href: '#/', 'aria-label': 'OpenBacklot 作品首页', onclick: closeMobile },
         brandIcon(),
-        h('span', { class: 'sb-brand-text' }, h('strong', { text: 'OpenBacklot' }), h('small', { text: '开放片场' }))),
+        h('strong', { class: 'sb-brand-text', text: 'OpenBacklot' })),
       h('button', { class: 'ui-ghost-btn sidebar-close', 'aria-label': '关闭导航', onclick: closeMobile }, icon('close'))),
     h('nav', { class: 'sb-nav' }, groups),
     h('div', { class: 'sb-foot' },
-      h('span', { text: S.me?.canApprove ? '本机用户' : '' }),
-      h('span', { text: ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname) ? '仅本机 127.0.0.1' : `局域网 · ${location.host}` })));
+      icon('system'), h('span', { text: ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(location.hostname)
+        ? (S.me?.canApprove ? '本机工作区' : '本机访问') : `局域网 · ${location.host}` })));
 }
 
-function episodeRail(r) {
-  if (r.view !== 'project' || !S.project) return null;
-  if (!['story', 'script', 'board', 'final'].includes(r.tab)) return null;
-  const pid = S.project.projectId;
-  const epTab = r.tab === 'script' ? 'story' : r.tab;
-  const rawEps = S.project.episodeNumbers?.length ? S.project.episodeNumbers : [r.episode || 1];
-  const eps = [...new Set([...rawEps, r.episode || 1])].sort((a, b) => a - b);
-  const maxEp = Math.max(1, ...eps);
-  let compact = preferences.getItem('openbacklot.epRail') === 'compact';
-
-  const listEl = h('div', { class: 'ep-rail-list', role: 'list' });
-  const items = eps.map(ep => {
-    const code = ep < 100 ? String(ep).padStart(2, '0') : String(ep);
-    const active = ep === (r.episode || 1);
-    const item = h('a', {
-      class: 'ep-rail-item',
-      role: 'listitem',
-      href: `#/p/${pid}/${epTab}/${ep}`,
-      'aria-current': active ? 'page' : null,
-      title: `第 ${ep} 集`,
-      'data-ep': String(ep)
-    },
-      h('span', { class: 'ep-rail-num', text: code }),
-      h('span', { class: 'ep-rail-label', text: `第 ${ep} 集` }));
-    return { ep, item };
+function episodeSwitcher(r) {
+  if (!S.project || !['story', 'script', 'board', 'final'].includes(r.tab)) return null;
+  const current = r.episode || 1;
+  const numbers = [...new Set([...(S.project.episodeNumbers ?? []), current])].sort((a, b) => a - b);
+  const index = numbers.indexOf(current);
+  const routeTo = n => `#/p/${encodeURIComponent(S.project.projectId)}/${r.tab === 'script' ? 'story' : r.tab}/${n}`;
+  const step = (n, label, glyph) => h('button', { type: 'button', class: 'ui-ghost-btn', disabled: !n,
+    title: label, 'aria-label': label, onclick: () => go(routeTo(n)) }, icon(glyph));
+  const entries = numbers.map(n => h('a', { href: routeTo(n), 'aria-current': n === current ? 'page' : null,
+    text: `第 ${n} 集` }));
+  const filter = h('input', { type: 'search', inputmode: 'numeric', placeholder: '输入集号跳转', 'aria-label': '筛选或跳转分集' });
+  const list = h('div', { class: 'ep-list' }, entries);
+  const reset = () => {
+    filter.value = '';
+    for (const entry of entries) entry.hidden = false;
+  };
+  filter.addEventListener('input', () => {
+    const q = filter.value.replace(/[^0-9]/g, '');
+    entries.forEach((entry, i) => { entry.hidden = !String(numbers[i]).includes(q); });
   });
-  listEl.append(...items.map(x => x.item));
-
-  const searchInput = h('input', {
-    class: 'ep-rail-search',
-    type: 'search',
-    placeholder: '筛选或输入集号回车…',
-    'aria-label': '筛选或跳转分集'
-  });
-  searchInput.addEventListener('input', () => {
-    const q = searchInput.value.trim().replace(/^第|集$/g, '');
-    for (const { ep, item } of items) {
-      item.hidden = Boolean(q) && !String(ep).includes(q) && !`第${ep}集`.includes(q);
-    }
-  });
-  searchInput.addEventListener('keydown', e => {
+  filter.addEventListener('keydown', e => {
     if (e.key !== 'Enter' || e.isComposing) return;
-    const num = Number(searchInput.value.trim().replace(/[^\d]/g, ''));
-    if (num >= 1 && Number.isFinite(num)) {
-      e.preventDefault();
-      go(`#/p/${pid}/${epTab}/${num}`);
-    }
+    const n = Number(filter.value.trim().replace(/^第|集$/g, ''));
+    if (Number.isSafeInteger(n) && n > 0) { e.preventDefault(); menu.open = false; go(routeTo(n)); }
   });
-
-  const toggleBtn = h('button', {
-    type: 'button',
-    class: 'ep-rail-toggle',
-    title: compact ? '展开分集栏' : '缩略分集栏',
-    'aria-label': compact ? '展开分集栏' : '缩略分集栏',
-    onclick: () => {
-      compact = !compact;
-      preferences.setItem('openbacklot.epRail', compact ? 'compact' : 'expanded');
-      rail.dataset.compact = String(compact);
-      const bodyWrap = rail.closest('.studio-body');
-      if (bodyWrap) bodyWrap.dataset.epCompact = String(compact);
-      toggleBtn.title = compact ? '展开分集栏' : '缩略分集栏';
-      toggleBtn.setAttribute('aria-label', toggleBtn.title);
-    }
-  }, icon('panel'));
-
-  const rail = h('aside', { class: 'episode-rail', 'aria-label': '分集切换', 'data-compact': String(compact) },
-    h('div', { class: 'ep-switch-mobile' }, episodePicker(r, eps, epTab, {}, { inline: true })),
-    h('div', { class: 'ep-rail-head' },
-      h('span', { class: 'ep-rail-title' }, '分集切换', h('span', { class: 'ep-rail-count', text: `${eps.length}` })),
-      toggleBtn),
-    h('div', { class: 'ep-rail-search-wrap' }, searchInput),
-    listEl,
-    h('div', { class: 'ep-rail-foot' },
-      h('a', {
-        class: 'btn small ep-rail-add',
-        href: `#/p/${pid}/${epTab}/${maxEp + 1}`,
-        title: `新建第 ${maxEp + 1} 集`
-      }, icon('plus'), h('span', { class: 'ep-rail-add-text', text: `新建第 ${maxEp + 1} 集` }))));
-  return rail;
+  const menu = h('details', { class: 'ui-menu ep-menu' },
+    h('summary', { class: 'btn small', title: '切换分集' }, `第 ${current} 集`, icon('down')),
+    h('div', { class: 'ui-menu-panel' }, filter, list,
+      h('a', { href: routeTo(numbers.at(-1) + 1), class: 'ep-add' }, icon('plus'), `新建第 ${numbers.at(-1) + 1} 集`)));
+  menu.addEventListener('toggle', () => {
+    if (!menu.open) return;
+    reset();
+    list.scrollTop = entries[index].offsetTop - list.clientHeight / 2;
+    if (!narrowScreen.matches) filter.focus({ preventScroll: true });
+  });
+  return h('nav', { class: 'episode-switch', 'aria-label': '分集切换' },
+    step(numbers[index - 1], '上一集', 'prev'), menu, step(numbers[index + 1], '下一集', 'chevron'));
 }
 
 function liveLabel() {
@@ -277,7 +237,7 @@ function togglePinPanel() {
   refreshPanel();
 }
 
-function header(crumbs) {
+function header(crumbs, switcher) {
   const shell = () => $('.ws-shell');
   const toggle = () => {
     const sh = shell();
@@ -288,14 +248,14 @@ function header(crumbs) {
   };
   const trail = [];
   crumbs.forEach(([label, href], i) => {
-    if (i) trail.push(h('span', { class: 'sep', text: '/' }));
+    if (i) trail.push(icon('chevron'));
     trail.push(href ? h('a', { href, title: label, text: label }) : h('span', { text: label }));
   });
   const liveNode = S.project && S.project.mode!=='edit'
     ? h('button', {
       type: 'button',
       class: 'live-pill' + (S.panelSummary?.blocked ? ' bad' : S.panelSummary?.active ? ' info' : S.liveOnline ? ' on' : ''),
-      id: 'live', 'aria-expanded': String(S.drawerOpen), 'aria-controls': 'activity-drawer',
+      id: 'live', 'aria-label': '任务动态 · ' + liveLabel(), 'aria-expanded': String(S.drawerOpen), 'aria-controls': 'activity-drawer',
       title: '查看进行中的任务、Agent 与素材生成',
       onclick: () => toggleActivityDrawer()
     }, h('span', { class: 'dot' }), h('span', { text: liveLabel() }))
@@ -304,33 +264,35 @@ function header(crumbs) {
     h('button', { class: 'ui-ghost-btn sidebar-toggle', 'aria-controls': 'workspace-nav', onclick: toggle }, icon('panel')),
     h('span', { class: 'ws-header-sep' }),
     h('nav', { class: 'ws-crumbs', 'aria-label': '位置' }, trail),
-    h('span', { class: 'spacer' }),
+    switcher, h('span', { class: 'spacer' }),
     liveNode,
-    h('button', { class: 'ws-search', 'aria-label': '搜索作品与页面', onclick: openPalette }, icon('search'), h('span', { text: '搜索作品与页面' }), h('kbd', { text: modKey })),
+    h('button', { class: 'ws-search', 'aria-label': '搜索作品与页面', onclick: openPalette }, icon('search'), h('span', { text: '搜索' }), h('kbd', { text: modKey })),
     themeMenu());
 }
 
-function frame(r, crumbs, body, { statusBar = null, epRail = null } = {}) {
+function frame(r, crumbs, body, { statusBar = null, switcher = null } = {}) {
   const collapsed = preferences.getItem('openbacklot.sidebar') === 'collapsed';
-  const epCompact = epRail ? epRail.dataset.compact === 'true' : false;
   const app = $('#app');
   const mobileTabs = r.view === 'project' && S.project
     ? h('nav', { class: 'mobile-stages', 'aria-label': '创作主线' },
       stageLinks(r).map(({ href, current, label, glyph }) => h('a', { href, 'aria-current': current ? 'page' : null }, icon(glyph), label)))
     : null;
-  app.replaceChildren(h('div', { class: 'ws-shell', 'data-sidebar': collapsed ? 'collapsed' : 'expanded' },
+  app.replaceChildren(h('div', { class: 'ws-shell', 'data-view': r.view, 'data-sidebar': collapsed ? 'collapsed' : 'expanded' },
     sidebar(r),
     h('div', { class: 'ws-backdrop', onclick: resetSidebar }),
     h('div', { class: 'ws-main' },
-      header(crumbs), mobileTabs,
+      header(crumbs, switcher), mobileTabs,
       h('div', { class: 'activity', id: 'activity' }),
       statusBar,
-      h('div', { class: 'studio-body' + (epRail ? ' has-ep-rail' : ''), 'data-ep-compact': epRail ? String(epCompact) : null },
-        epRail,
-        h('div', { class: 'content' }, h('main', {}, body))))));
+      h('div', { class: 'content' }, h('main', {}, body)))));
   syncSidebar();
-  const active = $('.ep-rail-item[aria-current="page"]');
-  if (active?.offsetHeight) active.closest('.ep-rail-list').scrollTop = Math.max(0, active.offsetTop - 120);
+}
+
+function refreshSidebar() {
+  const nav = $('#workspace-nav');
+  if (!nav) return;
+  nav.replaceWith(sidebar(route()));
+  syncSidebar();
 }
 
 async function quickDirectorNoteDialog({ episode = 1, seq = null, shotId = null, asset = null, defaultAction = 'retake_video', defaultNote = '' } = {}) {
@@ -392,16 +354,16 @@ async function runAnimaticPreview(episode = 1, buttonEl = null) {
 }
 
 async function quickStartDialog() {
-  const form = await formDialog('一句话极速开新片', [
-    { name: 'prompt', label: '你想拍什么？直接说一句话（自动起名、建目录）', type: 'textarea', required: true, placeholder: '例如：雨夜末班电车，售票员捡到一张明天日期的车票，拍一集一分钟悬疑短剧' },
-    { name: 'title', label: '自定义片名（可留空自动提取）' },
+  const form = await formDialog('新建作品', [
+    { name: 'prompt', label: '故事灵感', type: 'textarea', required: true, placeholder: '例如：雨夜末班电车，售票员捡到一张明天日期的车票，拍一集一分钟悬疑短剧' },
+    { name: 'title', label: '片名', placeholder: '留空自动起名' },
     { name: 'preset', label: '协作节奏', type: 'select', value: '', options: [
-      ['', '建好后再选'],
+      ['', '沿用工作区默认协作与授权设置'],
       ['one_click_auto', '全自动导演：0 中途确认，整片盲看后直出成片'],
       ['managed_fast', '联合导演（推荐）：仅开拍前 1 次定调，之后自动出片'],
       ['precision_control', '专业制作：每一步文字稿和每一镜均由我采纳']
     ] }
-  ], '立即建项并开始');
+  ], '创建并开始制作');
   if (!form?.prompt?.trim()) return;
   try {
     const res = await api('/projects/quick-create', {
@@ -417,14 +379,16 @@ async function quickStartDialog() {
 function openPalette() {
   $('dialog.command-palette')?.remove();
   const items = [
-    ['快捷操作', '一句话极速开新片…', 'action:quick_create'],
-    ['导航', '作品', '#/'],
+    ['快捷操作', '新建作品…', 'action:quick_create'],
+    ['导航', '剧集作品', '#/'],
+    ['导航', '视频 Studio', '#/studio'],
     ['导航', '全局资源库', '#/library'],
     ['导航', 'Agent 与媒体工具', '#/settings/routing'],
     ['导航', '宿主与连接', '#/settings/hosts']
   ];
-  for (const p of S.projects) items.push(['作品', p.title, `#/p/${p.projectId}/plan`]);
+  for (const p of S.projects) if (p.available) items.push(['作品', p.title, p.mode === 'edit' ? `#/studio/${p.projectId}` : `#/p/${p.projectId}/plan`]);
   if (S.project) {
+    items.push([S.project.title, '在视频 Studio 编辑', `#/studio/drama/${S.project.projectId}/${route().episode || 1}`]);
     for (const [tab, label] of TABS) items.push([S.project.title, label, `#/p/${S.project.projectId}/${tab}`]);
     items.push([S.project.title, '开局规划引导', `#/p/${S.project.projectId}/kickoff`]);
   }
@@ -845,8 +809,6 @@ async function refreshPanel() {
 }
 
 // ── 页面：首页 ─────────────────────────────────────────────────────────
-let homeLayout = preferences.getItem('openbacklot.homeLayout') === 'list' ? 'list' : 'grid';
-let homeFilter = '';
 let lastHomeSnapshot = null;
 async function homeView(r, quiet = false) {
   const [data, ws, tmpls, taskList] = await Promise.all([
@@ -869,88 +831,11 @@ async function homeView(r, quiet = false) {
     await api('/workspace', { method: 'POST', body: { path: rootForm.elements.path.value.trim() || null } }); render();
   }); });
   const rootCard = h('details', { class: 'workspace-folder', 'data-keep': 'workspace-root' },
-    h('summary', {}, icon('folder'), '默认作品目录', h('span', { title: ws.projectsRoot, text: ws.projectsRoot }), icon('chevron')),
+    h('summary', {}, icon('folder'), '默认作品目录', h('span', { title: ws.projectsRoot, text: ws.isDefault ? '系统默认' : ws.projectsRoot.split(/[\\/]/).filter(Boolean).at(-1) || ws.projectsRoot }), icon('chevron')),
     h('div', { class: 'stack' },
-      h('p', { class: 'muted small', text: '未指定文件夹时，新作品将保存在这里的同名文件夹中。请选用 OpenBacklot 程序目录以外的位置。' }),
+      h('p', { class: 'muted small', text: '新作品默认保存在这里的同名文件夹中。请选用 OpenBacklot 程序目录以外的位置。' }),
       rootForm));
-  const posterTone = seed => {
-    let hash = 0;
-    for (const ch of String(seed || '')) hash = ((hash << 5) - hash + ch.charCodeAt(0)) | 0;
-    return `tone-${Math.abs(hash) % 6}`;
-  };
-  const planBadgeOf = p => {
-    if (!p.available) return { text: '目录离线', cls: '' };
-    const st = p.activePlan?.state;
-    if (st === 'running') return { text: '拍摄中', cls: 'is-running' };
-    if (st === 'paused') return { text: '已暂停', cls: 'is-paused' };
-    if (st === 'completed') return { text: '已完成', cls: 'is-running' };
-    return { text: '筹备中', cls: '' };
-  };
   const dramaData = data.filter(p => p.mode !== 'edit');
-  const list = h('div', { class: 'project-grid', 'data-layout': homeLayout }, dramaData.map(p => {
-    const badge = planBadgeOf(p);
-    const last = p.lastActiveAt || p.opened;
-    const time = last ? new Date(last).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-    const board = `#/p/${p.projectId}/board/1`;
-    const plan = `#/p/${p.projectId}/plan`;
-    const more = moreMenu([
-      h('div', { class: 'project-location small muted' }, h('b', { text: p.title }), h('div', { text: p.path })),
-      p.available ? h('button', { text: '设为样板', onclick: () => saveTemplateDialog(p) }) : null,
-      p.available ? h('button', { text: '迁移位置', onclick: () => moveDialog(p) }) : null,
-      h('button', { class: 'danger', text: p.available ? '删除作品' : '从列表移除', onclick: () => deleteDialog(p) })
-    ], '作品操作');
-    const status = p.available ? (p.checkpointSummary || p.activePlan?.title) : '找不到原文件夹 · ' + p.path;
-    return h('article', { class: 'project-card' },
-      h(p.available ? 'a' : 'div', { class: 'project-main', href: p.available ? board : null, title: p.title },
-        h('span', { class: 'project-cover ' + posterTone(p.title || p.projectId), 'aria-hidden': 'true', text: Array.from(p.title || '?')[0] }),
-        h('div', { class: 'project-info' },
-          h('h3', { class: 'project-card-title', text: p.title }),
-          h('div', { class: 'project-meta' },
-            h('span', { class: 'project-state ' + badge.cls }, h('i', { class: 'dot' }), badge.text),
-            time ? h('time', { title: when(last), text: time }) : null))),
-      more,
-      status ? h('div', { class: 'project-card-status', title: status, text: status }) : null,
-      h('div', { class: 'project-card-foot' }, p.available ? [
-        h('a', { href: board }, icon('board'), '进入分镜'),
-        h('a', { href: plan }, icon('production'), '制片进度')
-      ] : h('button', { class: 'link', onclick: () => openProjectDialog() }, icon('folder'), '重新打开作品')));
-  }));
-  const noMatch = h('div', { class: 'empty no-match', hidden: true }, '没有匹配的剧集作品',
-    h('button', { class: 'link', text: '清除筛选', onclick: () => { search.value = ''; filterProjects(); search.focus(); } }));
-  const count = h('span', { class: 'home-count', 'aria-live': 'polite' });
-  const search = h('input', { type: 'search', 'aria-label': '筛选作品', placeholder: '筛选剧集作品', value: homeFilter });
-  function filterProjects() {
-    homeFilter = search.value;
-    const query = homeFilter.trim().toLocaleLowerCase();
-    let matched = 0;
-    dramaData.forEach((p, index) => {
-      const show = !query || p.title.toLocaleLowerCase().includes(query);
-      list.children[index].hidden = !show;
-      if (show) matched++;
-    });
-    count.textContent = query ? `${matched} / ${dramaData.length}` : String(dramaData.length);
-    noMatch.hidden = matched > 0 || !dramaData.length;
-    list.hidden = !matched;
-  }
-  search.addEventListener('input', filterProjects);
-  filterProjects();
-  const viewSwitch = h('div', { class: 'view-seg home-layout', role: 'group', 'aria-label': '作品布局' },
-    [['grid', '卡片视图'], ['list', '列表视图']].map(([value, label]) =>
-      h('button', { type: 'button', 'aria-label': label, title: label, 'aria-pressed': String(value === homeLayout),
-        onclick: e => {
-          homeLayout = value;
-          preferences.setItem('openbacklot.homeLayout', value);
-          list.dataset.layout = value;
-          for (const btn of viewSwitch.children) btn.setAttribute('aria-pressed', String(btn === e.currentTarget));
-        }
-      }, icon(value))));
-  const projectsSection = h('section', { class: 'home-section' },
-    h('div', { class: 'home-section-head' },
-      h('h2', {}, '最近剧集', count),
-      dramaData.length ? h('div', { class: 'home-tools' }, h('label', { class: 'project-search' }, icon('search'), search), viewSwitch) : null),
-    dramaData.length ? [list, noMatch] : h('div', { class: 'empty project-empty' },
-      brandIcon(), h('b', { text: '第一部剧集作品会出现在这里' }),
-      h('p', { text: '写下一句灵感，或从下方样板开始改编；视频剪辑请进入左侧「视频 Studio」。' })));
   const pending = tasks.length ? h('div', { class: 'studio-list' }, tasks.map(t => h('a', { class: 'studio-row', href: `#/p/${t.projectId}/plan` },
     h('span', { class: 'studio-meta' }, h('b', { text: `${t.projectTitle} · ${KIND[t.kind]?.label ?? t.kind}${t.episode ? ' · 第 ' + t.episode + ' 集' : ''}` }),
       h('small', { text: t.waiting?.message ?? '' })),
@@ -1118,27 +1003,17 @@ async function homeView(r, quiet = false) {
       go(`#/p/${p.projectId}/kickoff`);
     } catch (error) { showError(error); }
   };
-  const quickBar = h('form', { class: 'home-quickbar' },
-    icon('spark'),
-    h('input', { name: 'prompt', required: true, 'aria-label': '短剧灵感', autocomplete: 'off', placeholder: '写下你的故事灵感…' }),
-    h('button', { type: 'submit', class: 'primary', text: '创建作品' }));
-  quickBar.addEventListener('submit', e => { e.preventDefault(); act(e.submitter, async () => {
-    const prompt = quickBar.elements.prompt.value.trim();
-    if (!prompt) throw new Error('请输入一句话创意');
-    const p = await api('/projects/quick-create', { method: 'POST', body: { prompt } });
-    toast(`已极速创建《${p.title}》`);
-    go(`#/p/${p.projectId}/plan`);
-  }); });
-  const heroCard = h('section', { class: 'home-hero-card' },
-    h('h1', { text: '今天想拍什么？' }),
-    quickBar,
-    h('div', { class: 'home-quick-actions' },
-      h('a', { class: 'btn', href: '#/studio' }, icon('studio'), '进入视频 Studio'),
-      h('button', { type: 'button', onclick: createImportDialog }, icon('upload'), '导入剧本'),
-      h('button', { type: 'button', onclick: openProjectDialog }, icon('folder'), '打开本地作品')));
-  frame(r, [['作品']], h('div', { class: 'home' },
-    heroCard,
-    pending ? h('details', { class: 'home-pending', 'data-keep': 'pending-tasks', open: tasks.length <= 2 },
+  const projectsSection = projectGallery(dramaData, {
+    onTemplate: saveTemplateDialog, onMove: moveDialog, onDelete: deleteDialog,
+    onOpen: openProjectDialog, onFavorite: refreshSidebar
+  });
+  const actions = h('div', { class: 'home-actions' },
+    h('button', { type: 'button', class: 'quiet', title: '打开本地作品', onclick: openProjectDialog }, icon('folder'), '打开本地作品'),
+    h('button', { type: 'button', class: 'quiet', onclick: createImportDialog }, icon('upload'), '导入剧本'),
+    h('button', { type: 'button', class: 'primary', onclick: quickStartDialog }, icon('plus'), '新建作品'));
+  frame(r, [['工作台']], h('div', { class: 'home' },
+    h('header', { class: 'home-head' }, h('h1', { text: '剧集作品' }), actions),
+    pending ? h('details', { class: 'home-pending', 'data-keep': 'pending-tasks' },
       h('summary', {}, icon('production'), '在途与待处理', h('span', { class: 'home-count', text: String(tasks.length) }), icon('chevron')), pending) : null,
     projectsSection, templatesSection, rootCard));
 }
@@ -1147,7 +1022,7 @@ async function homeView(r, quiet = false) {
 function homeInteracting() {
   const form = $('.root-form');
   const path = form?.elements.path;
-  return Boolean($('.home-quickbar input')?.value || (path && path.value !== path.defaultValue) ||
+  return Boolean((path && path.value !== path.defaultValue) ||
     $('.ws-shell[data-mobile-open="true"], dialog[open], .ui-menu[open]') ||
     document.activeElement?.closest('.ws-shell'));
 }
@@ -1214,6 +1089,16 @@ async function guideDialog(kind) {
   document.body.append(dialog); dialog.showModal();
 }
 
+function storyNavigation(r) {
+  const links = [['story', '分集剧本', 'script'], ['outline', '故事大纲', 'outline'], ['director', '导演设定', 'director'], ['originals', '原始文稿', 'original']];
+  const active = r.tab === 'script' ? 'story' : r.tab;
+  return h('nav', { class: 'story-nav', 'aria-label': '故事与剧本' },
+    links.map(([tab, label, glyph]) => h('a', {
+      href: `#/p/${encodeURIComponent(r.id)}/${tab}/${r.episode || 1}`,
+      'aria-current': active === tab ? 'page' : null
+    }, icon(glyph), label)));
+}
+
 async function contentPage(r, kind, { title, renderAccepted, episodes, preloadedContent = null } = {}) {
   const episode = KIND[kind].episode ? r.episode : null;
   const pid = S.project.projectId;
@@ -1229,8 +1114,8 @@ async function contentPage(r, kind, { title, renderAccepted, episodes, preloaded
   const versionsEl = versionsPanel(content, { kind, onChanged: reload, render: renderAccepted ? rev => renderAccepted(rev, content, originalsData) : null });
   const versionsDrawer = h('details', { class: 'versions-drawer', 'data-keep': `versions-${kind}`, open: Boolean(!acc || candidates.length) },
     h('summary', {},
-      h('span', { text: `版本与候选（${content.revisions?.length ?? 0}）` }),
-      h('span', { class: 'small muted', text: candidates.length ? `${candidates.length} 个待审核` : '查看历史版本与差异对照' })),
+      icon('chevron'), h('span', { text: `版本记录 · ${content.revisions?.length ?? 0}` }),
+      h('span', { class: 'small muted', text: candidates.length ? `${candidates.length} 个待审核` : '对比改动' })),
     versionsEl);
   const pendingBanner = pendingCandidateBanner({
     pid, kind, acc, content, candidates, latestRev, onChanged: reload,
@@ -1247,20 +1132,23 @@ async function contentPage(r, kind, { title, renderAccepted, episodes, preloaded
   const hasShots = Boolean((acc ?? latestRev)?.value?.shots?.length);
   const edit = async () => { if (await editContent(kind, episode, content)) reload(); };
   const uploadBatch = () => openBatchUploadDialog({ project: S.project, mode: kind, episode: episode ?? 1, onDone: reload }).catch(showError);
-  const boardActions = kind === 'storyboard' ? [
-    h('button', { type: 'button', class: 'small', title: '用定妆和分镜卡配合本机配音预看节奏', text: '🎞 0 费用动态故事板', onclick: e => runAnimaticPreview(episode ?? 1, e.currentTarget) }),
-    h('button', { type: 'button', class: 'small', text: '批量传镜素材', onclick: uploadBatch })
-  ] : [];
+  const isBoard = kind === 'storyboard';
+  const storyPage = ['episode', 'director', 'outline'].includes(kind);
+  const boardPreview = isBoard ? h('button', {
+    type: 'button', title: '🎞 0 费用动态故事板 · 用定妆和分镜卡配合本机配音预看节奏',
+    onclick: e => runAnimaticPreview(episode ?? 1, e.currentTarget)
+  }, icon('play'), '动态故事板') : null;
   const headBar = h('header', { class: 'page-heading content-heading' + (kind === 'storyboard' ? ' storyboard-heading' : '') },
     h('div', { class: 'page-head-title' },
       h('h1', {}, title, stateLabel ? h('span', { class: 'badge ' + stateTone, text: stateLabel }) : null),
       episodes ?? null),
     h('div', { class: 'toolbar' },
-      boardActions.length && hasShots ? h('div', { class: 'toolbar-group' }, boardActions) : null,
-      kind === 'assets' ? h('button', { type: 'button', text: '批量配图/音频', onclick: uploadBatch }) : null,
-      h('button', { class: 'primary', text: acc ? '请 Agent 修改' : '请 Agent 写', onclick: () => askAgent(kind, episode) }),
+      isBoard && hasShots ? h('a', { class: 'btn', href: `#/studio/drama/${encodeURIComponent(pid)}/${episode}`, title: '编辑本集时间轴、镜头与配乐' }, icon('studio'), '视频 Studio') : null,
+      kind === 'assets' ? h('button', { type: 'button', onclick: uploadBatch }, icon('upload'), '批量导入') : null,
+      h('button', { class: 'primary', onclick: () => askAgent(kind, episode) }, icon('spark'), acc ? '请 Agent 修改' : '请 Agent 起草'),
       moreMenu([
-        ...(!hasShots ? boardActions : []),
+        boardPreview,
+        isBoard ? h('button', { type: 'button', onclick: uploadBatch }, icon('upload'), '批量上传镜头素材') : null,
         h('button', { text: '手动编辑 JSON/全文', onclick: edit }),
         OWN_DIRECT.has(kind) ? h('button', { text: '上传本地文件', onclick: async () => { if (await uploadContent(kind, episode, content)) reload(); } }) : null,
         shownAssets && acc ? exportLink('zip', '导出设定与已采纳素材（ZIP）') : null,
@@ -1281,13 +1169,14 @@ async function contentPage(r, kind, { title, renderAccepted, episodes, preloaded
       : h('div', { class: 'empty content-empty' },
         icon(KIND[kind].icon),
         h('h2', { text: `还没有${kindLabel}` }),
-        h('p', { text: '可以请 Agent 起草，也可以自己编写。' }),
-        h('button', { text: '手动编写', onclick: edit })));
+        h('p', { text: '从已有内容开始，或请 Agent 起草第一版。' }),
+        h('button', { onclick: edit }, icon('plus'), '手动编写')));
   if (detailView) {
-    return h('div', { class: 'stack' }, pendingBanner, renderedBody);
+    return h('div', { class: 'stack production-page' }, pendingBanner, renderedBody);
   }
-  return h('div', { class: 'stack' },
+  return h('div', { class: 'stack production-page', 'data-kind': kind },
     headBar,
+    storyPage ? storyNavigation(r) : null,
     pendingBanner,
     kind === 'storyboard' ? checksBar(acc ? content.checks : latestRev?.checks, boardCheckActions(episode, (acc ?? latestRev)?.id)) : checksBar(content.checks, {
       onFixAgent: errors => askAgent(kind, episode, {
@@ -1399,8 +1288,6 @@ function assetsView(rev, content, { media } = {}) {
     const openInlineAssetMedia = (_n, opts = {}) => openAssetDetail(a.name, { mode: 'media', use: opts.use ?? null });
     const thumb = canMedia ? assetThumb(media, a.name, openInlineAssetMedia) : null;
     const entry = canMedia ? media.assets.find(x => x.name === a.name) : null;
-    const portraitUse = entry?.uses?.portrait;
-    const portraitMedia = portraitUse ? acceptedOf(portraitUse) ?? latestOf(portraitUse) : null;
     const voiceMedia = entry?.uses?.voice_sample ? acceptedOf(entry.uses.voice_sample) ?? latestOf(entry.uses.voice_sample) : null;
 
     let bodyContent;
@@ -1453,8 +1340,7 @@ function assetsView(rev, content, { media } = {}) {
       const refPane = h('aside', { class: 'detail-ref-pane' },
         h('div', { class: 'row between' },
           h('b', { text: a.type === 'style' ? '画风参考说明' : '形象、多视图与声音参考' }),
-          thumb ? h('button', { type: 'button', class: 'small primary', text: '打开形象/语音工作区', onclick: () => openAssetDetail(a.name, { mode: 'media' }) }) : null),
-        portraitMedia ? h('div', { class: 'detail-media-preview' }, mediaElement(portraitMedia, { controls: true })) : null,
+          thumb ? h('button', { type: 'button', class: 'small', text: '管理素材', onclick: () => openAssetDetail(a.name, { mode: 'media' }) }) : null),
         thumb ? thumb : h('p', { class: 'muted small', text: a.type === 'style' ? '全局风格条目无需单独生图，将作为全剧出图/出片的统一样式约束。' : '当前仅展示设定文字，采纳设定库后可生成或上传定妆照与音色样本。' }),
         voiceMedia ? h('div', { class: 'detail-continuity-box' },
           h('b', { class: 'small', text: '音色样本试听' }),
@@ -1466,7 +1352,7 @@ function assetsView(rev, content, { media } = {}) {
       h('header', { class: 'detail-topbar' },
         h('div', { class: 'detail-topbar-row' },
           h('div', { class: 'detail-title-group' },
-            h('button', { type: 'button', class: 'small', text: '← 返回设定库', onclick: closeAssetDetail }),
+            h('button', { type: 'button', class: 'small', 'aria-label': '返回设定库', onclick: closeAssetDetail }, icon('back'), '资产库'),
             h('h2', { text: a.name ?? '（未命名）' }),
             h('span', { class: 'badge', text: TYPE[a.type] ?? a.type ?? '设定' }),
             h('span', { class: 'muted small', text: `${idx + 1} / ${list.length}` })),
@@ -1486,7 +1372,7 @@ function assetsView(rev, content, { media } = {}) {
       bodyContent);
   }
 
-  const filterBar = h('div', { class: 'filter-bar' });
+  const filterBar = h('div', { class: 'filter-bar production-filters', role: 'group', 'aria-label': '筛选设定类别' });
   const styleHost = h('div', { class: 'stack' });
   const gallery = h('div', { class: 'asset-gallery' });
   const paintGallery = () => {
@@ -1508,7 +1394,7 @@ function assetsView(rev, content, { media } = {}) {
           h('span', { class: 'badge info', text: TYPE[a.type] ?? '风格' }),
           h('b', { text: a.name ?? '整体画风' })),
         h('small', { text: a.description || a.appearance || '点击查看与编辑全局视觉风格定调' })),
-      h('span', { class: 'small muted', text: '查看风格 →' }))));
+      icon('chevron'))));
     styleHost.hidden = !styleItems.length;
     gallery.replaceChildren(...visualItems.map(a => {
       const entry = media ? media.assets.find(x => x.name === a.name) : null;
@@ -1526,13 +1412,13 @@ function assetsView(rev, content, { media } = {}) {
         h('div', { class: 'asset-tile-media' + (shown ? '' : ' is-empty') },
           shown
             ? mediaElement(shown, { controls: false })
-            : h('div', { class: 'asset-tile-empty' }, icon('assets'), h('span', { text: '待补形象' })),
+            : h('div', { class: 'asset-tile-empty' }, icon(a.type === 'character' ? 'director' : a.type === 'prop' ? 'models' : 'assets'), h('span', { text: '待补形象' })),
           h('span', { class: 'asset-tile-type', text: TYPE[a.type] ?? a.type ?? '设定' }),
           pending ? h('span', { class: 'media-count', text: `${pending} 待审` }) : null),
         h('div', { class: 'asset-tile-body' },
           h('div', { class: 'asset-tile-meta' },
             h('b', { text: a.name ?? '（未命名）' }),
-            summaryText ? h('small', { class: 'muted', text: String(summaryText).slice(0, 44) }) : h('small', { class: 'muted', text: '点击查看设定与形象' })),
+            summaryText ? h('small', { class: 'muted', text: String(summaryText).slice(0, 80) }) : null),
           (hasSheet || hasVoice) ? h('div', { class: 'asset-tile-badges' },
             hasSheet ? h('span', { class: 'badge ok', text: '多视图' }) : null,
             hasVoice ? h('span', { class: 'badge ok', text: '音色' }) : null) : null));
@@ -1540,12 +1426,12 @@ function assetsView(rev, content, { media } = {}) {
     gallery.hidden = !visualItems.length;
   };
   paintGallery();
-  return h('div', { class: 'stack' }, filterBar, styleHost, gallery);
+  return h('div', { class: 'stack asset-collection' }, filterBar, styleHost, gallery);
 }
 
 function scriptView(rev, _content, originalsData) {
   const originals = originalsData?.originals ?? [];
-  const mainCard = h('article', { class: 'card' }, h('pre', { class: 'reading-script', text: rev.text ?? '' }));
+  const mainCard = h('article', { class: 'card script-paper' }, h('pre', { class: 'reading-script', text: rev.text ?? '' }));
   if (!originals.length) return mainCard;
   let hideRef = preferences.getItem('openbacklot.hideScriptRef') === '1';
   let refIdx = 0;
@@ -1860,7 +1746,7 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
           entry ? shotMediaStatus(entry, use => openShotDetail(seq, { mode: 'media', use })) : null,
           h('div', { class: 'row' },
             entry ? h('button', { type: 'button', class: 'small primary', text: '进入素材与审片页', onclick: () => openShotDetail(seq, { mode: 'media' }) }) : null,
-            h('button', { type: 'button', class: 'small', text: '3D 走位舞台', onclick: launchStudio(shot, seq, hasVideo ? 'edit' : 'stage') })),
+            h('button', { type: 'button', class: 'small', text: '3D 走位舞台', onclick: launchStudio(shot, seq, 'stage') })),
           (prevShotObj || nextShotObj) ? h('div', { class: 'detail-continuity-box' },
             h('b', { text: '前后镜头衔接参考' }),
             prevShotObj ? h('div', {}, h('b', { text: `← 上一镜 #${prevSeq}：` }),
@@ -1961,7 +1847,7 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
       h('header', { class: 'detail-topbar' },
         h('div', { class: 'detail-topbar-row' },
           h('div', { class: 'detail-title-group' },
-            h('button', { type: 'button', class: 'small', text: '← 返回分镜列表', onclick: closeShotDetail }),
+            h('button', { type: 'button', class: 'small', 'aria-label': '返回分镜列表', onclick: closeShotDetail }, icon('back'), '分镜列表'),
             h('div', { class: 'detail-stepper', role: 'group', 'aria-label': '切换镜头' },
               h('button', { type: 'button', title: '上一镜', disabled: prevSeq == null, text: '‹', onclick: () => prevSeq != null && openShotDetail(prevSeq, { mode: detailMode }) }),
               h('span', { class: 'detail-stepper-pos', text: `#${String(seq).padStart(2, '0')} / ${shots.length}` }),
@@ -1976,8 +1862,8 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
             h('div', { class: 'detail-mode-tabs', role: 'tablist' },
               h('button', { type: 'button', role: 'tab', 'aria-selected': String(detailMode === 'edit'), text: '分镜与剧本', onclick: () => openShotDetail(seq, { mode: 'edit' }) }),
               h('button', { type: 'button', role: 'tab', 'aria-selected': String(detailMode === 'media'), text: '素材与审片', onclick: () => openShotDetail(seq, { mode: 'media' }) })),
-            h('button', { type: 'button', class: 'small primary', text: '⚡ 交 Agent 改', title: '一句意见直接派发给 Cindy Agent，免复制 @ 标签', onclick: () => quickDirectorNoteDialog({ episode, seq, shotId: shot.id, defaultAction: hasVideo ? 'retake_video' : 'fix_shot' }) }),
-            h('button', { type: 'button', class: 'small', text: '工作站', onclick: launchStudio(shot, seq, hasVideo ? 'edit' : 'stage') }),
+            h('button', { type: 'button', class: 'small primary', title: '⚡ 交 Agent 改 · 直接派发此镜修改意见', onclick: () => quickDirectorNoteDialog({ episode, seq, shotId: shot.id, defaultAction: hasVideo ? 'retake_video' : 'fix_shot' }) }, icon('spark'), '请 Agent 修改'),
+            h('button', { type: 'button', class: 'small', onclick: launchStudio(shot, seq, hasVideo ? 'edit' : 'stage') }, icon('studio'), '视频 Studio'),
             detailMore)),
         shots.length > 1 ? h('div', { class: 'detail-seq-strip' }, shots.map((s, i) => {
           const sq = s.seq ?? i + 1;
@@ -2018,15 +1904,6 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
         }));
     })) : null;
   let filter = S.boardFilter ?? 'all';
-  const matchShot = (shot, seq) => {
-    const c = per[seq] ?? { errors: [], warnings: [] };
-    const entry = media ? (media.shots.find(s => s.id === shot.id) ?? media.shots.find(s => s.seq === seq)) : null;
-    if (filter === 'pending') return Boolean(entry && Object.entries(entry.uses).some(([u, raw]) => (u !== 'first_frame' || entry.shotOptions?.firstFrame) && pendingCandidates(raw).length > 0));
-    if (filter === 'issues') return Boolean(c.errors?.length || warningGroups(c.warnings).pending.length > 0);
-    if (filter === 'missing_video') return Boolean(entry && !acceptedOf(entry.uses.video));
-    if (filter === 'batch') return Boolean(batchBySeq.get(seq));
-    return true;
-  };
 
   const cards = shots.map((shot, i) => {
     const seq = shot.seq ?? i + 1;
@@ -2049,7 +1926,13 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
       ? (acceptedOf(entry.uses?.video) ? 'green' : (entry.uses?.video?.generations?.some(g => ['failed', 'unknown'].includes(g.state)) ? 'red' : (hasVideo || c.errors?.length ? 'yellow' : 'idle')))
       : (c.errors?.length ? 'yellow' : 'idle');
     const trafficTitle = { green: '绿灯：成片视频已采用', yellow: '黄灯：待复核或有待处理项', red: '红灯：生成异常待核对', idle: '待拍摄' }[trafficState];
-    const shownLines = lines.slice(0, 2);
+    const shownLines = lines.slice(0, 1);
+    const flags = new Set(['all']);
+    if (batch) flags.add('batch');
+    if (c.errors?.length || openWarnings.length) flags.add('issues');
+    if (entry && !acceptedOf(entry.uses.video)) flags.add('missing_video');
+    if (entry && Object.entries(entry.uses).some(([u, raw]) =>
+      (u !== 'first_frame' || entry.shotOptions?.firstFrame) && pendingCandidates(raw).length > 0)) flags.add('pending');
     const shotMore = moreMenu([
       h('button', { text: '3D 走位舞台', onclick: launchStudio(shot, seq, 'stage') }),
       h('button', { text: '角色试音·配音台', onclick: launchStudio(shot, seq, 'voice') }),
@@ -2059,7 +1942,7 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
       } }),
       (c.errors?.length || openWarnings.length) ? h('button', { text: '请 Agent 处理此镜', onclick: () =>
         boardCheckActions(episode, rev.id, seq).onFixAgent(c.errors ?? [], openWarnings) }) : null
-    ], '更多');
+    ], `第 ${seq} 镜更多操作`);
 
     const card = h('article', {
       class: 'shot',
@@ -2079,31 +1962,31 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
           mediaTag ? h('span', { class: 'shot-hud-pill ' + (mediaTag[1] || ''), text: mediaTag[0] }) : null)),
       h('div', { class: 'shot-main' },
         h('div', { class: 'shot-head' },
-          h('span', { class: 'shot-head-scene', title: sceneShort, text: sceneShort || '未标场景' }),
+          h('button', { type: 'button', class: 'shot-head-scene', title: sceneShort, 'aria-label': `${editable ? '编辑' : '查看'}第 ${seq} 镜 · ${sceneShort || '未标场景'}`, text: sceneShort || '未标场景',
+            onclick: () => openShotDetail(seq, { mode: 'edit' }) }),
           h('div', { class: 'shot-head-badges' },
             batch ? h('span', { class: 'badge info', text: `连场${batch.parts.length}` }) : null,
             c.errors?.length ? h('span', { class: 'badge bad', text: `误${c.errors.length}` }) : null,
             openWarnings.length ? h('span', { class: 'badge warn', text: `警${openWarnings.length}` }) : null,
             advisory.length ? h('span', { class: 'badge info', text: `提示 ${advisory.length}`, title: advisory.map(w=>w.message).join('\n') }) : null,
             justified.length ? h('span', { class: 'badge ok', text: `已核实 ${justified.length}` }) : null)),
-        who ? h('div', { class: 'shot-chars', text: '出场：' + who }) : null,
+        who ? h('div', { class: 'shot-chars', title: who, text: who }) : null,
         shot.action || shot.description ? h('p', { class: 'shot-action', text: textOf(shot.action ?? shot.description) }) : null,
         shownLines.map(l => h('p', { class: 'shot-line' }, typeof l === 'string' ? l : [h('b', { text: (l.speaker ?? l.character ?? '') + '：' }), l.text ?? l.line ?? ''])),
-        lines.length > 2 ? h('div', { class: 'muted small', text: `+还有 ${lines.length - 2} 句台词` }) : null,
         h('div', { class: 'shot-foot' },
-          entry ? h('button', { type: 'button', class: 'small', text: '素材', onclick: () => openShotDetail(seq, { mode: 'media' }) }) : null,
-          h('button', { type: 'button', class: 'small', text: '⚡ 交 Agent 改', title: '一句话直接发给 Cindy Agent 调整此镜', onclick: () => quickDirectorNoteDialog({ episode, seq, shotId: shot.id, defaultAction: hasVideo ? 'retake_video' : 'fix_shot' }) }),
-          h('button', { type: 'button', class: 'small', text: 'Studio 编辑', title: '在独立视频 Studio 编辑此镜（精剪 / 舞台 / 试音 / 遮罩）', onclick: launchStudio(shot, seq, null) }),
-          shotMore,
+          entry ? h('button', { type: 'button', class: 'small', onclick: () => openShotDetail(seq, { mode: 'media' }) }, icon('layers'), '素材') : null,
+          h('button', { type: 'button', class: 'small', title: '在视频 Studio 编辑此镜', onclick: launchStudio(shot, seq, 'edit') }, icon('scissors'), '精剪'),
           h('span', { class: 'spacer' }),
-          h('button', { type: 'button', class: 'small shot-enter-btn', text: editable ? '编辑 →' : '详情 →', onclick: () => openShotDetail(seq, { mode: 'edit' }) }))));
-    return { shot, seq, card };
+          h('button', { type: 'button', class: 'small', 'aria-label': `请 Agent 修改第 ${seq} 镜`, title: '请 Agent 修改此镜', onclick: () => quickDirectorNoteDialog({ episode, seq, shotId: shot.id, defaultAction: hasVideo ? 'retake_video' : 'fix_shot' }) }, icon('spark')),
+          shotMore)));
+    return { card, flags, video: Boolean(acceptedOf(entry?.uses.video)) };
   });
   listWrap.append(...cards.map(x => x.card));
-  const filterDefs = [['all', `全部（${shots.length}）`], ...(hasBatchShots ? [['batch', '连场']] : []), ...(media ? [['pending', '待审素材']] : []), ['issues', '有误或警告'], ...(media ? [['missing_video', '缺视频']] : [])];
+  const filterDefs = [['all', '全部'], ...(hasBatchShots ? [['batch', '连场']] : []), ...(media ? [['pending', '待审']] : []), ['issues', '待处理'], ...(media ? [['missing_video', '缺视频']] : [])]
+    .map(([key, label]) => [key, label, cards.filter(item => item.flags.has(key)).length]);
   const filterBtns = [];
   const mobileFilter = h('select', { class: 'board-filter-select', 'aria-label': '筛选分镜', onchange: e => applyFilter(e.target.value) },
-    filterDefs.map(([value, label]) => h('option', { value, text: label })));
+    filterDefs.map(([value, label, count]) => h('option', { value, text: `${label} ${count}` })));
   const applyFilter = next => {
     if (!filterDefs.some(([key]) => key === next)) next = 'all';
     mobileFilter.value = next;
@@ -2111,22 +1994,18 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
     S.boardFilter = next;
     let shown = 0;
     for (const item of cards) {
-      const ok = matchShot(item.shot, item.seq);
+      const ok = item.flags.has(next);
       item.card.hidden = !ok;
       if (ok) shown++;
     }
     emptyFiltered.hidden = shown > 0;
     filterBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.f === next)));
   };
-  for (const [k, label] of filterDefs) {
-    filterBtns.push(h('button', { type: 'button', class: 'small chip', 'data-f': k, 'aria-pressed': String(filter === k), text: label, onclick: () => applyFilter(k) }));
+  for (const [k, label, count] of filterDefs) {
+    filterBtns.push(h('button', { type: 'button', class: 'small chip', 'data-f': k, 'aria-pressed': String(filter === k), onclick: () => applyFilter(k) }, label, h('span', { text: count })));
   }
-  applyFilter(filter);
-  const doneVideos = media ? shots.filter((s, i) => {
-    const sq = s.seq ?? i + 1;
-    const se = media.shots.find(x => x.id === s.id) ?? media.shots.find(x => x.seq === sq);
-    return Boolean(se && acceptedOf(se.uses?.video));
-  }).length : 0;
+  applyFilter(shots.length > 1 ? filter : 'all');
+  const doneVideos = cards.filter(item => item.video).length;
   const setLayout = next => {
     layout = next;
     preferences.setItem('openbacklot.boardLayout', layout);
@@ -2134,18 +2013,17 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
     gridBtn.setAttribute('aria-pressed', String(layout === 'grid'));
     listBtn.setAttribute('aria-pressed', String(layout === 'list'));
   };
-  const gridBtn = h('button', { type: 'button', 'aria-pressed': String(layout === 'grid'), text: '网格', onclick: () => setLayout('grid') });
-  const listBtn = h('button', { type: 'button', 'aria-pressed': String(layout === 'list'), text: '单列', onclick: () => setLayout('list') });
+  const gridBtn = h('button', { type: 'button', 'aria-pressed': String(layout === 'grid'), 'aria-label': '网格视图', title: '网格视图', onclick: () => setLayout('grid') }, icon('grid'));
+  const listBtn = h('button', { type: 'button', 'aria-pressed': String(layout === 'list'), 'aria-label': '列表视图', title: '列表视图', onclick: () => setLayout('list') }, icon('list'));
   const controlsBar = h('div', { class: 'board-subbar' },
-    shots.length > 1 ? [h('div', { class: 'filter-bar' }, filterBtns), mobileFilter] : h('span'),
+    shots.length > 1 ? [h('div', { class: 'filter-bar production-filters', role: 'group', 'aria-label': '筛选分镜' }, filterBtns), mobileFilter] : h('span', { class: 'small muted', text: '1 个镜头' }),
     h('div', { class: 'row' },
-      media ? h('span', { class: 'badge ' + (doneVideos === shots.length ? 'ok' : ''), text: `成片视频 ${doneVideos}/${shots.length}` }) : null,
-      h('a', { class: 'btn small', href: `#/studio/drama/${encodeURIComponent(S.project.projectId)}/${episode}`, title: '前往独立视频 Studio 编辑本集时间轴、镜头与配乐' }, icon('studio'), '视频 Studio'),
+      media ? h('span', { class: 'small muted board-progress', text: `已采纳视频 ${doneVideos}/${shots.length}` }) : null,
       shots.length > 1 ? h('div', { class: 'view-seg', role: 'group', 'aria-label': '视图切换' }, gridBtn, listBtn) : null));
-  return h('div', { class: 'stack' }, controlsBar, bulkBanner, listWrap, emptyFiltered);
+  return h('div', { class: 'stack shot-collection' }, controlsBar, bulkBanner, listWrap, emptyFiltered);
 }
 
-async function originalsTab() {
+async function originalsTab(r) {
   const data = await api(`/projects/${S.project.projectId}/originals`);
   const add = h('button', { class: 'primary', text: '导入原稿', onclick: async () => {
     const form = await formDialog('导入原稿', [{ name: 'file', label: '原稿文件（txt / md）', type: 'file', accept: '.txt,.md,.fountain,text/plain,text/markdown' },
@@ -2154,7 +2032,7 @@ async function originalsTab() {
     try { await api(`/projects/${S.project.projectId}/originals`, { method: 'POST', body: { name: form.file.name, base64: await fileBase64(form.file) } }); toast('已导入并锁定'); render(); }
     catch (error) { showError(error); }
   } });
-  return h('div', { class: 'stack' }, heading('原稿', null, add),
+  return h('div', { class: 'stack production-page' }, heading('原始文稿', null, add), storyNavigation(r),
     data.originals.length ? data.originals.map(o => {
       const full = h('details', {}, h('summary', { text: '查看原文' }), h('pre', { class: 'reading-script', text: o.text ?? '（非文本）' }));
       const head = clickable(h('div', { class: 'stack' },
@@ -2205,20 +2083,30 @@ async function runCommand(cmd) {
 async function libraryView(r) {
   let activeCat = S.libCat ?? '';
   let query = S.libQuery ?? '';
-  const root = h('div', { class: 'stack' });
+  const root = h('div', { class: 'library-view' });
+  let generation = 0;
   const paint = async () => {
+    const ticket = ++generation;
     const qs = new URLSearchParams();
     if (activeCat) qs.set('category', activeCat);
     if (query.trim()) qs.set('q', query.trim());
     const data = await api('/library' + (qs.toString() ? '?' + qs.toString() : ''));
+    if (ticket !== generation) return;
     const cats = data.categories ?? {};
-    const searchInput = h('input', { value: query, placeholder: '按名称或标签检索…' });
-    searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') { query = searchInput.value; S.libQuery = query; paint(); } });
+    const searchInput = h('input', { type: 'search', value: query, placeholder: '搜索名称或标签', 'aria-label': '搜索资源' });
+    const search = h('form', { role: 'search', class: 'library-search', onsubmit: e => {
+      e.preventDefault();
+      query = S.libQuery = searchInput.value;
+      paint().catch(showError);
+    } }, searchInput, h('button', { class: 'ui-ghost-btn', 'aria-label': '搜索' }, icon('search')));
+    searchInput.addEventListener('search', () => {
+      if (!searchInput.value && query) search.requestSubmit();
+    });
 
     const catButtons = [['', '全部'], ...Object.entries(cats)].map(([k, label]) =>
-      h('button', { type: 'button', class: 'small chip', 'aria-pressed': String(activeCat === k), text: label, onclick: () => { activeCat = k; S.libCat = k; paint(); } }));
+      h('button', { type: 'button', class: 'small chip', 'aria-pressed': String(activeCat === k), text: label, onclick: () => { activeCat = S.libCat = k; query = S.libQuery = searchInput.value; paint().catch(showError); } }));
 
-    const uploadBtn = h('button', { class: 'small primary', text: '+ 上传到全局库', onclick: async () => {
+    const uploadBtn = h('button', { class: 'primary', text: '上传素材', onclick: async () => {
       const form = await formDialog('上传到全局资源库', [
         { name: 'file', label: '选择本地图片、音频或视频', type: 'file', accept: 'image/*,audio/*,video/*', required: true },
         { name: 'name', label: '资源名称（可留空用原文件名）' },
@@ -2239,7 +2127,7 @@ async function libraryView(r) {
       await paint();
     } });
 
-    const mountBtn = h('button', { class: 'small', text: '+ 挂载本地/NAS 文件夹', onclick: async () => {
+    const mountBtn = h('button', { class: 'quiet', text: '挂载文件夹', onclick: async () => {
       const form = await formDialog('挂载外部资源文件夹（只读）', [
         { name: 'path', label: '文件夹绝对路径（如外接盘 / NAS 挂载目录）', required: true, placeholder: '/Volumes/Media/SFX' },
         { name: 'label', label: '显示名称（可空）' },
@@ -2251,8 +2139,10 @@ async function libraryView(r) {
       await paint();
     } });
 
-    const mountsCard = data.mounts?.length ? h('section', { class: 'card flat stack' },
-      h('b', { text: '已挂载的外部文件夹' }),
+    uploadBtn.prepend(icon('upload'));
+    mountBtn.prepend(icon('folder'));
+    const mountsCard = data.mounts?.length ? h('details', { class: 'library-mounts' },
+      h('summary', {}, icon('folder'), '已挂载的文件夹', h('span', { class: 'home-count', text: String(data.mounts.length) })),
       data.mounts.map(m => h('div', { class: 'row between small' },
         h('span', { text: `${m.label} · ${m.path}（${m.available ? `${m.count} 个媒体` : '离线不可访问'}）` }),
         h('button', { class: 'small danger', text: '取消挂载', onclick: async () => {
@@ -2261,101 +2151,62 @@ async function libraryView(r) {
           await paint();
         } })))) : null;
 
-    const itemsGrid = data.items?.length ? h('div', { class: 'grid' }, data.items.map(it => {
+    const itemsGrid = data.items?.length ? h('div', { class: 'library-grid' }, data.items.map(it => {
       const fileUrl = `/api/library/items/${encodeURIComponent(it.id)}/file`;
       const preview = it.kind === 'image' ? h('img', { src: fileUrl, alt: it.name, loading: 'lazy', class: 'result-media' })
         : it.kind === 'video' ? h('video', { src: fileUrl, controls: true, preload: 'metadata', class: 'result-media' })
         : h('audio', { src: fileUrl, controls: true, preload: 'metadata' });
-      return h('article', { class: 'card flat stack' },
+      return h('article', { class: 'library-item' },
+        h('div', { class: 'library-preview' }, it.kind === 'audio' ? icon('music') : null, preview),
         h('div', { class: 'row between' },
-          h('b', { text: it.name }),
+          h('b', { text: it.name, title: it.name }),
           h('span', { class: 'badge', text: cats[it.category] ?? it.category })),
-        preview,
         h('div', { class: 'row filter-bar' },
           h('span', { class: 'badge', text: it.source === 'mount' ? `挂载：${it.mountLabel}` : '全局库' }),
           (it.tags ?? []).slice(0, 3).map(t => h('span', { class: 'badge', text: t }))),
         it.source === 'library' ? h('div', { class: 'row' },
-          h('button', { class: 'small danger', text: '移除', onclick: async () => {
+          h('button', { class: 'small danger ghost', text: '移除', onclick: async () => {
+            if (!await confirmDialog('从全局资源库移除', it.name, '移除', { danger: true })) return;
             await api(`/library/items/${encodeURIComponent(it.id)}/delete`, { method: 'POST', body: {} });
             toast('已从全局库移除');
             await paint();
           } })) : null);
-    })) : h('div', { class: 'empty', text: '全局资源库还没有符合条件的素材。可上传音效/BGM/参考图，或从任一作品的素材面板「收藏到库」。' });
+    })) : h('div', { class: 'library-empty' }, icon('layers'),
+      h('h2', { text: activeCat || query ? '没有匹配的素材' : '还没有共享素材' }),
+      activeCat || query ? h('button', { class: 'link', text: '清除筛选', onclick: () => {
+        activeCat = S.libCat = query = S.libQuery = ''; paint().catch(showError);
+      } }) : h('p', { text: '上传图片、音频或视频，也可以只读挂载本机或 NAS 文件夹。' }));
 
     root.replaceChildren(...[
       heading('全局资源库', null, mountBtn, uploadBtn),
-      h('p', { class: 'muted small', text: '跨作品共享的音效、配乐、音色与参考图库；支持只读挂载本机、外接硬盘或 NAS 文件夹。' }),
-      h('div', { class: 'row between' },
-        h('div', { class: 'filter-bar' }, catButtons),
-        h('div', { class: 'row' }, searchInput, h('button', { class: 'small', text: '搜索', onclick: () => { query = searchInput.value; S.libQuery = query; paint(); } }))),
+      h('div', { class: 'library-tools' },
+        h('div', { class: 'library-categories', role: 'group', 'aria-label': '素材类别' }, catButtons), search),
       mountsCard,
       itemsGrid
     ].filter(Boolean));
   };
   await paint();
-  frame(r, [['全局资源库']], root);
+  if (route().view === 'library') frame(r, [['工作台', '#/'], ['全局资源库']], root);
 }
 
-async function storyTab(r, _eps, initialNote = null) {
-  const pid = S.project.projectId;
-  const scriptPage = await contentPage(r, 'episode', { title: `第 ${r.episode || 1} 集 · 故事与剧本`, renderAccepted: scriptView });
-  const notesBody = h('div', { class: 'director-notes-body stack' });
-  let activeNote = initialNote ?? S.storyNoteKind ?? 'outline';
-  let loaded = null;
-  const noteTabs = [['outline', '故事大纲'], ['director', '导演设定'], ['originals', '原始文稿']];
-  const noteButtons = [];
-  const loadNote = async kind => {
-    activeNote = kind;
-    S.storyNoteKind = kind;
-    noteButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.k === kind)));
-    notesBody.replaceChildren(h('div', { class: 'muted small', text: '正在加载…' }));
-    try {
-      let node;
-      if (kind === 'originals') node = await originalsTab(r);
-      else if (kind === 'director') node = await contentPage(r, 'director', { title: '导演设定', renderAccepted: directorView });
-      else node = await contentPage(r, 'outline', { title: '大纲', renderAccepted: outlineView });
-      notesBody.replaceChildren(node);
-      loaded = kind;
-    } catch (error) {
-      notesBody.replaceChildren(h('div', { class: 'empty', text: error?.message ?? '加载失败' }));
-    }
-  };
-  for (const [k, label] of noteTabs) {
-    noteButtons.push(h('button', { type: 'button', class: 'small chip', 'data-k': k, 'aria-pressed': String(activeNote === k), text: label, onclick: () => loadNote(k) }));
-  }
-  const shouldAutoOpen = Boolean(initialNote);
-  const drawer = h('details', { class: 'director-notes-drawer', open: shouldAutoOpen },
-    h('summary', { class: 'director-notes-summary' },
-      h('span', { text: '导演笔记与原稿' }),
-      h('span', { class: 'muted small', text: '大纲 · 导演设定 · 原稿' })),
-    h('div', { class: 'director-notes-inner stack' },
-      h('div', { class: 'row between' },
-        h('div', { class: 'filter-bar' }, noteButtons),
-        h('div', { class: 'row' },
-          h('a', { class: 'small', href: `#/p/${pid}/outline`, text: '独立打开大纲' }),
-          h('a', { class: 'small', href: `#/p/${pid}/director`, text: '独立打开导演设定' }))),
-      notesBody));
-  drawer.addEventListener('toggle', () => {
-    if (drawer.open && loaded !== activeNote) loadNote(activeNote);
-  });
-  if (shouldAutoOpen) loadNote(activeNote);
-  return h('div', { class: 'stack' }, drawer, scriptPage);
+async function storyTab(r) {
+  return contentPage(r, 'episode', { title: `第 ${r.episode || 1} 集 · 剧本`, renderAccepted: scriptView });
 }
 
 function progressCapsule(r) {
+  if (['plan', 'settings', 'kickoff', 'import'].includes(r.tab)) return null;
   const pid = S.project.projectId;
   const next = S.project.next;
   const planBadge = S.project.tabBadges?.plan;
-  const statusText = next?.message
-    ? String(next.message).replace(/\s+/g, ' ').trim().replace(/^(第\s*\d+\s*集)\s*·\s*\1/, '$1')
-    : '在 Cindy 对话中说“继续”即可推进下一步';
+  const statusText = String(next?.message || '').replace(/\s+/g, ' ').trim()
+    .replace(/^(第\s*\d+\s*集)\s*·\s*\1/, '$1')
+    .split(/[。！？]/u).find(sentence => sentence && !/\b[a-z]+_\w+\b|\w+\s*=/.test(sentence));
+  if (!statusText && !planBadge?.count) return null;
   const tone = planBadge?.tone === 'bad' ? 'bad' : (next?.action === 'done' ? 'ok' : (planBadge?.count ? 'warn' : 'info'));
-  return h('div', { class: 'progress-capsule ' + tone },
+  return h('a', { class: 'progress-capsule ' + tone, href: `#/p/${pid}/plan`, title: statusText || '查看制片进度' },
     h('span', { class: 'progress-capsule-dot' }),
-    h('a', { class: 'progress-capsule-text', title: statusText, text: statusText, href: `#/p/${pid}/plan` }),
-    h('div', { class: 'progress-capsule-actions' },
-      h('a', { class: 'small btn' + (r.tab === 'plan' ? ' primary' : ''), href: `#/p/${pid}/plan`, text: planBadge?.count ? `制片进度 (${planBadge.count})` : '制片进度' }),
-      h('a', { class: 'small btn' + (r.tab === 'settings' ? ' primary' : ''), href: `#/p/${pid}/settings`, text: '设置' })));
+    h('span', { class: 'progress-capsule-text', text: statusText || `${planBadge.count} 项待处理` }),
+    h('span', { class: 'progress-capsule-actions' }, '制片进度', icon('chevron')));
 }
 
 async function projectView(r) {
@@ -2399,6 +2250,7 @@ async function projectView(r) {
     ]);
     if (assetMedia) S.assetMedia = assetMedia;
     S.media = content.accepted ? await api(`/projects/${S.project.projectId}/media/episodes/${r.episode}`).catch(() => null) : null;
+    if (r.episode === 1 && S.media) rememberStill(r.id, S.media.shots);
     page = await contentPage(r, 'storyboard', {
       title: `第 ${r.episode || 1} 集 · 分镜`,
       preloadedContent: content,
@@ -2414,15 +2266,14 @@ async function projectView(r) {
   else if (tab === 'settings') page = await projectSettingsTab(r);
   else page = h('div', { class: 'empty', text: '没有这个页面。' });
   const tabName = PRIMARY_TABS.find(t => t[0] === tab)?.[1] ?? TABS.find(t => t[0] === tab)?.[1] ?? (tab === 'kickoff' ? '开局规划引导' : tab === 'import' ? '导入已有材料' : tab === 'result' ? '交付结果' : tab);
-  const epRail = episodeRail(r);
+  const switcher = episodeSwitcher(r);
   const crumbs = [['作品', '#/'], [S.project.title, `#/p/${S.project.projectId}/story`], [tabName]];
-  if (epRail) crumbs.push([`第 ${r.episode || 1} 集`]);
   frame(r, crumbs,
     h('div', { class: 'project-layout' + (S.pinPanel ? ' pinned' : '') },
       h('section', { class: 'workspace' }, page),
       h('div', { class: 'drawer-backdrop', hidden: !S.drawerOpen, onclick: () => toggleActivityDrawer(false) }),
       await agentPanel()),
-    { statusBar: progressCapsule(r), epRail });
+    { statusBar: progressCapsule(r), switcher });
   listen(S.project.projectId);
 }
 
@@ -2459,6 +2310,7 @@ function paintLive(on) {
   const live = $('#live'); if (!live) return;
   if (S.project) {
     live.className = 'live-pill' + (S.panelSummary?.blocked ? ' bad' : S.panelSummary?.active ? ' info' : on ? ' on' : '');
+    live.setAttribute('aria-label', '任务动态 · ' + liveLabel());
     if (live.lastChild) live.lastChild.textContent = liveLabel();
   } else {
     live.className = 'live' + (on ? ' on' : '');
@@ -2480,7 +2332,6 @@ function captureUiState() {
   return {
     scrollY: window.scrollY,
     taskScroll: $('.task-list')?.scrollTop ?? 0,
-    epRailScroll: $('.ep-rail-list')?.scrollTop ?? 0,
     floorScroll: $('.floor-strip')?.scrollLeft ?? 0,
     openDetails,
     media
@@ -2498,8 +2349,6 @@ function restoreUiState(snap) {
   }
   const tl = $('.task-list');
   if (tl && snap.taskScroll) tl.scrollTop = snap.taskScroll;
-  const er = $('.ep-rail-list');
-  if (er && snap.epRailScroll) er.scrollTop = snap.epRailScroll;
   // 正在翻看别的镜头时，新结果到了也留在原处。
   const fs = $('.floor-strip');
   if (fs && snap.floorScroll) fs.scrollLeft = snap.floorScroll;

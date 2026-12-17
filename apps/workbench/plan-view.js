@@ -1,7 +1,7 @@
 import { newPilot, pilotPanel } from './director-pilot.js';
 // Production plan workbench view: unified "current blocker" summary, direct review/retry/release actions, and supervisor plans.
 import {
-  S, h, api, toast, act, showError, formDialog, confirmDialog, heading, moreMenu, SOURCE, when, PLAN_STATE, STEP_STATE, STATUS_TONE
+  S, h, icon, api, toast, act, showError, formDialog, confirmDialog, heading, moreMenu, SOURCE, when, PLAN_STATE, STEP_STATE, STATUS_TONE
 } from './dom.js';
 import { openProductionReport, projectTokenChart } from './production-report.js';
 import { shotPanel, assetPanel } from './media-panel.js';
@@ -382,8 +382,9 @@ export function planCard(p) {
       const done = p.steps.filter(s => s.state === 'done').length;
       const active = p.steps.filter(s => ['working', 'queued', 'current', 'review', 'rejected'].includes(s.state));
       const summary = h('div', { class: 'plan-summary small muted' },
-        h('span', { text: `总进度：完成 ${done}/${p.steps.length} 步` }),
-        active.length ? h('span', { text: `当前焦点 ${active.length} 步` }) : null);
+        h('span', { text: `已完成 ${done} / ${p.steps.length} 步` }),
+        p.steps.length ? h('progress', { class: 'production-meter', 'aria-label': plan.title + ' 完成步数', max: p.steps.length, value: done }) : null,
+        active.length ? h('span', { text: `${active.length} 步进行中或待处理` }) : null);
       if (p.steps.length <= 4) return h('div', { class: 'stack' }, summary, h('ol', { class: 'plan-steps' }, p.steps.map(renderStep)));
       return h('div', { class: 'stack' },
         summary,
@@ -404,13 +405,12 @@ export async function plansSection() {
   const live = data.plans.filter(p => ['draft', 'running', 'paused'].includes(p.plan.state));
   const past = data.plans.filter(p => !live.includes(p));
   return h('section', { class: 'stack', id: 'production-plans' },
-    h('div', { class: 'row between' }, h('h2', { text: '主管计划' }), h('div', { class: 'row' },
+    h('div', { class: 'row between' }, h('h2', { text: '制作计划' }), h('div', { class: 'row' },
       S.me?.canApprove && h('button', { class: 'small', text: '本地制作报告', onclick: e => act(e.currentTarget, () => openProductionReport(S.project.projectId)) }),
       S.me?.canApprove && h('button', { class: 'small primary', text: '导演托管', onclick: e => act(e.currentTarget, newPilot) }),
       h('button', { class: 'small', text: '新建计划', onclick: newPlanDialog }))),
-    h('p', { class: 'muted small', text: '你的 Agent 会话就是主管：它可以起草计划、按计划领取任务和逐镜出片；开始、继续和加额度只能在这里由你确认。' }),
-    live.length ? live.map(planCard) : h('div', { class: 'empty', text: '没有进行中的计划。' }),
-    past.length ? h('details', {}, h('summary', { class: 'muted small', text: `已结束的计划（${past.length}）` }), past.slice(0, 10).map(planCard)) : null);
+    live.length ? live.map(planCard) : h('div', { class: 'plan-empty' }, icon('production'), h('div', {}, h('strong', { text: '暂无进行中的计划' }), h('p', { class: 'muted small', text: '可新建计划或请 Agent 起草，确认额度后开始制作。' }))),
+    past.length ? h('details', { 'data-keep': 'past-plans' }, h('summary', { class: 'muted small', text: `已结束的计划（${past.length}）` }), past.slice(0, 10).map(planCard)) : null);
 }
 
 function blockerAction(b) {
@@ -508,22 +508,22 @@ export async function planTab() {
   const label = { done: '已完成', review: '待你审核', draft: '修订中', waiting: '等 Agent', blocked: '缺前置', todo: '未开始' };
   const blockerTone = { blocked: ['阻塞', 'bad'], in_progress: ['进行中', 'info'], review: ['待审核', 'warn'], waiting: ['等前置', ''], ready: ['可执行', 'ok'] };
   const headline = plan.summary || plan.next?.message;
-  const blockers = plan.blockers ?? [];
+  const showKickoffBanner = kickoff && !kickoff.policies?.kickoff?.completed;
+  const blockers = (plan.blockers ?? []).filter(b => !showKickoffBanner || b.reason !== 'kickoff_pending');
   const urgentBlockers = blockers.filter(b => b.reason !== 'feedback_ready' && (b.severity === 'blocked' || b.severity === 'review' || b.owner === 'user'));
   const otherBlockers = blockers.filter(b => !urgentBlockers.includes(b));
   const renderBlockerRow = b => {
     const [stText, stTone] = blockerTone[b.severity] ?? [b.severity, ''];
-    return h('div', { class: 'agent-item blocker-row ' + (b.severity === 'blocked' ? 'is-bad' : b.severity === 'review' ? 'is-warn' : '') },
+    return h('div', { class: 'production-alert' },
       h('div', { class: 'row between' },
         h('div', { class: 'row' },
           h('span', { class: 'badge ' + stTone, text: stText }),
-          h('span', { class: 'badge', text: b.owner === 'user' ? '需你处理' : 'Agent 处理' }),
-          h('b', { text: b.summary })),
+          h('span', { class: 'muted small', text: b.owner === 'user' ? '需你处理' : 'Agent 处理' })),
         blockerAction(b)),
-      b.detail ? h('span', { class: 'muted small', text: b.detail }) : null);
+      h('strong', { text: b.summary }),
+      b.detail && b.detail !== b.summary ? h('span', { class: 'muted small', text: b.detail }) : null);
   };
   const showNextCard = Boolean((plan.next || headline) && !urgentBlockers.some(b => headline && headline.startsWith(b.summary)));
-  const showKickoffBanner = kickoff && !kickoff.policies?.kickoff?.completed;
   let handoff = null;
   try {
     const raw = globalThis.sessionStorage?.getItem(`ob:kickoff-handoff:${pid}`);
@@ -543,10 +543,10 @@ export async function planTab() {
   const handoffBanner = handoff ? h('section', { class: 'card flat stack kickoff-handoff-banner' },
     h('div', { class: 'row between' },
       h('b', {
-        text: !handoff.running ? '✅ 开局设置已保存'
-          : handoff.mode === 'background' ? '✅ 已启动后台制作任务'
-          : handoff.bound ? '✅ 已通知原 Cindy 对话继续推进'
-          : '👉 下一步：切回 Cindy 对话发送「继续」'
+        text: !handoff.running ? '开局设置已保存'
+          : handoff.mode === 'background' ? '已启动后台制作任务'
+          : handoff.bound ? '已通知原 Cindy 对话继续推进'
+          : '切回 Cindy 对话发送「继续」'
       }),
       h('div', { class: 'row row-tight' },
         handoff.running && handoff.mode !== 'background' && !handoff.bound
@@ -556,28 +556,29 @@ export async function planTab() {
     h('p', {
       class: 'small muted',
       text: !handoff.running
-        ? '剧本、素材与协作节奏已保存；准备好后可在下方启动制作单，或回到 Cindy 对话继续。'
+        ? '可在下方启动制作计划，或回到 Cindy 对话继续。'
         : handoff.textOnly
           ? '当前处于「纯文字筹备」模式（大纲 / 导演总纲 / 设定库 / 分镜），不消耗视频额度；请切回 Cindy 对话发送「继续」开始写作。'
           : handoff.mode === 'background'
-            ? 'Cindy 正在后台任务中推进，你可以留在此页查看实时产出，需要你拍板时会在聊天弹出结果卡。'
+            ? '可以留在此页查看实时产出，需要你确认时会在对话里提醒。'
             : handoff.bound
-              ? '原 Cindy 对话会自动按你的剧本、素材与配置继续推进；你可以切回聊天看进展，也可留在这里查看实时状态。'
-              : '网页端无法直接触发未绑定的聊天回合：切回 Cindy 对话发送「继续」或点上方「复制续拍口令」，Agent 会立刻接手按你刚保存的设置推进。'
+              ? '你可以在此查看实时进度，或回到原对话。'
+              : '如果要换到新对话，可使用页首的「复制续拍口令」。'
     })) : null;
-  return h('div', { class: 'stack' },
-    heading('制作单', null,
-      h('button', { class: 'small', text: '复制续拍口令', onclick: copyResumePrompt }),
-      moreMenu([
-        h('a', { href: '#/p/' + pid + '/kickoff', text: '开局规划引导' }),
-        h('a', { href: '#/p/' + pid + '/import', text: '导入已有剧本和素材' })
-      ], '制作单工具')),
-    handoffBanner,
-    floorSection(pid, floor, { episodes, open: {
-      shot: s => shotPanel(floor.episode, s.id, s.seq, { use: s.use ?? 'video', ...(s.mediaId && { mediaId: s.mediaId }) }),
-      delivery: mediaId => { location.hash = `#/p/${pid}/result/media/${mediaId}`; },
-      episode: n => { S.floorEpisode = { projectId: pid, episode: n }; S.render?.({ quiet: true }); } } }),
-    showKickoffBanner ? h('section', { class: 'card flat stack' },
+  const floorView = floorSection(pid, floor, { episodes, open: {
+    shot: s => shotPanel(floor.episode, s.id, s.seq, { use: s.use ?? 'video', ...(s.mediaId && { mediaId: s.mediaId }) }),
+    delivery: mediaId => { location.hash = `#/p/${pid}/result/media/${mediaId}`; },
+    episode: n => { S.floorEpisode = { projectId: pid, episode: n }; S.render?.({ quiet: true }); } } });
+  const accepted = floorView?.querySelector('.floor-counts .floor-count:last-child');
+  if (accepted) accepted.replaceChildren(h('b', { text: `${floor.counts.done} / ${floor.counts.shots}` }), '已采纳镜头');
+  for (const placeholder of floorView?.querySelectorAll('.floor-empty') ?? []) {
+    if (placeholder.textContent === '—') placeholder.replaceChildren(icon('director'));
+  }
+  if (floorView && floor.ask?.target === 'setup') {
+    floorView.querySelector('.floor-ask')?.append(h('a', { class: 'btn small', href: `#/p/${pid}/settings?section=models`, text: '查看模型与授权' }));
+  }
+  const notes = [
+    showKickoffBanner ? h('section', { class: 'stack plan-kickoff' },
       h('div', { class: 'row between' },
         h('b', { text: '开局规划尚未完成' }),
         h('div', { class: 'row' },
@@ -589,8 +590,8 @@ export async function planTab() {
               S.render?.({ quiet: true });
             })
           }))),
-      h('p', { class: 'muted small', text: `可一次完成剧本与本地素材导入、重拍次数、首帧图、白模条件与外发授权配置${kickoff.missingDecisions?.length ? `（当前检测到 ${kickoff.missingDecisions.length} 项待确认配置）` : ''}。` })) : null,
-    showNextCard ? h('section', { class: 'card stack' }, h('h2', { text: '当前下一步' }),
+      h('p', { class: 'muted small', text: `导入剧本与素材，设置重拍次数、首帧、白模和外发授权${kickoff.missingDecisions?.length ? `（当前检测到 ${kickoff.missingDecisions.length} 项待确认配置）` : ''}。` })) : null,
+    showNextCard ? h('section', { class: 'stack plan-next' }, h('h2', { text: '下一步' }),
       h('p', { text: headline || '文字制作步骤已完成。' }),
       (plan.next?.message && headline && plan.next.message !== headline) ? h('p', { class: 'muted small', text: plan.next.message }) : null,
       plan.next ? h('div', { class: 'row' }, plan.next.action === 'todo'
@@ -598,22 +599,46 @@ export async function planTab() {
         : plan.next.kind === 'production_plan'
           ? h('button', { text: plan.next.label, onclick: () => document.getElementById('production-plans')?.scrollIntoView() })
           : h('a', { href: plan.next.href, text: plan.next.label })) : null) : null,
-    (urgentBlockers.length || otherBlockers.length) ? h('section', { class: 'card stack' },
-      h('h2', { text: urgentBlockers.length ? `需你处理（${urgentBlockers.length}）` : `制作动态（${otherBlockers.length}）` }),
-      urgentBlockers.length ? h('div', { class: 'agent-list' }, urgentBlockers.map(renderBlockerRow)) : null,
-      otherBlockers.length ? h(urgentBlockers.length ? 'details' : 'div', {},
-        urgentBlockers.length ? h('summary', { class: 'small muted clickable', text: `其他进展与建议（${otherBlockers.length}）` }) : null,
-        h('div', { class: 'agent-list' }, otherBlockers.map(renderBlockerRow))) : null) : null,
+    blockers.length ? h('section', { class: 'stack plan-attention' },
+      h('h2', {}, urgentBlockers.length ? '待处理' : '制作动态',
+        h('span', { class: 'plan-amount', text: String(urgentBlockers.length || otherBlockers.length) })),
+      urgentBlockers.slice(0, 3).map(renderBlockerRow),
+      urgentBlockers.length > 3 ? h('details', { 'data-keep': 'plan-more-attention' },
+        h('summary', { class: 'small', text: `另有 ${urgentBlockers.length - 3} 项待处理` }),
+        urgentBlockers.slice(3).map(renderBlockerRow)) : null,
+      otherBlockers.length ? h(urgentBlockers.length || otherBlockers.length > 3 ? 'details' : 'div', { 'data-keep': 'plan-updates' },
+        urgentBlockers.length || otherBlockers.length > 3 ? h('summary', { class: 'small muted', text: `进展与建议（${otherBlockers.length}）` }) : null,
+        otherBlockers.map(renderBlockerRow)) : null) : null
+  ].filter(Boolean);
+  const steps = plan.steps ?? [];
+  const required = steps.filter(step => !step.optional);
+  const finished = required.filter(step => step.status === 'done').length;
+  return h('div', { class: 'production-page stack' },
+    heading('制片进度', null,
+      h('button', { class: 'small', text: '复制续拍口令', onclick: copyResumePrompt }),
+      moreMenu([
+        h('a', { href: '#/p/' + pid + '/kickoff', text: '开局规划引导' }),
+        h('a', { href: '#/p/' + pid + '/import', text: '导入已有剧本和素材' })
+      ], '制作单工具')),
+    handoffBanner,
+    floorView || notes.length ? h('div', { class: 'production-overview' + (floorView && notes.length ? ' has-notes' : '') },
+      floorView, notes.length ? h('div', { class: 'production-notes', 'aria-label': '制作提醒' }, notes) : null) : null,
     await plansSection(),
-    showUsage ? projectTokenChart(pid, tokenUsage) : null,
-    h('details', { class: 'versions-drawer' }, h('summary', { text: '全部制作步骤' }), h('div', { class: 'table-wrap' }, h('table', {},
+    h('details', { class: 'production-log', 'data-keep': 'production-steps' },
+      h('summary', {}, icon('chevron'), h('b', { text: '剧本与分镜筹备' }),
+        required.length ? h('progress', { class: 'production-meter', 'aria-label': '已完成筹备步骤', value: finished, max: required.length }) : null,
+        h('span', { class: 'muted small', text: required.length ? `${finished} / ${required.length} 步已完成` : '暂无步骤' })),
+      h('div', { class: 'table-wrap' }, h('table', {},
       h('thead', {}, h('tr', {}, ['步骤', '状态', '依赖', '说明', ''].map(t => h('th', { text: t })))),
-      h('tbody', {}, (plan.steps ?? []).map(s => h('tr', {},
-        h('td', {}, h('b', { text: s.label })),
+      h('tbody', {}, steps.map(s => h('tr', {},
+        h('td', {}, h('b', { text: s.label }), s.optional ? h('small', { class: 'muted', text: '（可选）' }) : null),
         h('td', {}, h('span', { class: 'badge ' + (tone[s.status] ?? ''), text: label[s.status] ?? s.status })),
         h('td', { class: 'muted small', text: (s.dependsOn ?? []).join('、') }),
         h('td', { class: 'small', text: s.detail ?? '' }),
         h('td', {}, s.href ? h('a', { href: s.href, text: '打开' }) : null))))))),
+    showUsage ? h('details', { class: 'production-log', 'data-keep': 'production-tokens' },
+      h('summary', {}, icon('chevron'), h('b', { text: 'Token 用量' })),
+      projectTokenChart(pid, tokenUsage)) : null,
     plan.missing?.length ? h('div', { class: 'card flat stack' }, h('b', { text: '缺少的本机能力' }),
       h('ul', {}, plan.missing.map(m => h('li', { text: m.message })))) : null);
 }

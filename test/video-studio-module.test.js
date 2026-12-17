@@ -38,7 +38,7 @@ async function boot(t) {
 
 test('视频 Studio 独立模块静态文件与前端路由/解耦边界', async t => {
   const { svc } = await boot(t);
-  for (const asset of ['/studio-view.js', '/studio-drama.js', '/studio-timeline.js', '/edit-project.js', '/delivery-view.js', '/media-panel.js', '/app.js', '/dom.js']) {
+  for (const asset of ['/motion-composer.js', '/motion-preview.js', '/packages/media/web-motion-templates.js', '/studio-view.js', '/studio-drama.js', '/studio-timeline.js', '/edit-project.js', '/delivery-view.js', '/media-panel.js', '/app.js', '/dom.js']) {
     const r = await fetch(svc.url + asset);
     assert.equal(r.status, 200, `${asset} should be served`);
     const text = await r.text();
@@ -111,8 +111,18 @@ test('视频 Studio 支持渲染并插入 HTML 动效片段且支持撤销', asy
   assert.equal(res.data.created.webMotion.template, 'title_card');
   assert.equal(res.data.created.webMotion.title, '第一章 雨夜站台');
 
-  const undone = await web(`/projects/${created.projectId}/edit`, {
+  const first = await web(`/projects/${created.projectId}/edit`, {
     revision: 1,
+    cutPlan: { op: 'webMotion', template: 'countdown', title: '开场', duration: 1, engine: 'builtin', insert: true, at: 0 }
+  });
+  assert.equal(first.status, 200, JSON.stringify(first.data));
+  assert.deepEqual(first.data.plan.clips.map(clip => clip.id), [first.data.created.id, res.data.created.id]);
+  const revert = await web(`/projects/${created.projectId}/edit`, {
+    revision: first.data.revision, cutPlan: { op: 'undo' }
+  });
+  assert.deepEqual(revert.data.plan.clips, res.data.plan.clips);
+  const undone = await web(`/projects/${created.projectId}/edit`, {
+    revision: revert.data.revision,
     cutPlan: { op: 'undo' }
   });
   assert.equal(undone.status, 200, JSON.stringify(undone.data));

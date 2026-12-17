@@ -9,7 +9,7 @@ const limit = 20 * 1024 * 1024;
 
 export async function importWizard(project, { h, api, fileBase64 }) {
   const prefix = '/projects/' + encodeURIComponent(project.projectId);
-  const page = h('section', { class: 'card stack import-wizard' });
+  const page = h('section', { class: 'stack import-wizard' });
   const library = await api(prefix + '/media/assets');
   const episodes = [...new Set([1, ...project.episodeNumbers])];
   const boards = await Promise.all(episodes.map(no => api(prefix + '/content/storyboard?episode=' + no)));
@@ -64,14 +64,14 @@ export async function importWizard(project, { h, api, fileBase64 }) {
   function choose() {
     if (stage === 1) {
       page.append(
-        h('div', { class: 'card flat row between' },
+        h('div', { class: 'card flat row between import-batch' },
           h('div', { class: 'stack' },
-            h('b', { text: '想一次性配齐角色定妆照、多视图、场景图或分镜视频？' }),
+            h('b', { text: '批量导入' }),
             h('small', { class: 'muted', text: '支持按角色/镜头矩阵表单点选、整文件夹拖入、.zip 压缩包解包与本机路径扫描。' })),
           h('div', { class: 'row' },
-            h('button', { type: 'button', class: 'small primary', text: '批量配齐设定素材', onclick: () => openBatchUploadDialog({ project, mode: 'assets' }) }),
+            h('button', { type: 'button', class: 'small', text: '批量配齐设定素材', onclick: () => openBatchUploadDialog({ project, mode: 'assets' }) }),
             h('button', { type: 'button', class: 'small', text: '批量传第 1 集镜头', onclick: () => openBatchUploadDialog({ project, mode: 'storyboard', episode: 1 }) }))),
-        h('label', {}, '选择剧本、图片、视频或音频（可多选，每份 20 MB 以内）', pick),
+        h('label', { class: 'import-picker' }, h('b', { text: '选择剧本、图片、视频或音频' }), h('span', { class: 'muted small', text: '可选择多个文件，每份不超过 20 MB' }), pick),
         h('details', {}, h('summary', { text: '粘贴剧本正文' }), h('label', {}, '原稿文件名', name), paste));
       if (library.supplied.length) page.append(h('details', {}, h('summary', { text: '从已上传的自带素材中选择' }), savedSelect));
       page.append(h('button', { class: 'primary', text: '下一步 · 确认归属', onclick: () => {
@@ -137,7 +137,7 @@ export async function importWizard(project, { h, api, fileBase64 }) {
   function paint() {
     note.textContent = '';
     const titles = ['选择已有材料','确认每份文件的归属','导入完成'];
-    page.replaceChildren(h('small', { text: project.title + ' · ' + stage + ' / 3' }), h('h1', { text: titles[stage - 1] }));
+    page.replaceChildren(h('small', { class: 'muted', text: '导入材料 · ' + stage + ' / 3' }), h('h1', { text: titles[stage - 1] }));
     if (stage === 1) choose();
     else if (stage === 2) {
       page.append(h('p', { text: '可以只提交剧本。分配到角色或镜头的素材会作为你选定的版本使用。' }), ...rows.map(editRow),

@@ -32,7 +32,7 @@ export const WEB_MOTION_THEMES = {
   clean_paper: {
     bg1: [244, 241, 234], bg2: [226, 221, 212], accent: [24, 24, 27],
     text: '#18181b', muted: '#52525b', surface: 'rgba(255, 255, 255, 0.86)', border: 'rgba(24, 24, 27, 0.14)',
-    cssBg: 'linear-gradient(160deg, #f7f4ee 0%, #e6e0d6 100%)', cssAccent: '#18181b'
+    cssBg: 'linear-gradient(160deg, #f7f4ee 0%, #e6e0d6 100%)', cssAccent: '#18181b', replyText: '#fafafa'
   },
   apple_light: {
     bg1: [248, 250, 252], bg2: [226, 232, 240], accent: [37, 99, 235],
@@ -179,7 +179,7 @@ export function buildWebMotionHtml(spec = {}, format = { width: 1080, height: 19
       .msg.right { align-items: flex-end; }
       .sender { font-size: ${Math.round(unit * 0.024)}px; color: ${theme.muted}; margin: 0 8px 6px; }
       .bubble { max-width: 78%; padding: ${Math.round(unit * 0.02)}px ${Math.round(unit * 0.026)}px; border-radius: ${Math.round(unit * 0.024)}px; font-size: ${Math.round(unit * 0.034)}px; line-height: 1.45; background: ${theme.surface}; border: 1px solid ${theme.border}; }
-      .msg.right .bubble { background: ${theme.cssAccent}; color: #0b1020; font-weight: 600; border-color: transparent; }
+      .msg.right .bubble { background: ${theme.cssAccent}; color: ${theme.replyText || '#0b1020'}; font-weight: 600; border-color: transparent; }
       .typing { align-self: flex-start; display: flex; gap: 8px; padding: 14px 18px; border-radius: 999px; background: ${theme.surface}; border: 1px solid ${theme.border}; opacity: 0; }
       .dot { width: 10px; height: 10px; border-radius: 50%; background: ${theme.muted}; }
     </style></head><body><div class="stage"><div class="phone-head">${title}</div>${bubbles}<div class="typing" id="typing"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div></div>

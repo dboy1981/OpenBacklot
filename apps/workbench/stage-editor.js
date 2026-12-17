@@ -5,10 +5,11 @@
 // 3. 剪辑 (edit)：全屏剧院监视器、胶片帧条+真实音频波形多轨时间轴、黄柄首尾入出点拖拽、中段删帧、零费用跨版拼镜 (spliceTakes) 与 A/B 同屏对比
 // 4. 返修 (mask)：定格画面局部重绘黑白二值遮罩 (Inpaint Mask) + 蓝绿双角色运镜/主体动势画笔 + 一键派发 Agent 返修
 // 零第三方依赖、严格遵循 CSP（无任何行内 style 属性）。
+import { timelineColors, studioIcon } from './studio-timeline.js';
 import { createMaskTracker } from './mask-tracker.js';
 import { createDraftBook, studioDraftKey, editRequest, frameStep } from './studio-drafts.js';
 import { stageDirectionPanel } from './stage-direction-panel.js';
-import { h, opId, toast, mediaUrl, copyText } from './dom.js';
+import { h, icon, opId, toast, mediaUrl, copyText } from './dom.js';
 import {
   STAGE_SHOT_SIZES,
   STAGE_ACTOR_ARCHETYPES,
@@ -690,6 +691,7 @@ function drawStudioHudOverlay({ overlay, stageScene, renderInfo, selection, view
 }
 
 function drawStage3dTimeline(canvas, stage, playhead, selection, activeVoice, shotMeta) {
+  const { dark, bg, rulerBg, trackBg, lineCol, textCol, mutedCol, activeCol } = timelineColors();
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   const cssW = canvas.clientWidth || 960;
   const dur = Math.max(0.5, Number(stage.duration) || 5);
@@ -720,7 +722,7 @@ function drawStage3dTimeline(canvas, stage, playhead, selection, activeVoice, sh
   for (const prop of stage.props || []) {
     rows.push({
       kind: 'prop', id: prop.id, icon: '▫', label: prop.name || STAGE_PROP_CATALOG[prop.catalogId]?.label || '布景组件',
-      clipText: `${STAGE_PROP_CATALOG[prop.catalogId]?.label || prop.catalogId}`, tint: '#f8fafc', textCol: '#475569', frames: prop.keyframes
+      clipText: `${STAGE_PROP_CATALOG[prop.catalogId]?.label || prop.catalogId}`, tint: '#f8fafc', textCol: textCol, frames: prop.keyframes
     });
   }
 
@@ -735,41 +737,41 @@ function drawStage3dTimeline(canvas, stage, playhead, selection, activeVoice, sh
   const labelColW = cssW < 500 ? 92 : 164, trackW = Math.max(100, cssW - labelColW - 20);
   const timeToX = t => labelColW + (clamp(t, 0, dur) / dur) * trackW;
 
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.94)'; ctx.fillRect(0, 0, cssW, cssH);
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.95)'; ctx.fillRect(0, 0, labelColW, cssH);
-  ctx.fillStyle = '#64748b'; ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'; ctx.fillText('轨道', 14, 16);
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.08)'; ctx.beginPath(); ctx.moveTo(0, headerH); ctx.lineTo(cssW, headerH); ctx.stroke();
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, cssW, cssH);
+  ctx.fillStyle = rulerBg; ctx.fillRect(0, 0, labelColW, cssH);
+  ctx.fillStyle = mutedCol; ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'; ctx.fillText('轨道', 14, 16);
+  ctx.strokeStyle = lineCol; ctx.beginPath(); ctx.moveTo(0, headerH); ctx.lineTo(cssW, headerH); ctx.stroke();
 
   const stepSec = dur <= 6 ? 1 : dur <= 15 ? 2 : 5;
   for (let s = 0; s <= dur + 0.001; s += stepSec * 0.25) {
     const x = timeToX(s), isMajor = Math.abs(s % stepSec) < 0.01 || Math.abs((s % stepSec) - stepSec) < 0.01;
-    ctx.strokeStyle = isMajor ? 'rgba(15, 23, 42, 0.16)' : 'rgba(15, 23, 42, 0.06)';
+    ctx.strokeStyle = isMajor ? mutedCol : lineCol;
     ctx.beginPath(); ctx.moveTo(x, isMajor ? 13 : 19); ctx.lineTo(x, cssH); ctx.stroke();
-    if (isMajor) { ctx.fillStyle = '#64748b'; ctx.font = '500 10.5px ui-monospace, Menlo, monospace'; ctx.fillText(`${Math.round(s)}s`, x + 3, 14); }
+    if (isMajor) { ctx.fillStyle = mutedCol; ctx.font = '500 10.5px ui-monospace, Menlo, monospace'; ctx.fillText(`${Math.round(s)}s`, x + 3, 14); }
   }
 
   rows.forEach((r, idx) => {
     const y = headerH + idx * rowH;
     const isSel = selection && selection.kind === r.kind && (r.kind === 'camera' || selection.id === r.id);
-    if (isSel) { ctx.fillStyle = 'rgba(59, 130, 246, 0.10)'; ctx.fillRect(0, y, cssW, rowH); }
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.055)'; ctx.beginPath(); ctx.moveTo(0, y + rowH); ctx.lineTo(cssW, y + rowH); ctx.stroke();
-    ctx.fillStyle = isSel ? '#1d4ed8' : '#334155';
+    if (isSel) { ctx.fillStyle = 'rgba(245, 179, 43, 0.12)'; ctx.fillRect(0, y, cssW, rowH); }
+    ctx.strokeStyle = lineCol; ctx.beginPath(); ctx.moveTo(0, y + rowH); ctx.lineTo(cssW, y + rowH); ctx.stroke();
+    ctx.fillStyle = isSel ? activeCol : textCol;
     ctx.font = (isSel ? '600' : '500') + ' 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     const t = `${r.icon}  ${r.label}`;
     ctx.fillText(t.length > 14 ? t.slice(0, 14) + '…' : t, 12, y + 18);
 
     const bx = timeToX(0), bw = Math.max(24, timeToX(r.spanEnd ?? dur) - bx);
     drawRoundedPill(ctx, bx, y + 4, bw, rowH - 8, 5);
-    ctx.fillStyle = r.tint; ctx.fill();
-    ctx.strokeStyle = isSel ? 'rgba(37, 99, 235, 0.45)' : 'rgba(15, 23, 42, 0.08)'; ctx.stroke();
-    ctx.fillStyle = r.textCol; ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+    ctx.fillStyle = dark ? (r.kind === 'actor' ? '#254843' : r.kind === 'camera' ? '#303d4b' : trackBg) : r.tint; ctx.fill();
+    ctx.strokeStyle = isSel ? activeCol : lineCol; ctx.stroke();
+    ctx.fillStyle = dark ? textCol : r.textCol; ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
     if (r.kind === 'cut') {
       const starts = [0, ...(r.frames || []).map(k => k.time).filter(t => t > 0 && t < dur)];
       starts.forEach((t, i) => {
         const x = timeToX(t), w = timeToX(starts[i + 1] ?? dur) - x;
         ctx.save(); ctx.beginPath(); ctx.rect(x, y + 4, w, rowH - 8); ctx.clip();
-        if (i % 2) { ctx.fillStyle = '#c7d2fe'; ctx.fillRect(x, y + 4, w, rowH - 8); }
-        ctx.fillStyle = r.textCol; ctx.fillText(stageCameraAt(stage, t)?.name || '主摄影机', x + 9, y + 17.5); ctx.restore();
+        if (i % 2) { ctx.fillStyle = dark ? '#393d50' : '#c7d2fe'; ctx.fillRect(x, y + 4, w, rowH - 8); }
+        ctx.fillStyle = dark ? textCol : r.textCol; ctx.fillText(stageCameraAt(stage, t)?.name || '主摄影机', x + 9, y + 17.5); ctx.restore();
       });
     } else {
       ctx.fillText(r.frames?.length ? `${r.frames.length} 关键帧 · 拖动菱形改时` : r.clipText.slice(0, 52), bx + 8, y + 17.5);
@@ -780,7 +782,7 @@ function drawStage3dTimeline(canvas, stage, playhead, selection, activeVoice, sh
     }
   });
 
-  ctx.strokeStyle = 'rgba(15, 23, 42, 0.10)'; ctx.beginPath(); ctx.moveTo(labelColW, 0); ctx.lineTo(labelColW, cssH); ctx.stroke();
+  ctx.strokeStyle = lineCol; ctx.beginPath(); ctx.moveTo(labelColW, 0); ctx.lineTo(labelColW, cssH); ctx.stroke();
   const px = timeToX(playhead);
   ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, cssH); ctx.stroke();
   ctx.fillStyle = '#ef4444'; ctx.beginPath(); ctx.moveTo(px - 5, 0); ctx.lineTo(px + 5, 0); ctx.lineTo(px, 8); ctx.closePath(); ctx.fill();
@@ -1461,8 +1463,8 @@ export function openStageEditorDialog({
     if (book.failed()) { toast(book.retry() ? '草稿已重新保存' : '存储空间不足，草稿仍在当前窗口，请勿关闭'); updateDraftButtons(); }
     else toast('草稿保存在当前浏览器，回写或采纳后才应用到作品');
   } });
-  const undoBtn = h('button', { type: 'button', class: 'st-icon-btn', title: '撤销 (Cmd/Ctrl+Z)', text: '↶', onclick: undo });
-  const redoBtn = h('button', { type: 'button', class: 'st-icon-btn', title: '重做', text: '↷', onclick: redo });
+  const undoBtn = h('button', { type: 'button', class: 'st-icon-btn', title: '撤销 (Cmd/Ctrl+Z)', onclick: undo }, icon('undo'));
+  const redoBtn = h('button', { type: 'button', class: 'st-icon-btn', title: '重做', onclick: redo }, icon('redo'));
 
   const shotChoices = episodeShots.length ? episodeShots : [{ seq: currentSeq, id: currentShotId, scene: stage.sceneName || '' }];
   const topShotSelect = h('select', { class: 'st-shot-select', title: '无缝切换本集镜头' },
@@ -2015,8 +2017,8 @@ export function openStageEditorDialog({
 
   function renderTopRightActions() {
     if (workspace === 'stage') {
-      const revBtn = h('button', { type: 'button', class: 'st-action-btn', text: '💡 预演', onclick: () => { showReviewPopover = !showReviewPopover; repaintAll(); } });
-      const snapBtn = h('button', { type: 'button', class: 'st-action-btn', text: '◎ 截图', onclick: async e => {
+      const revBtn = h('button', { type: 'button', class: 'st-action-btn', text: '预演', onclick: () => { showReviewPopover = !showReviewPopover; repaintAll(); } });
+      const snapBtn = h('button', { type: 'button', class: 'st-action-btn', text: '截图', onclick: async e => {
         const button = e.currentTarget;
         const entry = entries.stage, saved = JSON.stringify(stage);
         button.disabled = true;
@@ -2026,7 +2028,7 @@ export function openStageEditorDialog({
           committedStage(entry, saved); toast('已导出白模构图静帧并挂载到本镜'); onUpdated?.(res);
         } catch (err) { toast(err.message || String(err)); } finally { button.disabled = false; }
       } });
-      const recBtn = h('button', { type: 'button', class: 'st-action-btn', text: '○ 录屏', onclick: async e => {
+      const recBtn = h('button', { type: 'button', class: 'st-action-btn', text: '录屏', onclick: async e => {
         const button = e.currentTarget;
         const entry = entries.stage, saved = JSON.stringify(stage);
         button.disabled = true;
@@ -2039,7 +2041,7 @@ export function openStageEditorDialog({
           committedStage(entry, saved); toast(`已合成 ${dur.toFixed(1)}s 预演 MP4 并挂载`); onUpdated?.(res);
         } catch (err) { toast(err.message || String(err)); } finally { button.disabled = false; }
       } });
-      const pipBtn = h('button', { type: 'button', class: 'st-action-btn' + (showSecondScreen ? ' active' : ''), text: '◫ 第二屏', onclick: () => { showSecondScreen = !showSecondScreen; syncChrome(); repaintAll(); } });
+      const pipBtn = h('button', { type: 'button', class: 'st-action-btn' + (showSecondScreen ? ' active' : ''), text: '第二屏', onclick: () => { showSecondScreen = !showSecondScreen; syncChrome(); repaintAll(); } });
       const wbBtn = h('button', { type: 'button', class: 'st-primary-pill-btn', text: '回写构图', onclick: async e => {
         const button = e.currentTarget;
         const entry = entries.stage, saved = JSON.stringify(stage);
@@ -2057,9 +2059,9 @@ export function openStageEditorDialog({
     if (workspace === 'voice') {
       const vox = activeVoiceObj();
       setChildren(topRightPill,
-        h('button', { type: 'button', class: 'st-action-btn', text: '🔊 试听声线', onclick: () => runCharacterAudition() }),
+        h('button', { type: 'button', class: 'st-action-btn', text: '试听声线', onclick: () => runCharacterAudition() }),
         vox && ['candidate', 'superseded'].includes(vox.state) ? h('button', { type: 'button', class: 'st-action-btn', text: `✓ 采纳配音 v${vox.number}`, onclick: () => decideMediaItem(vox, 'approve') }) : null,
-        h('button', { type: 'button', class: 'st-primary-pill-btn', text: '🎙 生成本镜配音', onclick: synthesizeShotDialogueVoice })
+        h('button', { type: 'button', class: 'st-primary-pill-btn', text: '生成本镜配音', onclick: synthesizeShotDialogueVoice })
       );
       return;
     }
@@ -2067,7 +2069,7 @@ export function openStageEditorDialog({
     if (workspace === 'edit') {
       const vid = activeVideoObj();
       setChildren(topRightPill,
-        !fromEpisodeTimeline ? h('button', { type: 'button', class: 'st-action-btn', text: '整集时间轴', onclick: async () => {
+        !fromEpisodeTimeline && !embedded ? h('button', { type: 'button', class: 'st-action-btn', text: '整集时间轴', onclick: async () => {
           if (!canLeave()) return;
           try {
             const { openEpisodeTimeline } = await import('./episode-timeline.js');
@@ -2076,8 +2078,8 @@ export function openStageEditorDialog({
             dialog.close();
           } catch (err) { toast(err.message); }
         } }) : null,
-        h('button', { type: 'button', class: 'st-action-btn', text: '⚡ 智能裁冻帧', onclick: runAutoTrimDetect }),
-        h('button', { type: 'button', class: 'st-action-btn' + (abCompare ? ' active' : ''), text: '◫ A/B对比', onclick: () => {
+        h('button', { type: 'button', class: 'st-action-btn', text: '智能裁冻帧', onclick: runAutoTrimDetect }),
+        h('button', { type: 'button', class: 'st-action-btn' + (abCompare ? ' active' : ''), text: 'A/B 对比', onclick: () => {
           if (videoVersions().length < 2) return toast('至少需要 2 个视频版本才可开启同屏 A/B 对比');
           abCompare = !abCompare; refreshShotMedia();
         } }),
@@ -2089,7 +2091,7 @@ export function openStageEditorDialog({
 
     // workspace === 'mask'
     setChildren(topRightPill,
-      h('button', { type: 'button', class: 'st-action-btn', text: '🗑 清画布', disabled: maskTracker.pending(), onclick: () => { maskState.strokes = []; syncChrome(); repaintAll(); } }),
+      h('button', { type: 'button', class: 'st-action-btn', text: '清空画布', disabled: maskTracker.pending(), onclick: () => { maskState.strokes = []; syncChrome(); repaintAll(); } }),
       h('button', { type: 'button', class: 'st-action-btn', text: '保存遮罩批注', onclick: () => saveMaskAndOptionallyDispatch(false) }),
       h('button', { type: 'button', class: 'st-primary-pill-btn', text: '保存并派发返修', onclick: () => saveMaskAndOptionallyDispatch(true) })
     );
@@ -2098,28 +2100,28 @@ export function openStageEditorDialog({
   function renderLeftRail() {
     const mkBtn = (active, iconTxt, lbl, onClick) => h('button', {
       type: 'button', class: 'st-rail-btn' + (active ? ' active' : ''), onclick: onClick
-    }, h('span', { class: 'st-rail-ic', text: iconTxt }), h('span', { class: 'st-rail-lbl', text: lbl }));
+    }, studioIcon(iconTxt), h('span', { class: 'st-rail-lbl', text: lbl }));
 
     if (workspace === 'stage') {
       setChildren(leftDock,
         h('div', { class: 'st-rail-group-title', text: '搭世界' }),
         ...[
-          ['weather', '🌦', '天气', 'world'],
-          ['set', '🗺', '布景', 'world'],
-          ['building', '🏯', '建筑', 'world'],
-          ['foliage', '🌳', '花木', 'world'],
-          ['prop', '🏮', '组件', 'world'],
-          ['actor', '🧍', '角色', 'world']
+          ['weather', 'sun', '天气', 'world'],
+          ['set', 'assets', '布景', 'world'],
+          ['building', 'home', '建筑', 'world'],
+          ['foliage', 'tree', '花木', 'world'],
+          ['prop', 'models', '组件', 'world'],
+          ['actor', 'person', '角色', 'world']
         ].map(([id, ic, lbl, tab]) => mkBtn(leftCategory === id, ic, lbl, () => { leftCategory = id; rightTab = tab; showInspector = true; syncChrome(); })),
         h('div', { class: 'st-rail-group-title', text: '拍戏' }),
         ...[
-          ['camera', '📷', '机位', 'lens'],
-          ['lens', '🎬', '镜头', 'lens'],
-          ['anim', '🎞', '动画', 'assistant']
+          ['camera', 'director', '机位', 'lens'],
+          ['lens', 'final', '镜头', 'lens'],
+          ['anim', 'studio', '动画', 'assistant']
         ].map(([id, ic, lbl, tab]) => mkBtn(leftCategory === id, ic, lbl, () => { leftCategory = id; rightTab = tab; showInspector = true; syncChrome(); })),
         h('div', { class: 'st-rail-group-title', text: '出片' }),
-        mkBtn(renderMode === 'clay', '⬜', '白模', () => { renderMode = renderMode === 'clay' ? 'beauty' : 'clay'; syncChrome(); repaintAll(); }),
-        mkBtn(renderMode === 'depth', '▨', '深度', () => { renderMode = renderMode === 'depth' ? 'beauty' : 'depth'; syncChrome(); repaintAll(); })
+        mkBtn(renderMode === 'clay', 'models', '白模', () => { renderMode = renderMode === 'clay' ? 'beauty' : 'clay'; syncChrome(); repaintAll(); }),
+        mkBtn(renderMode === 'depth', 'layers', '深度', () => { renderMode = renderMode === 'depth' ? 'beauty' : 'depth'; syncChrome(); repaintAll(); })
       );
       return;
     }
@@ -2127,11 +2129,11 @@ export function openStageEditorDialog({
     if (workspace === 'voice') {
       setChildren(leftDock,
         h('div', { class: 'st-rail-group-title', text: '声优坊' }),
-        mkBtn(voiceState.subPanel === 'cast', '🎧', '试音台', () => { voiceState.subPanel = 'cast'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(voiceState.subPanel === 'line', '🎙', '配音', () => { voiceState.subPanel = 'line'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(voiceState.subPanel === 'cast', 'volume', '试音台', () => { voiceState.subPanel = 'cast'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(voiceState.subPanel === 'line', 'mic', '配音', () => { voiceState.subPanel = 'line'; rightTab = 'world'; showInspector = true; syncChrome(); }),
         h('div', { class: 'st-rail-group-title', text: '声场' }),
-        mkBtn(voiceState.subPanel === 'lipsync', '👄', '口型', () => { voiceState.subPanel = 'lipsync'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(voiceState.subPanel === 'foley', '⚡', '拟音', () => { voiceState.subPanel = 'foley'; rightTab = 'world'; showInspector = true; syncChrome(); })
+        mkBtn(voiceState.subPanel === 'lipsync', 'captions', '口型', () => { voiceState.subPanel = 'lipsync'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(voiceState.subPanel === 'foley', 'music', '拟音', () => { voiceState.subPanel = 'foley'; rightTab = 'world'; showInspector = true; syncChrome(); })
       );
       return;
     }
@@ -2139,17 +2141,17 @@ export function openStageEditorDialog({
     if (workspace === 'edit') {
       setChildren(leftDock,
         h('div', { class: 'st-rail-group-title', text: '精剪台' }),
-        mkBtn(editLeftCategory === 'trim', '✂', '裁切', () => { editLeftCategory = 'trim'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(editLeftCategory === 'splice', '🔀', '拼镜', () => { editLeftCategory = 'splice'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(editLeftCategory === 'speed', '⏩', '变速', () => { editLeftCategory = 'speed'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(editLeftCategory === 'color', '🎨', '调色', () => { editLeftCategory = 'color'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(editLeftCategory === 'trim', 'scissors', '裁切', () => { editLeftCategory = 'trim'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(editLeftCategory === 'splice', 'layers', '拼镜', () => { editLeftCategory = 'splice'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(editLeftCategory === 'speed', 'clock', '变速', () => { editLeftCategory = 'speed'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(editLeftCategory === 'color', 'sliders', '调色', () => { editLeftCategory = 'color'; rightTab = 'world'; showInspector = true; syncChrome(); }),
         h('div', { class: 'st-rail-group-title', text: '监看' }),
-        mkBtn(grayscaleCheck, '◑', '灰度', () => {
+        mkBtn(grayscaleCheck, 'contrast', '灰度', () => {
           grayscaleCheck = !grayscaleCheck;
           theaterVideoRow.classList.toggle('is-grayscale', grayscaleCheck);
           syncChrome();
         }),
-        mkBtn(abCompare, '◫', '对比', () => {
+        mkBtn(abCompare, 'panel', '对比', () => {
           if (videoVersions().length < 2) return toast('至少有 2 个视频版本时可开启左右同屏对比');
           abCompare = !abCompare; refreshShotMedia();
         })
@@ -2160,18 +2162,18 @@ export function openStageEditorDialog({
     // workspace === 'mask'
     setChildren(leftDock,
       h('div', { class: 'st-rail-group-title', text: '返修笔' }),
-      mkBtn(maskState.brushTool === 'inpaint', '🖌', '遮罩', () => { maskState.brushTool = 'inpaint'; syncChrome(); }),
-      mkBtn(maskState.brushTool === 'cam_vec', '🔵', '运镜', () => { maskState.brushTool = 'cam_vec'; syncChrome(); }),
-      mkBtn(maskState.brushTool === 'sub_vec', '🟢', '动势', () => { maskState.brushTool = 'sub_vec'; syncChrome(); }),
-      mkBtn(maskState.brushTool === 'note_box', '⭕', '框选', () => { maskState.brushTool = 'note_box'; syncChrome(); }),
+      mkBtn(maskState.brushTool === 'inpaint', 'brush', '遮罩', () => { maskState.brushTool = 'inpaint'; syncChrome(); }),
+      mkBtn(maskState.brushTool === 'cam_vec', 'forward', '运镜', () => { maskState.brushTool = 'cam_vec'; syncChrome(); }),
+      mkBtn(maskState.brushTool === 'sub_vec', 'person', '动势', () => { maskState.brushTool = 'sub_vec'; syncChrome(); }),
+      mkBtn(maskState.brushTool === 'note_box', 'focus', '框选', () => { maskState.brushTool = 'note_box'; syncChrome(); }),
       h('div', { class: 'st-rail-group-title', text: '辅助' }),
-      mkBtn(maskState.showGoldenGuides, '⊞', '黄金线', () => { maskState.showGoldenGuides = !maskState.showGoldenGuides; syncChrome(); repaintAll(); })
+      mkBtn(maskState.showGoldenGuides, 'grid', '黄金线', () => { maskState.showGoldenGuides = !maskState.showGoldenGuides; syncChrome(); repaintAll(); })
     );
   }
 
   function renderBottomDockAndTimelineBar() {
-    const tlToggle = h('button', { type: 'button', class: 'st-dock-btn' + (showTimeline ? ' active' : ''), onclick: () => { showTimeline = !showTimeline; syncChrome(); repaintAll(); } }, h('span', { class: 'st-dock-ic', text: '🎞' }), h('span', { text: '时间轴' }));
-    const propToggle = h('button', { type: 'button', class: 'st-dock-btn' + (showInspector ? ' active' : ''), onclick: () => { showInspector = !showInspector; syncChrome(); } }, h('span', { class: 'st-dock-ic', text: '☷' }), h('span', { text: '属性' }));
+    const tlToggle = h('button', { type: 'button', class: 'st-dock-btn' + (showTimeline ? ' active' : ''), onclick: () => { showTimeline = !showTimeline; syncChrome(); repaintAll(); } }, icon('studio'), h('span', { text: '时间轴' }));
+    const propToggle = h('button', { type: 'button', class: 'st-dock-btn' + (showInspector ? ' active' : ''), onclick: () => { showInspector = !showInspector; syncChrome(); } }, icon('sliders'), h('span', { text: '属性' }));
 
     if (workspace === 'stage') {
       const mkTool = (k, ic, lbl) => h('button', { type: 'button', class: 'st-dock-btn' + (toolMode === k ? ' active' : ''), onclick: () => { toolMode = k; syncChrome(); repaintAll(); } }, h('span', { class: 'st-dock-ic', text: ic }), h('span', { text: lbl }));
@@ -2195,7 +2197,7 @@ export function openStageEditorDialog({
         h('button', { type: 'button', class: 'st-tl-chip' + (autoKeyframe ? ' active' : ''), text: '◎ 自动关键帧', title: '开启后变换会在当前时刻落帧，关闭后可用加帧手动记录', onclick: () => { autoKeyframe = !autoKeyframe; syncChrome(); } }),
         h('button', { type: 'button', class: 'st-tl-chip', text: '＋关键帧', onclick: () => manualStageKey(false) }),
         h('button', { type: 'button', class: 'st-tl-chip', text: '删当前帧', title: '删除选中对象在播放头处的关键帧', onclick: () => manualStageKey(true) }),
-        h('button', { type: 'button', class: 'st-tl-chip' + (snapGrid ? ' active' : ''), text: '🔗 吸附', onclick: () => { snapGrid = !snapGrid; syncChrome(); } }),
+        h('button', { type: 'button', class: 'st-tl-chip' + (snapGrid ? ' active' : ''), text: '吸附', onclick: () => { snapGrid = !snapGrid; syncChrome(); } }),
         h('button', { type: 'button', class: 'st-tl-chip', text: '清轨迹', onclick: () => {
           const obj = selectedObjRef();
           if (!obj || selection.kind === 'marker') return;
@@ -2582,7 +2584,7 @@ export function openStageEditorDialog({
         setChildren(inspectorBody, h('div', { class: 'stack' },
           h('div', { class: 'row between' },
             h('b', { text: vid ? `当前剪辑源 · 第 ${vid.number} 版` : '等待视频素材' }),
-            h('button', { type: 'button', class: 'st-chip-pill', text: '⚡ 智能裁冻帧', onclick: runAutoTrimDetect })),
+            h('button', { type: 'button', class: 'st-chip-pill', text: '智能裁冻帧', onclick: runAutoTrimDetect })),
           h('div', { class: 'st-prop-card stack' + (editLeftCategory === 'trim' ? ' is-focused' : '') },
             h('b', { class: 'small', text: '首尾精确裁切（也可直接拖底部黄色手柄）' }),
             h('div', { class: 'row between small' }, h('span', { text: '裁掉开头(s)' }), headIn),
@@ -3118,15 +3120,18 @@ export function openStageEditorDialog({
     repaintAll();
   };
   window.addEventListener('resize', onResize);
+  timelineCanvas.addEventListener('studio-theme', repaintAll);
+  const hostResize = embedded && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+  hostResize?.observe(embedInto);
 
   dialog.append(
     h('div', { class: 'st-studio-shell' },
       stageViewportLayer,
       mediaStageLayer,
       maskStageLayer,
-      topLeftPill,
-      topCenterPill,
-      topRightPill,
+      embedded
+        ? h('div', { class: 'vs-shot-toolbar' }, topLeftPill, topCenterPill, topRightPill)
+        : [topLeftPill, topCenterPill, topRightPill],
       reviewFloatingToast,
       leftDock,
       pinPopover,
@@ -3143,6 +3148,7 @@ export function openStageEditorDialog({
     stopAllPlayback();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onResize);
+    hostResize?.disconnect();
     window.removeEventListener('beforeunload', protectDraft);
     dialog.remove();
   };

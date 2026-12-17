@@ -6,8 +6,9 @@ import { lyricsPanel } from './edit-lyrics.js';
 import { motionStudioPanel } from './edit-motion-panel.js';
 import { lyricStyles } from './lyric-motion.js';
 import { repairPanel, batchPanel } from './edit-repair.js';
+import { motionTemplateNames, openMotionComposer } from './motion-composer.js';
 import { scriptPanel } from './edit-script.js';
-import { createStudioTimeline, buildClipLayout, formatClock } from './studio-timeline.js';
+import { createStudioTimeline, buildClipLayout, formatClock, studioPanes, studioIcon } from './studio-timeline.js';
 import { h, api, apiRaw, icon, showError, toast, formDialog, confirmDialog } from './dom.js';
 
 const kinds = { video: '视频', image: '图片', audio: '音频', subtitle: '字幕' };
@@ -17,20 +18,6 @@ const goalOptions = [['balanced', '均衡'], ['suspense', '悬疑'], ['emotion',
 const storyNames = { product: '产品开场', speech: '整句开场', pair: '动作接反应', original: '原序', natural: '环境开场', hook: '问句或反应开场' };
 const orderNames = orders => orders.map(k => storyNames[k]).join(' / ');
 const storyLine = v => v.sources.map(t => t.name + ' ' + t.start + '–' + t.end + ' 秒').join('、') + ' · ' + v.reason;
-const motionTemplateNames = {
-  title_card: '片头标题卡',
-  chapter_card: '章节标题卡',
-  chat_bubble: '手机对话气泡',
-  countdown: '数字倒计时',
-  custom_html: '自定义 HTML 代码'
-};
-const motionThemeOptions = [
-  ['midnight', '午夜蓝（Midnight）'],
-  ['amber_noir', '琥珀暗调（Amber Noir）'],
-  ['crimson_alert', '赤红警示（Crimson）'],
-  ['clean_paper', '极简纸白（Clean Paper）']
-];
-
 const label = o => o.lyrics
   ? '歌词 · ' + (o.lyrics.layout === 'gap-panels' ? '清晰卡点' : o.lyrics.layout === 'panels' ? '原速分屏' : o.lyrics.style === 'layer' ? '歌词独立校时' : o.lyrics.style === 'original' ? '原动效校时' : lyricStyles[o.lyrics.style])
   : o.variant?.recut?.edition ? (o.variant.recut.edition === 'smart' ? '接点修复版' : '严格版') + ' · ' + o.variant.recut.from + '–' + o.variant.recut.to + ' 秒'
@@ -163,7 +150,7 @@ function reviewPanel(src, player, choices, send, button) {
   return panel;
 }
 
-export async function editProject(project, options = {}) {
+export async function editProject(project) {
   const route = '/projects/' + project.projectId + '/edit';
   const url = id => '/api' + route + '/' + id;
   const root = h('section', { class: 'vs-editor' });
@@ -173,9 +160,10 @@ export async function editProject(project, options = {}) {
   const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
-  let leftTab = 'assets', rightTab = 'clip', rightOpen = true, leftOpen = true;
+  let leftTab = 'assets', rightTab = 'clip';
+  const panes = studioPanes(root, '素材栏');
   let locked = false, timer, rafId = 0, lastTick = 0;
-  let scriptOpen = true, findOpen = true, query = '', scope = 'all', offset = 0;
+  let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
   let currentTimeline = null;
 
   const send = (op, extra = {}, mode) => api(route, { method: 'POST', body: { revision: state.revision, cutPlan: { op, ...extra }, mode } });
@@ -187,7 +175,7 @@ export async function editProject(project, options = {}) {
     root.querySelectorAll('.vs-preview-frame video, .vs-preview-frame audio').forEach(el => { try { el.pause(); } catch {} });
   }
 
-  async function perform(work) {
+  async function perform(work, { inlineError = false } = {}) {
     if (locked) return;
     stopPlayback();
     locked = true;
@@ -195,7 +183,11 @@ export async function editProject(project, options = {}) {
     root.setAttribute('aria-busy', 'true');
     const before = state.revision;
     try { await work(); }
-    catch (e) { showError(e); state = await api(route).catch(() => state); }
+    catch (e) {
+      state = await api(route).catch(() => state);
+      if (inlineError) throw e;
+      showError(e);
+    }
     finally {
       if (before !== state.revision) {
         active = Math.max(0, Math.min(active, state.plan.clips.length - 1));
@@ -264,34 +256,6 @@ export async function editProject(project, options = {}) {
     } else toast('相同素材已在项目中');
   });
 
-  const createMotionClip = async () => {
-    const form = await formDialog('新建 HTML 动效片段', [
-      { name: 'template', label: '动效模板', type: 'select', value: 'title_card', options: Object.entries(motionTemplateNames) },
-      { name: 'theme', label: '配色主题', type: 'select', value: 'midnight', options: motionThemeOptions },
-      { name: 'title', label: '主标题 / 顶部标题', value: project.title || '开场标题', required: true },
-      { name: 'subtitle', label: '副标题（可选）', placeholder: '例如 第一章 · 雨夜站台' },
-      { name: 'duration', label: '时长（1–15 秒）', type: 'number', value: '3' },
-      { name: 'html', label: '自定义 HTML（仅选「自定义 HTML 代码」时生效）', type: 'textarea', code: true, placeholder: '<!doctype html><html>...</html>' }
-    ], '渲染并加入时间线');
-    if (!form) return;
-    await perform(async () => {
-      const res = await send('webMotion', {
-        template: form.template,
-        theme: form.theme,
-        title: form.title,
-        subtitle: form.subtitle,
-        duration: Number(form.duration) || 3,
-        html: form.template === 'custom_html' ? form.html : undefined,
-        insert: true
-      });
-      state = res;
-      active = Math.max(0, state.plan.clips.length - 1);
-      previewMode = 'timeline';
-      leftTab = 'compositions';
-      toast('HTML 动效片段已生成并加入时间线');
-    });
-  };
-
   function draw() {
     clearTimeout(timer);
     stopPlayback();
@@ -322,17 +286,12 @@ export async function editProject(project, options = {}) {
 
     const header = h('header', { class: 'vs-header' },
       h('div', { class: 'vs-header-left' },
-        options.toggleProjects ? h('button', {
-          type: 'button',
-          class: 'vs-icon-btn',
-          title: '切换工程列表',
-          onclick: options.toggleProjects
-        }, icon('panel')) : null,
-        h('span', { class: 'vs-autosave' }, h('i', { class: 'vs-dot' }), `自动保存 · V${revision}`),
+        panes.button('left'),
+        h('span', { class: 'vs-autosave' }, h('i', { class: 'vs-dot' }), `已保存 · V${revision}`),
         sourceBadge
       ),
       h('div', { class: 'vs-header-center' },
-        h('strong', { class: 'vs-project-title', text: project.title }),
+        h('strong', { class: 'vs-project-title', text: project.title, title: project.title }),
         h('span', { class: 'vs-project-meta muted small', text: `${n} 段 · ${sec(state.duration)}` })
       ),
       h('div', { class: 'vs-header-right' },
@@ -347,9 +306,9 @@ export async function editProject(project, options = {}) {
           onclick: () => perform(async () => { state = await send('redo'); })
         }, icon('redo')),
         h('button', {
-          type: 'button', class: 'vs-icon-btn' + (rightOpen && rightTab === 'versions' ? ' is-active' : ''),
+          type: 'button', class: 'vs-icon-btn' + (!root.classList.contains('vs-hide-right') && rightTab === 'versions' ? ' is-active' : ''),
           title: '历史与导出版本',
-          onclick: () => { rightOpen = true; rightTab = 'versions'; draw(); }
+          onclick: () => { panes.reveal('right'); rightTab = 'versions'; draw(); }
         }, icon('clock'), outputs.length ? h('span', { class: 'vs-mini-count', text: String(outputs.length) }) : null),
         h('button', {
           type: 'button', class: 'vs-icon-btn', title: '导入本地素材', disabled: running,
@@ -359,12 +318,8 @@ export async function editProject(project, options = {}) {
         h('button', {
           type: 'button', class: 'vs-export-btn', disabled: running || !n,
           onclick: () => exportCut('final')
-        }, icon('export'), h('span', { text: 'Export 导出' })),
-        h('button', {
-          type: 'button', class: 'vs-icon-btn' + (rightOpen ? ' is-active' : ''),
-          title: rightOpen ? '收起右侧检查器' : '展开右侧检查器',
-          onclick: () => { rightOpen = !rightOpen; draw(); }
-        }, icon('sliders')),
+        }, icon('export'), h('span', { text: '导出' })),
+        panes.button('right'),
         pick
       )
     );
@@ -519,9 +474,9 @@ export async function editProject(project, options = {}) {
       type: 'range', class: 'vs-transport-scrub', min: 0, max: Math.max(layout.total, 0.1), step: 0.02, value: playhead,
       'aria-label': '播放进度'
     });
-    const playToggleBtn = h('button', { type: 'button', class: 'vs-play-btn', title: '播放 / 暂停 (Space)' }, icon('play'));
+    const playToggleBtn = h('button', { type: 'button', class: 'vs-play-btn', disabled: src ? src.kind === 'image' : !n, title: '播放 / 暂停' }, icon('play'));
     const rateBtn = h('button', { type: 'button', class: 'vs-icon-btn mono', title: '切换倍速', text: `${playbackRate}x` });
-    const loopBtn = h('button', { type: 'button', class: 'vs-icon-btn' + (loopPlay ? ' is-active' : ''), title: '循环播放', text: '循环' });
+    const loopBtn = h('button', { type: 'button', class: 'vs-icon-btn' + (loopPlay ? ' is-active' : ''), title: '循环播放', 'aria-pressed': String(loopPlay) }, studioIcon('loop'));
 
     const rowAtTime = t => {
       if (!layout.rows.length) return null;
@@ -593,6 +548,37 @@ export async function editProject(project, options = {}) {
       }
     }
 
+    function pauseMonitor() {
+      stopPlayback();
+      bgmAudio.pause();
+      playToggleBtn.replaceChildren(icon('play'));
+    }
+
+    function createMotionClip() {
+      if (locked || running) return;
+      pauseMonitor();
+      openMotionComposer({
+        projectTitle: project.title, plan, assets, active, trackLocked: trackPrefs.lockedV,
+        submit: async data => {
+          if (locked || !root.isConnected || state.revision !== revision) throw new Error('剪辑已有变化，请重新打开动效窗口。');
+          await perform(async () => {
+            state = await send('webMotion', data);
+            leftTab = 'compositions';
+            if (data.insert) {
+              active = data.at;
+              const row = buildClipLayout(state.plan, state.assets).rows[active];
+              // Show a readable frame after the title fades in.
+              playhead = row ? row.from + Math.min(0.75, (row.to - row.from) / 2) : 0;
+              previewMode = 'timeline';
+            } else {
+              selected = state.created.id;
+              previewMode = 'item';
+            }
+          }, { inlineError: true });
+        }
+      });
+    }
+
     function togglePlay() {
       if (previewMode === 'item') {
         const el = previewFrame.querySelector('video, audio');
@@ -648,7 +634,7 @@ export async function editProject(project, options = {}) {
     };
     loopBtn.onclick = () => {
       loopPlay = !loopPlay;
-      loopBtn.classList.toggle('is-active', loopPlay);
+      loopBtn.classList.toggle('is-active', loopPlay); loopBtn.setAttribute('aria-pressed', String(loopPlay));
       if (previewMode === 'item') {
         const el = previewFrame.querySelector('video, audio');
         if (el) el.loop = loopPlay;
@@ -713,11 +699,11 @@ export async function editProject(project, options = {}) {
       previewFrame.append(
         h('div', { class: 'vs-empty-stage' },
           icon('studio'),
-          h('b', { text: '拖入视频、图片或音频，或创建 HTML 动效' }),
-          h('span', { class: 'muted small', text: '原文件保持不变，时间线支持多轨裁切、分割、配乐与 Agent 智能剪辑' }),
+          h('b', { text: '拖入素材开始剪辑' }),
+          h('span', { class: 'muted small', text: '支持视频、图片、音频和 SRT 字幕' }),
           h('div', { class: 'vs-empty-actions' },
             button('导入本地素材', () => pick.click(), running, 'primary'),
-            button('新建 HTML 动效', createMotionClip, running)
+            button('添加动效', createMotionClip, running)
           )
         )
       );
@@ -732,10 +718,11 @@ export async function editProject(project, options = {}) {
 
     const previewBar = h('div', { class: 'vs-preview-bar' },
       h('div', { class: 'vs-preview-bar-left' },
-        h('span', { class: 'vs-preview-pill' + (previewMode === 'timeline' ? ' is-live' : ''), text: previewMode === 'timeline' ? 'Preview · 时间线' : (src?.kind === 'output' ? '导出预览 · ' + label(src) : '素材预览 · ' + (src?.name || '')) }),
+        h('span', { class: 'vs-preview-pill' + (previewMode === 'timeline' ? ' is-live' : ''), text: previewMode === 'timeline' ? '时间轴预览' : (src?.kind === 'output' ? '导出预览 · ' + label(src) : '素材预览 · ' + (src?.name || '')) }),
         previewMode === 'item' && n ? button('回到时间线预览', () => { previewMode = 'timeline'; selected = null; draw(); }, false, 'small') : null
       ),
       h('div', { class: 'vs-preview-bar-right' },
+        panes.button('focus'),
         src?.kind === 'output' ? h('a', { class: 'btn small', href: url(src.id), download: project.title + '-' + label(src) + '.mp4', text: '下载 MP4' }) : null
       )
     );
@@ -747,23 +734,23 @@ export async function editProject(project, options = {}) {
         h('div', { class: 'vs-transport-center' },
           h('button', {
             type: 'button', class: 'vs-icon-btn', title: '上一段', disabled: !n || previewMode !== 'timeline',
-            text: '⏮', onclick: () => {
+            onclick: () => {
               const next = Math.max(0, active - 1);
               active = next;
               syncTimelineMonitor(layout.rows[next]?.from ?? 0, { forceSeek: true });
               draw();
             }
-          }),
+          }, studioIcon('prev')),
           playToggleBtn,
           h('button', {
             type: 'button', class: 'vs-icon-btn', title: '下一段', disabled: !n || previewMode !== 'timeline',
-            text: '⏭', onclick: () => {
+            onclick: () => {
               const next = Math.min(n - 1, active + 1);
               active = next;
               syncTimelineMonitor(layout.rows[next]?.from ?? 0, { forceSeek: true });
               draw();
             }
-          })
+          }, studioIcon('next'))
         ),
         h('div', { class: 'vs-transport-right' }, rateBtn, loopBtn)
       )
@@ -782,10 +769,10 @@ export async function editProject(project, options = {}) {
     const motionAssets = assets.filter(a => a.webMotion);
     const leftTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
       [
-        ['assets', `素材 (${assets.length})`],
-        ['compositions', `动效 (${motionAssets.length})`],
+        ['assets', `素材 ${assets.length}`],
+        ['compositions', `动效`],
         ['captions', '文稿'],
-        ['ai', '智能剪辑']
+        ['ai', '智能']
       ].map(([id, text]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(leftTab === id),
         class: 'vs-tab' + (leftTab === id ? ' is-active' : ''), text,
@@ -798,8 +785,8 @@ export async function editProject(project, options = {}) {
     if (leftTab === 'assets') {
       leftBody.append(
         h('div', { class: 'vs-pane-actions' },
-          button('+ 导入素材', () => pick.click(), running, 'small primary'),
-          button('+ HTML 动效', createMotionClip, running, 'small')
+          h('button', { type: 'button', class: 'small', disabled: running, onclick: () => pick.click() }, icon('upload'), '导入素材'),
+          h('button', { type: 'button', class: 'small', disabled: running, onclick: createMotionClip }, icon('spark'), '添加动效')
         ),
         assets.length ? h('div', { class: 'vs-asset-list' }, assets.map(a => h('div', {
           class: 'vs-asset-card' + (previewMode === 'item' && selected === a.id ? ' is-active' : '')
@@ -808,7 +795,9 @@ export async function editProject(project, options = {}) {
             type: 'button', class: 'vs-asset-main', disabled: a.kind === 'subtitle',
             onclick: () => { selected = a.id; previewMode = 'item'; draw(); }
           },
-            h('span', { class: 'vs-asset-kind', text: a.webMotion ? 'HTML' : kinds[a.kind] }),
+            h('span', { class: 'vs-asset-kind', title: a.webMotion ? '动效' : kinds[a.kind] },
+              a.kind === 'image' ? h('img', { loading: 'lazy', src: url(a.id), alt: '' })
+                : icon(a.webMotion ? 'code' : a.kind === 'video' ? 'final' : a.kind === 'audio' ? 'music' : 'captions')),
             h('span', { class: 'vs-asset-info' },
               h('strong', { text: a.name }),
               h('small', { text: a.duration ? sec(a.duration) + (a.width ? ` · ${a.width}×${a.height}` : '') : `${a.count ?? 0} 条字幕` })
@@ -828,9 +817,9 @@ export async function editProject(project, options = {}) {
       });
       leftBody.append(
         h('div', { class: 'vs-pane-actions' },
-          button('+ 新建 HTML 动效卡片', createMotionClip, running, 'small primary')
+          button('＋ 添加动效', createMotionClip, running, 'small primary')
         ),
-        h('p', { class: 'muted small', text: '使用内置模板或自定义 HTML/CSS 渲染标题卡、章节卡、对话气泡与倒计时，或展开下方完整动效/节奏蓝图面板。' }),
+        h('p', { class: 'muted small', text: '选一个模板，改好文字，播放预览后加入时间线。' }),
         motionStudio,
         motionAssets.length ? h('div', { class: 'vs-asset-list' }, motionAssets.map(a => h('div', {
           class: 'vs-asset-card' + (previewMode === 'item' && selected === a.id ? ' is-active' : '')
@@ -839,17 +828,18 @@ export async function editProject(project, options = {}) {
             type: 'button', class: 'vs-asset-main',
             onclick: () => { selected = a.id; previewMode = 'item'; draw(); }
           },
-            h('span', { class: 'vs-asset-kind is-motion', text: 'HTML' }),
+            h('span', { class: 'vs-asset-kind is-motion', text: '动效' }),
             h('span', { class: 'vs-asset-info' },
               h('strong', { text: a.webMotion.title || a.name }),
               h('small', { text: `${motionTemplateNames[a.webMotion.template] || a.webMotion.template} · ${sec(a.duration)}` })
             )
           ),
           h('button', { type: 'button', class: 'vs-icon-btn', title: '插入时间线', disabled: running, text: '+', onclick: () => patch({ op: 'insert', id: a.id }, n) })
-        ))) : h('div', { class: 'vs-pane-empty muted small', text: '还没有 HTML 动效片段，点击上方按钮即可生成片头、章节卡或自定义 HTML 动效。' })
+        ))) : h('div', { class: 'vs-pane-empty muted small', text: '添加过的动效会保存在这里，点 ＋ 可以再次使用。' })
       );
     } else if (leftTab === 'captions') {
       const script = scriptPanel({
+        pause: pauseMonitor,
         state, url, send, open: scriptOpen, onToggle: v => { scriptOpen = v; },
         change: (op, args) => perform(async () => { state = await send(op, args); })
       });
@@ -1035,7 +1025,7 @@ export async function editProject(project, options = {}) {
       );
     }
 
-    const leftPane = h('aside', { class: 'vs-left-pane' + (leftOpen ? '' : ' is-collapsed') }, leftTabBar, leftBody);
+    const leftPane = h('aside', { class: 'vs-left-pane', 'aria-label': '素材与动效' }, leftTabBar, leftBody);
 
     // ── Right Inspector (Clip / Settings / Versions) ───────────────────
     const rightTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
@@ -1140,7 +1130,7 @@ export async function editProject(project, options = {}) {
         return { ...o, storyReview: rank ?? o.storyReview, recommended: cmp ? cmp.recommended === o.id : o.recommended };
       });
       if (!reviewed.length) {
-        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: '点击右上角「试播」或「Export 导出」后，成片和试剪候选版本会保存在这里。' }));
+        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: '点击右上角「试播」或「导出」后，成片和试剪候选版本会保存在这里。' }));
       } else {
         const jumpTo = (o, at) => {
           selected = o.id; previewMode = 'item'; draw();
@@ -1174,7 +1164,7 @@ export async function editProject(project, options = {}) {
       }
     }
 
-    const rightPane = h('aside', { class: 'vs-right-pane' + (rightOpen ? '' : ' is-collapsed') }, rightTabBar, rightBody);
+    const rightPane = h('aside', { class: 'vs-right-pane', 'aria-label': '检查器' }, rightTabBar, rightBody);
 
     // ── Bottom Multi-Track Canvas Timeline ─────────────────────────────
     currentTimeline = createStudioTimeline({

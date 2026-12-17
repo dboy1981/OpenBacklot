@@ -61,7 +61,7 @@ export function engineSetup(tool, initial, {compact=false}={}) {
       }
     }
     if(install&&info.canInstall&&!running&&(compact||!info.choices?.length))box.append(h('span',{class:'muted',text:info.consent}));
-    if(!info.ffmpegReady&&compact)box.append(h('a',{href:'#/settings/routing',text:'检查 FFmpeg 与 ffprobe'}));
+    if(!info.ffmpegReady&&compact)box.append(h('a',{href:'#/settings/routing?section=local',text:'检查 FFmpeg 与 ffprobe'}));
     if(running)timer=setTimeout(refresh,1800);
   }
   if(initial)render(initial);
