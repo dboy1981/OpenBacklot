@@ -322,6 +322,152 @@ test('Cindy 设置页只保留连接开关，模型交由控制台或对话维�
   assert.deepEqual(JSON.parse(JSON.stringify(savedPayloads)), [{ capability: 'lanAccess', value: true }]);
 });
 
+test('插件设置页支持一键打开本机控制台、手机扫码登录二维码与注销全部设备', async () => {
+  const byId = new Map();
+  const actions = [];
+  const makeEl = tag => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      attrs: {},
+      children: [],
+      listeners: {},
+      textContent: '',
+      className: '',
+      disabled: false,
+      hidden: false,
+      style: {},
+      setAttribute(k, v) { this.attrs[k] = v; },
+      append(...nodes) { for (const n of nodes) if (n != null) this.children.push(n); },
+      replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+      addEventListener(ev, fn) { (this.listeners[ev] ??= []).push(fn); },
+      dispatchEvent(ev) { for (const fn of this.listeners[ev.type] || []) fn(ev); },
+      click() { this.dispatchEvent({ type: 'click' }); },
+      remove() {}
+    };
+    return node;
+  };
+  for (const id of ['state', 'title', 'intro', 'foot', 'reload', 'error', 'rows']) {
+    const el = makeEl('div');
+    el.id = id;
+    byId.set(id, el);
+  }
+  const findButtons = root => {
+    const out = [];
+    const walk = n => {
+      if (!n || typeof n !== 'object') return;
+      if (n.tagName === 'BUTTON') out.push(n);
+      for (const c of n.children || []) walk(c);
+    };
+    walk(root);
+    return out;
+  };
+  const findTag = (root, tag) => {
+    if (!root || typeof root !== 'object') return null;
+    if (root.tagName === tag) return root;
+    for (const c of root.children || []) {
+      const hit = findTag(c, tag);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  let activeSessions = 2;
+  const payload = () => ({
+    lanAccess: true,
+    service: 'http://127.0.0.1:4870',
+    remoteService: 'http://10.200.11.59:4870',
+    activeSessions,
+    sessionTtlDays: 30
+  });
+
+  class FakeChannel {
+    postMessage(msg) {
+      if (msg.type !== 'req') return;
+      actions.push(msg.action);
+      if (msg.action === 'catalog') {
+        queueMicrotask(() => this.onmessage?.({ data: { type: 'res', reqId: msg.reqId, ok: true, result: { ok: true } } }));
+      } else if (msg.action === 'load') {
+        queueMicrotask(() => this.onmessage?.({ data: { type: 'res', reqId: msg.reqId, ok: true, result: payload() } }));
+      } else if (msg.action === 'mintTicket') {
+        queueMicrotask(() => this.onmessage?.({ data: { type: 'res', reqId: msg.reqId, ok: true, result: {
+          ok: true,
+          url: 'http://127.0.0.1:4870/?ticket=abc',
+          remoteUrl: 'http://10.200.11.59:4870/?ticket=abc',
+          expiresInSeconds: 300,
+          sessionTtlDays: 30,
+          qr: { size: 3, rows: ['101', '010', '101'] }
+        } } }));
+      } else if (msg.action === 'openWorkbench') {
+        queueMicrotask(() => this.onmessage?.({ data: { type: 'res', reqId: msg.reqId, ok: true, result: {
+          ok: true, launched: true, url: 'http://127.0.0.1:4870/?ticket=xyz', expiresInSeconds: 300, sessionTtlDays: 30
+        } } }));
+      } else if (msg.action === 'revokeSessions') {
+        const prev = activeSessions;
+        activeSessions = 0;
+        queueMicrotask(() => this.onmessage?.({ data: { type: 'res', reqId: msg.reqId, ok: true, result: { ...payload(), revoked: prev } } }));
+      }
+    }
+  }
+
+  const timers = [];
+  const code = fs.readFileSync(path.resolve('plugins/cindy/settings.js'), 'utf8');
+  vm.runInNewContext(code, {
+    navigator: { language: 'zh-CN' },
+    document: {
+      getElementById: id => byId.get(id),
+      createElement: makeEl,
+      createElementNS: (_ns, tag) => makeEl(tag),
+      addEventListener: () => {},
+      hidden: false
+    },
+    crypto: { randomUUID: () => 'id-' + Math.random() },
+    BroadcastChannel: FakeChannel,
+    fetch: async url => ({
+      ok: true,
+      json: async () => url === '/app-context' ? { context: { uiLocale: 'zh-CN' } } : { ok: true, models: [] }
+    }),
+    setInterval: (fn, ms) => { const t = setInterval(fn, ms); timers.push(t); return t; },
+    clearInterval,
+    setTimeout,
+    queueMicrotask
+  });
+  await new Promise(r => setTimeout(r, 30));
+
+  try {
+    const rowsEl = byId.get('rows');
+    assert.equal(rowsEl.children.length, 2);
+
+    // Click "手机扫码登录" -> renders SVG QR code
+    const qrBtn = findButtons(rowsEl).find(b => b.textContent === '手机扫码登录');
+    assert.ok(qrBtn);
+    qrBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    const svg = findTag(rowsEl, 'SVG');
+    assert.ok(svg);
+    assert.equal(svg.attrs.viewBox, '0 0 11 11');
+    assert.ok(actions.includes('mintTicket'));
+
+    // Click "打开本机控制台"
+    const openBtn = findButtons(rowsEl).find(b => b.textContent === '打开本机控制台');
+    assert.ok(openBtn);
+    openBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(actions.includes('openWorkbench'));
+
+    // Click "注销全部设备" -> clears QR and disables revoke button
+    const revokeBtn = findButtons(rowsEl).find(b => b.textContent === '注销全部设备');
+    assert.ok(revokeBtn && !revokeBtn.disabled);
+    revokeBtn.click();
+    await new Promise(r => setTimeout(r, 20));
+    assert.ok(actions.includes('revokeSessions'));
+    assert.equal(findTag(rowsEl, 'SVG'), null);
+    const revokeBtnAfter = findButtons(rowsEl).find(b => b.textContent === '注销全部设备');
+    assert.equal(revokeBtnAfter.disabled, true);
+  } finally {
+    for (const t of timers) clearInterval(t);
+  }
+});
+
 test('插件运行时无需设置页即可同步默认模型，单项失败不抹除旧目录', async () => {
   const calls = [];
   const context = {
