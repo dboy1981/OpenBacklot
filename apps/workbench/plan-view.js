@@ -1,4 +1,7 @@
-import { msg } from './i18n.js';
+import { routeChain } from './service-labels.js';
+import { msg, locale } from './i18n.js';
+import { planTitle, planStepLabel, planMessage, planStatus } from './production-labels.js';
+import { localizedProgress } from './production-progress.js';
 import { newPilot, pilotPanel } from './director-pilot.js';
 // Production plan workbench view: unified "current blocker" summary, direct review/retry/release actions, and supervisor plans.
 import {
@@ -54,7 +57,7 @@ async function planLimitsDialog(p, action) {
         : msg('「在对话里连续制作」不另开任务；「后台挂机」会在 Cindy 创建一个可见任务。退回后带意见续写，候选交回后等你审核。')
     });
   }
-  const form = await formDialog(action === 'limits' ? msg('调整上限') : msg`开始：${p.plan.title}`, fields, action === 'limits' ? msg('保存') : msg('确认并开始'));
+  const form = await formDialog(action === 'limits' ? msg('调整上限') : msg`开始：${planTitle(p.plan.title)}`, fields, action === 'limits' ? msg('保存') : msg('确认并开始'));
   if (!form) return;
   const body = form.runner ? { action, runner: form.runner } : { action };
   for (const k of ['maxCalls', 'maxInitial', 'maxRetakes']) if (form[k] != null && form[k] !== '') body[k] = Number(form[k]);
@@ -155,7 +158,7 @@ function calibrationWorkbench(pid, plan, st) {
     }) : null;
     if (!isMcp) {
       return h('div', { class: 'card flat stack small' },
-        h('b', { text: `${title}：${effObj?.chain || msg('当前配置')}` }),
+        h('b', { text: msg`${title}：${routeChain(effObj) || msg('当前配置')}` }),
         pinBtn);
     }
     const ensure = () => {
@@ -319,11 +322,12 @@ function calibrationWorkbench(pid, plan, st) {
 
 export function planCard(p) {
   const pid = S.project.projectId, plan = p.plan;
+  const title = planTitle(plan.title);
   const [label, tone] = PLAN_STATE[plan.state] ?? [plan.state, ''];
   const control = (action, text, cls = 'small') => h('button', {
     class: cls, text, onclick: async e => {
       const btn = e.currentTarget;
-      if (action === 'cancel' && !await confirmDialog(msg('取消主管计划'), msg`取消计划“${plan.title}”？尚未交稿的任务会一起撤回，已交的稿件保留。只想停一下请用“暂停”；取消后 Agent 每次下单都要重新向你确认，逐镜/整集制作单之后可“重开为草稿”。`, msg('确认取消'), { danger: true })) return;
+      if (action === 'cancel' && !await confirmDialog(msg('取消主管计划'), msg`取消计划“${title}”？尚未交稿的任务会一起撤回，已交的稿件保留。只想停一下请用“暂停”；取消后 Agent 每次下单都要重新向你确认，逐镜/整集制作单之后可“重开为草稿”。`, msg('确认取消'), { danger: true })) return;
       act(btn, async () => { await api(`/projects/${pid}/plans/${plan.id}/control`, { method: 'POST', body: { action } }); S.render?.({ quiet: true }); });
     }
   });
@@ -331,7 +335,7 @@ export function planCard(p) {
   const usage = shots ? msg`首拍 ${p.used.initial}/${p.used.maxInitial} · 重拍 ${p.used.retakes}/${p.used.maxRetakes}` : msg`任务 ${p.used}/${plan.maxCalls ?? plan.spec.suggestedCalls ?? '—'}`;
   const st = p.status;
   return h('article', { class: 'card stack plan-card' },
-    h('div', { class: 'row between' }, h('div', { class: 'row' }, h('b', { text: plan.title }), h('span', { class: 'badge ' + tone, text: label }), plan.spec?.autoAdvance ? h('span', { class: 'badge info', text: msg('自动推进') }) : null, h('span', { class: 'muted small', text: usage })),
+    h('div', { class: 'row between' }, h('div', { class: 'row' }, h('b', { text: title }), h('span', { class: 'badge ' + tone, text: label }), plan.spec?.autoAdvance ? h('span', { class: 'badge info', text: msg('自动推进') }) : null, h('span', { class: 'muted small', text: usage })),
       h('div', { class: 'row' },
         plan.state === 'draft' ? h('button', { class: 'small primary', text: msg('确认并开始'), onclick: () => planLimitsDialog(p, 'start') }) : null,
         plan.state === 'running' && p.runner?.enabled && p.runner?.error ? control('retry_runner', msg('重试当前步'), 'small primary') : null,
@@ -359,12 +363,12 @@ export function planCard(p) {
             });
           }
         })))) : null,
-    p.blockers?.length ? h('details', {}, h('summary', { text: msg('查看待处理事项（') + p.blockers.length + '）' }),
-      h('ul', {}, p.blockers.map(item => h('li', { text: item.message })))) : null,
-    p.runner?.enabled && p.runner.message !== st?.message ? h('div', { class: 'muted small', text: p.runner.message }) : null,
-    plan.state === 'running' && p.runner?.chat?.message ? h('div', { class: 'small ' + (p.runner.chat.stalled ? 'why waiting_author' : 'muted'), text: p.runner.chat.message }) : null,
+    p.blockers?.length ? h('details', {}, h('summary', { text: msg`查看待处理事项（${p.blockers.length}）` }),
+      h('ul', {}, p.blockers.map(item => h('li', { text: planMessage(item.message) })))) : null,
+    p.runner?.enabled && p.runner.message !== st?.message ? h('div', { class: 'muted small', text: planMessage(p.runner.message) }) : null,
+    plan.state === 'running' && p.runner?.chat?.message ? h('div', { class: 'small ' + (p.runner.chat.stalled ? 'why waiting_author' : 'muted'), text: planMessage(p.runner.chat.message) }) : null,
     plan.spec?.degradedShots?.length ? h('div', { class: 'why warn small', text: msg`超限自动择优兜底（${plan.spec.degradedShots.length} 镜）：第 ${plan.spec.degradedShots.map(d => msg`${d.seq}(第${d.number}版)`).join('、')} 镜已用最佳可用候选继续交付，建议抽检。` }) : null,
-    st ? h('div', { class: 'why ' + (STATUS_TONE[st.kind] ?? ''), text: st.message + (st.nextStep ? '。' + st.nextStep : '') }) : null,
+    st ? h('div', { class: 'why ' + (STATUS_TONE[st.kind] ?? ''), text: planStatus(p) }) : null,
     st?.reason === 'needs_grant' ? h('div', { class: 'row' }, h('button', {
       class: 'small primary', text: msg`为第 ${st.seq} 镜追加 1 次`,
       onclick: async e => act(e.target, async () => {
@@ -375,8 +379,8 @@ export function planCard(p) {
     (() => {
       const renderStep = s => {
         const [sl, stone] = STEP_STATE[s.state] ?? [s.state, ''];
-        return h('li', {}, h('div', { class: 'plan-step-row' }, h('span', { text: s.label }), h('span', { class: 'badge ' + stone, text: sl }),
-          s.dependsOn?.length ? h('span', { class: 'muted small', text: msg('依赖：') + s.dependsOn.join('、') }) : null,
+        return h('li', {}, h('div', { class: 'plan-step-row' }, h('span', { text: planStepLabel(s.label) }), h('span', { class: 'badge ' + stone, text: sl }),
+          s.dependsOn?.length ? h('span', { class: 'muted small', text: msg`依赖：${s.dependsOn.map(planStepLabel).join(locale === 'en' || locale === 'ko' ? ', ' : '、')}` }) : null,
           shots ? h('span', { class: 'muted small', text: msg`出片 ${s.orders} 次 · 自主 ${s.budget.used}/${s.budget.limit + s.budget.granted}${s.budget.transientRetries ? msg`（豁免 ${s.budget.transientRetries}）` : ''}${s.unknown ? msg(' · 待核对') : ''}` })
             : s.tasks > 1 ? h('span', { class: 'muted small', text: msg`已派 ${s.tasks} 次` }) : null));
       };
@@ -384,7 +388,7 @@ export function planCard(p) {
       const active = p.steps.filter(s => ['working', 'queued', 'current', 'review', 'rejected'].includes(s.state));
       const summary = h('div', { class: 'plan-summary small muted' },
         h('span', { text: msg`已完成 ${done} / ${p.steps.length} 步` }),
-        p.steps.length ? h('progress', { class: 'production-meter', 'aria-label': plan.title + msg(' 完成步数'), max: p.steps.length, value: done }) : null,
+        p.steps.length ? h('progress', { class: 'production-meter', 'aria-label': title + msg(' 完成步数'), max: p.steps.length, value: done }) : null,
         active.length ? h('span', { text: msg`${active.length} 步进行中或待处理` }) : null);
       if (p.steps.length <= 4) return h('div', { class: 'stack' }, summary, h('ol', { class: 'plan-steps' }, p.steps.map(renderStep)));
       return h('div', { class: 'stack' },
@@ -479,11 +483,12 @@ function blockerAction(b) {
 export async function planTab() {
   const pid = S.project.projectId;
   const showUsage = S.me?.canApprove;
-  const [plan, kickoff, tokenUsage] = await Promise.all([
+  const [rawPlan, kickoff, tokenUsage] = await Promise.all([
     api(`/projects/${pid}/plan?resume=true`),
     api(`/projects/${pid}/kickoff`).catch(() => null),
     showUsage ? api(`/projects/${pid}/token-usage`).catch(() => null) : null
   ]);
+  const plan = localizedProgress(rawPlan);
   // 制作现场默认看正在做的那一集；用户自己换过集就跟着用户。只给本机用户，审片链接不显示。
   const episodes = S.project.episodeNumbers?.length ? S.project.episodeNumbers : [1];
   const picked = S.floorEpisode?.projectId === pid && episodes.includes(S.floorEpisode.episode) ? S.floorEpisode.episode : null;
@@ -634,7 +639,7 @@ export async function planTab() {
       h('tbody', {}, steps.map(s => h('tr', {},
         h('td', {}, h('b', { text: s.label }), s.optional ? h('small', { class: 'muted', text: msg('（可选）') }) : null),
         h('td', {}, h('span', { class: 'badge ' + (tone[s.status] ?? ''), text: label[s.status] ?? s.status })),
-        h('td', { class: 'muted small', text: (s.dependsOn ?? []).join('、') }),
+        h('td', { class: 'muted small', text: (s.dependsOn ?? []).join(locale === 'en' || locale === 'ko' ? ', ' : '、') }),
         h('td', { class: 'small', text: s.detail ?? '' }),
         h('td', {}, s.href ? h('a', { href: s.href, text: msg('打开') }) : null))))))),
     showUsage ? h('details', { class: 'production-log', 'data-keep': 'production-tokens' },

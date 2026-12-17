@@ -82,6 +82,7 @@ export function createProjectStore({
           projectId: p.id, title: p.title, path: p.path, opened: p.opened, ...(p.mode==='edit' && {mode:p.mode}),
           lastActiveAt: p.lastActiveAt ?? p.opened ?? null,
           ...(p.checkpointSummary ? { checkpointSummary: p.checkpointSummary } : {}),
+          ...(p.checkpointSource ? { checkpointSource: p.checkpointSource } : {}),
           ...(p.activePlan ? { activePlan: p.activePlan } : {}),
           available: fs.existsSync(path.join(p.path, 'openbacklot.json'))
         }))

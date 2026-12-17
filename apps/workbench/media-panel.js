@@ -1,3 +1,4 @@
+import { libraryCategories, routeChain, routeProblem } from './service-labels.js';
 import { msg } from './i18n.js';
 // Media slots, side-by-side player, timecoded notes, generation settlement/release, and review panel.
 import {
@@ -306,13 +307,14 @@ async function importLibraryDialog(data, use, onDone) {
   const wantKind = use === 'video' ? 'video' : (use === 'voice' || use === 'voice_sample') ? 'audio' : 'image';
   const lib = await api('/library').catch(e => { showError(e); return null; });
   if (!lib) return;
+  const categories = libraryCategories(lib.categories);
   const matching = (lib.items ?? []).filter(it => it.kind === wantKind && it.available !== false);
   if (!matching.length) {
     toast(msg`全局资源库中暂无可用的${wantKind === 'video' ? msg('视频') : wantKind === 'audio' ? msg('音频') : msg('图片')}，可前往侧栏「全局资源库」上传或挂载文件夹`);
     return;
   }
   const form = await formDialog(msg`从全局资源库导入 · ${USE_LABEL[use]}`, [
-    { name: 'itemId', label: msg('选择资源'), type: 'select', options: matching.map(it => [it.id, `${it.name}（${lib.categories?.[it.category] ?? it.category}${it.mountLabel ? ' · ' + it.mountLabel : ''}）`]) }
+    { name: 'itemId', label: msg('选择资源'), type: 'select', options: matching.map(it => [it.id, `${it.name}（${categories[it.category] ?? it.category}${it.mountLabel ? ' · ' + it.mountLabel : ''}）`]) }
   ], msg('导入并采纳'));
   if (!form?.itemId) return;
   try {
@@ -331,7 +333,7 @@ async function agentGenerateDialog(data, use, repairMediaId = null) {
   const routing = await api('/routing?projectId=' + encodeURIComponent(pid));
   const canSendDirect = Boolean(routing.cindyRunner?.available);
   const choices = routeOptions(prep.capability, routing).filter(o => o.value.method !== 'manual');
-  const options = [['', msg`项目默认：${prep.route.chain ?? prep.route.reason ?? msg('未配置')}`]].concat(choices.map(o => [o.key, msg('仅本次使用：') + o.label]));
+  const options = [['', msg`项目默认：${routeChain(prep.route) ?? routeProblem(prep.route) ?? msg('未配置')}`]].concat(choices.map(o => [o.key, msg('仅本次使用：') + o.label]));
   const where = data.address.shot != null ? msg`第 ${data.address.episode} 集第 ${data.seq} 镜（镜头编号 ${data.address.shot}）` : msg`设定「${data.address.asset}」`;
   const verb = repairMediaId ? msg('按批注局部返修') : msg('生成');
   const notePlaceholder = repairMediaId ? msg('可空；已自动带上本版退回意见与批注，如有额外要求可补充在这里') : msg('可空；补充要求将一并带给 Agent');
@@ -468,7 +470,7 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
           m.current === false ? h('span', { class: 'badge', title: msg('生成时的分镜与现在的不同'), text: msg('旧分镜') }) : null),
         h('span', { class: 'muted small', text: `${SOURCE(m.source === 'external' || m.source === 'local_repair' ? m.source : m.actor)} · ${when(m.created)}` })),
         () => { pick = { a: m.id, b: null, at: null }; paint(); }, msg('点击预览这一版'), { expands: false }),
-      g ? h('div', { class: 'muted small', text: `${g.route?.chain ?? g.route?.server ?? g.route?.modelId ?? ''}${g.once ? msg('（仅本次）') : ''}${g.reportedModel ? ' · ' + g.reportedModel : ''}` }) : null,
+      g ? h('div', { class: 'muted small', text: `${routeChain(g.route) ?? g.route?.server ?? g.route?.modelId ?? ''}${g.once ? msg('（仅本次）') : ''}${g.reportedModel ? ' · ' + g.reportedModel : ''}` }) : null,
       g && use === 'video' ? h('div', { class: 'muted small', text: usageLabel(g) }) : null,
       m.origin && m.source === 'external' ? h('div', { class: 'muted small', text: m.origin }) : null,
       m.decision?.note ? h('div', { class: 'small muted' }, msg('意见：') + m.decision.note, ' ', rememberFeedback(m.decision.note, m.kind === 'audio' ? 'voice' : m.kind, { kind: 'media', id: m.id })) : null,
@@ -750,7 +752,7 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
         h('summary', { class: 'small', text: msg`生成记录（${u.generations.length}）` }),
         h('ul', { class: 'small' }, u.generations.map(g => h('li', {},
           h('span', { class: 'badge ' + (g.stale ? 'bad' : (GEN_STATE[g.state]?.[1] ?? '')), text: g.stale ? msg('预留超时') : (GEN_STATE[g.state]?.[0] ?? g.state) }),
-          ` ${when(g.created)} · ${g.route?.chain ?? g.route?.server ?? ''}${g.once ? msg('（仅本次）') : ''}${g.jobId ? ' · ' + g.jobId : ''}${g.reason ? ' · ' + g.reason : ''}${g.autonomous ? '' : msg(' · 用户指定')}`,
+          ` ${when(g.created)} · ${routeChain(g.route) ?? g.route?.server ?? ''}${g.once ? msg('（仅本次）') : ''}${g.jobId ? ' · ' + g.jobId : ''}${g.reason ? ' · ' + g.reason : ''}${g.autonomous ? '' : msg(' · 用户指定')}`,
           use === 'video' ? h('div', { class:'row' }, h('span', {text:usageLabel(g)}),
             h('button', {class:'small link', text:msg('补录回执'), onclick:e => act(e.currentTarget, () => enterUsage(g))})) : null,
           g.state === 'reserved' && !g.jobId ? h('button', { class: 'link small', text: msg(' 释放预留'), onclick: releaseReserved(g) }) : null))))
@@ -769,12 +771,12 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
       voiceAuditionBar,
       actionBar,
       unknown.length ? h('div', { class: 'card flat stack' }, h('b', { text: msg('结果待核对') }), unknown.map(g => h('div', { class: 'row small' },
-        msg`任务 ${g.jobId ?? msg('（未登记编号）')} · ${g.route?.chain ?? ''} · ${when(g.updated)}`,
+        msg`任务 ${g.jobId ?? msg('（未登记编号）')} · ${routeChain(g.route) ?? ''} · ${when(g.updated)}`,
         h('button', { class: 'small', text: msg('标为失败'), onclick: async e => act(e.target, async () => {
           await api(`/projects/${S.project.projectId}/generations/${g.id}/settle`, { method: 'POST', body: { outcome: 'failed' } }); await reload(); onDone?.();
         }) })))) : null,
       staleReserved.length ? h('div', { class: 'card flat stack' }, h('b', { text: msg('预留未提交（超时）') }), staleReserved.map(g => h('div', { class: 'row small' },
-        msg`预留于 ${when(g.created)} · ${g.route?.chain ?? g.route?.server ?? ''}`,
+        msg`预留于 ${when(g.created)} · ${routeChain(g.route) ?? g.route?.server ?? ''}`,
         h('button', { class: 'small primary', text: msg('释放并退额度'), onclick: releaseReserved(g) })))) : null,
       h('section', { class: 'stack' },
         h('div', { class: 'row between' }, h('h3', { text: msg`版本（${u.versions.length}）` }),

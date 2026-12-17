@@ -164,7 +164,7 @@ export function openWorkspace(home = workspaceHome()) {
         const next = {
           ...prev,
           lastActiveAt: patch.lastActiveAt ?? new Date().toISOString(),
-          ...(Object.hasOwn(patch, 'checkpointSummary') ? { checkpointSummary: patch.checkpointSummary } : {}),
+          ...(Object.hasOwn(patch, 'checkpointSummary') ? { checkpointSummary: patch.checkpointSummary, checkpointSource: patch.checkpointSource } : {}),
           ...(Object.hasOwn(patch, 'activePlan') ? { activePlan: patch.activePlan } : {})
         };
         data.projects = [next, ...data.projects.filter((_, i) => i !== idx)];

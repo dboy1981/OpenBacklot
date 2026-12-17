@@ -1,3 +1,4 @@
+import { libraryCategories } from './service-labels.js';
 import { msg } from './i18n.js';
 // OpenBacklot 工作台。与 MCP 共用同一套用例（同源 HTTP）。
 // 无框架；全部节点由 h() 生成，事件用 addEventListener，不写行内脚本与行内样式（CSP）。
@@ -2097,7 +2098,7 @@ async function libraryView(r) {
     if (query.trim()) qs.set('q', query.trim());
     const data = await api('/library' + (qs.toString() ? '?' + qs.toString() : ''));
     if (ticket !== generation) return;
-    const cats = data.categories ?? {};
+    const cats = libraryCategories(data.categories);
     const searchInput = h('input', { type: 'search', value: query, placeholder: msg('搜索名称或标签'), 'aria-label': msg('搜索资源') });
     const search = h('form', { role: 'search', class: 'library-search', onsubmit: e => {
       e.preventDefault();

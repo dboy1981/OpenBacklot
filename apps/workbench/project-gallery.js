@@ -1,6 +1,6 @@
 import { msg, locale } from './i18n.js';
 // The shelf never opens a project to get a thumbnail. Remember only the accepted media ID.
-import { h, icon, preferences, moreMenu, when } from './dom.js';
+import { h, icon, preferences, moreMenu, when, USE_LABEL, PLAN_STATE, RENDER_STATE } from './dom.js';
 
 const favoriteKey = id => 'openbacklot.favorite.' + id;
 const stillKey = id => 'openbacklot.still.' + id;
@@ -46,6 +46,45 @@ function projectStatus(p) {
     cancelled: [msg('已取消'), ''] })[p.activePlan?.state] ?? [msg('筹备中'), ''];
 }
 
+// The gallery also shows checkpoints saved by older versions, before the
+// workspace index recorded their source. Match full service-generated formats
+// only. Custom handoff notes, names, IDs and unknown messages remain verbatim.
+export function checkpointText({ checkpointSummary: text, checkpointSource: source, activePlan }) {
+  if (!text || source === 'manage_project:set_checkpoint') return text;
+  const shot = (episode, seq) => msg`第 ${episode} 集 · 第 ${seq} 镜`;
+  let m = text.match(/^(?:素材|第 (\d+) 集 · 第 (\d+) 镜)审片：(pass|fail|pending|recorded)$/);
+  if (m) {
+    const outcome = { pass: msg('通过'), fail: msg('不通过'), pending: msg('待审核'), recorded: msg('已记录') }[m[3]];
+    return m[1] ? msg`${shot(m[1], m[2])}审片：${outcome}` : msg`素材审片：${outcome}`;
+  }
+  m = text.match(/^(已退回|已取消采纳|已采纳) (素材|文稿)（([^（）]+)）$/);
+  if (m) return msg`${m[2] === '素材' ? msg('素材') : msg('文档')} · ${msg(m[1])}（${m[3]}）`;
+  m = text.match(/^(素材已交回|任务已交回并自动采纳|任务已交回待审核)（([^（）]*)）$/);
+  if (m) return [msg(m[1]), m[2]].filter(Boolean).join(' · ');
+  m = text.match(/^第 (\d+) 集 · 合成(running|done|failed|interrupted|queued)$/);
+  if (m) return msg`第 ${m[1]} 集` + ' · ' + (RENDER_STATE[m[2]]?.[0] ?? msg('排队中'));
+  m = text.match(/^第 (\d+) 集分镜局部修订（(patch|batch_patch|prompt|expression|create|delete|reorder)）$/);
+  if (m) return msg`第 ${m[1]} 集分镜局部修订（${m[2]}）`;
+  if (text === '第 1 集单镜试拍的四份草稿已保存') return msg(text);
+  m = text.match(/^(导演设定|大纲|设定库|剧本|剧情状态|场面调度|分镜|original)(?: 第 (\d+) 集)?(已保存并生效|已保存待审核)$/);
+  if (m) return [m[2] && msg`第 ${m[2]} 集`, m[1] === 'original' ? msg('原稿') : msg(m[1]), msg(m[3])].filter(Boolean).join(' · ');
+  m = text.match(/^正在编写(导演设定|大纲|设定库|剧本|剧情状态|场面调度|分镜|分镜（旧格式 Markdown）)(?:（第 (\d+) 集）)?$/);
+  if (m) return [m[2] && msg`第 ${m[2]} 集`, msg`正在编写${msg(m[1])}`].filter(Boolean).join(' · ');
+  m = text.match(/^(?:第 (\d+) 集 · 第 (\d+) 镜(?: (first_frame|last_frame|video|voice|portrait|sheet|voice_sample))?|设定「(.+)」|生成任务) ?(已准备生成|已交回待审片|已预留待下单|生成失败待重试|已释放预留|已下单待查回|结果未知待核对)(?:（(.*)）)?$/);
+  if (m) {
+    const item = m[1] ? shot(m[1], m[2]) : m[4] ? msg`设定「${m[4]}」` : msg('生成任务');
+    return [item, USE_LABEL[m[3]], msg(m[5]), m[6] === '未记单号' ? msg('未记单号') : m[6]].filter(Boolean).join(' · ');
+  }
+  m = text.match(/^制作计划「(.+)」：(.+)$/s);
+  if (m) {
+    const state = PLAN_STATE[m[2]]?.[0] ?? (activePlan?.title === m[1] ? PLAN_STATE[activePlan.state]?.[0] : null);
+    const summary = ['计划已完成', '已暂停', '已取消', '等待前置步骤完成', '草稿：等你在工作台确认并设定上限后开始', '草稿：等你在工作台确认额度后开始'].includes(m[2])
+      ? msg(m[2]) : state || m[2];
+    return [msg('制作计划'), m[1], summary].join(' · ');
+  }
+  return text;
+}
+
 function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
   const id = encodeURIComponent(p.projectId);
   const [status, tone] = projectStatus(p);
@@ -53,7 +92,7 @@ function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
   const time = last && new Date(last).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const board = '#/p/' + id + '/board/1';
   const link = (href, glyph, label) => h('a', { href, class: 'btn small' }, icon(glyph), label);
-  const detail = p.available ? p.checkpointSummary || p.activePlan?.title : p.path;
+  const detail = p.available ? checkpointText(p) || p.activePlan?.title : p.path;
   const favorite = h('button', { type: 'button', class: 'ui-ghost-btn favorite', onclick: () => {
     if (isFavorite(p.projectId)) preferences.removeItem(favoriteKey(p.projectId));
     else preferences.setItem(favoriteKey(p.projectId), '1');

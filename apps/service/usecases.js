@@ -408,7 +408,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       const openPlan = project.plans.plans().find(p => ['running', 'paused', 'draft'].includes(p.state)) ?? null;
       workspace.touchProject(project.manifest.projectId, {
         lastActiveAt: saved.updated,
-        ...(saved.summary ? { checkpointSummary: saved.summary } : {}),
+        ...(saved.summary ? { checkpointSummary: saved.summary, checkpointSource: saved.lastTool } : {}),
         activePlan: openPlan ? { id: openPlan.id, title: openPlan.title, state: openPlan.state } : null
       });
       return saved;

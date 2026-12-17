@@ -92,7 +92,7 @@ test('本地服务按白名单提供语言资源，不向其他 JSON 开放路�
   const { startService } = await import('../apps/service/server.js');
   const service = await startService({ home, port: 0 });
   t.after(async () => { await service.close(); fs.rmSync(home, { recursive: true, force: true }); });
-  assert.equal((await fetch(service.url + '/i18n.js')).status, 200);
+  for (const file of ['i18n.js', 'service-labels.js', 'production-labels.js', 'production-progress.js']) assert.equal((await fetch(service.url + '/' + file)).status, 200);
   for (const lang of translated) {
     const response = await fetch(service.url + '/locales/' + lang + '.json');
     assert.equal(response.status, 200);
