@@ -215,9 +215,29 @@ async function buildCheckSheet(samples, sheetPath, { signal, step }) {
   }
 }
 
+function buildSampleIndices(totalFrames, count = 5) {
+  const n = Math.min(totalFrames, Math.max(1, Math.min(8, Math.round(Number(count) || 5))));
+  if (n === 1) return new Set([Math.floor(totalFrames / 2)]);
+  if (n === 3) {
+    return new Set([
+      Math.min(totalFrames - 1, Math.floor(totalFrames * 0.15)),
+      Math.min(totalFrames - 1, Math.floor(totalFrames * 0.5)),
+      Math.min(totalFrames - 1, Math.floor(totalFrames * 0.85))
+    ]);
+  }
+  const set = new Set();
+  const minP = 0.05;
+  const maxP = 0.95;
+  for (let i = 0; i < n; i++) {
+    const p = minP + ((maxP - minP) * i) / (n - 1);
+    set.add(Math.min(totalFrames - 1, Math.max(0, Math.floor((totalFrames - 1) * p))));
+  }
+  return set;
+}
+
 async function renderViaChromeFrames({
   chromePath, html, format, duration, output, transparent = false,
-  assets = {}, template = 'title_card', previewSheet = null, signal, step, onProgress
+  assets = {}, template = 'title_card', previewSheet = null, previewFrames = 5, signal, step, onProgress
 }) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-web-motion-'));
   const fps = format.fps || 24;
@@ -229,12 +249,10 @@ async function renderViaChromeFrames({
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.rmSync(part, { force: true });
 
-  const sampleIndices = new Set([
-    Math.min(totalFrames - 1, Math.floor(totalFrames * 0.15)),
-    Math.min(totalFrames - 1, Math.floor(totalFrames * 0.5)),
-    Math.min(totalFrames - 1, Math.floor(totalFrames * 0.85))
-  ]);
+  const sampleIndices = buildSampleIndices(totalFrames, previewFrames);
   const samples = [];
+  const overflowFrames = [];
+  let hasMotionDriver = true;
 
   let session;
   try {
@@ -252,6 +270,11 @@ async function renderViaChromeFrames({
     });
     await session.setHtml(wrapped);
     const hasKeyFn = Boolean(await session.evaluate('typeof window.__obFrameKey === "function"'));
+    if (template === 'custom_html') {
+      hasMotionDriver = Boolean(await session.evaluate(
+        'typeof window.__obRender === "function" || (typeof document.getAnimations === "function" && document.getAnimations({ subtree: true }).length > 0)'
+      ));
+    }
 
     const ffArgs = ['-nostdin', '-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', 'pipe:0'];
     if (transparent) {
@@ -289,7 +312,7 @@ async function renderViaChromeFrames({
           key = await session.evaluate(`String(window.__obFrameKey(${t}))`);
         }
         if (key !== null && key === prevKey && prevBuf) {
-          if (previewSheet && sampleIndices.has(f)) samples.push(prevBuf);
+          if (sampleIndices.has(f)) samples.push(prevBuf);
           yield prevBuf;
           continue;
         }
@@ -297,7 +320,19 @@ async function renderViaChromeFrames({
         const png = await session.screenshot();
         prevKey = key;
         prevBuf = png;
-        if (previewSheet && sampleIndices.has(f)) samples.push(png);
+        if (sampleIndices.has(f)) {
+          samples.push(png);
+          if (template === 'custom_html') {
+            try {
+              const ov = await session.evaluate(
+                '(()=>{const e=document.documentElement;const b=document.body;const sw=Math.max(e?e.scrollWidth:0,b?b.scrollWidth:0);const sh=Math.max(e?e.scrollHeight:0,b?b.scrollHeight:0);return {x:sw>window.innerWidth+2,y:sh>window.innerHeight+2,sw,sh};})()'
+              );
+              if (ov && (ov.x || ov.y)) {
+                overflowFrames.push({ frame: f, t: Math.round(t * 100) / 100, overflowX: ov.x, overflowY: ov.y });
+              }
+            } catch {}
+          }
+        }
         yield png;
       }
     }
@@ -317,7 +352,17 @@ async function renderViaChromeFrames({
     }
 
     fs.renameSync(part, output);
-    const blockedRequests = session.blockedRequests();
+    const diagRaw = session.diagnostics ? session.diagnostics() : { runtimeErrors: [], consoleWarnings: [], blockedRequests: session.blockedRequests() };
+    const blockedRequests = diagRaw.blockedRequests || [];
+    const allSamplesIdentical = template === 'custom_html' && samples.length >= 2 && samples.every(buf => buf.compare(samples[0]) === 0);
+    const staticWarning = Boolean(template === 'custom_html' && (!hasMotionDriver || allSamplesIdentical));
+    const diagnostics = {
+      ...(diagRaw.runtimeErrors?.length ? { runtimeErrors: diagRaw.runtimeErrors } : {}),
+      ...(diagRaw.consoleWarnings?.length ? { consoleWarnings: diagRaw.consoleWarnings } : {}),
+      ...(blockedRequests.length ? { blockedRequests } : {}),
+      ...(overflowFrames.length ? { overflowFrames } : {}),
+      ...(staticWarning ? { staticWarning: true, staticHint: 'custom_html 采样帧画面无变化，建议实现 window.__obRender(t, meta) 或使用 CSS @keyframes 驱动逐帧动画' } : {})
+    };
     const checkSheet = previewSheet ? await buildCheckSheet(samples, previewSheet, { signal, step }) : null;
     return {
       engine: 'chrome',
@@ -327,7 +372,8 @@ async function renderViaChromeFrames({
       fps,
       transparent,
       blockedRequests,
-      ...(checkSheet && { checkSheet })
+      ...(Object.keys(diagnostics).length ? { diagnostics } : {}),
+      ...(checkSheet && { checkSheet, checkSheetFrames: samples.length })
     };
   } finally {
     if (session) await session.close().catch(() => {});
@@ -351,6 +397,7 @@ export async function renderWebMotion({
   const format = { ...baseFmt, fps };
   const template = WEB_MOTION_TEMPLATES.includes(spec.template) ? spec.template : 'title_card';
   const transparent = Boolean(spec.transparent ?? (template === 'lower_third_callout'));
+  const previewFrames = spec.previewFrames != null ? Number(spec.previewFrames) : 5;
   const requested = spec.engine || process.env.OPENBACKLOT_WEB_MOTION_ENGINE || 'auto';
   if (!['auto', 'builtin', 'chrome'].includes(requested)) {
     throw new MediaError('INPUT_INVALID', 'engine 须为 auto、builtin 或 chrome', { step });
@@ -369,7 +416,7 @@ export async function renderWebMotion({
   if (useChrome && chromePath) {
     try {
       const res = await renderViaChromeFrames({
-        chromePath, html, format, duration, output, transparent, assets, template, previewSheet, signal, step, onProgress
+        chromePath, html, format, duration, output, transparent, assets, template, previewSheet, previewFrames, signal, step, onProgress
       });
       return { ...res, html };
     } catch (error) {

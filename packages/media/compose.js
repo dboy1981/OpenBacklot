@@ -353,6 +353,7 @@ export async function renderShot({
   grainStrength = 0,
   vignette = false,
   colorMatch = null,
+  motionOverlay = null,
   preferHardware = false,
   format,
   output,
@@ -415,6 +416,14 @@ export async function renderShot({
     }
     voiceIndex = 1;
     inputs.push('-i', voice);
+  }
+
+  let overlayIndex = null;
+  let overlayStart = 0;
+  if (motionOverlay?.file) {
+    overlayIndex = voiceIndex != null ? 2 : 1;
+    overlayStart = Math.max(0, Number(motionOverlay.start) || 0);
+    inputs.push('-i', motionOverlay.file);
   }
 
   const total = duration + hold;
@@ -506,10 +515,21 @@ export async function renderShot({
   const gradeChain = buildColorGradeChain({ colorGradePreset, grainStrength, vignette, colorMatch });
   const gradeStep = gradeChain ? `,${gradeChain}` : '';
 
-  graph.push(
-    `[${baseV}]fps=${format.fps},${trim ? `trim=duration=${trim},setpts=PTS-STARTPTS,` : ''}${speedVideoFilter}${stretchStep}${heldFrozen > 0.01 ? `tpad=stop_mode=clone:stop_duration=${heldFrozen.toFixed(3)},` : ''}${scaleStep}${animaticStep}${gradeStep},${sharpen}setsar=1,format=yuv420p[v]`,
-    audioGraph
-  );
+  const baseVideoChain = `[${baseV}]fps=${format.fps},${trim ? `trim=duration=${trim},setpts=PTS-STARTPTS,` : ''}${speedVideoFilter}${stretchStep}${heldFrozen > 0.01 ? `tpad=stop_mode=clone:stop_duration=${heldFrozen.toFixed(3)},` : ''}${scaleStep}${animaticStep}${gradeStep},${sharpen}setsar=1`;
+  if (overlayIndex != null) {
+    const ovStartStr = overlayStart.toFixed(3);
+    graph.push(
+      `${baseVideoChain},format=yuv420p[vbase]`,
+      `[${overlayIndex}:v]fps=${format.fps},scale=${fit}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${fit}:(ow-iw)/2:(oh-ih)/2:color=black@0,setpts=PTS-STARTPTS+${ovStartStr}/TB[ov]`,
+      `[vbase][ov]overlay=0:0:enable='gte(t,${ovStartStr})':eof_action=pass:format=auto,format=yuv420p[v]`,
+      audioGraph
+    );
+  } else {
+    graph.push(
+      `${baseVideoChain},format=yuv420p[v]`,
+      audioGraph
+    );
+  }
 
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const part = `${output}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.part.mp4`;
@@ -535,6 +555,7 @@ export async function renderShot({
     ...(animaticSpec ? { animaticMove: animaticSpec.move } : {}),
     ...(gradeChain ? { colorGraded: true } : {}),
     ...(buildColorMatchFilter(colorMatch) ? { colorMatched: true } : {}),
+    ...(overlayIndex != null ? { motionOverlay: true } : {}),
     ...(activeKeepSegments?.length > 1 ? { multiSegmentCount: activeKeepSegments.length } : {}),
     ...(speedChanged ? { speed: Number(spd.toFixed(3)) } : {})
   };

@@ -255,7 +255,9 @@ export const tools = [
       shot: SHOT,
       assetsRevisionId: ASSETS_REVISION,
       includePrevizKit: { type: 'boolean' },
-      includePrevizSource: { type: 'boolean' }
+      includePrevizSource: { type: 'boolean' },
+      includeMotionSource: { type: 'boolean' },
+      motionMediaId: id
     }, ['scope'])
   },
   {
@@ -304,7 +306,7 @@ export const tools = [
       properties: {
         includeDetails: { type: 'boolean' },
         projectId, generationId: id, jobId:id, reportedModel:id, submission:{type:'object'}, tokenReceipt, episode, shot: SHOT,
-        use: { type: 'string', enum: [...USE.enum, 'previz_still', 'previz_video'] },
+        use: { type: 'string', enum: [...USE.enum, 'previz_still', 'previz_video', 'motion_overlay'] },
         legend: id, expectedPreviz: expectedBase, detach: { type: 'boolean' },
         planId: id, asset: ASSET, assetsRevisionId: ASSETS_REVISION,
         path: id, url: id, base64: id, filename: id,
@@ -312,7 +314,7 @@ export const tools = [
         localRepair: { type: 'object', description: '{autoTrim?,headCut?,tailCut?,cutRanges?,speed?,zoomEnd?,colorAnchor?,spliceTakes?,spliceProposal?,static25d?,sliceGrid?}' },
         static25d: { type: 'object' },
         sliceGrid: { type: 'object' },
-        webMotion: { type: 'object', description: '{template,title?,subtitle?,badge?,kicker?,lines?,beats?,metrics?,highlight?,assetId?,html?,theme?,duration?,engine?,mode?}' },
+        webMotion: { type: 'object', description: '{template?,title?,subtitle?,badge?,kicker?,lines?,beats?,metrics?,highlight?,assetId?,assets?,html?,theme?,duration?,start?,engine?,mode?,previewFrames?,basedOnMediaId?}' },
         inspect: { type: 'boolean' }, dispatchPerception: { type: 'boolean' }, compactFrames: { type: 'boolean' },
         frames: { type: 'array', items: { type: 'number' } },
         frameCount: { type: 'integer' },

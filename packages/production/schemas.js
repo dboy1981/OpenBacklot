@@ -67,7 +67,7 @@ export const SHOT_FIELDS = {
   image_prompt: str('首帧（起幅）文字描述，不超过 120 字，只写看得见的稳定姿态'),
   last_frame_prompt: str('可选：尾帧（落幅）文字描述，用于首尾帧协同拍片；只写动作完成后的稳定定格'),
   first_frame_source: {type: 'string', enum: frameSources, description: '首帧来源'}, first_frame_reason: str('首帧来源的理由，写明具体接点'),
-  scene_view: str('场景视图名（不带地点前缀）'), code_template: {type: 'string', enum: ['', ...CODE_TEMPLATES], description: '代码镜头模板：still 空镜、dialogue 单人台词近景；要视频模型的留空'},
+  scene_view: str('场景视图名（不带地点前缀）'), code_template: {type: 'string', enum: ['', ...CODE_TEMPLATES], description: '代码镜头模板：still 空镜、dialogue 单人台词近景、motion 本机代码动效镜头（清晰文字/UI/图表/片头片尾，不占视频预算）；要视频模型的留空'},
   reuse_of: int('复用已有镜头的编号；不复用填 0', {minimum: 0}), video_prompt: str('画面描述或【Seedance提交稿】，≤5000 字'),
   use_first_frame: bool('是否把首帧图送进视频模型'), continuity_state: {...CONTINUITY_SCHEMA, description: '单镜连续状态表，可选'},
   end_state: str('镜尾每个出场人物的姿态、位置和手上的状态，≤120 字'), no_face: bool('画面里完全看不到任何人物的脸'),

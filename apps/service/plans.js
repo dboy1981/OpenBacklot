@@ -105,11 +105,14 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     const fallbackInitial = planDefaults.maxInitialMode === 'custom' ? Math.max(1, planDefaults.maxInitialCustom ?? 8) : 8;
     const throughSeq = input.throughSeq == null ? Math.max(fromSeq, shots.length || (scriptRevision ? fallbackInitial : 0)) : int(input.throughSeq, fromSeq, 999, 'throughSeq ');
     const shotCount = throughSeq - fromSeq + 1;
+    const paidShots = shots.length
+      ? shots.filter(s => s.seq >= fromSeq && s.seq <= throughSeq && s.code_template !== 'motion').length
+      : shotCount;
     const autoMatchInitial = template === 'delivery' && input.maxInitial == null && !shots.length && (planDefaults.maxInitialMode ?? 'match_board') === 'match_board';
     const maxInitial = input.maxInitial == null
-      ? (template === 'delivery' && planDefaults.maxInitialMode === 'custom' ? int(planDefaults.maxInitialCustom ?? shotCount, 1, 1000, '首拍额度 ') : shotCount)
+      ? (template === 'delivery' && planDefaults.maxInitialMode === 'custom' ? int(planDefaults.maxInitialCustom ?? paidShots, 1, 1000, '首拍额度 ') : paidShots)
       : int(input.maxInitial, 0, 1000, '首拍额度 ');
-    const maxRetakes = input.maxRetakes == null ? computeDefaultMaxRetakes(planDefaults, shotCount, template) : int(input.maxRetakes, 0, 1000, '重拍额度 ');
+    const maxRetakes = input.maxRetakes == null ? computeDefaultMaxRetakes(planDefaults, paidShots, template) : int(input.maxRetakes, 0, 1000, '重拍额度 ');
     return { episode, fromSeq, throughSeq, maxInitial, maxRetakes, ...(autoMatchInitial && { autoMatchInitial: true }), ...(autoAdvance && { autoAdvance: true }), ...(template === 'delivery' ? { voiceMode, ...(input.motionComic && { motionComic: true }), ...(input.directorPilot === true && { directorPilot: true }), ...(scriptRevision ? { scriptRevision } : {}), ...(sampleSeq ? { sampleSeq, sampleShot: shots[sampleSeq - 1]?.id ?? null } : {}) } : {}) };
   }
 
@@ -277,7 +280,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       const lf = needsLastFrame ? frameSlotStatus('last_frame') : { done: true, candidates: 0, latest: null, review: null, orders: 0, order: null, stale: null, running: false };
       const previzSlot = project.media.listSlot(shotSlot(episode, shot.id, 'previz_video'));
       const complexShot = (shot.characters?.length ?? 0) >= 2 || /推|拉|摇|移|跟|环绕|升降|穿梭/.test(shot.camera ?? '');
-      return { seq: shot.seq, id: shot.id, slot, done, take: take ? { id: take.id, number: take.number } : passedTake ? { id: passedTake.id, number: passedTake.number } : null, planOrders: mine.length,
+      return { seq: shot.seq, id: shot.id, codeTemplate: shot.code_template || '', duration: Number(shot.duration) || 3, slot, done, take: take ? { id: take.id, number: take.number } : passedTake ? { id: passedTake.id, number: passedTake.number } : null, planOrders: mine.length,
         order: all.find(g => ['unknown', 'reserved', 'submitted'].includes(g.state)),
         unknown: all.find(g => g.state === 'unknown') ?? null,
         staleReserved,
@@ -465,6 +468,33 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
         : { kind: 'waiting_host', message: `第 ${cur.seq} 镜待审片，没有在线的宿主 Agent`, nextStep: '回到宿主会话继续审片' };
       next = { action: 'review', key: 'review:' + cur.latestCandidate.id, shot: cur.id, seq: cur.seq, mediaId: cur.latestCandidate.id, auditorIsolation: true,
         instruction: `对第 ${cur.seq} 镜候选 ${cur.latestCandidate.id} 复用交接的本版初检与帧；缺少初检才调用 inspect_review_media，亲自核验后用 record_review 登记（独立盲审并填写 observedAction、heardLine、tailState）；审片通过后在允许自动推进时继续下一镜，未通过则按重拍额度直接返修。` };
+    } else if (cur.codeTemplate === 'motion') {
+      const hosts = onlineHosts();
+      const failed = cur.latestReview?.outcome === 'fail' ? cur.latestCandidate : null;
+      const args = {
+        planId: plan.id,
+        episode: plan.spec.episode,
+        shot: cur.id,
+        use: 'video',
+        webMotion: {
+          ...(failed?.source === 'web-motion' ? { basedOnMediaId: failed.id } : { template: 'custom_html' }),
+          duration: cur.duration || 3,
+          mode: 'final'
+        }
+      };
+      status = hosts.length ? { kind: 'waiting_claim', message: `第 ${cur.seq} 镜等待本机代码动效渲染（${hosts.join('、')} 在线）` }
+        : { kind: 'waiting_host', message: `第 ${cur.seq} 镜等待本机代码动效渲染，没有在线的宿主 Agent`, nextStep: '回到宿主会话继续 OpenBacklot 逐镜出片' };
+      next = {
+        action: 'web_motion',
+        key: `web_motion:${plan.id}:${cur.id}:${failed?.id ?? '0'}`,
+        tool: 'attach_media',
+        shot: cur.id,
+        seq: cur.seq,
+        use: 'video',
+        args,
+        ...(failed && { feedback: failed }),
+        instruction: '本镜为代码动效镜（code_template="motion"），不占视频额度也无需首帧。请按分镜内容调用 attach_media(use="video", webMotion={...})，选用内置母版或编写离线 custom_html（可传 assets 注入本作品多张图片；微调可传 basedOnMediaId 复用源码），交回后按原流程审片。'
+      };
     } else {
       let gate = shotGate(plan, rows, cur, project);
       const DEGRADABLE_LIMITS = new Set(['quota_retake', 'needs_grant', 'episode_budget', 'total_budget', 'quota_initial']);
@@ -541,6 +571,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
         })))
       : undefined;
     return { plan, steps: rows.map(r => ({ key: 'shot:' + r.id, kind: 'shot', seq: r.seq, label: `第 ${r.seq} 镜`, state: r.done ? 'done' : r === cur ? 'current' : 'pending',
+      ...(r.codeTemplate === 'motion' && { route: 'web_motion' }),
       ...(skip.has(r.id) && !r.done && { parked: true }),
       take: r.take, orders: r.planOrders, budget: r.budget, unknown: Boolean(r.unknown), candidates: r.candidates })),
       cursor: cur ? { seq: cur.seq, id: cur.id } : null, used: { ...used, maxInitial: plan.spec.maxInitial, maxRetakes: plan.spec.maxRetakes }, status, next, blockers: singleParked,
@@ -569,10 +600,11 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       || plan.spec.throughSeq !== shots.length || (sampleShot ?? null) !== (plan.spec.sampleShot ?? null);
     if (!changed) return { plan, resolved, shots };
     const planDefaults = project.policy?.('planDefaults') ?? {};
+    const paidShots = shots.filter(s => s.code_template !== 'motion').length;
     const autoBudget = plan.spec.autoMatchInitial
       ? {
-          maxInitial: shots.length,
-          maxRetakes: computeDefaultMaxRetakes(planDefaults, shots.length, 'delivery')
+          maxInitial: paidShots,
+          maxRetakes: computeDefaultMaxRetakes(planDefaults, paidShots, 'delivery')
         }
       : {};
     const spec = {
@@ -778,16 +810,22 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       return { pendingSteps: pending, minCalls: pending, maxCalls: calls, estimatedMinutes: Math.max(1, Math.ceil(pending * 0.5)), note: '文字/筹备计划仅消耗对话推理' };
     }
     const totalShots = Math.max(1, (plan.spec?.throughSeq ?? 0) - (plan.spec?.fromSeq ?? 1) + 1);
-    const pendingShots = comic ? comic.routes.filter(r => r.route !== 'reuse').length : Array.isArray(steps) && steps.length ? steps.filter(s => !s.done).length : totalShots;
+    const hasSteps = Array.isArray(steps) && steps.length > 0;
+    const pendingList = hasSteps ? steps.filter(s => s.state !== 'done' && !s.done) : null;
+    const localMotionShots = hasSteps ? steps.filter(s => s.route === 'web_motion').length : 0;
+    const pendingMotionShots = pendingList ? pendingList.filter(s => s.route === 'web_motion').length : 0;
+    const pendingShots = comic ? comic.routes.filter(r => r.route !== 'reuse').length : pendingList ? pendingList.length : totalShots;
+    const pendingPaidShots = Math.max(0, pendingShots - pendingMotionShots);
     const firstFrame = Boolean(project.shotOptions?.().firstFrame);
-    const imageCalls = comic ? steps.reduce((n, step) => n + (step.pendingImages ?? 0), 0) : firstFrame ? pendingShots : 0;
-    const videos = comic?.estimatedVideoCalls ?? pendingShots;
+    const imageCalls = comic ? steps.reduce((n, step) => n + (step.pendingImages ?? 0), 0) : firstFrame ? pendingPaidShots : 0;
+    const videos = comic ? Math.max(0, (comic.estimatedVideoCalls ?? pendingPaidShots) - pendingMotionShots) : pendingPaidShots;
     const retakes = Number(plan.spec?.maxRetakes ?? 0);
     const minCalls = imageCalls + videos;
     const maxCalls = imageCalls + videos + retakes;
-    const estimatedMinutes = Math.max(1, Math.round(imageCalls * 0.4 + videos * 1.3 + retakes * 0.4));
+    const estimatedMinutes = Math.max(1, Math.round(imageCalls * 0.4 + videos * 1.3 + pendingMotionShots * 0.25 + retakes * 0.4));
     return {
       pendingShots,
+      ...(localMotionShots > 0 ? { localMotionShots } : {}),
       imageCalls,
       videoCallsMin: videos,
       videoCallsMax: videos + retakes,
@@ -795,7 +833,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       maxCalls,
       estimatedMinutes,
       voiceLocalFree: plan.spec?.voiceMode === 'local',
-      note: `预计 ${minCalls}–${maxCalls} 次媒体调用，约 ${estimatedMinutes} 分钟（FFmpeg 合成与本机配音免费）`
+      note: `预计 ${minCalls}–${maxCalls} 次媒体调用，约 ${estimatedMinutes} 分钟（FFmpeg 合成、本机代码动效${localMotionShots > 0 ? ` ${localMotionShots} 镜` : ''}与本机配音免费）`
     };
   }
 
@@ -849,10 +887,11 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       need(shotIds.length && (!plan.spec.sampleSeq || plan.spec.sampleSeq <= shotIds.length), '试拍镜号超出分镜范围，或分镜为空');
       const rebinding = Boolean(plan.spec.boardRevision);
       const planDefaults = project.policy?.('planDefaults') ?? {};
+      const paidShots = rev.value.shots.filter(s => s.code_template !== 'motion').length;
       const autoBudget = plan.spec.autoMatchInitial
         ? {
-            maxInitial: shotIds.length,
-            maxRetakes: computeDefaultMaxRetakes(planDefaults, shotIds.length, 'delivery')
+            maxInitial: paidShots,
+            maxRetakes: computeDefaultMaxRetakes(planDefaults, paidShots, 'delivery')
           }
         : {};
       const spec = { ...plan.spec, ...autoBudget, boardRevision: rev.id, assetsRevisionId: assetId, shotIds, throughSeq: shotIds.length, sampleShot: shotIds[plan.spec.sampleSeq - 1] ?? null };
