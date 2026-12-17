@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { openWorkspace } from '../apps/service/workspace.js';
-import { formatHostConfig, setupHost, upsertTomlMcpServer, runHostDoctor, formatDoctorReport } from '../apps/service/host-cli.js';
+import { formatHostConfig, setupHost, upsertTomlMcpServer, runHostDoctor, formatDoctorReport, supportedPlatforms } from '../apps/service/host-cli.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -105,4 +105,25 @@ test('host doctor 汇总运行时、Cindy 插件门禁与 CLI 输出', async t =
 
   const text = formatDoctorReport(parsed);
   assert.doesNotMatch(text, /\[object Object\]/);
+});
+
+test('仓库自带的 skills/openbacklot/SKILL.md 符合 Agent Skills 规范并与支持平台同步', () => {
+  const skillPath = path.join(REPO_ROOT, 'skills', 'openbacklot', 'SKILL.md');
+  assert.ok(fs.existsSync(skillPath), '缺少 skills/openbacklot/SKILL.md');
+  const raw = fs.readFileSync(skillPath, 'utf8');
+  const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+  assert.ok(fm, 'SKILL.md 缺少 YAML frontmatter');
+  const nameMatch = fm[1].match(/^name:\s*(.+)$/m);
+  const descMatch = fm[1].match(/^description:\s*(.+)$/m);
+  assert.equal(nameMatch?.[1]?.trim(), 'openbacklot');
+  const desc = descMatch?.[1]?.trim() ?? '';
+  assert.ok(desc.length > 20 && desc.length <= 1024, 'description 长度不合法');
+
+  for (const platform of Object.keys(supportedPlatforms())) {
+    if (platform === 'stdio') continue;
+    assert.ok(raw.includes(`\`${platform}\``), `SKILL.md 缺少一键平台说明：${platform}`);
+  }
+  for (const cmd of ['host setup', 'host doctor', 'host add', 'host revoke']) {
+    assert.ok(raw.includes(cmd), `SKILL.md 缺少命令说明：${cmd}`);
+  }
 });
