@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.75",
-  "releaseNotes": "新增独立视频 Studio，短剧和自由剪辑共用多轨时间线。新版控制台支持作品封面、分镜审阅、按文稿试听剪辑和可视化动效预览。新增逐词字幕、要点弹卡、逐帧网页动效和可复用的 Blueprint.md 节奏蓝图。",
+  "version": "0.40.76",
+  "releaseNotes": "控制台和视频 Studio 新增简体中文、繁體中文、英语、日语和韩语界面，自动跟随浏览器并记住选择。优化剪辑快捷操作与窄屏布局，更新英文使用指南和截图。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
