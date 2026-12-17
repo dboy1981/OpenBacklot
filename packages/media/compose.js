@@ -9,6 +9,7 @@ import { findChrome } from './headless-page.js';
 import { run, probe, measureLoudnormPass1, MediaError } from './tools.js';
 import { buildAnimaticMotionFilter, classifyAnimaticMove } from './animatic.js';
 import { TRANSITION_TYPES, EXTENDED_COLOR_GRADES } from './effects-library.js';
+import { buildLut3dFilter } from './lut-cube.js';
 import { iso639_2 } from '../production/delivery-profiles.js';
 
 export { buildAnimaticMotionFilter, classifyAnimaticMove };
@@ -1329,7 +1330,7 @@ export async function composeEpisodeMaster({
 export async function postProcessEpisode({
   input, output, format = FORMATS.final,
   bgm = null, bgmVolume = 0.16, bgmEnvelopes = [], bgmSidechain = true, bgmSpeech = [], bgmWindow = null, bgmFadeIn = null, loudnorm = false, burnSrt = null,
-  colorGradePreset = 'none', grainStrength = 0, vignette = false,
+  colorGradePreset = 'none', grainStrength = 0, vignette = false, lutFile = null, lutIntensity = 1.0,
   duration = null, manifestDigest = null, signal, step = 'postprocess', subtitleRenderer = null
 }) {
   const info = await probe(input, { step, signal });
@@ -1343,7 +1344,8 @@ export async function postProcessEpisode({
   const cues = burnSrt && fs.existsSync(burnSrt) ? parseSrtCues(fs.readFileSync(burnSrt, 'utf8')).slice(0, 120) : [];
   const needBurn = cues.length > 0;
   const gradeChain = buildColorGradeChain({ colorGradePreset, grainStrength, vignette });
-  const needGrade = Boolean(gradeChain);
+  const lutChain = lutFile && fs.existsSync(lutFile) ? buildLut3dFilter(lutFile, lutIntensity) : '';
+  const needGrade = Boolean(gradeChain || lutChain);
   // 纯静音轨道（如无声首帧 Animatic 预览）直接进 FFmpeg loudnorm 会产出 NaN 导致 AAC 编码失败，自动跳过响度均衡。
   const applyLoudnorm = Boolean(loudnorm) && (hasBgm || (Boolean(info.audio) && await hasAudibleAudio(input, { step, signal })));
   if (!hasBgm && !applyLoudnorm && !needBurn && !needGrade) {
@@ -1376,7 +1378,15 @@ export async function postProcessEpisode({
     let audioMap = '0:a';
 
     if (needGrade) {
-      graph.push(`[0:v]${gradeChain}[vgrade]`);
+      let cur = '0:v';
+      if (gradeChain) {
+        const nextTag = lutChain ? 'vgrade_pre' : 'vgrade';
+        graph.push(`[${cur}]${gradeChain}[${nextTag}]`);
+        cur = nextTag;
+      }
+      if (lutChain) {
+        graph.push(`[${cur}]${lutChain}[vgrade]`);
+      }
       videoMap = '[vgrade]';
     }
 

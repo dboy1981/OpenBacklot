@@ -455,6 +455,7 @@ export function buildAdVariants({
       clips,
       ratio,
       grade: spec.grade || cfg.grade,
+      ...(spec.lutId ? { lut: { id: spec.lutId, intensity: spec.lutIntensity ?? 0.9 } } : {}),
       ...(musicAsset && { music: musicAsset.id, volume: clamp(Number(spec.musicVolume ?? 0.35), 0.05, 1.0) }),
       ...(callouts.length ? { callouts } : {}),
       ...(layers.length ? { layers } : {}),

@@ -31,3 +31,4 @@
 | 配乐贴合片长、绿幕抠像、打发布包 | `edit-finish.md` |
 | 歌词识别、校时与卡点动效 | `edit-lyrics.md` |
 | 音乐 MV 专项与买量广告裂变工坊 | `edit-mv-ad.md` |
+| 开放资源库（.cube LUT 滤镜、贴纸花字、光效叠层与特效预设包） | `edit-library.md` |

@@ -6,6 +6,7 @@ import { picturePanel } from './edit-picture.js';
 import { lyricsPanel } from './edit-lyrics.js';
 import { motionStudioPanel } from './edit-motion-panel.js';
 import { mvAdStudioPanel } from './edit-mv-ad.js';
+import { assetLibraryPanel } from './edit-asset-library.js';
 import { lyricStyles } from './lyric-motion.js';
 import { repairPanel, batchPanel } from './edit-repair.js';
 import { motionTemplateNames, openMotionComposer } from './motion-composer.js';
@@ -200,7 +201,7 @@ export async function editProject(project) {
   let state = await api(route);
   let selected = state.outputs.findLast(o => !o.variant && o.revision === state.revision)?.id ?? null;
   let previewMode = selected ? 'item' : 'timeline';
-  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, specialUi = {};
+  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, specialUi = {}, libraryUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
   let leftTab = 'assets', rightTab = 'clip';
@@ -869,6 +870,10 @@ export async function editProject(project) {
           button(msg('＋ 添加动效'), createMotionClip, running, 'small primary')
         ),
         h('p', { class: 'muted small', text: msg('选一个模板，改好文字，播放预览后加入时间线。') }),
+        assetLibraryPanel({
+          state, activeClip: active, send, perform, button, choose, wrap, running, ui: libraryUi,
+          onState: next => { state = next; draw(); }
+        }),
         motionStudio,
         motionAssets.length ? h('div', { class: 'vs-asset-list' }, motionAssets.map(a => h('div', {
           class: 'vs-asset-card' + (previewMode === 'item' && selected === a.id ? ' is-active' : '')
@@ -1163,6 +1168,10 @@ export async function editProject(project) {
       rightBody.append(h('fieldset', { class: 'vs-insp-form', disabled: running },
         wrap(msg('画幅比例'), choose([['auto', msg('随第一段方向')], ['16:9', msg('横屏 16:9')], ['9:16', msg('竖屏 9:16')], ['1:1', msg('方形 1:1')]], plan.ratio, v => patch({ op: 'settings', ratio: v }))),
         wrap(msg('整体色调'), choose(gradeOptions, plan.grade ?? 'none', grade => patch({ op: 'settings', grade }))),
+        plan.lut?.id ? h('div', { class: 'vs-version-card' },
+          h('strong', { text: msg`3D LUT：${plan.lut.id} (${Math.round((plan.lut.intensity ?? 1) * 100)}%)` }),
+          button(msg('移除 LUT 滤镜'), () => patch({ op: 'settings', lut: null }), running, 'small')
+        ) : null,
         wrap(msg('背景音乐'), selectAsset('audio', 'music', msg('无配乐'))),
         plan.music ? wrap(msg('音乐音量 · ') + Math.round(plan.volume * 100) + '%', h('input', {
           type: 'range', min: 0, max: 100, value: Math.round(plan.volume * 100),

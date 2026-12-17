@@ -378,6 +378,7 @@ export function buildMvVariants({
       volume: clamp(Number(spec.musicVolume ?? 0.85), 0.1, 1.0),
       ducking: spec.keepOriginalAudio ? 'auto' : 'off',
       grade: spec.grade || vp.grade,
+      ...(spec.lutId ? { lut: { id: spec.lutId, intensity: spec.lutIntensity ?? 0.9 } } : {}),
       ...(spec.includeLyrics !== false && basePlan.subtitle
         ? { burnCaptions: true, captionStyle: { preset: pStyle.captionPreset } }
         : {})

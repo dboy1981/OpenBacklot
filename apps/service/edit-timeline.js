@@ -74,7 +74,7 @@ export function patchPlan(plan,changes,validate){
           }
           break;
         case 'settings':
-          allowed(change,['op','ratio','music','musicStart','musicFit','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','captionStyle','callouts','motionOverlays','layers']);
+          allowed(change,['op','ratio','music','musicStart','musicFit','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','lut','captionStyle','callouts','motionOverlays','layers']);
           if('music' in values&&values.music!==result.music){
             delete result.musicStart;
             delete result.musicFit;
@@ -99,6 +99,10 @@ export function patchPlan(plan,changes,validate){
           if(values.layers===null){
             delete result.layers;
             delete values.layers;
+          }
+          if(values.lut===null){
+            delete result.lut;
+            delete values.lut;
           }
           Object.assign(result,values);
           break;

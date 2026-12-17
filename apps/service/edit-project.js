@@ -22,6 +22,8 @@ import {MV_PRESETS} from '../../packages/media/mv-engine.js';
 import {AD_TEMPLATES,AD_PLATFORMS} from '../../packages/media/ad-engine.js';
 import {runMvOperation} from './edit-mv.js';
 import {runAdOperation} from './edit-ad.js';
+import {runLibraryOperation} from './edit-library.js';
+import {getAssetPack,PACK_KINDS} from '../../packages/project/asset-library.js';
 import {traceRange,outputPlan} from './edit-trace.js';
 import {seamOptions} from './edit-seams.js';
 import {prioritize,compactFrames} from './edit-priority.js';
@@ -124,6 +126,14 @@ function validate(plan,assets){
   const subtitleMode=subtitle?(plan.subtitleMode??'fixed'):'fixed';
   const grade=plan.grade??'none';
   need(GRADE_NAMES.includes(grade),'未知的剪辑调色选项');
+  let lut=null;
+  if(plan.lut!=null){
+    const rawLut=typeof plan.lut==='string'?{id:plan.lut,intensity:1}:plan.lut;
+    need(rawLut&&typeof rawLut==='object'&&!Array.isArray(rawLut)&&typeof rawLut.id==='string'&&/^[a-z0-9][a-z0-9_-]{1,63}$/.test(rawLut.id),'LUT 滤镜参数无效');
+    const intensity=rawLut.intensity==null?1:Number(rawLut.intensity);
+    need(number(intensity,0,1),'LUT 强度须在 0–1 之间');
+    lut={id:rawLut.id,intensity:round(intensity)};
+  }
   const ducking=plan.ducking??'auto';
   need(['auto','speech','off'].includes(ducking),'配乐避让模式无效');
   let captionStyle=null,callouts=[],motionOverlays=[],layers=[];
@@ -133,7 +143,7 @@ function validate(plan,assets){
     motionOverlays=plan.motionOverlays?normalizeMotionOverlays(plan.motionOverlays):[];
     layers=plan.layers?normalizeLayers(plan.layers,assets):[];
   }catch(e){throw new ProjectError('INVALID',e.message)}
-  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays}),...(layers.length&&{layers})};
+  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(lut&&{lut}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays}),...(layers.length&&{layers})};
 }
 const seconds=plan=>round(clipTimes(plan.clips).at(-1)?.to??0);
 function commit(p,s,plan,travel=false){
@@ -316,7 +326,7 @@ function appendClipMotionAndVfx(videoArgs,c,width,height,duration){
   return next;
 }
 
-async function render(p,s,mode,job,variant=null){
+async function render(p,s,mode,job,variant=null,home=null){
   const {signal}=job.controller;
   const full=validate(variant?.plan??s.plan,s.assets);
   const w=variant?.window;
@@ -427,10 +437,17 @@ async function render(p,s,mode,job,variant=null){
       .map(o=>!w?o:{...o,start:round(Math.max(o.start,w.start)-w.start),end:round(Math.min(o.end,w.end)-w.start)})
       .filter(o=>o.end>0&&o.start<totalDur&&o.end>o.start);
     const hasPostLayers=activeLayers.length>0||useMotionCaption||activeCallouts.length>0||activeMotionOverlays.length>0;
+    let lutFile=null,lutIntensity=1;
+    if(plan.lut?.id){
+      const lutPack=getAssetPack({home,projectRoot:p.root,id:plan.lut.id,kind:'lut'});
+      need(lutPack?.entryPath&&fs.existsSync(lutPack.entryPath),'找不到 3D LUT 滤镜包：'+plan.lut.id,'NOT_FOUND');
+      lutFile=lutPack.entryPath;
+      lutIntensity=plan.lut.intensity??1;
+    }
     const postOut=hasPostLayers?path.join(dir,'post.mp4'):result;
     await postProcessEpisode({input:joined,output:postOut,format,duration:totalDur,signal,
       bgm,bgmVolume:plan.volume,burnSrt,...(fitted?.segments&&fitted.cleanStart&&{bgmFadeIn:.03}),
-      colorGradePreset:plan.grade??'none',bgmSidechain:ducking==='auto',bgmSpeech:ranges,bgmWindow:w&&{offset:w.start,duration:seconds(full)}});
+      colorGradePreset:plan.grade??'none',lutFile,lutIntensity,bgmSidechain:ducking==='auto',bgmSpeech:ranges,bgmWindow:w&&{offset:w.start,duration:seconds(full)}});
     let currentVideo=postOut;
     if(activeLayers.length){
       job.step='合成多层画中画与蒙版';
@@ -474,7 +491,7 @@ async function render(p,s,mode,job,variant=null){
   } finally {fs.rmSync(dir,{recursive:true,force:true})}
 }
 
-async function renderVariants(p,s,variants,job){
+async function renderVariants(p,s,variants,job,home=null){
   const finished=[];
   try{
     for(const [i,v] of variants.entries()){
@@ -482,7 +499,7 @@ async function renderVariants(p,s,variants,job){
       if(v.reuse)continue;
       const id=randomUUID();
       const child={id,controller:job.controller,set step(value){job.step='候选 '+(i+1)+' / '+variants.length+' · '+value}};
-      const output=await render(p,s,'preview',child,v);
+      const output=await render(p,s,'preview',child,v,home);
       finished.push(output);
       output.batch=job.id;
       job.step='检查候选切点 '+(i+1)+' / '+variants.length;
@@ -765,8 +782,13 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           directorStyles:Object.fromEntries(Object.entries(DIRECTOR_STYLES).map(([k,v])=>[k,{label:v.label,grade:v.grade,ratio:v.ratio}])),
           mvPresets:Object.fromEntries(Object.entries(MV_PRESETS).map(([k,v])=>[k,{label:v.label,description:v.description,ratio:v.ratio,grade:v.grade}])),
           adTemplates:Object.fromEntries(Object.entries(AD_TEMPLATES).map(([k,v])=>[k,{label:v.label,description:v.description,ratio:v.ratio,grade:v.grade}])),
-          adPlatforms:Object.fromEntries(Object.entries(AD_PLATFORMS).map(([k,v])=>[k,{label:v.label,ratio:v.ratio,goldenDurations:v.goldenDurations}]))
+          adPlatforms:Object.fromEntries(Object.entries(AD_PLATFORMS).map(([k,v])=>[k,{label:v.label,ratio:v.ratio,goldenDurations:v.goldenDurations}])),
+          assetPackKinds:PACK_KINDS
         }};
+      }
+      if(op==='library'&&(!spec.action||spec.action==='list'||spec.action==='get')){
+        const library=await runLibraryOperation({p,s,spec,home,folder:part=>folder(p,part),seconds});
+        return {projectId,mode:'edit',revision:s.revision,library};
       }
       if(op==='mv'&&(spec.action==='analyze'||spec.action==='plan'||!spec.action)){
         const mv=await runMvOperation({p,s,spec,fileOf:id=>mediaFile(p,s,id).path,validate:plan=>validate(plan,s.assets),seconds});
@@ -871,7 +893,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
         if(picture||spec.previewId){
           const promise=pictureOperation({p,s,spec,host,validate:plan=>validate(plan,s.assets),file:id=>mediaFile(p,s,id).path,
             dir:()=>folder(p,'试剪'),save:()=>persist(p,s),commit:plan=>commit(p,s,plan),reload:()=>load(p),
-            render:(child,variant)=>render(p,s,'preview',child,variant),
+            render:(child,variant)=>render(p,s,'preview',child,variant,home),
             start:(job,work)=>{
               job.revision=revision; jobs.set(projectId,job);
               pending=true;
@@ -1093,7 +1115,20 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           }
           commit(p,s,plan);
         }
-        else if(op==='beat_sync'){
+        else if(op==='library'){
+          const ingestFile=async(absPath,displayName)=>{
+            const hash=createHash('sha256').update(fs.readFileSync(absPath)).digest('hex');
+            let entry=await ingest(p,s,displayName||path.basename(absPath),fs.createReadStream(absPath));
+            if(!entry)entry=s.assets.find(a=>a.digest===hash);
+            need(entry,'素材导入失败');
+            return entry;
+          };
+          const library=await runLibraryOperation({
+            p,s,spec,home,folder:part=>folder(p,part),ingestFile,
+            commit:plan=>commit(p,s,plan),seconds
+          });
+          return spec.action==='apply'?{...view(s),library}:{projectId,mode:'edit',revision:s.revision,library};
+        }else if(op==='beat_sync'){
           const id=spec.id??s.plan.music;
           const track=s.assets.find(a=>a.id===id&&a.kind==='audio');
           need(track,'请先选择背景音乐，或用 id 指定音频素材');
@@ -1350,7 +1385,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           if(variants?.[0]?.story?.groupToken)job.multiStory=true;
           job.revision=revision; jobs.set(projectId,job);
           pending=true;
-          const task=variants?renderVariants(p,s,variants,job):asr?transcribe(p,s,job,language):render(p,s,mode,job);
+          const task=variants?renderVariants(p,s,variants,job,home):asr?transcribe(p,s,job,language):render(p,s,mode,job,null,home);
           job.completion=task.then(()=>{job.revision=s.revision;job.state='done';job.step=asr?'转写完成':'导出完成'},e=>{
             job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
           }).finally(()=>busy.delete(projectId));
