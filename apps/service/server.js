@@ -15,6 +15,9 @@ import { APP_VERSION } from '../../packages/project/version.js';
 const staticRoot = fileURLToPath(new URL('../workbench/', import.meta.url));
 const staticFiles = {
   '/': ['index.html', 'text/html; charset=utf-8'],
+  '/i18n.js': ['i18n.js', 'text/javascript; charset=utf-8'],
+  ...Object.fromEntries(['zh-TW', 'en', 'ja', 'ko'].map(lang =>
+    ['/locales/' + lang + '.json', ['locales/' + lang + '.json', 'application/json; charset=utf-8']])),
   '/edit-lyrics.js': ['edit-lyrics.js', 'text/javascript; charset=utf-8'],
   '/lyric-motion.js': ['lyric-motion.js', 'text/javascript; charset=utf-8'],
   '/caption-motion.js': ['../../packages/media/caption-motion.js', 'text/javascript; charset=utf-8'],

@@ -28,6 +28,12 @@ test('DeepSeek 安装包独立注册 stdio，未安装技能也能创建与续�
   const { writeServiceFile } = await load('apps/service/launcher.js');
   const svc = await startService({home,port:0});
   t.after(() => svc.close());
+  const { languages } = await load('apps/workbench/i18n.js');
+  for (const lang of Object.keys(languages).filter(lang => lang !== 'zh-CN')) {
+    const response = await fetch(svc.url + '/locales/' + lang + '.json');
+    assert.equal(response.status, 200);
+    assert.ok((await response.json())['界面语言']);
+  }
   writeServiceFile(svc.workspace, {url:svc.url,pid:process.pid,adminKey:svc.adminKey});
   let bridge;
   apply({mcpManager:{register(name, entry) {

@@ -33,6 +33,8 @@ try {
   for (const directory of ['apps/service', 'apps/workbench', 'packages/project', 'packages/production', 'packages/media']) {
     copyRuntime(directory);
   }
+  // Runtime JSON is opt-in. Do not include arbitrary workspace or project data.
+  for (const lang of ['zh-TW', 'en', 'ja', 'ko']) copy('apps/workbench/locales/' + lang + '.json');
   for (const file of [
     'LICENSE', 'bin/openbacklot.js', 'packages/production/previz/doorway.json',
     'packages/media/runtime/avatar-mac.lock', 'packages/media/runtime/whisper-cli-darwin-arm64',

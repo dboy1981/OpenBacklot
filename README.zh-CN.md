@@ -1,5 +1,6 @@
 <h1 align="center">
-  <img src="apps/workbench/favicon.svg" width="42" height="42" align="middle" alt=""> OpenBacklot
+  <img src="apps/workbench/favicon.svg" width="64" height="64" alt=""><br>
+  OpenBacklot
 </h1>
 
 <p align="center"><strong>开放片场 · 和 AI 一起写剧本、拆分镜、剪短片</strong></p>
@@ -121,6 +122,8 @@ Agent 会查找两版原片里标过的片段，核对手的位置和视线。�
 - **做数字人问答**　使用本人授权的声画样本，在 Apple Silicon Mac 上另装本地引擎。仅限个人或研究用途，禁止商用。[数字人使用说明](plugins/cindy/manual/workflow/references/avatar.md)
 
 ## 在控制台管理作品
+
+**切换界面语言**　控制台和视频 Studio 支持简体中文、繁體中文、English、日本語和 한국어，首次打开时跟随浏览器。点控制台顶栏或 Studio 左侧栏的地球图标即可切换，浏览器会记住选择。切换前请先保存修改，页面将重新载入并回到当前作品和集数。作品名、剧本、字幕和素材保留原文。各语言的剪辑快捷按钮都能直接用，本机自由输入的剪辑指令目前支持中文，其他语言可在聊天里交给 Agent。
 
 从「剧集作品」选择「新建作品」写下灵感，或用「导入剧本」从原稿开始。点星标可把作品放到侧栏，点封面进入分镜，点「…」打开制片进度或视频 Studio。收藏与列表布局保存在当前浏览器。打开首集分镜后，首页优先显示已采纳的首帧，缺图时使用内置插画。
 

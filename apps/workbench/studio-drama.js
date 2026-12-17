@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // Unified Video Studio editor for Drama Episodes (direct read/write on the episode's cut-plan,
 // single-shot stage/voice/edit/mask tools, local score, subtitles, AI auto-cut, and delivery render).
 // Shares the exact OpenMotion-inspired 4-zone layout with the standalone edit-project Studio.
@@ -19,22 +20,22 @@ import { formatTimecode, formatClock, studioPanes, studioIcon, timelineColors } 
 const setChildren = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false));
 
 const TRANSITIONS = [
-  ['none', '硬切'],
-  ['dissolve', '叠化'],
-  ['fadeblack', '淡黑'],
-  ['fade', '淡化'],
-  ['wipeleft', '向左擦除'],
-  ['smoothleft', '向左滑动'],
-  ['wipeup', '向上擦除']
+  ['none', msg('硬切')],
+  ['dissolve', msg('叠化')],
+  ['fadeblack', msg('淡黑')],
+  ['fade', msg('淡化')],
+  ['wipeleft', msg('向左擦除')],
+  ['smoothleft', msg('向左滑动')],
+  ['wipeup', msg('向上擦除')]
 ];
 
 const ROOM_TONES = [
-  ['none', '关闭'],
-  ['indoor_quiet', '室内安静'],
-  ['rain_soft', '窗外细雨'],
-  ['night_wind', '夜风微拂'],
-  ['warm_room', '温暖室内'],
-  ['city_distant', '远处街道']
+  ['none', msg('关闭')],
+  ['indoor_quiet', msg('室内安静')],
+  ['rain_soft', msg('窗外细雨')],
+  ['night_wind', msg('夜风微拂')],
+  ['warm_room', msg('温暖室内')],
+  ['city_distant', msg('远处街道')]
 ];
 
 const dramaThumbCache = new Map();
@@ -128,7 +129,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   let savedSnap = '', digest = null;
   let studioMode = ['edit', 'mask', 'voice', 'stage'].includes(tool) ? tool : 'timeline';
   let leftTab = 'shots', rightTab = 'clip';
-  const panes = studioPanes(root, '镜头栏');
+  const panes = studioPanes(root, msg('镜头栏'));
   let previewMode = 'timeline', previewVersion = null;
   let busy = false, rafId = 0, lastTick = 0, pollTimer = 0;
   let scoreWidget = null;
@@ -213,7 +214,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     stopPlayback();
     const before = snap();
     try { work(); }
-    catch (err) { toast(err.message || '无法执行此操作'); return; }
+    catch (err) { toast(err.message || msg('无法执行此操作')); return; }
     rows = layoutEpisode(plan);
     selected = clamp(selected, 0, Math.max(0, rows.length - 1));
     playhead = clamp(playhead, rows[selected]?.start ?? 0, rows[selected]?.end ?? 0);
@@ -245,7 +246,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       });
       digest = saved.planDigest;
       savedSnap = JSON.stringify(plan);
-      if (!silent) toast('剪辑方案已保存到本集');
+      if (!silent) toast(msg('剪辑方案已保存到本集'));
       return true;
     } catch (err) {
       showError(err);
@@ -267,7 +268,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     root.setAttribute('aria-busy', 'true');
     try {
       const res = await api(deliveryRoute, { method: 'POST', body: { mode, ...extra } });
-      toast(res.message || `已提交${MODE_NAME[mode] || mode}合成`);
+      toast(res.message || msg`已提交${MODE_NAME[mode] || mode}合成`);
       await loadAll({ preservePlan: true });
       panes.reveal('right');
       rightTab = 'versions';
@@ -295,7 +296,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
 
   async function mountEmbeddedTool(hostEl, targetSeq, wsMode, targetMediaId = null) {
     const ticket = ++embeddedLoading;
-    setChildren(hostEl, h('div', { class: 'vs-embed-loading muted small', text: `正在载入第 ${targetSeq} 镜工作区…` }));
+    setChildren(hostEl, h('div', { class: 'vs-embed-loading muted small', text: msg`正在载入第 ${targetSeq} 镜工作区…` }));
     try {
       const info = await api(`${base}/episodes/${episode}/shots/${targetSeq}/stage`);
       if (ticket !== embeddedLoading || !hostEl.isConnected || studioMode === 'timeline') return;
@@ -336,8 +337,8 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     } catch (err) {
       if (ticket === embeddedLoading && hostEl.isConnected) {
         setChildren(hostEl, h('div', { class: 'vs-empty-stage' },
-          h('b', { text: '加载单镜工作区失败' }),
-          h('span', { class: 'muted small', text: err.message || '请先采纳本集分镜' })
+          h('b', { text: msg('加载单镜工作区失败') }),
+          h('span', { class: 'muted small', text: err.message || msg('请先采纳本集分镜') })
         ));
       }
     }
@@ -373,14 +374,14 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   }
 
   async function openWebMotionForShot(targetSeq, shotId) {
-    const form = await formDialog(`代码渲染 HTML 动效 · 第 ${targetSeq} 镜`, [
-      { name: 'template', label: '动效模板', type: 'select', value: 'title_card', options: [['title_card', '片头标题卡'], ['chapter_card', '章节卡'], ['chat_bubble', '手机对话气泡'], ['countdown', '倒计时'], ['custom_html', '自定义 HTML']] },
-      { name: 'theme', label: '配色主题', type: 'select', value: 'midnight', options: [['midnight', '午夜蓝'], ['amber_noir', '琥珀暗调'], ['crimson_alert', '赤红警示'], ['clean_paper', '极简纸白']] },
-      { name: 'title', label: '主标题', value: `第 ${episode} 集 · 第 ${targetSeq} 镜`, required: true },
-      { name: 'subtitle', label: '副标题（可选）' },
-      { name: 'duration', label: '时长（1–15 秒）', type: 'number', value: '3' },
-      { name: 'html', label: '自定义 HTML（仅选自定义模板时填写）', type: 'textarea', code: true }
-    ], '渲染并挂入本镜视频');
+    const form = await formDialog(msg`代码渲染 HTML 动效 · 第 ${targetSeq} 镜`, [
+      { name: 'template', label: msg('动效模板'), type: 'select', value: 'title_card', options: [['title_card', msg('片头标题卡')], ['chapter_card', msg('章节卡')], ['chat_bubble', msg('手机对话气泡')], ['countdown', msg('倒计时')], ['custom_html', msg('自定义 HTML')]] },
+      { name: 'theme', label: msg('配色主题'), type: 'select', value: 'midnight', options: [['midnight', msg('午夜蓝')], ['amber_noir', msg('琥珀暗调')], ['crimson_alert', msg('赤红警示')], ['clean_paper', msg('极简纸白')]] },
+      { name: 'title', label: msg('主标题'), value: msg`第 ${episode} 集 · 第 ${targetSeq} 镜`, required: true },
+      { name: 'subtitle', label: msg('副标题（可选）') },
+      { name: 'duration', label: msg('时长（1–15 秒）'), type: 'number', value: '3' },
+      { name: 'html', label: msg('自定义 HTML（仅选自定义模板时填写）'), type: 'textarea', code: true }
+    ], msg('渲染并挂入本镜视频'));
     if (!form) return;
     busy = true;
     root.setAttribute('aria-busy', 'true');
@@ -399,7 +400,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
           operationId: opId()
         }
       });
-      toast(`第 ${targetSeq} 镜 HTML 动效已生成`);
+      toast(msg`第 ${targetSeq} 镜 HTML 动效已生成`);
       await loadAll({ preservePlan: dirty() });
     } catch (err) { showError(err); }
     finally {
@@ -410,12 +411,12 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   }
 
   async function runAutoCut() {
-    if (dirty() && !await confirmDialog('覆盖未保存改动', 'AI 自动粗剪将重新生成本集时间轴（裁气口、J/L-Cut、转场、底噪与拉色），覆盖当前未保存的时间轴草稿。继续吗？', '执行 AI 自动粗剪')) return;
+    if (dirty() && !await confirmDialog(msg('覆盖未保存改动'), msg('AI 自动粗剪将重新生成本集时间轴（裁气口、J/L-Cut、转场、底噪与拉色），覆盖当前未保存的时间轴草稿。继续吗？'), msg('执行 AI 自动粗剪'))) return;
     busy = true;
     root.setAttribute('aria-busy', 'true');
     try {
       const res = await api(deliveryRoute + '/cut-plan', { method: 'POST', body: { auto: true, save: true } });
-      toast(res.message || '已完成 AI 自动粗剪并更新本集时间轴');
+      toast(res.message || msg('已完成 AI 自动粗剪并更新本集时间轴'));
       await loadAll({ preservePlan: false });
     } catch (err) { showError(err); }
     finally {
@@ -426,12 +427,12 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   }
 
   async function clearCutPlan() {
-    if (!await confirmDialog('恢复分镜默认顺序', '清除本集保存的时间轴覆盖并恢复分镜默认顺序？所有镜头素材与配音都会保留。', '恢复默认')) return;
+    if (!await confirmDialog(msg('恢复分镜默认顺序'), msg('清除本集保存的时间轴覆盖并恢复分镜默认顺序？所有镜头素材与配音都会保留。'), msg('恢复默认'))) return;
     busy = true;
     root.setAttribute('aria-busy', 'true');
     try {
       const res = await api(deliveryRoute + '/cut-plan', { method: 'POST', body: { clear: true } });
-      toast(res.message || '已恢复默认分镜顺序');
+      toast(res.message || msg('已恢复默认分镜顺序'));
       await loadAll({ preservePlan: false });
     } catch (err) { showError(err); }
     finally {
@@ -442,17 +443,17 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   }
 
   async function openDirectionDialog() {
-    if (!plan || !rows.length) return toast('本集还没有可剪辑的镜头');
+    if (!plan || !rows.length) return toast(msg('本集还没有可剪辑的镜头'));
     const curSeq = rows[selected]?.clip?.seq ?? 1;
-    const form = await formDialog(`小影自然语言剪辑 · 第 ${curSeq} 镜`, [
-      { type: 'static', text: '输入具体剪辑指令，将直接计算对当前时间轴的变更（可撤销）。' },
+    const form = await formDialog(msg`小影自然语言剪辑 · 第 ${curSeq} 镜`, [
+      { type: 'static', text: msg('输入具体剪辑指令，将直接计算对当前时间轴的变更（可撤销）。') },
       {
-        type: 'textarea', name: 'instruction', label: '剪辑指令', required: true,
-        placeholder: '例如：当前片段开头裁掉0.2秒，变速为1.2倍，整集自动混音',
-        chips: ['当前片段开头裁掉0.2秒', '当前片段变速为1.2倍', '当前片段淡入0.4秒', '整集自动混音']
+        type: 'textarea', name: 'instruction', label: msg('剪辑指令'), required: true,
+        placeholder: msg('例如：当前片段开头裁掉0.2秒，变速为1.2倍，整集自动混音'),
+        chips: [msg('当前片段开头裁掉0.2秒'), msg('当前片段变速为1.2倍'), msg('当前片段淡入0.4秒'), msg('整集自动混音')]
       },
-      { type: 'select', name: 'engine', label: '解析方式', value: 'local', options: [['local', '本机即时解析'], ['cindy', '交由 Cindy 理解后再解析']] }
-    ], '分析并预览建议');
+      { type: 'select', name: 'engine', label: msg('解析方式'), value: 'local', options: [['local', msg('本机即时解析')], ['cindy', msg('交由 Cindy 理解后再解析')]] }
+    ], msg('分析并预览建议'));
     if (!form?.instruction?.trim()) return;
     busy = true;
     root.setAttribute('aria-busy', 'true');
@@ -471,22 +472,22 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       }
       const proposal = planEpisodeDirection({ plan, sources: evidence, selected, audio: audioLib, instruction: normalized });
       if (!proposal.changes.length) {
-        await formDialog('未匹配到可执行改动', [
-          ...(proposal.warnings.length ? proposal.warnings : ['未能解析出具体的时间轴动作，请描述具体秒数、镜号或混音要求。']).map(text => ({ type: 'static', text }))
-        ], '知道了');
+        await formDialog(msg('未匹配到可执行改动'), [
+          ...(proposal.warnings.length ? proposal.warnings : [msg('未能解析出具体的时间轴动作，请描述具体秒数、镜号或混音要求。')]).map(text => ({ type: 'static', text }))
+        ], msg('知道了'));
         return;
       }
-      const ok = await formDialog('确认应用剪辑建议', [
+      const ok = await formDialog(msg('确认应用剪辑建议'), [
         ...proposal.changes.map(c => ({ type: 'static', text: '✓ ' + c.label })),
         ...proposal.warnings.map(w => ({ type: 'static', text: '⚠ ' + w }))
-      ], '应用到时间轴');
+      ], msg('应用到时间轴'));
       if (ok) {
         mutate(() => {
           plan = proposal.plan;
           const idx = proposal.changes.find(c => c.index >= 0)?.index;
           if (idx != null) selected = idx;
         });
-        toast('已应用到时间轴草稿（可撤销，点击「保存方案」生效）');
+        toast(msg('已应用到时间轴草稿（可撤销，点击「保存方案」生效）'));
       }
     } catch (err) { showError(err); }
     finally {
@@ -512,11 +513,11 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
 
     const timecodeEl = h('span', { class: 'vs-tl-timecode mono', text: `${formatTimecode(curTime)} / ${formatTimecode(totalDur())}` });
     const zoomInput = h('input', {
-      type: 'range', class: 'vs-tl-zoom', min: 0.4, max: 6, step: 0.1, value: zoom, 'aria-label': '缩放时间轴',
+      type: 'range', class: 'vs-tl-zoom', min: 0.4, max: 6, step: 0.1, value: zoom, 'aria-label': msg('缩放时间轴'),
       oninput: () => { zoom = Number(zoomInput.value); trackPrefs.zoom = zoom; syncScroll(); paint(); }
     });
     const scrollInput = h('input', {
-      type: 'range', class: 'vs-tl-scroll', min: 0, max: 0, step: 0.05, value: 0, 'aria-label': '滚动时间轴',
+      type: 'range', class: 'vs-tl-scroll', min: 0, max: 0, step: 0.05, value: 0, 'aria-label': msg('滚动时间轴'),
       oninput: () => { scrollSec = Number(scrollInput.value); trackPrefs.scroll = scrollSec; paint(); }
     });
 
@@ -524,12 +525,12 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     const canSplit = Boolean(curRow && curTime > curRow.start + 0.08 && curTime < curRow.end - 0.08);
     const splitBtn = h('button', {
       type: 'button', class: 'vs-icon-btn', disabled: busy || !canSplit,
-      title: '在播放头分割当前镜头片段 (S)',
+      title: msg('在播放头分割当前镜头片段 (S)'),
       onclick: () => mutate(() => { selected = splitClip(plan, selected, curTime); })
-    }, icon('scissors'), h('span', { text: '分割' }));
+    }, icon('scissors'), h('span', { text: msg('分割') }));
 
     const snapBtn = h('button', {
-      type: 'button', title: '片段边缘吸附', class: 'vs-icon-btn' + (snapOn ? ' is-active' : ''), 'aria-label': '片段边缘吸附',
+      type: 'button', title: msg('片段边缘吸附'), class: 'vs-icon-btn' + (snapOn ? ' is-active' : ''), 'aria-label': msg('片段边缘吸附'),
       onclick: () => { snapOn = !snapOn; trackPrefs.snap = snapOn; snapBtn.classList.toggle('is-active', snapOn); snapBtn.setAttribute('aria-pressed', String(snapOn)); }
     }, studioIcon('snap'));
     snapBtn.setAttribute('aria-pressed', String(snapOn));
@@ -539,41 +540,41 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         timecodeEl,
         splitBtn,
         h('button', {
-          type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length || selected <= 0, title: '前移片段',
+          type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length || selected <= 0, title: msg('前移片段'),
           onclick: () => mutate(() => { selected = moveClip(plan, selected, selected - 1); })
         }, studioIcon('back')),
         h('button', {
-          type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length || selected >= rows.length - 1, title: '后移片段',
+          type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length || selected >= rows.length - 1, title: msg('后移片段'),
           onclick: () => mutate(() => { selected = moveClip(plan, selected, selected + 1); })
         }, studioIcon('forward')),
         h('button', {
-          type: 'button', class: 'vs-icon-btn is-danger', disabled: busy || rows.length <= 1, title: '删除片段',
+          type: 'button', class: 'vs-icon-btn is-danger', disabled: busy || rows.length <= 1, title: msg('删除片段'),
           onclick: () => mutate(() => { plan.shots.splice(selected, 1); selected = Math.max(0, selected - 1); })
         }, studioIcon('remove'))
       ),
       h('div', { class: 'vs-tl-tools-right' },
         snapBtn,
-        h('button', { type: 'button', class: 'vs-icon-btn', title: '缩小', text: '−', onclick: () => setZoom(zoom / 1.3) }),
+        h('button', { type: 'button', class: 'vs-icon-btn', title: msg('缩小'), text: '−', onclick: () => setZoom(zoom / 1.3) }),
         zoomInput,
-        h('button', { type: 'button', class: 'vs-icon-btn', title: '放大', text: '+', onclick: () => setZoom(zoom * 1.3) }),
-        h('button', { type: 'button', class: 'vs-icon-btn', text: '全片', onclick: () => { scrollSec = 0; trackPrefs.scroll = 0; setZoom(1); } })
+        h('button', { type: 'button', class: 'vs-icon-btn', title: msg('放大'), text: '+', onclick: () => setZoom(zoom * 1.3) }),
+        h('button', { type: 'button', class: 'vs-icon-btn', text: msg('全片'), onclick: () => { scrollSec = 0; trackPrefs.scroll = 0; setZoom(1); } })
       )
     );
 
     const lockBtn = h('button', {
       type: 'button', class: 'vs-track-ctrl' + (trackPrefs.lockedV ? ' is-active' : ''),
-      title: trackPrefs.lockedV ? '解锁画面轨' : '锁定画面轨',
+      title: trackPrefs.lockedV ? msg('解锁画面轨') : msg('锁定画面轨'),
       onclick: () => { trackPrefs.lockedV = !trackPrefs.lockedV; lockBtn.classList.toggle('is-active', trackPrefs.lockedV); paint(); }
     }, icon('lock'));
 
     const headers = h('div', { class: 'vs-tl-headers' },
-      h('div', { class: 'vs-tl-ruler-pad', text: '轨道' }),
-      h('div', { class: 'vs-tl-head vs-tl-head-v' }, h('span', { class: 'vs-tl-head-label' }, icon('final'), h('span', { text: 'V1 镜头' })), lockBtn),
-      h('div', { class: 'vs-tl-head vs-tl-head-a' }, h('span', { class: 'vs-tl-head-label' }, icon('volume'), h('span', { text: 'A1 对白' })), h('span', { class: 'vs-tl-head-meta', text: 'J/L-Cut' })),
-      h('div', { class: 'vs-tl-head vs-tl-head-t' }, h('span', { class: 'vs-tl-head-label' }, icon('music'), h('span', { text: 'A2 配乐' })), h('span', { class: 'vs-tl-head-meta', text: `${(plan?.bgmTracks?.length || 0) + (plan?.sfxTracks?.length || 0)}` }))
+      h('div', { class: 'vs-tl-ruler-pad', text: msg('轨道') }),
+      h('div', { class: 'vs-tl-head vs-tl-head-v' }, h('span', { class: 'vs-tl-head-label' }, icon('final'), h('span', { text: msg('V1 镜头') })), lockBtn),
+      h('div', { class: 'vs-tl-head vs-tl-head-a' }, h('span', { class: 'vs-tl-head-label' }, icon('volume'), h('span', { text: msg('A1 对白') })), h('span', { class: 'vs-tl-head-meta', text: 'J/L-Cut' })),
+      h('div', { class: 'vs-tl-head vs-tl-head-t' }, h('span', { class: 'vs-tl-head-label' }, icon('music'), h('span', { text: msg('A2 配乐') })), h('span', { class: 'vs-tl-head-meta', text: `${(plan?.bgmTracks?.length || 0) + (plan?.sfxTracks?.length || 0)}` }))
     );
 
-    const canvas = h('canvas', { class: 'vs-tl-canvas', tabIndex: 0, 'aria-label': '短剧整集多轨时间轴' });
+    const canvas = h('canvas', { class: 'vs-tl-canvas', tabIndex: 0, 'aria-label': msg('短剧整集多轨时间轴') });
 
     function metrics() {
       const rect = canvas.getBoundingClientRect();
@@ -687,7 +688,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         ctx.fillStyle = img ? '#f8fafc' : textCol;
         ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
         ctx.textBaseline = 'top';
-        ctx.fillText(`#${row.clip.seq} ${s?.scene || '镜头'}`, x + 8, V_Y + 6, Math.max(10, w - 16));
+        ctx.fillText(`#${row.clip.seq} ${s?.scene || msg('镜头')}`, x + 8, V_Y + 6, Math.max(10, w - 16));
 
         ctx.fillStyle = img ? 'rgba(241,245,249,0.88)' : mutedCol;
         ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -696,7 +697,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
           `${(to - from).toFixed(1)}s`,
           row.clip.speed !== 1 ? `${row.clip.speed}x` : '',
           row.clip.transitionIn?.type && row.clip.transitionIn.type !== 'none' ? row.clip.transitionIn.type : '',
-          !s?.videoId ? '待出片' : ''
+          !s?.videoId ? msg('待出片') : ''
         ].filter(Boolean).join(' · ');
         ctx.fillText(tags, x + 8, V_Y + V_H - 5, Math.max(10, w - 16));
         ctx.restore();
@@ -724,7 +725,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
           ctx.fillStyle = '#f0fdfa';
           ctx.font = '10px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
           ctx.textBaseline = 'middle';
-          ctx.fillText((s?.speaker ? `${s.speaker}: ` : '') + (s?.line || `第 ${row.clip.seq} 镜配音`), ax + 7, A_Y + A_H / 2, Math.max(10, aw - 12));
+          ctx.fillText((s?.speaker ? `${s.speaker}: ` : '') + (s?.line || msg`第 ${row.clip.seq} 镜配音`), ax + 7, A_Y + A_H / 2, Math.max(10, aw - 12));
         }
       });
 
@@ -747,14 +748,14 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
           ctx.fillStyle = '#eef2ff';
           ctx.font = '10px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
           ctx.textBaseline = 'middle';
-          const name = audioLib.find(a => a.id === b.bgm)?.name || b.label || '整集配乐';
+          const name = audioLib.find(a => a.id === b.bgm)?.name || b.label || msg('整集配乐');
           ctx.fillText(`♪ ${name} (${Math.round((b.volume ?? 0.16) * 100)}%)`, bx + 7, M_Y + M_H / 2, Math.max(10, bw - 14));
         }
       } else {
         ctx.fillStyle = mutedCol;
         ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
         ctx.textBaseline = 'middle';
-        ctx.fillText('在左侧「配乐」生成本地配乐，或从全局资源库添加 BGM / 音效', 18, M_Y + M_H / 2);
+        ctx.fillText(msg('在左侧「配乐」生成本地配乐，或从全局资源库添加 BGM / 音效'), 18, M_Y + M_H / 2);
       }
 
       // Green playhead
@@ -954,20 +955,20 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
 
     const epSelect = h('select', {
       class: 'vs-ep-select',
-      'aria-label': '切换集数',
+      'aria-label': msg('切换集数'),
       onchange: () => { destroyEmbedded(); go(`#/studio/drama/${encodeURIComponent(pid)}/${epSelect.value}`); }
-    }, eps.map(n => h('option', { value: String(n), selected: n === episode, text: `第 ${n} 集` })));
+    }, eps.map(n => h('option', { value: String(n), selected: n === episode, text: msg`第 ${n} 集` })));
 
     const hasShots = Boolean(cutData?.sources?.length);
     const modeBtns = new Map();
     const modeDefs = [
-      ['timeline', '时间轴'],
-      ['edit', '单镜精剪'],
-      ['mask', '遮罩返修'],
-      ['voice', '角色试音'],
-      ['stage', '3D 舞台']
+      ['timeline', msg('时间轴')],
+      ['edit', msg('单镜精剪')],
+      ['mask', msg('遮罩返修')],
+      ['voice', msg('角色试音')],
+      ['stage', msg('3D 舞台')]
     ];
-    const modeSeg = h('div', { class: 'vs-mode-seg', role: 'tablist', 'aria-label': 'Studio 编辑模式' },
+    const modeSeg = h('div', { class: 'vs-mode-seg', role: 'tablist', 'aria-label': msg('Studio 编辑模式') },
       modeDefs.map(([id, text]) => {
         const b = h('button', {
           type: 'button',
@@ -994,19 +995,19 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     const header = h('header', { class: 'vs-header vs-header-flex' },
       h('div', { class: 'vs-header-left' },
         panes.button('left'),
-        h('span', { class: 'vs-dot' + (dirty() ? ' is-dirty' : ''), title: dirty() ? '有未保存改动' : '与剧集已同步' }),
+        h('span', { class: 'vs-dot' + (dirty() ? ' is-dirty' : ''), title: dirty() ? msg('有未保存改动') : msg('与剧集已同步') }),
         h('strong', { class: 'vs-project-title', text: project.title, title: project.title }),
         epSelect,
-        h('a', { class: 'vs-source-pill', href: `#/p/${encodeURIComponent(pid)}/board/${episode}`, onclick: destroyEmbedded, text: '分镜' }),
-        h('a', { class: 'vs-source-pill', href: `#/p/${encodeURIComponent(pid)}/final/${episode}`, onclick: destroyEmbedded, text: '成片' })
+        h('a', { class: 'vs-source-pill', href: `#/p/${encodeURIComponent(pid)}/board/${episode}`, onclick: destroyEmbedded, text: msg('分镜') }),
+        h('a', { class: 'vs-source-pill', href: `#/p/${encodeURIComponent(pid)}/final/${episode}`, onclick: destroyEmbedded, text: msg('成片') })
       ),
       h('div', { class: 'vs-header-center' }, modeSeg),
       h('div', { class: 'vs-header-right' },
-        isTimeline ? h('button', { type: 'button', class: 'vs-icon-btn', title: '撤销', disabled: busy || !history.length, onclick: () => undoRedo(history, future) }, icon('undo')) : null,
-        isTimeline ? h('button', { type: 'button', class: 'vs-icon-btn', title: '重做', disabled: busy || !future.length, onclick: () => undoRedo(future, history) }, icon('redo')) : null,
-        isTimeline ? h('button', { type: 'button', class: 'vs-icon-btn' + (dirty() ? ' is-active' : ''), disabled: busy || !plan, text: '保存', onclick: () => savePlan() }) : null,
-        h('button', { type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length, text: '预览', title: '合成整集预览版', onclick: () => composeEpisode('preview') }),
-        h('button', { type: 'button', class: 'vs-export-btn', disabled: busy || !rows.length, title: '合成整集正式成片', onclick: () => composeEpisode('final') }, icon('export'), h('span', { text: '导出' })),
+        isTimeline ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('撤销'), disabled: busy || !history.length, onclick: () => undoRedo(history, future) }, icon('undo')) : null,
+        isTimeline ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('重做'), disabled: busy || !future.length, onclick: () => undoRedo(future, history) }, icon('redo')) : null,
+        isTimeline ? h('button', { type: 'button', class: 'vs-icon-btn' + (dirty() ? ' is-active' : ''), disabled: busy || !plan, text: msg('保存'), onclick: () => savePlan() }) : null,
+        h('button', { type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length, text: msg('预览'), title: msg('合成整集预览版'), onclick: () => composeEpisode('preview') }),
+        h('button', { type: 'button', class: 'vs-export-btn', disabled: busy || !rows.length, title: msg('合成整集正式成片'), onclick: () => composeEpisode('final') }, icon('export'), h('span', { text: msg('导出') })),
         isTimeline ? panes.button('right') : null
       )
     );
@@ -1015,16 +1016,16 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     const previewFrame = h('div', { class: 'vs-preview-frame' });
     const stageVideo = h('video', { playsInline: true, preload: 'metadata' });
     const stageVoice = h('audio', { preload: 'metadata', hidden: true });
-    const stageImg = h('img', { alt: '镜头画面', hidden: true });
+    const stageImg = h('img', { alt: msg('镜头画面'), hidden: true });
     const stageSub = h('div', { class: 'vs-stage-sub', hidden: true });
     const stageBadge = h('span', { class: 'vs-stage-badge' });
     const slateName = h('strong', {});
     const slateNo = h('span', { class: 'vs-slate-number' });
     const slate = h('div', { class: 'vs-slate', hidden: true }, slateNo, slateName,
-      h('span', { text: '等待首帧或视频' }));
+      h('span', { text: msg('等待首帧或视频') }));
     const timeReadout = h('span', { class: 'vs-transport-time mono', text: '00:00 / 00:00' });
-    const scrubRange = h('input', { type: 'range', class: 'vs-transport-scrub', min: 0, max: Math.max(totalDur(), 0.1), step: 0.02, value: playhead, 'aria-label': '播放进度' });
-    const playBtn = h('button', { type: 'button', class: 'vs-play-btn', disabled: !rows.length && !previewVersion, title: '播放 / 暂停' }, icon('play'));
+    const scrubRange = h('input', { type: 'range', class: 'vs-transport-scrub', min: 0, max: Math.max(totalDur(), 0.1), step: 0.02, value: playhead, 'aria-label': msg('播放进度') });
+    const playBtn = h('button', { type: 'button', class: 'vs-play-btn', disabled: !rows.length && !previewVersion, title: msg('播放 / 暂停') }, icon('play'));
 
     const rowAt = t => {
       if (!rows.length) return null;
@@ -1043,11 +1044,11 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       slate.hidden = Boolean(s?.videoId || s?.frameId);
       stageBadge.hidden = !slate.hidden;
       if (slate.hidden) {
-        stageBadge.textContent = `第 ${row.clip.seq} 镜 · ${s?.scene || '未命名场景'}${s?.videoId ? '' : '（首帧）'}`;
+        stageBadge.textContent = msg`第 ${row.clip.seq} 镜 · ${s?.scene || msg('未命名场景')}${s?.videoId ? '' : msg('（首帧）')}`;
       } else if (slate.dataset.seq !== String(row.clip.seq)) {
         slate.dataset.seq = String(row.clip.seq);
         slateNo.textContent = `SHOT  /  ${String(row.clip.seq).padStart(2, '0')}`;
-        slateName.textContent = s?.scene || '未命名场景';
+        slateName.textContent = s?.scene || msg('未命名场景');
       }
       if (s?.line) {
         stageSub.textContent = (s.speaker ? s.speaker + '：' : '') + s.line;
@@ -1166,10 +1167,10 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     } else {
       previewFrame.append(h('div', { class: 'vs-empty-stage' },
         icon('board'),
-        h('b', { text: `第 ${episode} 集尚未采纳分镜` }),
-        h('span', { class: 'muted small', text: '采纳分镜后，镜头和配音会自动加载到时间轴。' }),
+        h('b', { text: msg`第 ${episode} 集尚未采纳分镜` }),
+        h('span', { class: 'muted small', text: msg('采纳分镜后，镜头和配音会自动加载到时间轴。') }),
         h('div', { class: 'vs-empty-actions' },
-          h('a', { class: 'btn primary', href: `#/p/${encodeURIComponent(pid)}/board/${episode}`, text: '前往分镜页' })
+          h('a', { class: 'btn primary', href: `#/p/${encodeURIComponent(pid)}/board/${episode}`, text: msg('前往分镜页') })
         )
       ));
     }
@@ -1182,10 +1183,10 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         h('span', {
           class: 'vs-preview-pill' + (previewMode === 'timeline' ? ' is-live' : ''),
           text: previewMode === 'version' && previewVersion
-            ? `${MODE_NAME[previewVersion.mode]} 第 ${previewVersion.v.number} 版`
-            : `整集预览 · ${rows.length} 段`
+            ? msg`${MODE_NAME[previewVersion.mode]} 第 ${previewVersion.v.number} 版`
+            : msg`整集预览 · ${rows.length} 段`
         }),
-        previewMode === 'version' && rows.length ? h('button', { type: 'button', class: 'small', text: '回到时间轴连播', onclick: () => { previewMode = 'timeline'; previewVersion = null; draw(); } }) : null
+        previewMode === 'version' && rows.length ? h('button', { type: 'button', class: 'small', text: msg('回到时间轴连播'), onclick: () => { previewMode = 'timeline'; previewVersion = null; draw(); } }) : null
       ),
       h('div', { class: 'vs-preview-bar-right' },
         panes.button('focus')
@@ -1193,9 +1194,9 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     );
 
     const renderBanner = runningRenders.length ? h('div', { class: 'vs-job-banner', role: 'status' },
-      h('span', { text: `正在合成 ${MODE_NAME[runningRenders[0].mode]}：${runningRenders[0].stepLabel || '处理中…'}${runningRenders[0].progress ? `（${runningRenders[0].progress.done}/${runningRenders[0].progress.total} 镜）` : ''}` }),
+      h('span', { text: msg`正在合成 ${MODE_NAME[runningRenders[0].mode]}：${runningRenders[0].stepLabel || msg('处理中…')}${runningRenders[0].progress ? msg`（${runningRenders[0].progress.done}/${runningRenders[0].progress.total} 镜）` : ''}` }),
       h('button', {
-        type: 'button', class: 'small danger', text: '中断',
+        type: 'button', class: 'small danger', text: msg('中断'),
         onclick: async e => act(e.currentTarget, async () => {
           await api(`${base}/renders/${runningRenders[0].id}/cancel`, { method: 'POST', body: {} });
           await loadAll({ preservePlan: true });
@@ -1205,7 +1206,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     ) : null;
 
     const rateBtn = h('button', {
-      type: 'button', class: 'vs-icon-btn mono', title: '切换倍速', text: `${playbackRate}x`,
+      type: 'button', class: 'vs-icon-btn mono', title: msg('切换倍速'), text: `${playbackRate}x`,
       onclick: () => {
         const list = [0.5, 1, 1.5, 2];
         playbackRate = list[(list.indexOf(playbackRate) + 1) % list.length];
@@ -1214,7 +1215,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       }
     });
     const loopBtn = h('button', {
-      type: 'button', class: 'vs-icon-btn' + (loopPlay ? ' is-active' : ''), title: '循环播放', 'aria-pressed': String(loopPlay),
+      type: 'button', class: 'vs-icon-btn' + (loopPlay ? ' is-active' : ''), title: msg('循环播放'), 'aria-pressed': String(loopPlay),
       onclick: () => { loopPlay = !loopPlay; loopBtn.classList.toggle('is-active', loopPlay); loopBtn.setAttribute('aria-pressed', String(loopPlay));
         if (previewMode === 'version' && previewVersion) previewFrame.querySelector('video').loop = loopPlay;
       }
@@ -1226,12 +1227,12 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         timeReadout,
         h('div', { class: 'vs-transport-center' },
           h('button', {
-            type: 'button', class: 'vs-icon-btn', title: '上一镜', disabled: !rows.length || previewMode !== 'timeline',
+            type: 'button', class: 'vs-icon-btn', title: msg('上一镜'), disabled: !rows.length || previewMode !== 'timeline',
             onclick: () => { selected = Math.max(0, selected - 1); playhead = rows[selected].start; draw(); }
           }, studioIcon('prev')),
           playBtn,
           h('button', {
-            type: 'button', class: 'vs-icon-btn', title: '下一镜', disabled: !rows.length || previewMode !== 'timeline',
+            type: 'button', class: 'vs-icon-btn', title: msg('下一镜'), disabled: !rows.length || previewMode !== 'timeline',
             onclick: () => { selected = Math.min(rows.length - 1, selected + 1); playhead = rows[selected].start; draw(); }
           }, studioIcon('next'))
         ),
@@ -1244,10 +1245,10 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     // ── Left Pane (Shots / Score & Audio / Captions / AI) ──────────────
     const leftTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
       [
-        ['shots', `镜头 ${cutData?.sources?.length ?? 0}`],
-        ['audio', '配乐'],
-        ['captions', '字幕'],
-        ['ai', '智能']
+        ['shots', msg`镜头 ${cutData?.sources?.length ?? 0}`],
+        ['audio', msg('配乐')],
+        ['captions', msg('字幕')],
+        ['ai', msg('智能')]
       ].map(([id, text]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(leftTab === id),
         class: 'vs-tab' + (leftTab === id ? ' is-active' : ''), text,
@@ -1263,7 +1264,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     if (leftTab === 'shots') {
       const shotSources = cutData?.sources ?? [];
       if (!shotSources.length) {
-        leftBody.append(h('div', { class: 'vs-pane-empty muted small', text: '本集尚无已采纳分镜。' }));
+        leftBody.append(h('div', { class: 'vs-pane-empty muted small', text: msg('本集尚无已采纳分镜。') }));
       } else {
         const activeSeqNow = studioMode !== 'timeline' ? (embedSeq ?? embeddedSeq ?? curClip?.seq) : curClip?.seq;
         leftBody.append(h('div', { class: 'vs-asset-list' }, shotSources.map(s => {
@@ -1286,11 +1287,11 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
                 s.frameId ? h('img', { src: fileUrl(s.frameId), loading: 'lazy', alt: '' }) : icon(s.videoId ? 'final' : 'board'),
                 h('span', { class: 'vs-shot-number', text: String(s.seq).padStart(2, '0') })),
               h('span', { class: 'vs-asset-info' },
-                h('strong', { text: s.scene || `第 ${s.seq} 镜` }),
-                h('small', { text: `${(s.duration || 0).toFixed(1)}s · ${s.videoId ? '视频就绪' : s.frameId ? '首帧占位' : '待生成'}${s.voiceId ? ' · 有配音' : ''}` })
+                h('strong', { text: s.scene || msg`第 ${s.seq} 镜` }),
+                h('small', { text: `${(s.duration || 0).toFixed(1)}s · ${s.videoId ? msg('视频就绪') : s.frameId ? msg('首帧占位') : msg('待生成')}${s.voiceId ? msg(' · 有配音') : ''}` })
               )
             ),
-            h('button', { type: 'button', class: 'vs-icon-btn', title: '使用 HTML 模板代码渲染此镜视频', onclick: () => openWebMotionForShot(s.seq, s.id) }, icon('code'))
+            h('button', { type: 'button', class: 'vs-icon-btn', title: msg('使用 HTML 模板代码渲染此镜视频'), onclick: () => openWebMotionForShot(s.seq, s.id) }, icon('code'))
           );
           shotCardEls.set(Number(s.seq), card);
           return card;
@@ -1300,9 +1301,9 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       leftBody.append(
         scoreWidget,
         h('section', { class: 'vs-side-block' },
-          h('strong', { class: 'small', text: `全局音频资源库 (${audioLib.length})` }),
+          h('strong', { class: 'small', text: msg`全局音频资源库 (${audioLib.length})` }),
           audioLib.length ? h('div', { class: 'vs-asset-list' }, audioLib.map(a => h('div', { class: 'vs-asset-card' },
-            h('div', { class: 'vs-asset-info' }, h('strong', { text: a.name }), h('small', { text: a.category || '音频' })),
+            h('div', { class: 'vs-asset-info' }, h('strong', { text: a.name }), h('small', { text: a.category || msg('音频') })),
             h('button', {
               type: 'button', class: 'vs-icon-btn', disabled: !plan, text: '+BGM',
               onclick: () => mutate(() => { (plan.bgmTracks ||= []).push({ bgm: a.id, start: round(playhead), volume: 0.16, fadeIn: 0.6, fadeOut: 0.8 }); })
@@ -1311,19 +1312,19 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
               type: 'button', class: 'vs-icon-btn', disabled: !plan || !rows[selected], text: '+SFX',
               onclick: () => mutate(() => { (rows[selected].clip.sfxCues ||= []).push({ sfx: a.id, offset: round(playhead - rows[selected].start), volume: 0.65 }); })
             })
-          ))) : h('p', { class: 'muted small', text: '全局资源库暂无音频，可在左侧栏「全局资源库」导入音乐或音效。' })
+          ))) : h('p', { class: 'muted small', text: msg('全局资源库暂无音频，可在左侧栏「全局资源库」导入音乐或音效。') })
         )
       );
     } else if (leftTab === 'captions') {
       if (!subtitleTarget) {
-        leftBody.append(h('div', { class: 'vs-pane-empty muted small', text: '先点击右上角「预览」或「导出」生成视频后，即可在此直接编辑 SRT 字幕并无损重封。' }));
+        leftBody.append(h('div', { class: 'vs-pane-empty muted small', text: msg('先点击右上角「预览」或「导出」生成视频后，即可在此直接编辑 SRT 字幕并无损重封。') }));
       } else {
         const style = subtitleTarget.v.inputs?.subtitleStyle ?? { fontSize: 28, position: 'bottom', marginV: 48 };
         const srtArea = h('textarea', {
           class: 'vs-srt-editor mono',
           rows: 12,
-          placeholder: '1\n00:00:00,000 --> 00:00:03,000\n台词字幕',
-          value: subtitleDraft ?? '正在加载字幕…'
+          placeholder: msg('1\n00:00:00,000 --> 00:00:03,000\n台词字幕'),
+          value: subtitleDraft ?? msg('正在加载字幕…')
         });
         if (subtitleDraft === null) {
           subtitleDraft = '';
@@ -1340,12 +1341,12 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         let subPos = style.position || 'bottom';
         let subSize = Number(style.fontSize) || 28;
         leftBody.append(
-          h('div', { class: 'muted small', text: `目标版本：${MODE_NAME[subtitleTarget.mode]} 第 ${subtitleTarget.v.number} 版（保存后无损重封为新版本并自动回显在成片栏）` }),
+          h('div', { class: 'muted small', text: msg`目标版本：${MODE_NAME[subtitleTarget.mode]} 第 ${subtitleTarget.v.number} 版（保存后无损重封为新版本并自动回显在成片栏）` }),
           srtArea,
-          wrapField('字幕位置', choose([['bottom', '底部（常规）'], ['middle', '居中'], ['top', '顶部']], subPos, v => { subPos = v; })),
-          wrapField('字号（px）', numeric(subSize, 12, 72, v => { subSize = v; }, 1)),
+          wrapField(msg('字幕位置'), choose([['bottom', msg('底部（常规）')], ['middle', msg('居中')], ['top', msg('顶部')]], subPos, v => { subPos = v; })),
+          wrapField(msg('字号（px）'), numeric(subSize, 12, 72, v => { subSize = v; }, 1)),
           h('button', {
-            type: 'button', class: 'primary small', text: '保存字幕并无损重封',
+            type: 'button', class: 'primary small', text: msg('保存字幕并无损重封'),
             onclick: async e => act(e.currentTarget, async () => {
               const res = await api(`${deliveryRoute}/subtitles`, {
                 method: 'POST',
@@ -1357,10 +1358,10 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
                   operationId: opId()
                 }
               });
-              toast(res.autoAdopted ? '字幕已更新并无损重封为新版本' : '字幕已保存为新版本');
+              toast(res.autoAdopted ? msg('字幕已更新并无损重封为新版本') : msg('字幕已保存为新版本'));
               await loadAll({ preservePlan: true });
               draw();
-            }, '重封中…')
+            }, msg('重封中…'))
           })
         );
       }
@@ -1368,36 +1369,36 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       const nleUrl = fmt => `/api/projects/${encodeURIComponent(pid)}/delivery/${episode}/nle?format=${encodeURIComponent(fmt)}&mode=${encodeURIComponent(deliv?.delivered ? 'final' : 'preview')}`;
       leftBody.append(
         h('div', { class: 'vs-ai-grid' },
-          h('button', { type: 'button', class: 'primary', disabled: busy || !rows.length, text: 'AI 自动粗剪', onclick: runAutoCut }),
-          h('button', { type: 'button', disabled: busy || !rows.length, text: '小影剪辑指令', onclick: openDirectionDialog }),
+          h('button', { type: 'button', class: 'primary', disabled: busy || !rows.length, text: msg('AI 自动粗剪'), onclick: runAutoCut }),
+          h('button', { type: 'button', disabled: busy || !rows.length, text: msg('小影剪辑指令'), onclick: openDirectionDialog }),
           h('button', {
-            type: 'button', disabled: busy || !rows.length, text: '按镜试剪…',
+            type: 'button', disabled: busy || !rows.length, text: msg('按镜试剪…'),
             onclick: async () => {
-              const form = await formDialog('按镜号试剪', [{ name: 'shots', label: '镜号（逗号分隔，如 1,2,3）', placeholder: (cutData?.sources ?? []).map(s => s.seq).join(',') }], '开始试剪');
+              const form = await formDialog(msg('按镜号试剪'), [{ name: 'shots', label: msg('镜号（逗号分隔，如 1,2,3）'), placeholder: (cutData?.sources ?? []).map(s => s.seq).join(',') }], msg('开始试剪'));
               if (form?.shots) await composeEpisode('trial', { shots: form.shots.split(/[,，\s]+/).filter(Boolean).map(Number) });
             }
           }),
-          h('button', { type: 'button', disabled: busy || !plan, text: '恢复默认顺序', onclick: clearCutPlan })
+          h('button', { type: 'button', disabled: busy || !plan, text: msg('恢复默认顺序'), onclick: clearCutPlan })
         ),
         h('section', { class: 'vs-side-block' },
-          h('strong', { class: 'small', text: '导出外部 NLE 工程' }),
+          h('strong', { class: 'small', text: msg('导出外部 NLE 工程') }),
           h('div', { class: 'vs-pane-actions' },
-            h('a', { class: 'btn small', href: nleUrl('fcpxml'), download: '', text: 'FCP / 达芬奇 (.fcpxml)' }),
+            h('a', { class: 'btn small', href: nleUrl('fcpxml'), download: '', text: msg('FCP / 达芬奇 (.fcpxml)') }),
             h('a', { class: 'btn small', href: nleUrl('otio'), download: '', text: 'OpenTimelineIO (.otio)' }),
-            h('a', { class: 'btn small', href: nleUrl('jianying'), download: '', text: '剪映草稿 (.zip)' })
+            h('a', { class: 'btn small', href: nleUrl('jianying'), download: '', text: msg('剪映草稿 (.zip)') })
           )
         )
       );
     }
 
-    const leftPane = h('aside', { class: 'vs-left-pane', 'aria-label': '镜头与配乐' }, leftTabBar, leftBody);
+    const leftPane = h('aside', { class: 'vs-left-pane', 'aria-label': msg('镜头与配乐') }, leftTabBar, leftBody);
 
     // ── Right Inspector (Clip / Mix & Compose / Versions) ──────────────
     const rightTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
       [
-        ['clip', '片段属性'],
-        ['mix', '混音合成'],
-        ['versions', `成片 (${allVersions.length})`]
+        ['clip', msg('片段属性')],
+        ['mix', msg('混音合成')],
+        ['versions', msg`成片 (${allVersions.length})`]
       ].map(([id, text]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(rightTab === id),
         class: 'vs-tab' + (rightTab === id ? ' is-active' : ''), text,
@@ -1411,85 +1412,85 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         const tr = curClip.transitionIn;
         rightBody.append(
           h('div', { class: 'vs-insp-head' },
-            h('strong', { text: `片段 ${selected + 1} · 第 ${curClip.seq} 镜` }),
-            h('small', { class: 'muted', text: `${curSrc.scene || '未命名场景'} · 原片 ${(curSrc.duration || 0).toFixed(2)}s` })
+            h('strong', { text: msg`片段 ${selected + 1} · 第 ${curClip.seq} 镜` }),
+            h('small', { class: 'muted', text: msg`${curSrc.scene || msg('未命名场景')} · 原片 ${(curSrc.duration || 0).toFixed(2)}s` })
           ),
           h('fieldset', { class: 'vs-insp-form', disabled: busy },
-            wrapField('入点 / 秒', numeric(curClip.in, 0, Math.max(0.2, curSrc.duration), n => mutate(() => trimClip(curClip, 'in', n, curSrc.duration)))),
-            wrapField('出点 / 秒', numeric(curClip.out, 0, Math.max(0.2, curSrc.duration), n => mutate(() => trimClip(curClip, 'out', n, curSrc.duration)))),
-            wrapField('播放速度 / 倍', numeric(curClip.speed || 1, 0.5, 2, n => mutate(() => { curClip.speed = n; }), 0.05)),
-            selected > 0 ? wrapField('入场转场', choose(TRANSITIONS, tr?.type || 'none', v => mutate(() => {
+            wrapField(msg('入点 / 秒'), numeric(curClip.in, 0, Math.max(0.2, curSrc.duration), n => mutate(() => trimClip(curClip, 'in', n, curSrc.duration)))),
+            wrapField(msg('出点 / 秒'), numeric(curClip.out, 0, Math.max(0.2, curSrc.duration), n => mutate(() => trimClip(curClip, 'out', n, curSrc.duration)))),
+            wrapField(msg('播放速度 / 倍'), numeric(curClip.speed || 1, 0.5, 2, n => mutate(() => { curClip.speed = n; }), 0.05)),
+            selected > 0 ? wrapField(msg('入场转场'), choose(TRANSITIONS, tr?.type || 'none', v => mutate(() => {
               if (v === 'none') delete curClip.transitionIn;
               else curClip.transitionIn = { type: v, duration: 0.35 };
-            }))) : h('small', { class: 'muted', text: '首段直接入画（无入场转场）' }),
-            selected > 0 && tr ? wrapField('转场秒数', numeric(tr.duration, 0.15, 1, n => mutate(() => { tr.duration = n; }), 0.05)) : null,
-            wrapField('提前入声 J-Cut / 秒', numeric(curClip.audioLead || 0, 0, 2, n => mutate(() => { curClip.audioLead = n; }), 0.05)),
-            wrapField('延后收声 L-Cut / 秒', numeric(curClip.audioTail || 0, 0, 2, n => mutate(() => { curClip.audioTail = n; }), 0.05))
+            }))) : h('small', { class: 'muted', text: msg('首段直接入画（无入场转场）') }),
+            selected > 0 && tr ? wrapField(msg('转场秒数'), numeric(tr.duration, 0.15, 1, n => mutate(() => { tr.duration = n; }), 0.05)) : null,
+            wrapField(msg('提前入声 J-Cut / 秒'), numeric(curClip.audioLead || 0, 0, 2, n => mutate(() => { curClip.audioLead = n; }), 0.05)),
+            wrapField(msg('延后收声 L-Cut / 秒'), numeric(curClip.audioTail || 0, 0, 2, n => mutate(() => { curClip.audioTail = n; }), 0.05))
           )
         );
       } else {
-        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: '选择底部时间轴上的任意镜头片段即可调整入出点、速度、转场与 J/L-Cut。' }));
+        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: msg('选择底部时间轴上的任意镜头片段即可调整入出点、速度、转场与 J/L-Cut。') }));
       }
     } else if (rightTab === 'mix') {
       if (!plan) {
-        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: '暂无可配置的混音方案。' }));
+        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: msg('暂无可配置的混音方案。') }));
       } else {
         const roomTheme = typeof plan.roomTone === 'object' ? plan.roomTone?.preset : plan.roomTone;
         const audioRows = (tracks, key, max) => (tracks || []).map((item, i) => {
-          const name = audioLib.find(a => a.id === (item.sfx || item.bgm))?.name || item.label || `音轨 ${i + 1}`;
+          const name = audioLib.find(a => a.id === (item.sfx || item.bgm))?.name || item.label || msg`音轨 ${i + 1}`;
           return h('div', { class: 'vs-asset-card' },
             h('div', { class: 'vs-asset-info' },
               h('strong', { text: name }),
               h('div', { class: 'row' },
-                wrapField(key === 'offset' ? '段内秒' : '起点秒', numeric(item[key] || 0, 0, Math.max(1, max), n => mutate(() => { item[key] = n; }))),
-                wrapField('音量', numeric(item.volume ?? 0.2, 0.02, 1.5, n => mutate(() => { item.volume = n; }), 0.05))
+                wrapField(key === 'offset' ? msg('段内秒') : msg('起点秒'), numeric(item[key] || 0, 0, Math.max(1, max), n => mutate(() => { item[key] = n; }))),
+                wrapField(msg('音量'), numeric(item.volume ?? 0.2, 0.02, 1.5, n => mutate(() => { item.volume = n; }), 0.05))
               )
             ),
-            h('button', { type: 'button', class: 'vs-icon-btn is-danger', text: '删', onclick: () => mutate(() => tracks.splice(i, 1)) })
+            h('button', { type: 'button', class: 'vs-icon-btn is-danger', text: msg('删'), onclick: () => mutate(() => tracks.splice(i, 1)) })
           );
         });
         rightBody.append(h('fieldset', { class: 'vs-insp-form', disabled: busy },
           h('label', { class: 'vs-check-row' },
             h('input', { type: 'checkbox', checked: !!plan.autoMix, onchange: e => mutate(() => { plan.autoMix = e.target.checked; }) }),
-            h('span', { text: '自动混音（对白压低配乐与自动拟音）' })
+            h('span', { text: msg('自动混音（对白压低配乐与自动拟音）') })
           ),
-          wrapField('环境底噪 Room Tone', choose(ROOM_TONES, roomTheme || 'none', v => mutate(() => { plan.roomTone = v; }))),
-          wrapField('音轨交叉淡化（ms）', numeric(plan.audioCrossfadeMs || 0, 0, 80, n => mutate(() => { plan.audioCrossfadeMs = n; }), 1)),
+          wrapField(msg('环境底噪 Room Tone'), choose(ROOM_TONES, roomTheme || 'none', v => mutate(() => { plan.roomTone = v; }))),
+          wrapField(msg('音轨交叉淡化（ms）'), numeric(plan.audioCrossfadeMs || 0, 0, 80, n => mutate(() => { plan.audioCrossfadeMs = n; }), 1)),
           h('label', { class: 'vs-check-row' },
             h('input', { type: 'checkbox', checked: !!plan.colorMatch, onchange: e => mutate(() => { plan.colorMatch = e.target.checked; }) }),
-            h('span', { text: '同场跨镜自动拉色' })
+            h('span', { text: msg('同场跨镜自动拉色') })
           ),
           h('label', { class: 'vs-check-row' },
             h('input', { type: 'checkbox', checked: !!plan.alignSubtitles, onchange: e => mutate(() => { plan.alignSubtitles = e.target.checked; }) }),
-            h('span', { text: '语音自动对齐字幕' })
+            h('span', { text: msg('语音自动对齐字幕') })
           ),
-          ...(plan.bgmTracks?.length ? [h('strong', { class: 'small', text: '整集 BGM 轨' }), ...audioRows(plan.bgmTracks, 'start', totalDur())] : []),
-          ...(curClip?.sfxCues?.length ? [h('strong', { class: 'small', text: '当前镜音效' }), ...audioRows(curClip.sfxCues, 'offset', rows[selected]?.duration || 5)] : [])
+          ...(plan.bgmTracks?.length ? [h('strong', { class: 'small', text: msg('整集 BGM 轨') }), ...audioRows(plan.bgmTracks, 'start', totalDur())] : []),
+          ...(curClip?.sfxCues?.length ? [h('strong', { class: 'small', text: msg('当前镜音效') }), ...audioRows(curClip.sfxCues, 'offset', rows[selected]?.duration || 5)] : [])
         ));
       }
     } else if (rightTab === 'versions') {
       if (!allVersions.length) {
-        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: '点击右上角「预览」或「导出」后，本集版本会显示在这里并同步到剧集成片栏。' }));
+        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: msg('点击右上角「预览」或「导出」后，本集版本会显示在这里并同步到剧集成片栏。') }));
       } else {
         rightBody.append(h('div', { class: 'vs-version-list' }, [...allVersions].reverse().map(item => h('div', {
           class: 'vs-version-card' + (previewMode === 'version' && previewVersion?.v.id === item.v.id ? ' is-active' : '')
         },
           h('div', { class: 'vs-version-head' },
-            h('strong', { text: `${MODE_NAME[item.mode]} 第 ${item.v.number} 版` }),
-            item.v.state === 'accepted' ? h('span', { class: 'badge ok', text: '已采纳' }) : null
+            h('strong', { text: msg`${MODE_NAME[item.mode]} 第 ${item.v.number} 版` }),
+            item.v.state === 'accepted' ? h('span', { class: 'badge ok', text: msg('已采纳') }) : null
           ),
           h('div', { class: 'muted small', text: `${(item.v.inputs?.duration ?? 0).toFixed(1)}s · ${when(item.v.created)}` }),
           h('div', { class: 'vs-version-actions' },
-            h('button', { type: 'button', class: 'small', text: '在监视器预览', onclick: () => { previewMode = 'version'; previewVersion = item; draw(); } }),
-            h('a', { class: 'btn small', href: mediaUrl(item.v.id), download: item.v.file.split('/').pop(), text: '下载' }),
-            h('a', { class: 'btn small', href: `#/p/${encodeURIComponent(pid)}/final/${episode}`, text: '去交付页审片' })
+            h('button', { type: 'button', class: 'small', text: msg('在监视器预览'), onclick: () => { previewMode = 'version'; previewVersion = item; draw(); } }),
+            h('a', { class: 'btn small', href: mediaUrl(item.v.id), download: item.v.file.split('/').pop(), text: msg('下载') }),
+            h('a', { class: 'btn small', href: `#/p/${encodeURIComponent(pid)}/final/${episode}`, text: msg('去交付页审片') })
           )
         ))));
       }
     }
 
     if (isTimeline) {
-      const rightPane = h('aside', { class: 'vs-right-pane', 'aria-label': '检查器' }, rightTabBar, rightBody);
+      const rightPane = h('aside', { class: 'vs-right-pane', 'aria-label': msg('检查器') }, rightTabBar, rightBody);
       activeTimeline = buildDramaTimeline();
       const workspace = h('div', { class: 'vs-workspace' }, leftPane, centerStage, rightPane);
       const dock = h('div', { class: 'vs-timeline-dock' }, activeTimeline.el);

@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // Delivery composition view (focused on preview, review, QC, delivery, and 1-click Video Studio handoff)
 // and single-version result card view.
 import {
@@ -14,32 +15,32 @@ export async function finalTab(r) {
     api(`/projects/${pid}/delivery/${r.episode}`).catch(e => ({ error: e })),
     api(`/projects/${pid}/media-tools`).catch(() => null)
   ]);
-  if (d.error) return h('div', { class: 'stack' }, heading(`成片 · 第 ${r.episode} 集`), h('div', { class: 'empty', text: d.error.message }));
+  if (d.error) return h('div', { class: 'stack' }, heading(msg`成片 · 第 ${r.episode} 集`), h('div', { class: 'empty', text: d.error.message }));
 
   const compose = (mode, extra = {}) => async e => act(e.currentTarget, async () => {
     const res = await api(`/projects/${pid}/delivery/${r.episode}`, { method: 'POST', body: { mode, ...extra } });
     toast(res.message); S.render?.({ quiet: true });
-  }, '提交中…');
+  }, msg('提交中…'));
 
   const handoffToStudio = ({ scope = 'final', mediaId = null } = {}) => async e => act(e.currentTarget, async () => {
     const res = await api(`/projects/${pid}/delivery/${r.episode}/handoff-studio`, {
       method: 'POST',
       body: { scope, ...(mediaId ? { mediaId } : {}) }
     });
-    toast(`已导入 ${res.importedCount} 份素材到视频 Studio`);
+    toast(msg`已导入 ${res.importedCount} 份素材到视频 Studio`);
     go(res.url || ('#/studio/' + encodeURIComponent(res.projectId)));
-  }, '正在送入 Studio…');
+  }, msg('正在送入 Studio…'));
 
   const running = d.renders.filter(x => x.state === 'running');
   const renderRow = x => {
     const [label, tone] = RENDER_STATE[x.state] ?? [x.state, ''];
     const p = x.progress;
     return h('div', { class: 'render-row' }, h('div', { class: 'row' }, h('b', { text: MODE_NAME[x.mode] }), h('span', { class: 'badge ' + tone, text: label }),
-      h('span', { class: 'muted small', text: `${when(x.created)} · ${x.shots} 镜` }),
-      x.state === 'running' ? h('span', { class: 'small', text: `进行到：${x.stepLabel}${p ? `（${p.done}/${p.total} 镜${p.reused ? '，沿用 ' + p.reused : ''}）` : ''}` }) : null,
-      x.state === 'done' && p?.reused ? h('span', { class: 'muted small', text: `沿用 ${p.reused} 镜中间片段` }) : null,
-      x.state === 'running' ? h('button', { class: 'small', text: '中断', onclick: async e => act(e.target, async () => { await api(`/projects/${pid}/renders/${x.id}/cancel`, { method: 'POST', body: {} }); S.render?.({ quiet: true }); }) }) : null),
-      x.error ? h('div', { class: 'why ' + (x.state === 'interrupted' ? 'waiting_author' : 'waiting_config'), text: `停在“${x.error.stepLabel ?? x.stepLabel}”：${x.error.message}${x.state !== 'done' ? '。重新合成会接着已完成的镜头继续，不会重复生成版本。' : ''}` }) : null);
+      h('span', { class: 'muted small', text: msg`${when(x.created)} · ${x.shots} 镜` }),
+      x.state === 'running' ? h('span', { class: 'small', text: msg`进行到：${x.stepLabel}${p ? msg`（${p.done}/${p.total} 镜${p.reused ? msg('，沿用 ') + p.reused : ''}）` : ''}` }) : null,
+      x.state === 'done' && p?.reused ? h('span', { class: 'muted small', text: msg`沿用 ${p.reused} 镜中间片段` }) : null,
+      x.state === 'running' ? h('button', { class: 'small', text: msg('中断'), onclick: async e => act(e.target, async () => { await api(`/projects/${pid}/renders/${x.id}/cancel`, { method: 'POST', body: {} }); S.render?.({ quiet: true }); }) }) : null),
+      x.error ? h('div', { class: 'why ' + (x.state === 'interrupted' ? 'waiting_author' : 'waiting_config'), text: msg`停在“${x.error.stepLabel ?? x.stepLabel}”：${x.error.message}${x.state !== 'done' ? msg('。重新合成会接着已完成的镜头继续，不会重复生成版本。') : ''}` }) : null);
   };
   const renderSection = list => {
     if (!list.length) return null;
@@ -49,7 +50,7 @@ export async function finalTab(r) {
       active.map(renderRow),
       history.length ? h('details', { class: 'render-history', 'data-keep': 'render-history',
         open: ['interrupted', 'failed'].includes(history[0].state) || document.querySelector('#renders-section .render-history')?.open },
-        h('summary', {}, icon('chevron'), '合成记录', h('span', { class: 'small muted', text: history.length })),
+        h('summary', {}, icon('chevron'), msg('合成记录'), h('span', { class: 'small muted', text: history.length })),
         h('div', { class: 'stack' }, history.map(renderRow))) : null);
   };
 
@@ -72,22 +73,22 @@ export async function finalTab(r) {
     schedulePoll();
   }
 
-  const CHECK_LABEL = { visual: '画面', action: '动作', continuity: '连贯', pacing: '节奏', sound: '声音' };
-  const QC_VERDICT = { pass: ['母版合格', 'ok'], fail: ['质检不符', 'bad'], unknown: ['待复核', 'warn'], waived: ['已豁免', 'info'], na: ['不适用', ''] };
+  const CHECK_LABEL = { visual: msg('画面'), action: msg('动作'), continuity: msg('连贯'), pacing: msg('节奏'), sound: msg('声音') };
+  const QC_VERDICT = { pass: [msg('母版合格'), 'ok'], fail: [msg('质检不符'), 'bad'], unknown: [msg('待复核'), 'warn'], waived: [msg('已豁免'), 'info'], na: [msg('不适用'), ''] };
 
   const verifyMasterVersion = async (mode, v) => {
     const profiles = (d.deliveryProfiles ?? []).map(p => [p.id, `${p.label}（${p.targetLufs} LUFS）`]);
     const defaultProfile = v.qcReceipt?.profileId || v.inputs?.channelProfile || (mode === 'final' ? 'cn-microdrama-vertical' : 'preview-internal');
-    const form = await formDialog(`母版质检 · ${MODE_NAME[mode]}第 ${v.number} 版`, [
+    const form = await formDialog(msg`母版质检 · ${MODE_NAME[mode]}第 ${v.number} 版`, [
       {
-        name: 'channelProfile', label: '目标渠道规格', type: 'select', value: defaultProfile, options: profiles.length ? profiles : [
-          ['cn-microdrama-vertical', '国内竖屏微短剧（-14 LUFS）'],
-          ['youtube-1080p', 'YouTube / 通用横屏（-14 LUFS）'],
-          ['preview-internal', '内部样片预览（-16 LUFS）']
+        name: 'channelProfile', label: msg('目标渠道规格'), type: 'select', value: defaultProfile, options: profiles.length ? profiles : [
+          ['cn-microdrama-vertical', msg('国内竖屏微短剧（-14 LUFS）')],
+          ['youtube-1080p', msg('YouTube / 通用横屏（-14 LUFS）')],
+          ['preview-internal', msg('内部样片预览（-16 LUFS）')]
         ]
       },
-      { name: 'force', label: '强制重新测量（留空复用已有检测）', placeholder: '填 yes 强制重测' }
-    ], '执行实测质检');
+      { name: 'force', label: msg('强制重新测量（留空复用已有检测）'), placeholder: msg('填 yes 强制重测') }
+    ], msg('执行实测质检'));
     if (!form) return;
     try {
       const res = await api(`/projects/${pid}/delivery/${r.episode}/verify`, {
@@ -95,7 +96,7 @@ export async function finalTab(r) {
         body: { mode, mediaId: v.id, channelProfile: form.channelProfile, force: /^y(es)?|true|1$/i.test(String(form.force || '').trim()) }
       });
       const rec = res.receipt;
-      toast(`母版质检完成：${QC_VERDICT[rec?.verdict]?.[0] ?? rec?.verdict}（${rec?.profile?.label ?? form.channelProfile}）`);
+      toast(msg`母版质检完成：${QC_VERDICT[rec?.verdict]?.[0] ?? rec?.verdict}（${rec?.profile?.label ?? form.channelProfile}）`);
       S.render?.({ quiet: true });
     } catch (error) { showError(error); }
   };
@@ -111,15 +112,15 @@ export async function finalTab(r) {
         h('span', { class: 'badge ' + vTone, text: vLabel }),
         h('b', { text: rep.profile?.label ?? qc.profileId }),
         lufs ? h('span', { class: 'muted mono', text: lufs }) : null,
-        h('span', { class: 'muted', text: `通过 ${rep.summary?.passed ?? 0} · 不符 ${rep.summary?.failed ?? 0}` })),
+        h('span', { class: 'muted', text: msg`通过 ${rep.summary?.passed ?? 0} · 不符 ${rep.summary?.failed ?? 0}` })),
       h('table', { class: 'small timeline' },
-        h('thead', {}, h('tr', {}, ['检查项', '渠道要求', '文件实测', '结论'].map(t => h('th', { text: t })))),
+        h('thead', {}, h('tr', {}, [msg('检查项'), msg('渠道要求'), msg('文件实测'), msg('结论')].map(t => h('th', { text: t })))),
         h('tbody', {}, (rep.items ?? []).map(item => {
           const [iLabel, iTone] = QC_VERDICT[item.verdict] ?? [item.verdict, ''];
           return h('tr', {},
             h('td', { text: `${item.ruleId} ${item.label}` }),
             h('td', { text: item.requirement }),
-            h('td', {}, h('div', { text: item.observed }), item.repairHint ? h('div', { class: 'muted', text: '建议：' + item.repairHint }) : null),
+            h('td', {}, h('div', { text: item.observed }), item.repairHint ? h('div', { class: 'muted', text: msg('建议：') + item.repairHint }) : null),
             h('td', {}, h('span', { class: 'badge ' + iTone, text: iLabel })));
         }))));
   };
@@ -131,7 +132,7 @@ export async function finalTab(r) {
       ? Object.entries(review.checks ?? {}).filter(([, c]) => c?.conclusion === 'unverified').map(([k]) => CHECK_LABEL[k] ?? k)
       : [];
     const reviewLabel = review
-      ? (review.outcome === 'pending' && pendingItems.length ? `${pendingItems.join('、')}未核验` : OUTCOME[review.outcome][0])
+      ? (review.outcome === 'pending' && pendingItems.length ? msg`${pendingItems.join('、')}未核验` : OUTCOME[review.outcome][0])
       : null;
     const timeline = v.inputs?.timeline ?? [];
     const hasCandidate = timeline.some(s => s.take?.candidate);
@@ -141,77 +142,77 @@ export async function finalTab(r) {
     return h('article', { class: 'card delivery' },
       h('div', { class: 'delivery-player' }, mediaElement(v)),
       h('div', { class: 'stack delivery-info' },
-        h('div', { class: 'row' }, h('b', { text: `${MODE_NAME[mode]} 第 ${v.number} 版` }), h('span', { class: 'badge ' + tone, text: label }),
-          hasCandidate ? h('span', { class: 'badge warn', text: '含未采纳的候选视频' }) : null,
-          emptyPreview ? h('span', { class: 'badge warn', text: '旧预览仅有灰色占位，请重新合成' }) : null,
-          v.upToDate === false ? h('span', { class: 'badge warn', title: '之后有镜头或音轨换了版本', text: '素材已更新' }) : null,
-          qcBadge ? h('span', { class: 'badge ' + qcBadge[1], title: `渠道规格：${v.qcReceipt.profileId}`, text: qcBadge[0] }) : null,
+        h('div', { class: 'row' }, h('b', { text: msg`${MODE_NAME[mode]} 第 ${v.number} 版` }), h('span', { class: 'badge ' + tone, text: label }),
+          hasCandidate ? h('span', { class: 'badge warn', text: msg('含未采纳的候选视频') }) : null,
+          emptyPreview ? h('span', { class: 'badge warn', text: msg('旧预览仅有灰色占位，请重新合成') }) : null,
+          v.upToDate === false ? h('span', { class: 'badge warn', title: msg('之后有镜头或音轨换了版本'), text: msg('素材已更新') }) : null,
+          qcBadge ? h('span', { class: 'badge ' + qcBadge[1], title: msg`渠道规格：${v.qcReceipt.profileId}`, text: qcBadge[0] }) : null,
           review ? h('button', {
             type: 'button',
             class: 'badge ' + (review.outcome === 'pending' && v.state === 'accepted' ? 'info' : OUTCOME[review.outcome][1]),
-            title: (review.note ? review.note + ' · ' : '') + '点击打开五项审片明细',
-            onclick: () => reviewPanel(v.id, { title: `审片 · ${MODE_NAME[mode]}第 ${v.number} 版`, onDone: () => S.render?.({ quiet: true }) }),
+            title: (review.note ? review.note + ' · ' : '') + msg('点击打开五项审片明细'),
+            onclick: () => reviewPanel(v.id, { title: msg`审片 · ${MODE_NAME[mode]}第 ${v.number} 版`, onDone: () => S.render?.({ quiet: true }) }),
             text: reviewLabel
           }) : null,
-          h('span', { class: 'muted small', text: `${(v.inputs?.duration ?? 0).toFixed(1)} 秒 · ${when(v.created)}` })),
+          h('span', { class: 'muted small', text: msg`${(v.inputs?.duration ?? 0).toFixed(1)} 秒 · ${when(v.created)}` })),
         h('div', { class: 'muted small mono delivery-path', title: v.file, text: v.file }),
-        review?.note ? h('p', { class: 'muted small', text: `审片说明：${review.note}` }) : null,
+        review?.note ? h('p', { class: 'muted small', text: msg`审片说明：${review.note}` }) : null,
         v.decision?.note ? h('div', {}, v.decision.note, ' ', rememberFeedback(v.decision.note, 'video', { kind: 'media', id: v.id })) : null,
         renderQcBlock(v.qcReceipt),
         h('details', { class: 'small' },
-          h('summary', { class: 'clickable muted', text: `成片镜头清单（${timeline.length} 镜）` }),
-          h('table', { class: 'small timeline' }, h('thead', {}, h('tr', {}, ['镜', '时间', '画面', '声音'].map(t => h('th', { text: t })))),
+          h('summary', { class: 'clickable muted', text: msg`成片镜头清单（${timeline.length} 镜）` }),
+          h('table', { class: 'small timeline' }, h('thead', {}, h('tr', {}, [msg('镜'), msg('时间'), msg('画面'), msg('声音')].map(t => h('th', { text: t })))),
             h('tbody', {}, timeline.map(s => h('tr', {}, h('td', { text: '#' + s.seq }), h('td', { text: `${s.start.toFixed(1)}–${s.end.toFixed(1)}s` }),
-              h('td', { text: s.take.kind === 'video' ? `${s.take.candidate ? '候选视频' : '视频'}第 ${s.take.number} 版` : s.take.kind === 'image' ? `首帧第 ${s.take.number} 版（占位）` : v.inputs?.animatic?.slateShots ? '分镜场记卡' : '灰色占位' }),
-              h('td', { text: s.voice ? `配音第 ${s.voice.number} 版` : s.silent ? '静音（无音轨）' : '原声' })))))),
+              h('td', { text: s.take.kind === 'video' ? msg`${s.take.candidate ? msg('候选视频') : msg('视频')}第 ${s.take.number} 版` : s.take.kind === 'image' ? msg`首帧第 ${s.take.number} 版（占位）` : v.inputs?.animatic?.slateShots ? msg('分镜场记卡') : msg('灰色占位') }),
+              h('td', { text: s.voice ? msg`配音第 ${s.voice.number} 版` : s.silent ? msg('静音（无音轨）') : msg('原声') })))))),
         h('div', { class: 'row delivery-actions' },
           v.state === 'candidate' || v.state === 'superseded' ? h('button', {
-            class: 'small primary', text: mode === 'final' ? '采纳为交付版' : '采纳',
+            class: 'small primary', text: mode === 'final' ? msg('采纳为交付版') : msg('采纳'),
             onclick: async e => act(e.target, async () => {
-              await api(`/projects/${pid}/media/${v.id}/decide`, { method: 'POST', body: { verdict: 'approve', operationId: opId(), expectedCurrent: slot.accepted } }); toast('已采纳'); S.render?.({ quiet: true });
+              await api(`/projects/${pid}/media/${v.id}/decide`, { method: 'POST', body: { verdict: 'approve', operationId: opId(), expectedCurrent: slot.accepted } }); toast(msg('已采纳')); S.render?.({ quiet: true });
             })
           }) : null,
           v.state === 'candidate' ? h('button', {
-            class: 'small danger', text: '退回',
+            class: 'small danger', text: msg('退回'),
             onclick: async e => {
-              const form = await formDialog('退回这一版', [{ name: 'note', label: '退回原因', type: 'textarea' }], '退回');
+              const form = await formDialog(msg('退回这一版'), [{ name: 'note', label: msg('退回原因'), type: 'textarea' }], msg('退回'));
               if (form) act(e.target, async () => { await api(`/projects/${pid}/media/${v.id}/decide`, { method: 'POST', body: { verdict: 'reject', note: form.note || null, operationId: opId() } }); S.render?.({ quiet: true }); });
             }
           }) : null,
-          h('button', { class: 'small', text: '审片', onclick: () => reviewPanel(v.id, { title: `审片 · ${MODE_NAME[mode]}第 ${v.number} 版`, onDone: () => S.render?.({ quiet: true }) }) }),
-          h('a', { class: 'btn small', href: mediaUrl(v.id), download: v.file.split('/').pop() }, icon('export'), '下载视频'),
+          h('button', { class: 'small', text: msg('审片'), onclick: () => reviewPanel(v.id, { title: msg`审片 · ${MODE_NAME[mode]}第 ${v.number} 版`, onDone: () => S.render?.({ quiet: true }) }) }),
+          h('a', { class: 'btn small', href: mediaUrl(v.id), download: v.file.split('/').pop() }, icon('export'), msg('下载视频')),
           moreMenu([
-            h('button', { text: '母版质检…', onclick: () => verifyMasterVersion(mode, v) }),
-            h('button', { text: '另存为独立自由剪辑副本', onclick: handoffToStudio({ scope: 'final', mediaId: v.id }) }),
-            v.srt ? h('a', { role: 'menuitem', href: `/api/projects/${pid}/media/${v.id}/srt`, download: v.file.split('/').pop().replace(/\.mp4$/, '.srt'), text: '下载字幕（SRT）' }) : null,
-            h('button', { text: '在文件夹中显示', onclick: () => api(`/projects/${pid}/reveal`, { method: 'POST', body: { mediaId: v.id } }).catch(showError) })
-          ], '更多交付操作'))));
+            h('button', { text: msg('母版质检…'), onclick: () => verifyMasterVersion(mode, v) }),
+            h('button', { text: msg('另存为独立自由剪辑副本'), onclick: handoffToStudio({ scope: 'final', mediaId: v.id }) }),
+            v.srt ? h('a', { role: 'menuitem', href: `/api/projects/${pid}/media/${v.id}/srt`, download: v.file.split('/').pop().replace(/\.mp4$/, '.srt'), text: msg('下载字幕（SRT）') }) : null,
+            h('button', { text: msg('在文件夹中显示'), onclick: () => api(`/projects/${pid}/reveal`, { method: 'POST', body: { mediaId: v.id } }).catch(showError) })
+          ], msg('更多交付操作')))));
   };
 
   const nleUrl = (fmt, mode = d.delivered ? 'final' : 'preview') =>
     `/api/projects/${encodeURIComponent(pid)}/delivery/${r.episode}/nle?format=${encodeURIComponent(fmt)}&mode=${encodeURIComponent(mode)}`;
 
   const animaticButton = () => h('button', {
-    type: 'button', title: '🎞 0 费用动态故事板 · 用分镜和本机临时配音预看节奏',
+    type: 'button', title: msg('🎞 0 费用动态故事板 · 用分镜和本机临时配音预看节奏'),
     onclick: compose('preview', { animatic: true, animaticMotion: true, animaticSlate: true, scratchVoice: true })
-  }, icon('board'), '动态故事板');
+  }, icon('board'), msg('动态故事板'));
   const moreExportMenu = moreMenu([
     animaticButton(),
-    h('button', { text: '另存本集素材为独立自由剪辑副本', onclick: handoffToStudio({ scope: 'shots' }) }),
-    h('a', { role: 'menuitem', href: nleUrl('fcpxml'), download: '', text: '导出 Final Cut Pro / 达芬奇 (.fcpxml)' }),
-    h('a', { role: 'menuitem', href: nleUrl('otio'), download: '', text: '导出 OpenTimelineIO (.otio)' }),
-    h('a', { role: 'menuitem', href: nleUrl('jianying'), download: '', text: '导出剪映草稿工程 (.zip)' })
-  ], '更多精剪与导出');
+    h('button', { text: msg('另存本集素材为独立自由剪辑副本'), onclick: handoffToStudio({ scope: 'shots' }) }),
+    h('a', { role: 'menuitem', href: nleUrl('fcpxml'), download: '', text: msg('导出 Final Cut Pro / 达芬奇 (.fcpxml)') }),
+    h('a', { role: 'menuitem', href: nleUrl('otio'), download: '', text: msg('导出 OpenTimelineIO (.otio)') }),
+    h('a', { role: 'menuitem', href: nleUrl('jianying'), download: '', text: msg('导出剪映草稿工程 (.zip)') })
+  ], msg('更多精剪与导出'));
 
   // Lightweight notice only if a legacy cutPlan is still active on this episode
   const legacyCutNote = d.cutPlan ? h('div', { class: 'card flat row between' },
-    h('span', { class: 'small muted', text: '本集当前沿用了历史剪辑覆盖方案；如需进一步精剪与调速，建议使用独立「视频 Studio」。' }),
+    h('span', { class: 'small muted', text: msg('本集当前沿用了历史剪辑覆盖方案；如需进一步精剪与调速，建议使用独立「视频 Studio」。') }),
     h('button', {
-      class: 'small', text: '恢复默认分镜顺序',
+      class: 'small', text: msg('恢复默认分镜顺序'),
       onclick: async e => act(e.currentTarget, async () => {
-        if (!confirm('清除本集的旧剪辑覆盖并恢复分镜默认顺序？原始素材会保留。')) return;
+        if (!confirm(msg('清除本集的旧剪辑覆盖并恢复分镜默认顺序？原始素材会保留。'))) return;
         const res = await api(`/projects/${pid}/delivery/${r.episode}/cut-plan`, { method: 'POST', body: { clear: true } });
-        toast(res.message || '已恢复默认分镜顺序');
+        toast(res.message || msg('已恢复默认分镜顺序'));
         S.render?.({ quiet: true });
       })
     })) : null;
@@ -220,53 +221,53 @@ export async function finalTab(r) {
   const degradedList = Array.isArray(d.degradedShots) ? d.degradedShots : (tl?.degradedShots ?? []);
   const audienceStrip = d.audienceSummary ? h('section', { class: 'card flat stack' },
     h('div', { class: 'row between' },
-      h('b', { class: 'small', text: '匿名观众盲看摘要' }),
-      h('span', { class: 'badge ' + (d.audienceSummary.unresolvedIssues?.length ? 'warn' : 'ok'), text: d.audienceSummary.watched === 'full' ? '完整盲看' : '抽查' })),
-    d.audienceSummary.story ? h('div', { class: 'small', text: '故事理解：' + d.audienceSummary.story }) : null,
-    d.audienceSummary.emotion ? h('div', { class: 'small muted', text: '情绪落点：' + d.audienceSummary.emotion }) : null,
-    d.audienceSummary.unresolvedIssues?.length ? h('div', { class: 'why warn small', text: `遗留观众意见（${d.audienceSummary.unresolvedIssues.length} 项）：` + d.audienceSummary.unresolvedIssues.slice(0, 4).map(i => `${i.kind}${i.shots?.length ? `(第${i.shots.join('/')}镜)` : ''}: ${i.note || ''}`).join('；') }) : null) : null;
+      h('b', { class: 'small', text: msg('匿名观众盲看摘要') }),
+      h('span', { class: 'badge ' + (d.audienceSummary.unresolvedIssues?.length ? 'warn' : 'ok'), text: d.audienceSummary.watched === 'full' ? msg('完整盲看') : msg('抽查') })),
+    d.audienceSummary.story ? h('div', { class: 'small', text: msg('故事理解：') + d.audienceSummary.story }) : null,
+    d.audienceSummary.emotion ? h('div', { class: 'small muted', text: msg('情绪落点：') + d.audienceSummary.emotion }) : null,
+    d.audienceSummary.unresolvedIssues?.length ? h('div', { class: 'why warn small', text: msg`遗留观众意见（${d.audienceSummary.unresolvedIssues.length} 项）：` + d.audienceSummary.unresolvedIssues.slice(0, 4).map(i => `${i.kind}${i.shots?.length ? msg`(第${i.shots.join('/')}镜)` : ''}: ${i.note || ''}`).join('；') }) : null) : null;
 
   const trafficStrip = tl ? h('section', { class: 'card flat stack traffic-strip' },
     h('div', { class: 'row between' },
       h('div', { class: 'row' },
-        h('span', { class: 'badge ' + ((tl.yellowCount + tl.redCount) ? 'warn' : 'ok'), text: (tl.yellowCount + tl.redCount) ? `${tl.yellowCount + tl.redCount} 镜待复核` : '全部通过' }),
-        degradedList.length ? h('span', { class: 'badge warn', text: `${degradedList.length} 镜超限兜底` }) : null,
+        h('span', { class: 'badge ' + ((tl.yellowCount + tl.redCount) ? 'warn' : 'ok'), text: (tl.yellowCount + tl.redCount) ? msg`${tl.yellowCount + tl.redCount} 镜待复核` : msg('全部通过') }),
+        degradedList.length ? h('span', { class: 'badge warn', text: msg`${degradedList.length} 镜超限兜底` }) : null,
         h('b', { class: 'small', text: tl.summaryLine })),
-      h('a', { class: 'small', href: `#/p/${pid}/board/${r.episode}`, text: '前往分镜总览 →' })),
+      h('a', { class: 'small', href: `#/p/${pid}/board/${r.episode}`, text: msg('前往分镜总览 →') })),
     tl.yellowShots?.length ? h('div', { class: 'traffic-chips' },
       tl.yellowShots.slice(0, 10).map(item => h('span', { class: 'traffic-chip ' + (item.status === 'red' ? 'red' : 'yellow') },
         h('a', {
           href: `#/p/${pid}/board/${r.episode}`,
-          title: `查看第 ${item.seq} 镜：${item.reason}`,
-          text: `第 ${item.seq} 镜 · ${item.degraded ? '已降级 · ' : ''}${item.reason}`,
+          title: msg`查看第 ${item.seq} 镜：${item.reason}`,
+          text: msg`第 ${item.seq} 镜 · ${item.degraded ? msg('已降级 · ') : ''}${item.reason}`,
           onclick: () => { S.boardDetailSeq = item.seq; S.boardDetailMode = 'media'; }
         }),
         S.quickDirectorNote ? h('button', {
           type: 'button',
           class: 'small',
-          text: '返修',
-          title: `直接把第 ${item.seq} 镜交给 Cindy Agent 修改`,
+          text: msg('返修'),
+          title: msg`直接把第 ${item.seq} 镜交给 Cindy Agent 修改`,
           onclick: () => S.quickDirectorNote({ episode: r.episode, seq: item.seq, shotId: item.shotId, defaultAction: 'retake_video', defaultNote: item.reason })
         }) : null))) : null) : null;
 
   const tastesBar = d.implicitDirectorTastes?.length
     ? h('div', { class: 'card flat row' },
-      h('span', { class: 'small muted', text: '导演偏好' }),
+      h('span', { class: 'small muted', text: msg('导演偏好') }),
       ...d.implicitDirectorTastes.map(t => h('span', { class: 'badge info', title: t.advice, text: `${t.label} ×${t.count}` })))
     : null;
 
-  const toolsNote = tools && !tools.ready ? h('div', { class: 'why waiting_config', text: '本机没有找到 FFmpeg，无法合成。' + (tools.nextStep ?? '') }) : null;
+  const toolsNote = tools && !tools.ready ? h('div', { class: 'why waiting_config', text: msg('本机没有找到 FFmpeg，无法合成。') + (tools.nextStep ?? '') }) : null;
   // Rebuild only the selected player. Its review and approval handlers close over
   // the same slot, media ID and accepted version that supplied the visible frame.
   const groups = ['final', 'preview', 'trial'].filter(mode => d.slots[mode]?.versions.length);
   const screeningRoom = () => {
     if (!groups.length) return running.length ? null : h('div', { class: 'empty content-empty delivery-empty' },
-      icon('final'), h('h2', { text: '本集还没有成片' }),
-      h('p', { text: '用分镜和临时配音预看节奏，或在有视频后合成预览。' }), animaticButton());
+      icon('final'), h('h2', { text: msg('本集还没有成片') }),
+      h('p', { text: msg('用分镜和临时配音预看节奏，或在有视频后合成预览。') }), animaticButton());
     const selections = new Map();
     const scope = `${pid}/${r.episode}`;
     const player = h('div', { class: 'screening-slot', 'aria-live': 'polite' });
-    const picker = h('select', { 'aria-label': '切换播放版本' }, groups.map(mode => {
+    const picker = h('select', { 'aria-label': msg('切换播放版本') }, groups.map(mode => {
       const slot = d.slots[mode];
       return h('optgroup', { label: MODE_NAME[mode] }, [...slot.versions].reverse().map(v => {
         selections.set(v.id, { mode, slot, v });
@@ -286,22 +287,22 @@ export async function finalTab(r) {
     });
     showVersion();
     return h('section', { class: 'screening-room' },
-      h('div', { class: 'screening-bar' }, h('h2', {}, icon('play'), '播放版本'),
-        h('span', { class: 'small muted', text: `共 ${selections.size} 版` }), picker),
+      h('div', { class: 'screening-bar' }, h('h2', {}, icon('play'), msg('播放版本')),
+        h('span', { class: 'small muted', text: msg`共 ${selections.size} 版` }), picker),
       player);
   };
 
   const headBar = h('header', { class: 'page-heading' },
     h('div', { class: 'page-head-title' },
-      h('h1', {}, `第 ${r.episode} 集 · 成片`, d.delivered ? h('span', { class: 'badge ok', text: STATE.accepted[0] }) : null)),
+      h('h1', {}, msg`第 ${r.episode} 集 · 成片`, d.delivered ? h('span', { class: 'badge ok', text: STATE.accepted[0] }) : null)),
     h('div', { class: 'toolbar' },
       h('a', {
         class: 'btn',
         href: `#/studio/drama/${encodeURIComponent(pid)}/${r.episode}`,
-        title: '直接在独立视频 Studio 中编辑本集时间轴、镜头、配乐与字幕'
-      }, icon('studio'), '在视频 Studio 编辑'),
-      h('button', { text: '合成预览', onclick: compose('preview') }),
-      h('button', { class: 'primary', text: '合成成片', onclick: compose('final') }),
+        title: msg('直接在独立视频 Studio 中编辑本集时间轴、镜头、配乐与字幕')
+      }, icon('studio'), msg('在视频 Studio 编辑')),
+      h('button', { text: msg('合成预览'), onclick: compose('preview') }),
+      h('button', { class: 'primary', text: msg('合成成片'), onclick: compose('final') }),
       moreExportMenu));
 
   return h('div', { class: 'stack production-page delivery-page' },
@@ -309,7 +310,7 @@ export async function finalTab(r) {
     d.previewNotice?.blocked ? h('div', { class: 'why waiting_config', role: 'status', text: d.previewNotice.blocked })
       : d.previewNotice?.candidates?.length ? h('div', {
         class: 'why waiting_config', role: 'status',
-        text: `第 ${d.previewNotice.candidates.slice(0, 8).join('、')} 镜${d.previewNotice.candidates.length > 8 ? '等' : ''}将使用候选视频预览。预览不会采纳素材，正式成片仍需按原规则采纳。`
+        text: msg`第 ${d.previewNotice.candidates.slice(0, 8).join('、')} 镜${d.previewNotice.candidates.length > 8 ? msg('等') : ''}将使用候选视频预览。预览不会采纳素材，正式成片仍需按原规则采纳。`
       }) : null,
     toolsNote,
     running.length ? renderSection(d.renders) : null,
@@ -325,7 +326,7 @@ export async function deliveredVersion(r) {
   const url = '/projects/' + encodeURIComponent(r.id) + '/results/' + encodeURIComponent(r.resultType) + '/' + encodeURIComponent(r.versionId);
   const card = await api(url);
   const decide = async verdict => {
-    const form = verdict === 'reject' ? await formDialog('退回这一版', [{ name: 'note', label: '退回意见', type: 'textarea', required: true }], '提交意见') : {};
+    const form = verdict === 'reject' ? await formDialog(msg('退回这一版'), [{ name: 'note', label: msg('退回意见'), type: 'textarea', required: true }], msg('提交意见')) : {};
     if (!form) return;
     const target = '/projects/' + encodeURIComponent(r.id) + '/results/' + card.type + '/' + encodeURIComponent(card.versionId);
     await api(target, { method: 'POST', body: { ...form, verdict, expectedCurrent: card.expectedCurrent, operationId: opId() } });
@@ -337,12 +338,12 @@ export async function deliveredVersion(r) {
     ...(f.kind === 'video' ? { playsInline: true, 'webkit-playsinline': '' } : {})
   });
   const [stateLabel, stateTone] = STATE[card.state] ?? MEDIA_STATE[card.state] ?? ({
-    locked: ['原稿已锁定', 'ok'], running: ['合成中', 'info'], failed: ['合成失败', 'bad']
+    locked: [msg('原稿已锁定'), 'ok'], running: [msg('合成中'), 'info'], failed: [msg('合成失败'), 'bad']
   }[card.state] ?? [card.state, '']);
   const actionButtons = card.state === 'candidate'
     ? h('div', { class: 'toolbar' }, ['approve', 'reject'].map(v => h('button', {
       class: v === 'approve' ? 'primary' : 'danger',
-      text: v === 'approve' ? '采纳此版' : '退回修改',
+      text: v === 'approve' ? msg('采纳此版') : msg('退回修改'),
       onclick: e => act(e.currentTarget, () => decide(v))
     })))
     : null;
@@ -352,7 +353,7 @@ export async function deliveredVersion(r) {
         h('h1', {}, card.title, stateLabel ? h('span', { class: 'badge ' + stateTone, text: stateLabel }) : null)),
       h('span', {
         class: 'small muted',
-        text: [card.number && '第 ' + card.number + ' 版', card.versionId].filter(Boolean).join(' · ')
+        text: [card.number && msg`第 ${card.number} 版`, card.versionId].filter(Boolean).join(' · ')
       })),
     actionButtons);
   const isDirectorCard = card.type === 'content' && (card.kind === 'director' || card.title === '导演设定') && card.text;
@@ -361,6 +362,6 @@ export async function deliveredVersion(r) {
     : (card.text && h('pre', { class: 'reading-script', text: card.text }));
   return h('section', { class: 'card stack' },
     headerBar,
-    card.reviewNote && h('p', { class: 'muted', text: '审核意见：' + card.reviewNote }),
+    card.reviewNote && h('p', { class: 'muted', text: msg('审核意见：') + card.reviewNote }),
     player, f && h('p', { text: f.name }), bodyEl);
 }

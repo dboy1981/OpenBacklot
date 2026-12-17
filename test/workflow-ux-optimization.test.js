@@ -108,8 +108,8 @@ test('Phase 2: POST /api/projects/:id/director-note 免 @ 标签直连 Agent 派
 
   const domSrc = fs.readFileSync(path.resolve('apps/workbench/dom.js'), 'utf8');
   assert.match(domSrc, /export const PRIMARY_TABS/);
-  assert.match(domSrc, /stale:\s*\['剧本已更新'/);
-  assert.match(domSrc, /reserved:\s*\['排单中'/);
+  assert.match(domSrc, /stale:\s*\[msg\('剧本已更新'\)/);
+  assert.match(domSrc, /reserved:\s*\[msg\('排单中'\)/);
 
   const appSrc = fs.readFileSync(path.resolve('apps/workbench/app.js'), 'utf8');
   assert.match(appSrc, /function storyTab/);

@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // 片场导演工作站（Director Studio）融合子工作区：
 // - 试音 (voice)：角色试音台 + 句级情绪韵律 TTS + 口型同步门控 + 程序化动作拟音 + 实时频谱波形与画面同屏对戏
 // - 剪辑 (edit)：全屏剧院监视器 + 胶片帧条/WebAudio波形多轨时间轴 + 首尾入出点拖拽手柄 + 中段删帧 + 跨版拼镜 (spliceTakes) + A/B 同屏对比
@@ -14,14 +15,14 @@ const filmstripImgCache = new Map();
 const waveformPeaksCache = new Map();
 
 const DEFAULT_VOICE_PRESETS = [
-  ['ceo_baritone', '沉稳霸总 / 冷峻男主'],
-  ['aloof_heroine', '清冷御姐 / 决绝女主'],
-  ['passionate_youth', '热血少年 / 剑客'],
-  ['sweet_girl', '灵动少女 / 甜妹'],
-  ['gentle_scholar', '古风温润公子'],
-  ['stern_elder', '威严长者 / 家主'],
-  ['villain_cold', '阴冷反派'],
-  ['narrator_epic', '电影感旁白']
+  ['ceo_baritone', msg('沉稳霸总 / 冷峻男主')],
+  ['aloof_heroine', msg('清冷御姐 / 决绝女主')],
+  ['passionate_youth', msg('热血少年 / 剑客')],
+  ['sweet_girl', msg('灵动少女 / 甜妹')],
+  ['gentle_scholar', msg('古风温润公子')],
+  ['stern_elder', msg('威严长者 / 家主')],
+  ['villain_cold', msg('阴冷反派')],
+  ['narrator_epic', msg('电影感旁白')]
 ];
 
 function fmtTimecode(sec) {
@@ -150,7 +151,7 @@ export function drawMediaNleTimeline({
   // 顶部时间刻度尺
   ctx.fillStyle = mutedCol;
   ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(`轨道 · ${fps}fps`, 12, 16);
+  ctx.fillText(msg`轨道 · ${fps}fps`, 12, 16);
   ctx.strokeStyle = lineCol;
   ctx.beginPath(); ctx.moveTo(0, headerH); ctx.lineTo(cssW, headerH); ctx.stroke();
 
@@ -176,7 +177,7 @@ export function drawMediaNleTimeline({
   // ── 轨道 1：胶片帧条 + 黄柄入出点裁切手柄 ────────────────────────
   ctx.fillStyle = textCol;
   ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(`V1  画面${activeVideo ? ` · v${activeVideo.number}` : ''}`, 12, curY + 26);
+  ctx.fillText(msg`V1  画面${activeVideo ? ` · v${activeVideo.number}` : ''}`, 12, curY + 26);
 
   drawPill(ctx, labelColW, curY + 3, trackW, filmH - 6, 6);
   ctx.save();
@@ -188,7 +189,7 @@ export function drawMediaNleTimeline({
     ctx.fillRect(labelColW, curY + 3, trackW, filmH - 6);
     ctx.fillStyle = textCol;
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText(activeVideo ? `视频 第 ${activeVideo.number} 版（拖动下方黄柄裁首尾，按 I/O 设入出点）` : '等待本镜视频', labelColW + 10, curY + 26);
+    ctx.fillText(activeVideo ? msg`视频 第 ${activeVideo.number} 版（拖动下方黄柄裁首尾，按 I/O 设入出点）` : msg('等待本镜视频'), labelColW + 10, curY + 26);
   }
   // 首尾裁掉暗区遮罩
   const inX = timeToX(headCut);
@@ -239,18 +240,18 @@ export function drawMediaNleTimeline({
     const sx = timeToX(cutSec);
     ctx.fillStyle = textCol;
     ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText('🔀  跨版拼镜', 12, curY + 17);
+    ctx.fillText(msg('🔀  跨版拼镜'), 12, curY + 17);
 
     drawPill(ctx, labelColW, curY + 3, Math.max(12, sx - labelColW - 1), spliceH - 6, 4);
     ctx.fillStyle = '#dbeafe'; ctx.fill();
     ctx.fillStyle = '#1e40af';
     ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText(`前段 v${activeVideo?.number ?? 1} (0 → ${cutSec.toFixed(2)}s)`, labelColW + 6, curY + 16);
+    ctx.fillText(msg`前段 v${activeVideo?.number ?? 1} (0 → ${cutSec.toFixed(2)}s)`, labelColW + 6, curY + 16);
 
     drawPill(ctx, sx + 1, curY + 3, Math.max(12, labelColW + trackW - sx - 1), spliceH - 6, 4);
     ctx.fillStyle = '#fce7f3'; ctx.fill();
     ctx.fillStyle = '#9d174d';
-    ctx.fillText(`后段 v${secondVideo.number} (接自 ${(Number(editDraft.spliceEndingStart) || cutSec).toFixed(2)}s)`, sx + 7, curY + 16);
+    ctx.fillText(msg`后段 v${secondVideo.number} (接自 ${(Number(editDraft.spliceEndingStart) || cutSec).toFixed(2)}s)`, sx + 7, curY + 16);
 
     handles.spliceHandle = { x: sx, yTop: curY, yBot: curY + spliceH };
     curY += spliceH;
@@ -261,7 +262,7 @@ export function drawMediaNleTimeline({
   // ── 轨道 3：原片音频真实波形轨 ──────────────────────────────────
   ctx.fillStyle = textCol;
   ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText('A1  原片', 12, curY + 21);
+  ctx.fillText(msg('A1  原片'), 12, curY + 21);
   const midY = curY + waveH / 2;
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
   ctx.beginPath(); ctx.moveTo(labelColW, midY); ctx.lineTo(labelColW + trackW, midY); ctx.stroke();
@@ -278,7 +279,7 @@ export function drawMediaNleTimeline({
   } else {
     ctx.fillStyle = mutedCol;
     ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText(activeVideo ? '原片音轨包络已就绪' : '尚无原片音轨', labelColW + 8, curY + 20);
+    ctx.fillText(activeVideo ? msg('原片音轨包络已就绪') : msg('尚无原片音轨'), labelColW + 8, curY + 20);
   }
   curY += waveH;
   ctx.strokeStyle = lineCol;
@@ -287,7 +288,7 @@ export function drawMediaNleTimeline({
   // ── 轨道 4：角色台词与情绪配音轨 ─────────────────────────────────
   ctx.fillStyle = textCol;
   ctx.font = '500 11.5px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-  ctx.fillText(`A2  ${shotMeta?.speaker ? shotMeta.speaker + '配音' : '角色配音'}`, 12, curY + 18);
+  ctx.fillText(`A2  ${shotMeta?.speaker ? shotMeta.speaker + msg('配音') : msg('角色配音')}`, 12, curY + 18);
   const vDur = voiceWave?.duration ? Math.min(dur, voiceWave.duration) : dur;
   drawPill(ctx, labelColW, curY + 4, Math.max(36, timeToX(vDur) - labelColW), voiceH - 8, 5);
   ctx.fillStyle = activeVoice ? (dark ? '#25514b' : '#dcfce7') : trackBg;
@@ -305,8 +306,8 @@ export function drawMediaNleTimeline({
   ctx.fillStyle = activeVoice ? textCol : mutedCol;
   ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   const lineSummary = activeVoice
-    ? `配音 v${activeVoice.number} (${({ accepted: '已采纳', rejected: '已退回', superseded: '历史版' })[activeVoice.state] || '候选'}) · ${activeVoice.inputs?.text || '外部配音'}`
-    : (shotMeta?.line ? `原声 · ${shotMeta.line.slice(0, 28)}` : '本镜无对白');
+    ? msg`配音 v${activeVoice.number} (${({ accepted: msg('已采纳'), rejected: msg('已退回'), superseded: msg('历史版') })[activeVoice.state] || msg('候选')}) · ${activeVoice.inputs?.text || msg('外部配音')}`
+    : (shotMeta?.line ? msg`原声 · ${shotMeta.line.slice(0, 28)}` : msg('本镜无对白'));
   ctx.fillText(lineSummary.slice(0, 52), labelColW + 8, curY + 18);
   curY += voiceH;
 
@@ -316,14 +317,14 @@ export function drawMediaNleTimeline({
     ctx.beginPath(); ctx.moveTo(0, curY); ctx.lineTo(cssW, curY); ctx.stroke();
     ctx.fillStyle = textCol;
     ctx.font = '500 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    ctx.fillText('A3  拟音', 12, curY + 15);
+    ctx.fillText(msg('A3  拟音'), 12, curY + 15);
     for (const cue of autoFoleyCues) {
       const fx = timeToX(cue.at ?? 0.4);
       drawPill(ctx, fx, curY + 3, 118, foleyH - 6, 4);
       ctx.fillStyle = '#fef3c7'; ctx.fill();
       ctx.fillStyle = '#92400e';
       ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-      ctx.fillText(`拟音 · ${cue.kind.replace('foley_', '')}`, fx + 6, curY + 14);
+      ctx.fillText(msg`拟音 · ${cue.kind.replace('foley_', '')}`, fx + 6, curY + 14);
     }
   }
 
@@ -387,7 +388,7 @@ export function drawVoiceVisualizerCanvas(canvas, waveData, progress01 = 0, spea
   ctx.font = '600 13px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
   const subText = cleanLine
     ? `${speaker ? speaker + '：' : ''}${cleanLine}${emotion ? `  [${emotion}]` : ''}`
-    : '在右侧输入试音台词或点击「试听声线」预览角色配音表现';
+    : msg('在右侧输入试音台词或点击「试听声线」预览角色配音表现');
   ctx.textAlign = 'center';
   ctx.fillText(subText.slice(0, 48), w / 2, hPx - 13);
   ctx.restore();

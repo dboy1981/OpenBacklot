@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // Standalone Video Studio workspace (OpenMotion-inspired).
 // Reuses the full edit-project backend and adds multi-track Canvas timeline & HTML motion clips.
 // Zero frameworks, strict CSP (no inline style attributes).
@@ -11,30 +12,30 @@ import { scriptPanel } from './edit-script.js';
 import { createStudioTimeline, buildClipLayout, formatClock, studioPanes, studioIcon } from './studio-timeline.js';
 import { h, api, apiRaw, icon, showError, toast, formDialog, confirmDialog } from './dom.js';
 
-const kinds = { video: '视频', image: '图片', audio: '音频', subtitle: '字幕' };
-const sec = t => Number((Number(t) || 0).toFixed(2)) + ' 秒';
-const styleNames = { original: '原剪辑', calm: '舒缓版', balanced: '自然版', brisk: '紧凑版' };
-const goalOptions = [['balanced', '均衡'], ['suspense', '悬疑'], ['emotion', '情感'], ['ad', '广告'], ['talk', '口播']];
-const storyNames = { product: '产品开场', speech: '整句开场', pair: '动作接反应', original: '原序', natural: '环境开场', hook: '问句或反应开场' };
+const kinds = { video: msg('视频'), image: msg('图片'), audio: msg('音频'), subtitle: msg('字幕') };
+const sec = t => Number((Number(t) || 0).toFixed(2)) + msg(' 秒');
+const styleNames = { original: msg('原剪辑'), calm: msg('舒缓版'), balanced: msg('自然版'), brisk: msg('紧凑版') };
+const goalOptions = [['balanced', msg('均衡')], ['suspense', msg('悬疑')], ['emotion', msg('情感')], ['ad', msg('广告')], ['talk', msg('口播')]];
+const storyNames = { product: msg('产品开场'), speech: msg('整句开场'), pair: msg('动作接反应'), original: msg('原序'), natural: msg('环境开场'), hook: msg('问句或反应开场') };
 const orderNames = orders => orders.map(k => storyNames[k]).join(' / ');
-const storyLine = v => v.sources.map(t => t.name + ' ' + t.start + '–' + t.end + ' 秒').join('、') + ' · ' + v.reason;
+const storyLine = v => v.sources.map(t => t.name + ' ' + t.start + '–' + t.end + msg(' 秒')).join('、') + ' · ' + v.reason;
 const label = o => o.lyrics
-  ? '歌词 · ' + (o.lyrics.layout === 'gap-panels' ? '清晰卡点' : o.lyrics.layout === 'panels' ? '原速分屏' : o.lyrics.style === 'layer' ? '歌词独立校时' : o.lyrics.style === 'original' ? '原动效校时' : lyricStyles[o.lyrics.style])
-  : o.variant?.recut?.edition ? (o.variant.recut.edition === 'smart' ? '接点修复版' : '严格版') + ' · ' + o.variant.recut.from + '–' + o.variant.recut.to + ' 秒'
-  : o.variant?.recut?.kind === 'range' ? '局部替换 · ' + o.variant.recut.from + '–' + o.variant.recut.to + ' 秒'
-  : o.variant?.recut?.kind === 'hold' ? '延长' + o.variant.recut.action + ' · +' + sec(o.variant.recut.extra)
-  : o.variant?.recut ? '返剪 · 第 ' + o.variant.recut.head + ' 版开头接第 ' + o.variant.recut.body + ' 版'
-  : o.variant?.repair ? '第 ' + o.variant.repair.clip + ' 段 · ' + (o.variant.repair.original ? '修复前' : '修复后') + ' · V' + o.revision
-  : o.variant?.story ? (o.variant.story.orders ? orderNames(o.variant.story.orders) : '自动粗剪') + ' · ' + o.variant.story.steps.length + ' 段 · V' + o.revision
-  : o.variant?.intent ? '按意图试剪 · V' + o.revision
+  ? msg('歌词 · ') + (o.lyrics.layout === 'gap-panels' ? msg('清晰卡点') : o.lyrics.layout === 'panels' ? msg('原速分屏') : o.lyrics.style === 'layer' ? msg('歌词独立校时') : o.lyrics.style === 'original' ? msg('原动效校时') : lyricStyles[o.lyrics.style])
+  : o.variant?.recut?.edition ? (o.variant.recut.edition === 'smart' ? msg('接点修复版') : msg('严格版')) + ' · ' + o.variant.recut.from + '–' + o.variant.recut.to + msg(' 秒')
+  : o.variant?.recut?.kind === 'range' ? msg('局部替换 · ') + o.variant.recut.from + '–' + o.variant.recut.to + msg(' 秒')
+  : o.variant?.recut?.kind === 'hold' ? msg('延长') + o.variant.recut.action + ' · +' + sec(o.variant.recut.extra)
+  : o.variant?.recut ? msg('返剪 · 第 ') + o.variant.recut.head + msg(' 版开头接第 ') + o.variant.recut.body + msg(' 版')
+  : o.variant?.repair ? msg`第 ${o.variant.repair.clip} 段 · ` + (o.variant.repair.original ? msg('修复前') : msg('修复后')) + ' · V' + o.revision
+  : o.variant?.story ? (o.variant.story.orders ? orderNames(o.variant.story.orders) : msg('自动粗剪')) + ' · ' + o.variant.story.steps.length + msg(' 段 · V') + o.revision
+  : o.variant?.intent ? msg('按意图试剪 · V') + o.revision
   : o.variant?.polish ? styleNames[o.variant.polish.style] + ' · V' + o.revision
-  : o.variant?.assembly ? '组接 · ' + o.variant.assembly.sources.length + ' 段 · V' + o.revision
-  : o.variant?.match ? '选段 · ' + (o.variant.match.query || o.variant.match.text.slice(0, 12)) + ' · V' + o.revision
-  : o.variant ? '候选 · ' + o.variant.targets.join(' / ') + ' 秒 · V' + o.revision
-  : (o.mode === 'preview' ? '试播' : '成片') + ' · V' + o.revision;
+  : o.variant?.assembly ? msg('组接 · ') + o.variant.assembly.sources.length + msg(' 段 · V') + o.revision
+  : o.variant?.match ? msg('选段 · ') + (o.variant.match.query || o.variant.match.text.slice(0, 12)) + ' · V' + o.revision
+  : o.variant ? msg('候选 · ') + o.variant.targets.join(' / ') + msg(' 秒 · V') + o.revision
+  : (o.mode === 'preview' ? msg('试播') : msg('成片')) + ' · V' + o.revision;
 
 const wrap = (name, el) => h('label', { class: 'ed-field' }, name, el);
-const musicFits = { loop: '从入点顺着放', bars: '按小节循环', ending: '原曲结尾落在片尾' };
+const musicFits = { loop: msg('从入点顺着放'), bars: msg('按小节循环'), ending: msg('原曲结尾落在片尾') };
 
 function choose(items, value, onchange) {
   const node = h('select', { onchange: () => onchange(node.value) }, items.map(([id, text]) => h('option', { value: id, text })));
@@ -43,7 +44,7 @@ function choose(items, value, onchange) {
 }
 
 function reviewPanel(src, player, choices, send, button) {
-  const labels = { black: '黑场', freeze: '静帧', silence: '静音' };
+  const labels = { black: msg('黑场'), freeze: msg('静帧'), silence: msg('静音') };
   const media = player.querySelector('video, audio');
   const seek = at => {
     if (!media) return;
@@ -51,7 +52,7 @@ function reviewPanel(src, player, choices, send, button) {
     media.pause();
     media.scrollIntoView({ block: 'nearest' });
   };
-  const panel = h('details', { class: 'ed-review' }, h('summary', { text: src.kind === 'audio' ? '声音检查' : '技术检查与 A/B 版本对照' }));
+  const panel = h('details', { class: 'ed-review' }, h('summary', { text: src.kind === 'audio' ? msg('声音检查') : msg('技术检查与 A/B 版本对照') }));
   const controls = h('fieldset', { class: 'ed-bar' });
   const result = h('div', { class: 'ed-review-result', 'aria-live': 'polite' });
   async function work(title, fn) {
@@ -59,35 +60,35 @@ function reviewPanel(src, player, choices, send, button) {
     controls.disabled = true;
     result.replaceChildren(h('span', { class: 'small muted', text: title }));
     try { const data = await fn(); result.replaceChildren(...data); }
-    catch (e) { result.replaceChildren(h('p', { text: e.message || '读取失败' })); }
+    catch (e) { result.replaceChildren(h('p', { text: e.message || msg('读取失败') })); }
     finally { controls.disabled = false; }
   }
-  const inspect = (offset = 0) => work('正在本机检测画面与声音…', async () => {
+  const inspect = (offset = 0) => work(msg('正在本机检测画面与声音…'), async () => {
     const { qc } = await send('qc', { id: src.id, offset });
     const q = qc.items[0], a = q.audio, v = q.video;
-    const sound = !a ? '无音轨' : !a.loudnessMeasured ? '响度未测得'
-      : [a.integratedLufs == null ? '低于响度测量范围' : a.integratedLufs + ' LUFS', a.truePeakDbtp != null ? '真峰值 ' + a.truePeakDbtp + ' dBTP' : ''].filter(Boolean).join(' · ');
+    const sound = !a ? msg('无音轨') : !a.loudnessMeasured ? msg('响度未测得')
+      : [a.integratedLufs == null ? msg('低于响度测量范围') : a.integratedLufs + ' LUFS', a.truePeakDbtp != null ? msg('真峰值 ') + a.truePeakDbtp + ' dBTP' : ''].filter(Boolean).join(' · ');
     const nodes = [
       h('strong', { text: [v && v.width + ' × ' + v.height, sec(q.duration), sound].filter(Boolean).join(' · ') }),
-      h('p', { class: 'muted small', text: '共 ' + q.total + ' 个待核对区间。点时间定位，黑场、停顿和定格可以是有意安排。' })
+      h('p', { class: 'muted small', text: msg('共 ') + q.total + msg(' 个待核对区间。点时间定位，黑场、停顿和定格可以是有意安排。') })
     ];
     for (const row of q.intervals) {
       const clips = row.sources?.map(c => c.clip).join('、');
-      nodes.push(button(labels[row.kind] + ' · ' + sec(row.from) + ' – ' + sec(row.to) + (clips ? ' · 第 ' + clips + ' 段' + (row.sourceCount ? ' 等' : '') : ''), () => seek(row.from)));
+      nodes.push(button(labels[row.kind] + ' · ' + sec(row.from) + ' – ' + sec(row.to) + (clips ? msg(' · 第 ') + clips + msg(' 段') + (row.sourceCount ? msg(' 等') : '') : ''), () => seek(row.from)));
     }
-    if (offset) nodes.push(button('上一页', () => inspect(Math.max(0, offset - 8))));
-    if (q.nextOffset != null) nodes.push(button('下一页', () => inspect(q.nextOffset)));
+    if (offset) nodes.push(button(msg('上一页'), () => inspect(Math.max(0, offset - 8))));
+    if (q.nextOffset != null) nodes.push(button(msg('下一页'), () => inspect(q.nextOffset)));
     return nodes;
   });
-  controls.append(button(src.kind === 'audio' ? '检测声音' : '检测画面与声音', () => inspect()));
-  if (src.kind === 'output') controls.append(button('查播放头来源', () => {
+  controls.append(button(src.kind === 'audio' ? msg('检测声音') : msg('检测画面与声音'), () => inspect()));
+  if (src.kind === 'output') controls.append(button(msg('查播放头来源'), () => {
     const at = media?.currentTime ?? 0;
-    work('正在核对原片…', async () => {
+    work(msg('正在核对原片…'), async () => {
       const { trace } = await send('trace', { id: src.id, at });
       return [
-        h('span', { class: 'muted small', text: '按导出时的 V' + trace.revision + ' 时间线，播放头前后各 0.5 秒' }),
-        ...trace.parts.map(c => button('第 ' + c.clip + ' 段 · ' + c.name + (c.kind === 'video' ? ' · 原片 ' + sec(c.sourceStart) + ' – ' + sec(c.sourceEnd) : ' · 图片') +
-          (c.visual?.replaced ? ' · 原声 ' + (c.audio.hasAudio ? c.audio.name : '静音') + (c.subtitle ? ' · 底版字幕' : '') : ''), () => seek(c.from)))
+        h('span', { class: 'muted small', text: msg('按导出时的 V') + trace.revision + msg(' 时间线，播放头前后各 0.5 秒') }),
+        ...trace.parts.map(c => button(msg`第 ${c.clip} 段 · ` + c.name + (c.kind === 'video' ? msg(' · 原片 ') + sec(c.sourceStart) + ' – ' + sec(c.sourceEnd) : msg(' · 图片')) +
+          (c.visual?.replaced ? msg(' · 原声 ') + (c.audio.hasAudio ? c.audio.name : msg('静音')) + (c.subtitle ? msg(' · 底版字幕') : '') : ''), () => seek(c.from)))
       ];
     });
   }));
@@ -98,17 +99,17 @@ function reviewPanel(src, player, choices, send, button) {
       if (stop != null && media.currentTime >= stop) { media.pause(); stop = null; }
     });
     media.addEventListener('pause', () => { stop = null; });
-    controls.append(wrap('切点左侧段号', clip), button('连看切点', () => work('正在定位切点…', async () => {
+    controls.append(wrap(msg('切点左侧段号'), clip), button(msg('连看切点'), () => work(msg('正在定位切点…'), async () => {
       const { seam } = await send('seam', { id: src.id, clip: clip.valueAsNumber });
       const play = () => {
         media.currentTime = seam.start;
         stop = seam.end;
-        media.play().catch(() => toast('已定位到切点，点播放核对'));
+        media.play().catch(() => toast(msg('已定位到切点，点播放核对')));
       };
       play();
       return [
-        h('span', { text: '切点 ' + sec(seam.at) + ' · 共 ' + seam.total + ' 个切点' }),
-        button('重播', play),
+        h('span', { text: msg('切点 ') + sec(seam.at) + msg(' · 共 ') + seam.total + msg(' 个切点') }),
+        button(msg('重播'), play),
         h('p', { class: 'muted small', text: seam.parts.map(part => part.name).join(' → ') })
       ];
     })));
@@ -117,33 +118,33 @@ function reviewPanel(src, player, choices, send, button) {
   if (choices.length && src.kind !== 'audio') {
     const pick = choose(choices.map(c => [c.id, c.name || label(c)]), choices[0].id, () => result.replaceChildren());
     const offset = h('input', { type: 'number', step: 0.001, value: 0, min: -86400, max: 86400 });
-    const compare = sync => work(sync ? '正在用原声校准两版时间…' : '正在对齐两版画面…', async () => {
+    const compare = sync => work(sync ? msg('正在用原声校准两版时间…') : msg('正在对齐两版画面…'), async () => {
       const { pair, sync: alignment } = await send('pair', {
         id: src.id, compareId: pick.value,
         ...(sync ? { sync: true } : { offsetSeconds: offset.valueAsNumber })
       });
-      if (!pair) return [h('p', { text: alignment.reason + '。保留原偏移，可手动调整。' })];
+      if (!pair) return [h('p', { text: alignment.reason + msg('。保留原偏移，可手动调整。') })];
       if (alignment) offset.value = alignment.offsetSeconds;
       const bytes = Uint8Array.from(atob(pair.image.split(',')[1]), c => c.charCodeAt(0));
       const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
       const canvas = h('canvas', {
         class: 'ed-pairs', width: bitmap.width, height: bitmap.height, role: 'img',
-        'aria-label': '左列为当前视频，右列为对照视频，按时间从上到下排列'
+        'aria-label': msg('左列为当前视频，右列为对照视频，按时间从上到下排列')
       });
       canvas.getContext('2d').drawImage(bitmap, 0, 0);
       bitmap.close();
       return [
         ...(alignment ? [h('p', {
-          class: 'small', text: '右侧偏移 ' + alignment.offsetSeconds + ' 秒 · ' + alignment.windows +
-            ' 段原声吻合 · 核对区间 ' + alignment.checked.join('–') + ' 秒。请再核对口型。'
+          class: 'small', text: msg('右侧偏移 ') + alignment.offsetSeconds + msg(' 秒 · ') + alignment.windows +
+            msg(' 段原声吻合 · 核对区间 ') + alignment.checked.join('–') + msg(' 秒。请再核对口型。')
         })] : []),
         h('div', { class: 'ed-pair-labels' }, h('span', { text: src.name || label(src) }), h('span', { text: pick.selectedOptions[0].textContent })),
         canvas,
-        h('div', { class: 'ed-bar' }, pair.rows.map((r, i) => button('第 ' + (i + 1) + ' 行 · ' + sec(r.left) + ' / ' + sec(r.right), () => seek(r.left))))
+        h('div', { class: 'ed-bar' }, pair.rows.map((r, i) => button(msg`第 ${i + 1} 行 · ` + sec(r.left) + ' / ' + sec(r.right), () => seek(r.left))))
       ];
     });
-    controls.append(wrap('右侧对照', pick), wrap('右侧偏移 / 秒', offset),
-      button('按原声对齐', () => compare(true)), button('并排取帧', () => compare(false)));
+    controls.append(wrap(msg('右侧对照'), pick), wrap(msg('右侧偏移 / 秒'), offset),
+      button(msg('按原声对齐'), () => compare(true)), button(msg('并排取帧'), () => compare(false)));
     offset.oninput = () => result.replaceChildren();
   }
   panel.append(result);
@@ -161,7 +162,7 @@ export async function editProject(project) {
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
   let leftTab = 'assets', rightTab = 'clip';
-  const panes = studioPanes(root, '素材栏');
+  const panes = studioPanes(root, msg('素材栏'));
   let locked = false, timer, rafId = 0, lastTick = 0;
   let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
   let currentTimeline = null;
@@ -214,7 +215,7 @@ export async function editProject(project) {
     if (out.output) {
       selected = out.output.id;
       previewMode = 'item';
-      toast('沿用当前版本的' + (mode === 'preview' ? '试播' : '成片'));
+      toast(msg('沿用当前版本的') + (mode === 'preview' ? msg('试播') : msg('成片')));
     }
   });
 
@@ -222,9 +223,9 @@ export async function editProject(project) {
     const was = state.job;
     state = await api(route);
     if (was?.state === 'running' && state.job?.state === 'done') {
-      if (state.job.kind === 'transcribe') { leftTab = 'captions'; toast('原声转写完成，可在文稿中删句'); }
-      else if (state.job.kind === 'lyric_align') { leftTab = 'ai'; toast('歌词对齐完成，请核对再导出'); }
-      else if (state.job.kind === 'batch_qc') { leftTab = 'ai'; toast('批量检查完成'); }
+      if (state.job.kind === 'transcribe') { leftTab = 'captions'; toast(msg('原声转写完成，可在文稿中删句')); }
+      else if (state.job.kind === 'lyric_align') { leftTab = 'ai'; toast(msg('歌词对齐完成，请核对再导出')); }
+      else if (state.job.kind === 'batch_qc') { leftTab = 'ai'; toast(msg('批量检查完成')); }
       else if (state.job.results?.length) {
         selected = state.job.recommended ?? state.job.results[0];
         previewMode = 'item';
@@ -234,11 +235,11 @@ export async function editProject(project) {
           reviews.set(state.job.id, comparison);
           if (comparison.recommended) selected = comparison.recommended;
         }
-        toast('试剪版本已就绪，可切换对比并应用');
+        toast(msg('试剪版本已就绪，可切换对比并应用'));
       } else {
         const latest = state.outputs.findLast(o => o.revision === state.revision);
         if (latest) { selected = latest.id; previewMode = 'item'; rightTab = 'versions'; }
-        toast(state.job.step || '处理完成');
+        toast(state.job.step || msg('处理完成'));
       }
     }
   });
@@ -252,8 +253,8 @@ export async function editProject(project) {
     }
     if (added) {
       previewMode = 'timeline';
-      toast('已导入 ' + added + ' 个素材');
-    } else toast('相同素材已在项目中');
+      toast(msg('已导入 ') + added + msg(' 个素材'));
+    } else toast(msg('相同素材已在项目中'));
   });
 
   function draw() {
@@ -280,45 +281,45 @@ export async function editProject(project) {
     const sourceBadge = state.sourceDrama ? h('a', {
       class: 'vs-source-pill',
       href: `#/p/${encodeURIComponent(state.sourceDrama.projectId)}/final/${state.sourceDrama.episode}`,
-      title: '返回原剧集成片页',
-      text: `来自《${state.sourceDrama.title}》第 ${state.sourceDrama.episode} 集 ↗`
+      title: msg('返回原剧集成片页'),
+      text: msg`来自《${state.sourceDrama.title}》第 ${state.sourceDrama.episode} 集 ↗`
     }) : null;
 
     const header = h('header', { class: 'vs-header' },
       h('div', { class: 'vs-header-left' },
         panes.button('left'),
-        h('span', { class: 'vs-autosave' }, h('i', { class: 'vs-dot' }), `已保存 · V${revision}`),
+        h('span', { class: 'vs-autosave' }, h('i', { class: 'vs-dot' }), msg`已保存 · V${revision}`),
         sourceBadge
       ),
       h('div', { class: 'vs-header-center' },
         h('strong', { class: 'vs-project-title', text: project.title, title: project.title }),
-        h('span', { class: 'vs-project-meta muted small', text: `${n} 段 · ${sec(state.duration)}` })
+        h('span', { class: 'vs-project-meta muted small', text: msg`${n} 段 · ${sec(state.duration)}` })
       ),
       h('div', { class: 'vs-header-right' },
         h('button', {
-          type: 'button', class: 'vs-icon-btn', title: '撤销',
+          type: 'button', class: 'vs-icon-btn', title: msg('撤销'),
           disabled: running || !state.canUndo,
           onclick: () => perform(async () => { state = await send('undo'); })
         }, icon('undo')),
         h('button', {
-          type: 'button', class: 'vs-icon-btn', title: '重做',
+          type: 'button', class: 'vs-icon-btn', title: msg('重做'),
           disabled: running || !state.canRedo,
           onclick: () => perform(async () => { state = await send('redo'); })
         }, icon('redo')),
         h('button', {
           type: 'button', class: 'vs-icon-btn' + (!root.classList.contains('vs-hide-right') && rightTab === 'versions' ? ' is-active' : ''),
-          title: '历史与导出版本',
+          title: msg('历史与导出版本'),
           onclick: () => { panes.reveal('right'); rightTab = 'versions'; draw(); }
         }, icon('clock'), outputs.length ? h('span', { class: 'vs-mini-count', text: String(outputs.length) }) : null),
         h('button', {
-          type: 'button', class: 'vs-icon-btn', title: '导入本地素材', disabled: running,
+          type: 'button', class: 'vs-icon-btn', title: msg('导入本地素材'), disabled: running,
           onclick: () => pick.click()
-        }, icon('upload'), h('span', { text: '导入' })),
-        button('试播', () => exportCut('preview'), running || !n, 'small'),
+        }, icon('upload'), h('span', { text: msg('导入') })),
+        button(msg('试播'), () => exportCut('preview'), running || !n, 'small'),
         h('button', {
           type: 'button', class: 'vs-export-btn', disabled: running || !n,
           onclick: () => exportCut('final')
-        }, icon('export'), h('span', { text: '导出' })),
+        }, icon('export'), h('span', { text: msg('导出') })),
         panes.button('right'),
         pick
       )
@@ -336,7 +337,7 @@ export async function editProject(project) {
         const { sample, next } = a, count = sample.frames.length;
         const bytes = Uint8Array.from(atob(sample.image.split(',')[1]), c => c.charCodeAt(0));
         const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
-        const canvas = h('canvas', { class: 'ed-pairs', width: bitmap.width, height: bitmap.height, role: 'img', 'aria-label': '按时间排列的原片抽帧' });
+        const canvas = h('canvas', { class: 'ed-pairs', width: bitmap.width, height: bitmap.height, role: 'img', 'aria-label': msg('按时间排列的原片抽帧') });
         const ctx = canvas.getContext('2d');
         ctx.drawImage(bitmap, 0, 0);
         bitmap.close();
@@ -349,16 +350,16 @@ export async function editProject(project) {
         }
         let value = '', error = '', observations;
         while (!observations) {
-          const input = await formDialog('补看画面 · ' + count + ' 帧', [
-            { type: 'static', text: next.name + ' · ' + next.start + '–' + next.end + ' 秒。按从左到右、从上到下的顺序编号，从 1 开始。' },
+          const input = await formDialog(msg('补看画面 · ') + count + msg(' 帧'), [
+            { type: 'static', text: next.name + ' · ' + next.start + '–' + next.end + msg(' 秒。按从左到右、从上到下的顺序编号，从 1 开始。') },
             ...(sample.priority ? [{
-              type: 'static', text: '本机抽查 ' + sample.priority.compared + ' 个区间 · ' + sample.priority.reason +
-                (sample.priority.collapsed ? '。已折叠 ' + sample.priority.collapsed + ' 张相同抽帧，保留首尾。' : '。')
+              type: 'static', text: msg('本机抽查 ') + sample.priority.compared + msg(' 个区间 · ') + sample.priority.reason +
+                (sample.priority.collapsed ? msg('。已折叠 ') + sample.priority.collapsed + msg(' 张相同抽帧，保留首尾。') : '。')
             }] : []),
             { type: 'frameSheet', canvas },
-            { type: 'textarea', name: 'lines', value, label: '每行写一个动作，整组相同可只写描述', placeholder: count > 1 ? '1-2 放下车票' : '车站全景' },
-            { type: 'static', text: error || '只保存本机标注。「看不清」会记为已看，取消则不保存本组。' }
-          ], '保存并继续', { extraActions: [{ label: '看不清', value: 'skip' }] });
+            { type: 'textarea', name: 'lines', value, label: msg('每行写一个动作，整组相同可只写描述'), placeholder: count > 1 ? msg('1-2 放下车票') : msg('车站全景') },
+            { type: 'static', text: error || msg('只保存本机标注。「看不清」会记为已看，取消则不保存本组。') }
+          ], msg('保存并继续'), { extraActions: [{ label: msg('看不清'), value: 'skip' }] });
           if (!input) return;
           value = input.lines.trim();
           if (input._action === 'skip' && !value) { observations = []; break; }
@@ -368,9 +369,9 @@ export async function editProject(project) {
             if (m) return { first: Number(m[1]), last: Number(m[2] ?? m[1]), text: m[3].trim() };
             if (lines.length === 1 && !/^\d+[-–至]/.test(line)) return { first: 1, last: count, text: line };
           });
-          if (input._action === 'skip') { error = '已有描述，清空后才能标为看不清。'; continue; }
+          if (input._action === 'skip') { error = msg('已有描述，清空后才能标为看不清。'); continue; }
           if (rows.length > 16 || rows.some(x => !x || !x.text || x.text.length > 180 || x.first < 1 || x.last < x.first || x.last > count)) {
-            error = '请按“帧号 描述”填写，帧号限 1–' + count + '，最多 16 行，每行描述 1–180 字。'; continue;
+            error = msg('请按“帧号 描述”填写，帧号限 1–') + count + msg('，最多 16 行，每行描述 1–180 字。'); continue;
           }
           observations = rows;
         }
@@ -378,8 +379,8 @@ export async function editProject(project) {
       }
       if (a.state === 'blocked' || a.state === 'unchanged') {
         const notes = [...a.notes];
-        if (a.next) notes.push('待标注 · ' + a.next.name + ' ' + a.next.start + '–' + a.next.end + ' 秒，可在「自动粗剪」中标注下一段。');
-        await formDialog(a.state === 'unchanged' ? '建议保留原剪辑' : '暂未试剪', notes.map(text => ({ type: 'static', text })), '知道了');
+        if (a.next) notes.push(msg('待标注 · ') + a.next.name + ' ' + a.next.start + '–' + a.next.end + msg(' 秒，可在「自动粗剪」中标注下一段。'));
+        await formDialog(a.state === 'unchanged' ? msg('建议保留原剪辑') : msg('暂未试剪'), notes.map(text => ({ type: 'static', text })), msg('知道了'));
         return;
       }
       if (a.state === 'done' && a.route === 'compare') {
@@ -389,11 +390,11 @@ export async function editProject(project) {
         toast(comparison.reason);
         return;
       }
-      const ok = await formDialog(a.suggestion ? '推荐剪法' : '试剪方案', a.notes.map(text => ({ type: 'static', text })), '生成候选');
+      const ok = await formDialog(a.suggestion ? msg('推荐剪法') : msg('试剪方案'), a.notes.map(text => ({ type: 'static', text })), msg('生成候选'));
       if (!ok) return;
       const { auto: r } = await send('auto', { brief, token: a.token, waitMs: 0 });
       state = await api(route);
-      if (r.reused) { selected = r.recommended ?? r.candidates[0].id; previewMode = 'item'; rightTab = 'versions'; toast('已复用候选'); }
+      if (r.reused) { selected = r.recommended ?? r.candidates[0].id; previewMode = 'item'; rightTab = 'versions'; toast(msg('已复用候选')); }
       else if (state.job?.state === 'done') { selected = state.job.recommended ?? state.job.results?.[0]; previewMode = 'item'; rightTab = 'versions'; }
     });
 
@@ -402,28 +403,28 @@ export async function editProject(project) {
 
     async function recut(batch, mode) {
       const list = batch ? groups.get(batch) ?? [] : [];
-      const choices = list.map((o, i) => [o.id, '第 ' + (i + 1) + ' 版 · ' + label(o) + ' · ' + sec(o.duration)]);
+      const choices = list.map((o, i) => [o.id, msg`第 ${i + 1} 版 · ` + label(o) + ' · ' + sec(o.duration)]);
       let current = mode === 'range'
         ? { base: list[0]?.id, donor: list[1]?.id, from: '0', to: '3' }
         : mode === 'hold' ? { action: '', extra: '0.5' }
         : { head: list[0]?.id, body: list[1]?.id, at: '3' };
       while (true) {
-        const input = await formDialog(mode === 'range' ? '局部替换（含原声）' : mode === 'hold' ? '延长动作' : '跨版本返剪', mode === 'range' ? [
-          { type: 'static', text: '把替换源里这一段的画面和原声换进底版，不修改原时间线。' },
-          { type: 'select', name: 'base', label: '底版', options: choices, value: current.base },
-          { type: 'select', name: 'donor', label: '替换源', options: choices, value: current.donor },
-          { name: 'from', label: '起始秒', value: current.from, required: true },
-          { name: 'to', label: '结束秒', value: current.to, required: true }
+        const input = await formDialog(mode === 'range' ? msg('局部替换（含原声）') : mode === 'hold' ? msg('延长动作') : msg('跨版本返剪'), mode === 'range' ? [
+          { type: 'static', text: msg('把替换源里这一段的画面和原声换进底版，不修改原时间线。') },
+          { type: 'select', name: 'base', label: msg('底版'), options: choices, value: current.base },
+          { type: 'select', name: 'donor', label: msg('替换源'), options: choices, value: current.donor },
+          { name: 'from', label: msg('起始秒'), value: current.from, required: true },
+          { name: 'to', label: msg('结束秒'), value: current.to, required: true }
         ] : mode === 'hold' ? [
-          { type: 'static', text: '按已标注的动作或人物延长尾帧，不超出原片长度。' },
-          { name: 'action', label: '动作或人物关键词', value: current.action, placeholder: '例如 眼神、放下车票', required: true },
-          { name: 'extra', label: '延长秒数（0.1–3 秒）', value: current.extra, required: true }
+          { type: 'static', text: msg('按已标注的动作或人物延长尾帧，不超出原片长度。') },
+          { name: 'action', label: msg('动作或人物关键词'), value: current.action, placeholder: msg('例如 眼神、放下车票'), required: true },
+          { name: 'extra', label: msg('延长秒数（0.1–3 秒）'), value: current.extra, required: true }
         ] : [
-          { type: 'static', text: '只比较这一组的两个版本，不修改当前时间线。' },
-          { type: 'select', name: 'head', label: '用这一版的开头', options: choices, value: current.head },
-          { type: 'select', name: 'body', label: '接这一版的后段', options: choices, value: current.body },
-          { name: 'at', label: '切点（秒）', value: current.at, required: true }
-        ], '查看方案');
+          { type: 'static', text: msg('只比较这一组的两个版本，不修改当前时间线。') },
+          { type: 'select', name: 'head', label: msg('用这一版的开头'), options: choices, value: current.head },
+          { type: 'select', name: 'body', label: msg('接这一版的后段'), options: choices, value: current.body },
+          { name: 'at', label: msg('切点（秒）'), value: current.at, required: true }
+        ], msg('查看方案'));
         if (!input) return;
         current = input;
         const spec = mode === 'range'
@@ -433,15 +434,15 @@ export async function editProject(project) {
         let r;
         try { ({ recut: r } = await send('recut', { ...spec, planOnly: true })); }
         catch (e) { showError(e); continue; }
-        const ok = await formDialog('返剪方案 · 预计 ' + sec(r.duration), [
+        const ok = await formDialog(msg('返剪方案 · 预计 ') + sec(r.duration), [
           { type: 'static', text: r.brief },
           ...(r.seam?.notes ?? r.notes).map(text => ({ type: 'static', text }))
-        ], r.seam?.hasSmart ? '生成两版并比较' : '生成试片', { extraActions: [{ label: '调整参数', value: 'edit' }] });
+        ], r.seam?.hasSmart ? msg('生成两版并比较') : msg('生成试片'), { extraActions: [{ label: msg('调整参数'), value: 'edit' }] });
         if (!ok) return;
         if (ok._action === 'edit') continue;
         return perform(async () => {
           state = await send('recut', { ...spec, token: r.token });
-          if (state.reused) { selected = state.output.id; previewMode = 'item'; rightTab = 'versions'; toast('已复用同一返剪试片'); }
+          if (state.reused) { selected = state.output.id; previewMode = 'item'; rightTab = 'versions'; toast(msg('已复用同一返剪试片')); }
         });
       }
     }
@@ -451,9 +452,9 @@ export async function editProject(project) {
         const result = await send(op, args);
         state = op === 'recut' ? await api(route) : result;
         pictureUi.open = op === 'recut';
-        pictureUi.warning = result.sync?.state === 'uncertain' ? result.sync.reason + '。本次未试剪，可手动指定起点。' : '';
+        pictureUi.warning = result.sync?.state === 'uncertain' ? result.sync.reason + msg('。本次未试剪，可手动指定起点。') : '';
         if (result.sync?.state === 'matched') pictureUi.selection = { base: result.base, source: result.source, range: result.range, batch: result.batch };
-        if (op === 'adopt') toast('已应用换画，可撤销');
+        if (op === 'adopt') toast(msg('已应用换画，可撤销'));
       })
     });
 
@@ -464,7 +465,7 @@ export async function editProject(project) {
 
     const previewFrame = h('div', { class: 'vs-preview-frame' });
     const stageVideo = h('video', { playsInline: true, preload: 'metadata' });
-    const stageImg = h('img', { alt: '预览画面', hidden: true });
+    const stageImg = h('img', { alt: msg('预览画面'), hidden: true });
     const stageAudio = h('audio', { preload: 'metadata', hidden: true });
     const bgmAudio = h('audio', { preload: 'metadata', hidden: true });
     const overlayTitle = h('span', { class: 'vs-stage-badge' });
@@ -472,11 +473,11 @@ export async function editProject(project) {
     const timeReadout = h('span', { class: 'vs-transport-time mono', text: '00:00 / 00:00' });
     const scrubRange = h('input', {
       type: 'range', class: 'vs-transport-scrub', min: 0, max: Math.max(layout.total, 0.1), step: 0.02, value: playhead,
-      'aria-label': '播放进度'
+      'aria-label': msg('播放进度')
     });
-    const playToggleBtn = h('button', { type: 'button', class: 'vs-play-btn', disabled: src ? src.kind === 'image' : !n, title: '播放 / 暂停' }, icon('play'));
-    const rateBtn = h('button', { type: 'button', class: 'vs-icon-btn mono', title: '切换倍速', text: `${playbackRate}x` });
-    const loopBtn = h('button', { type: 'button', class: 'vs-icon-btn' + (loopPlay ? ' is-active' : ''), title: '循环播放', 'aria-pressed': String(loopPlay) }, studioIcon('loop'));
+    const playToggleBtn = h('button', { type: 'button', class: 'vs-play-btn', disabled: src ? src.kind === 'image' : !n, title: msg('播放 / 暂停') }, icon('play'));
+    const rateBtn = h('button', { type: 'button', class: 'vs-icon-btn mono', title: msg('切换倍速'), text: `${playbackRate}x` });
+    const loopBtn = h('button', { type: 'button', class: 'vs-icon-btn' + (loopPlay ? ' is-active' : ''), title: msg('循环播放'), 'aria-pressed': String(loopPlay) }, studioIcon('loop'));
 
     const rowAtTime = t => {
       if (!layout.rows.length) return null;
@@ -560,7 +561,7 @@ export async function editProject(project) {
       openMotionComposer({
         projectTitle: project.title, plan, assets, active, trackLocked: trackPrefs.lockedV,
         submit: async data => {
-          if (locked || !root.isConnected || state.revision !== revision) throw new Error('剪辑已有变化，请重新打开动效窗口。');
+          if (locked || !root.isConnected || state.revision !== revision) throw new Error(msg('剪辑已有变化，请重新打开动效窗口。'));
           await perform(async () => {
             state = await send('webMotion', data);
             leftTab = 'compositions';
@@ -647,7 +648,7 @@ export async function editProject(project) {
     if (previewMode === 'item' && src) {
       if (src.kind === 'image') {
         previewFrame.append(h('img', { src: url(src.id), alt: src.name || '' }));
-        timeReadout.textContent = '图片素材';
+        timeReadout.textContent = msg('图片素材');
         scrubRange.disabled = true;
       } else {
         const el = h(src.kind === 'audio' ? 'audio' : 'video', {
@@ -674,7 +675,7 @@ export async function editProject(project) {
           if (sibling) {
             const start = state.plan.clips.slice(0, src.variant.repair.clip - 1).reduce((t, c) => t + (c.end - c.start) / c.speed, 0);
             if (src.revision === revision) el.onloadedmetadata = () => { el.currentTime = start; };
-            repairCompareBar = h('div', { class: 'ed-bar' }, button(src.variant.repair.original ? '同位置看修复后' : '同位置看修复前', () => {
+            repairCompareBar = h('div', { class: 'ed-bar' }, button(src.variant.repair.original ? msg('同位置看修复后') : msg('同位置看修复前'), () => {
               const at = el.currentTime, wasPlaying = !el.paused;
               el.pause();
               selected = sibling.id;
@@ -699,31 +700,31 @@ export async function editProject(project) {
       previewFrame.append(
         h('div', { class: 'vs-empty-stage' },
           icon('studio'),
-          h('b', { text: '拖入素材开始剪辑' }),
-          h('span', { class: 'muted small', text: '支持视频、图片、音频和 SRT 字幕' }),
+          h('b', { text: msg('拖入素材开始剪辑') }),
+          h('span', { class: 'muted small', text: msg('支持视频、图片、音频和 SRT 字幕') }),
           h('div', { class: 'vs-empty-actions' },
-            button('导入本地素材', () => pick.click(), running, 'primary'),
-            button('添加动效', createMotionClip, running)
+            button(msg('导入本地素材'), () => pick.click(), running, 'primary'),
+            button(msg('添加动效'), createMotionClip, running)
           )
         )
       );
     }
 
     const previewStatusStrip = running ? h('div', { class: 'vs-job-banner', role: 'status' },
-      h('span', { text: `正在处理：${job.step || '任务执行中…'}` }),
-      button('取消任务', () => perform(async () => { state = await send('cancel', { id: job.id }); }), false, 'small danger')
+      h('span', { text: msg`正在处理：${job.step || msg('任务执行中…')}` }),
+      button(msg('取消任务'), () => perform(async () => { state = await send('cancel', { id: job.id }); }), false, 'small danger')
     ) : (job?.state === 'failed' ? h('div', { class: 'vs-job-banner is-error', role: 'status' },
-      h('span', { text: '上次任务失败：' + (job.error || '未知错误') })
+      h('span', { text: msg('上次任务失败：') + (job.error || msg('未知错误')) })
     ) : null);
 
     const previewBar = h('div', { class: 'vs-preview-bar' },
       h('div', { class: 'vs-preview-bar-left' },
-        h('span', { class: 'vs-preview-pill' + (previewMode === 'timeline' ? ' is-live' : ''), text: previewMode === 'timeline' ? '时间轴预览' : (src?.kind === 'output' ? '导出预览 · ' + label(src) : '素材预览 · ' + (src?.name || '')) }),
-        previewMode === 'item' && n ? button('回到时间线预览', () => { previewMode = 'timeline'; selected = null; draw(); }, false, 'small') : null
+        h('span', { class: 'vs-preview-pill' + (previewMode === 'timeline' ? ' is-live' : ''), text: previewMode === 'timeline' ? msg('时间轴预览') : (src?.kind === 'output' ? msg('导出预览 · ') + label(src) : msg('素材预览 · ') + (src?.name || '')) }),
+        previewMode === 'item' && n ? button(msg('回到时间线预览'), () => { previewMode = 'timeline'; selected = null; draw(); }, false, 'small') : null
       ),
       h('div', { class: 'vs-preview-bar-right' },
         panes.button('focus'),
-        src?.kind === 'output' ? h('a', { class: 'btn small', href: url(src.id), download: project.title + '-' + label(src) + '.mp4', text: '下载 MP4' }) : null
+        src?.kind === 'output' ? h('a', { class: 'btn small', href: url(src.id), download: project.title + '-' + label(src) + '.mp4', text: msg('下载 MP4') }) : null
       )
     );
 
@@ -733,7 +734,7 @@ export async function editProject(project) {
         timeReadout,
         h('div', { class: 'vs-transport-center' },
           h('button', {
-            type: 'button', class: 'vs-icon-btn', title: '上一段', disabled: !n || previewMode !== 'timeline',
+            type: 'button', class: 'vs-icon-btn', title: msg('上一段'), disabled: !n || previewMode !== 'timeline',
             onclick: () => {
               const next = Math.max(0, active - 1);
               active = next;
@@ -743,7 +744,7 @@ export async function editProject(project) {
           }, studioIcon('prev')),
           playToggleBtn,
           h('button', {
-            type: 'button', class: 'vs-icon-btn', title: '下一段', disabled: !n || previewMode !== 'timeline',
+            type: 'button', class: 'vs-icon-btn', title: msg('下一段'), disabled: !n || previewMode !== 'timeline',
             onclick: () => {
               const next = Math.min(n - 1, active + 1);
               active = next;
@@ -769,10 +770,10 @@ export async function editProject(project) {
     const motionAssets = assets.filter(a => a.webMotion);
     const leftTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
       [
-        ['assets', `素材 ${assets.length}`],
-        ['compositions', `动效`],
-        ['captions', '文稿'],
-        ['ai', '智能']
+        ['assets', msg`素材 ${assets.length}`],
+        ['compositions', msg`动效`],
+        ['captions', msg('文稿')],
+        ['ai', msg('智能')]
       ].map(([id, text]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(leftTab === id),
         class: 'vs-tab' + (leftTab === id ? ' is-active' : ''), text,
@@ -785,8 +786,8 @@ export async function editProject(project) {
     if (leftTab === 'assets') {
       leftBody.append(
         h('div', { class: 'vs-pane-actions' },
-          h('button', { type: 'button', class: 'small', disabled: running, onclick: () => pick.click() }, icon('upload'), '导入素材'),
-          h('button', { type: 'button', class: 'small', disabled: running, onclick: createMotionClip }, icon('spark'), '添加动效')
+          h('button', { type: 'button', class: 'small', disabled: running, onclick: () => pick.click() }, icon('upload'), msg('导入素材')),
+          h('button', { type: 'button', class: 'small', disabled: running, onclick: createMotionClip }, icon('spark'), msg('添加动效'))
         ),
         assets.length ? h('div', { class: 'vs-asset-list' }, assets.map(a => h('div', {
           class: 'vs-asset-card' + (previewMode === 'item' && selected === a.id ? ' is-active' : '')
@@ -795,20 +796,20 @@ export async function editProject(project) {
             type: 'button', class: 'vs-asset-main', disabled: a.kind === 'subtitle',
             onclick: () => { selected = a.id; previewMode = 'item'; draw(); }
           },
-            h('span', { class: 'vs-asset-kind', title: a.webMotion ? '动效' : kinds[a.kind] },
+            h('span', { class: 'vs-asset-kind', title: a.webMotion ? msg('动效') : kinds[a.kind] },
               a.kind === 'image' ? h('img', { loading: 'lazy', src: url(a.id), alt: '' })
                 : icon(a.webMotion ? 'code' : a.kind === 'video' ? 'final' : a.kind === 'audio' ? 'music' : 'captions')),
             h('span', { class: 'vs-asset-info' },
               h('strong', { text: a.name }),
-              h('small', { text: a.duration ? sec(a.duration) + (a.width ? ` · ${a.width}×${a.height}` : '') : `${a.count ?? 0} 条字幕` })
+              h('small', { text: a.duration ? sec(a.duration) + (a.width ? ` · ${a.width}×${a.height}` : '') : msg`${a.count ?? 0} 条字幕` })
             )
           ),
           ['video', 'image'].includes(a.kind)
-            ? h('button', { type: 'button', class: 'vs-icon-btn', title: '加入时间线', disabled: running, text: '+', onclick: () => patch({ op: 'insert', id: a.id }, n) })
+            ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('加入时间线'), disabled: running, text: '+', onclick: () => patch({ op: 'insert', id: a.id }, n) })
             : (a.kind === 'audio'
-              ? h('button', { type: 'button', class: 'vs-icon-btn', title: '设为背景音乐', disabled: running, text: '配乐', onclick: () => patch({ op: 'settings', music: a.id }) })
-              : h('button', { type: 'button', class: 'vs-icon-btn', title: '设为字幕轨', disabled: running, text: '选用', onclick: () => patch({ op: 'settings', subtitle: a.id }) }))
-        ))) : h('div', { class: 'vs-pane-empty muted small', text: '支持拖入 MP4、MOV、WebM、图片、音频和 SRT 字幕。原文件不会被覆盖。' })
+              ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为背景音乐'), disabled: running, text: msg('配乐'), onclick: () => patch({ op: 'settings', music: a.id }) })
+              : h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为字幕轨'), disabled: running, text: msg('选用'), onclick: () => patch({ op: 'settings', subtitle: a.id }) }))
+        ))) : h('div', { class: 'vs-pane-empty muted small', text: msg('支持拖入 MP4、MOV、WebM、图片、音频和 SRT 字幕。原文件不会被覆盖。') })
       );
     } else if (leftTab === 'compositions') {
       const motionStudio = motionStudioPanel({
@@ -817,9 +818,9 @@ export async function editProject(project) {
       });
       leftBody.append(
         h('div', { class: 'vs-pane-actions' },
-          button('＋ 添加动效', createMotionClip, running, 'small primary')
+          button(msg('＋ 添加动效'), createMotionClip, running, 'small primary')
         ),
-        h('p', { class: 'muted small', text: '选一个模板，改好文字，播放预览后加入时间线。' }),
+        h('p', { class: 'muted small', text: msg('选一个模板，改好文字，播放预览后加入时间线。') }),
         motionStudio,
         motionAssets.length ? h('div', { class: 'vs-asset-list' }, motionAssets.map(a => h('div', {
           class: 'vs-asset-card' + (previewMode === 'item' && selected === a.id ? ' is-active' : '')
@@ -828,14 +829,14 @@ export async function editProject(project) {
             type: 'button', class: 'vs-asset-main',
             onclick: () => { selected = a.id; previewMode = 'item'; draw(); }
           },
-            h('span', { class: 'vs-asset-kind is-motion', text: '动效' }),
+            h('span', { class: 'vs-asset-kind is-motion', text: msg('动效') }),
             h('span', { class: 'vs-asset-info' },
               h('strong', { text: a.webMotion.title || a.name }),
               h('small', { text: `${motionTemplateNames[a.webMotion.template] || a.webMotion.template} · ${sec(a.duration)}` })
             )
           ),
-          h('button', { type: 'button', class: 'vs-icon-btn', title: '插入时间线', disabled: running, text: '+', onclick: () => patch({ op: 'insert', id: a.id }, n) })
-        ))) : h('div', { class: 'vs-pane-empty muted small', text: '添加过的动效会保存在这里，点 ＋ 可以再次使用。' })
+          h('button', { type: 'button', class: 'vs-icon-btn', title: msg('插入时间线'), disabled: running, text: '+', onclick: () => patch({ op: 'insert', id: a.id }, n) })
+        ))) : h('div', { class: 'vs-pane-empty muted small', text: msg('添加过的动效会保存在这里，点 ＋ 可以再次使用。') })
       );
     } else if (leftTab === 'captions') {
       const script = scriptPanel({
@@ -843,78 +844,78 @@ export async function editProject(project) {
         state, url, send, open: scriptOpen, onToggle: v => { scriptOpen = v; },
         change: (op, args) => perform(async () => { state = await send(op, args); })
       });
-      const finder = h('details', { class: 'ed-script ed-finder', open: findOpen }, h('summary', { text: '查找画面和对白' }));
-      const box = h('input', { type: 'search', placeholder: '例如 抬眼、红色车票', 'aria-label': '画面或对白关键词', value: query });
+      const finder = h('details', { class: 'ed-script ed-finder', open: findOpen }, h('summary', { text: msg('查找画面和对白') }));
+      const box = h('input', { type: 'search', placeholder: msg('例如 抬眼、红色车票'), 'aria-label': msg('画面或对白关键词'), value: query });
       const results = h('div', { class: 'ed-lines' });
-      const filter = choose([['all', '全部'], ['visual', '只看画面'], ['speech', '只看对白'], ['library', '整个素材库']], scope, v => { scope = v; offset = 0; search(); });
+      const filter = choose([['all', msg('全部')], ['visual', msg('只看画面')], ['speech', msg('只看对白')], ['library', msg('整个素材库')]], scope, v => { scope = v; offset = 0; search(); });
       let request = 0;
       const media = (previewMode === 'item' && src) ? src : (n ? asset(plan.clips[active]?.id) : assets[0]);
       async function search() {
         const token = ++request;
-        results.replaceChildren('正在查询…');
+        results.replaceChildren(msg('正在查询…'));
         try {
           const r = await send('find', { query, scope, offset, count: 6 });
           if (token !== request) return;
           const items = r.hits ?? [];
           results.replaceChildren(
-            h('p', { class: 'small muted', text: items.length ? `找到 ${r.total ?? items.length} 条匹配` : '没有匹配结果，可先标注素材或转写原声。' }),
+            h('p', { class: 'small muted', text: items.length ? msg`找到 ${r.total ?? items.length} 条匹配` : msg('没有匹配结果，可先标注素材或转写原声。') }),
             ...items.map(hit => h('div', { class: 'ed-line' },
               h('strong', { text: hit.text || hit.name || '' }),
               h('small', { class: 'muted', text: `${sec(hit.from ?? hit.start ?? 0)} – ${sec(hit.to ?? hit.end ?? 0)}` }),
-              hit.from != null ? button('定位', () => { previewMode = 'timeline'; syncTimelineMonitor(hit.from, { forceSeek: true }); draw(); }, false, 'small') : null
+              hit.from != null ? button(msg('定位'), () => { previewMode = 'timeline'; syncTimelineMonitor(hit.from, { forceSeek: true }); draw(); }, false, 'small') : null
             ))
           );
           if (offset || r.nextOffset != null) results.append(h('div', { class: 'ed-bar' },
-            offset ? button('上一页', () => { offset = Math.max(0, offset - 6); search(); }, false, 'small') : null,
-            r.nextOffset != null ? button('下一页', () => { offset = r.nextOffset; search(); }, false, 'small') : null
+            offset ? button(msg('上一页'), () => { offset = Math.max(0, offset - 6); search(); }, false, 'small') : null,
+            r.nextOffset != null ? button(msg('下一页'), () => { offset = r.nextOffset; search(); }, false, 'small') : null
           ));
-        } catch (e) { if (token === request) { results.replaceChildren('查询未完成'); showError(e); } }
+        } catch (e) { if (token === request) { results.replaceChildren(msg('查询未完成')); showError(e); } }
       }
       const submit = () => { query = box.value.trim(); offset = 0; search(); };
       box.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
       const analyze = async (win = null, target = media) => {
-        if (!target || !['video', 'image'].includes(target.kind)) return toast('请先选中一个视频或图片素材');
+        if (!target || !['video', 'image'].includes(target.kind)) return toast(msg('请先选中一个视频或图片素材'));
         let start = win?.start ?? 0;
         if (!win && target.kind === 'video' && target.duration > 12) {
-          const answer = await formDialog('选择原片区间', [{ name: 'start', label: '起始秒数 · 每次最多分析 12 秒', value: '0' }], '继续');
+          const answer = await formDialog(msg('选择原片区间'), [{ name: 'start', label: msg('起始秒数 · 每次最多分析 12 秒'), value: '0' }], msg('继续'));
           if (!answer) return;
           start = Number(answer.start);
         }
-        if (!await confirmDialog('标注选中素材', '将从「' + target.name + '」抽取最多 8 帧交给 Cindy 隔离任务分析，可能消耗模型用量。已有标注将直接复用。', '开始标注')) return;
+        if (!await confirmDialog(msg('标注选中素材'), msg('将从「') + target.name + msg('」抽取最多 8 帧交给 Cindy 隔离任务分析，可能消耗模型用量。已有标注将直接复用。'), msg('开始标注'))) return;
         try {
           const { vision } = await send('vision', { id: target.id, start, ...(win && { end: win.end }), dispatch: true });
-          if (vision.cached) { toast('已复用画面标注'); return search(); }
-          toast('已提交标注，点查看标注进度继续');
-          results.replaceChildren(button('查看标注进度', async () => {
+          if (vision.cached) { toast(msg('已复用画面标注')); return search(); }
+          toast(msg('已提交标注，点查看标注进度继续'));
+          results.replaceChildren(button(msg('查看标注进度'), async () => {
             try {
               const { vision: v } = await send('visionStatus', { key: vision.key });
               if (v.error) return toast(v.error);
               if (v.phase === 'done') return search();
-              toast('仍在处理，请稍后查看');
+              toast(msg('仍在处理，请稍后查看'));
             } catch (e) { showError(e); }
           }));
         } catch (e) { showError(e); }
       };
       const scan = async (page = 0) => {
-        if (!media || media.kind !== 'video') return toast('请先选中一个视频片段');
+        if (!media || media.kind !== 'video') return toast(msg('请先选中一个视频片段'));
         const token = ++request;
-        results.replaceChildren('正在本机检测镜头切换…');
+        results.replaceChildren(msg('正在本机检测镜头切换…'));
         try {
           const { scan: r } = await send('scenes', { id: media.id, offset: page, count: 8 });
           if (token !== request) return;
-          results.replaceChildren(h('p', { class: 'small muted', text: r.shots + ' 个镜头 · ' + r.total + ' 个分析区间 · ' + r.pending + ' 个待标注' }));
+          results.replaceChildren(h('p', { class: 'small muted', text: r.shots + msg(' 个镜头 · ') + r.total + msg(' 个分析区间 · ') + r.pending + msg(' 个待标注') }));
           for (const w of r.windows) results.append(h('div', { class: 'ed-line' },
-            h('span', { text: '镜头 ' + w.shot + ' · ' + w.start + '–' + w.end + ' 秒' }),
-            button('试剪区间', () => preview([{ id: media.id, start: w.start, end: w.end }]), running, 'small'),
-            button(w.indexed ? '已标注' : '标注区间', () => analyze(w), running || w.indexed, 'small')
+            h('span', { text: msg('镜头 ') + w.shot + ' · ' + w.start + '–' + w.end + msg(' 秒') }),
+            button(msg('试剪区间'), () => preview([{ id: media.id, start: w.start, end: w.end }]), running, 'small'),
+            button(w.indexed ? msg('已标注') : msg('标注区间'), () => analyze(w), running || w.indexed, 'small')
           ));
-        } catch (e) { results.replaceChildren('扫描未完成'); showError(e); }
+        } catch (e) { results.replaceChildren(msg('扫描未完成')); showError(e); }
       };
       finder.append(
-        h('div', { class: 'ed-bar' }, box, filter, button('查询', submit, false, 'small')),
+        h('div', { class: 'ed-bar' }, box, filter, button(msg('查询'), submit, false, 'small')),
         h('div', { class: 'ed-bar' },
-          button('扫描镜头', () => scan(), running || media?.kind !== 'video', 'small'),
-          button('标注选中素材', () => analyze(), running || !['image', 'video'].includes(media?.kind), 'small')
+          button(msg('扫描镜头'), () => scan(), running || media?.kind !== 'video', 'small'),
+          button(msg('标注选中素材'), () => analyze(), running || !['image', 'video'].includes(media?.kind), 'small')
         ),
         results
       );
@@ -933,67 +934,67 @@ export async function editProject(project) {
       });
       leftBody.append(
         h('div', { class: 'vs-ai-grid' },
-          button('一句话剪辑', async () => {
-            const input = await formDialog('一句话剪辑', [
-              { type: 'static', text: '先查看方案，再试剪。可直接重评本组，不会自动应用。' },
+          button(msg('一句话剪辑'), async () => {
+            const input = await formDialog(msg('一句话剪辑'), [
+              { type: 'static', text: msg('先查看方案，再试剪。可直接重评本组，不会自动应用。') },
               {
-                type: 'textarea', name: 'brief', label: '想怎么剪？', required: true, placeholder: '例如 按悬疑目标比较开场',
-                chips: ['按悬疑目标比较开场', '按情感重新评分', '这个眼神多留半秒', '智能精剪', '竖屏，节奏紧凑']
+                type: 'textarea', name: 'brief', label: msg('想怎么剪？'), required: true, placeholder: msg('例如 按悬疑目标比较开场'),
+                chips: [msg('按悬疑目标比较开场'), msg('按情感重新评分'), msg('这个眼神多留半秒'), msg('智能精剪'), msg('竖屏，节奏紧凑')]
               }
-            ], '查看方案');
+            ], msg('查看方案'));
             if (input) tryBrief(input.brief.trim());
           }, !n || running, 'primary'),
-          button('推荐剪法', () => tryBrief('推荐剪法'), !n || running),
-          button('按意图剪辑', async () => {
-            const input = await formDialog('按意图剪辑', [
-              { type: 'static', text: '可以用已标注的反应镜头或文稿中的问句开场。选“保留情绪停顿”时，只缩短有空镜依据的静音。' },
+          button(msg('推荐剪法'), () => tryBrief(msg('推荐剪法')), !n || running),
+          button(msg('按意图剪辑'), async () => {
+            const input = await formDialog(msg('按意图剪辑'), [
+              { type: 'static', text: msg('可以用已标注的反应镜头或文稿中的问句开场。选“保留情绪停顿”时，只缩短有空镜依据的静音。') },
               {
-                type: 'textarea', name: 'brief', label: '希望怎么剪', required: true, placeholder: '悬疑感强一点，前两秒抓人，保留情绪停顿',
-                chips: ['反应镜头开场', '用问句开场', '前两秒抓人', '保留情绪停顿', '节奏紧凑', '竖屏']
+                type: 'textarea', name: 'brief', label: msg('希望怎么剪'), required: true, placeholder: msg('悬疑感强一点，前两秒抓人，保留情绪停顿'),
+                chips: [msg('反应镜头开场'), msg('用问句开场'), msg('前两秒抓人'), msg('保留情绪停顿'), msg('节奏紧凑'), msg('竖屏')]
               }
-            ], '查看方案');
+            ], msg('查看方案'));
             if (!input) return;
             const brief = input.brief.trim();
             perform(async () => {
               const { intent, duration } = await send('intent', { brief, planOnly: true });
               const summary = [...intent.changes, ...intent.notes].join('。');
               if (!intent.changed) {
-                await formDialog('当前方案没有改动', [{ type: 'static', text: summary || '请补充具体的剪辑要求。' }], '知道了');
+                await formDialog(msg('当前方案没有改动'), [{ type: 'static', text: summary || msg('请补充具体的剪辑要求。') }], msg('知道了'));
                 return;
               }
-              if (await confirmDialog('预计时长 ' + sec(duration), summary + '。保留原时间线。', '生成试片')) {
+              if (await confirmDialog(msg('预计时长 ') + sec(duration), summary + msg('。保留原时间线。'), msg('生成试片'))) {
                 state = await send('intent', { brief, token: intent.token });
               }
             });
           }, !n || running),
-          button('智能精剪', async () => {
-            const answer = await formDialog('智能精剪', [
-              { type: 'static', text: '保留原版，试剪最多两个精简版。只缩短原声内部静音，保留已标注的反应和问句后的停顿。' },
-              { type: 'select', name: 'pace', label: '偏好节奏', options: [['balanced', '自然'], ['calm', '舒缓'], ['brisk', '紧凑']] },
-              { type: 'select', name: 'dedupe', label: '相邻完全重复的片段', options: [['yes', '精简版保留一份'], ['no', '全部保留']] }
-            ], '试剪并比较');
+          button(msg('智能精剪'), async () => {
+            const answer = await formDialog(msg('智能精剪'), [
+              { type: 'static', text: msg('保留原版，试剪最多两个精简版。只缩短原声内部静音，保留已标注的反应和问句后的停顿。') },
+              { type: 'select', name: 'pace', label: msg('偏好节奏'), options: [['balanced', msg('自然')], ['calm', msg('舒缓')], ['brisk', msg('紧凑')]] },
+              { type: 'select', name: 'dedupe', label: msg('相邻完全重复的片段'), options: [['yes', msg('精简版保留一份')], ['no', msg('全部保留')]] }
+            ], msg('试剪并比较'));
             if (answer) perform(async () => { state = await send('polish', { pace: answer.pace, dedupe: answer.dedupe === 'yes' }); });
           }, !n || running),
-          button('缩短停顿', () => perform(async () => {
+          button(msg('缩短停顿'), () => perform(async () => {
             const { pauses } = await send('pauses');
-            if (!pauses.count) return toast(pauses.fixed ? '固定字幕会错位，未缩短停顿。可先改为跟随剪辑。' : '没有检测到可安全缩短的内部停顿');
+            if (!pauses.count) return toast(pauses.fixed ? msg('固定字幕会错位，未缩短停顿。可先改为跟随剪辑。') : msg('没有检测到可安全缩短的内部停顿'));
             const ranges = pauses.ranges.map(r => Number(r.start.toFixed(2)) + '–' + sec(r.end)).join('、');
-            if (await confirmDialog('预计缩短 ' + sec(pauses.removed), '找到 ' + pauses.count + ' 处可缩短停顿：' + ranges, '应用剪辑')) {
+            if (await confirmDialog(msg('预计缩短 ') + sec(pauses.removed), msg('找到 ') + pauses.count + msg(' 处可缩短停顿：') + ranges, msg('应用剪辑'))) {
               state = await send('pauses', { apply: true, token: pauses.token });
             }
           }), !n || running),
-          button('按时长粗剪', async () => {
-            const answer = await formDialog('按目标时长粗剪', [{ name: 'seconds', label: '目标秒数', placeholder: '例如 30' }], '生成新版本');
+          button(msg('按时长粗剪'), async () => {
+            const answer = await formDialog(msg('按目标时长粗剪'), [{ name: 'seconds', label: msg('目标秒数'), placeholder: msg('例如 30') }], msg('生成新版本'));
             if (answer) perform(async () => { state = await send('rough', { seconds: Number(answer.seconds) }); });
           }, !n || running),
-          button('多版本试剪', async () => {
-            if (!plan.subtitle) return toast('请先导入 SRT 或在「文稿」页完成本机转写');
-            const answer = await formDialog('多版本试剪', [
-              { name: 'targets', label: '目标秒数 · 最多三个', placeholder: '例如 15，30，60', required: true },
-              { name: 'keywords', label: '优先保留关键词（可选）', placeholder: '逗号分隔' },
-              { name: 'pin', label: '必留句编号（可选）', placeholder: '例如 1，5' },
-              { name: 'pictures', label: '配图', type: 'select', options: [['yes', '按文件名匹配配图'], ['no', '不自动配图']] }
-            ], '生成候选');
+          button(msg('多版本试剪'), async () => {
+            if (!plan.subtitle) return toast(msg('请先导入 SRT 或在「文稿」页完成本机转写'));
+            const answer = await formDialog(msg('多版本试剪'), [
+              { name: 'targets', label: msg('目标秒数 · 最多三个'), placeholder: msg('例如 15，30，60'), required: true },
+              { name: 'keywords', label: msg('优先保留关键词（可选）'), placeholder: msg('逗号分隔') },
+              { name: 'pin', label: msg('必留句编号（可选）'), placeholder: msg('例如 1，5') },
+              { name: 'pictures', label: msg('配图'), type: 'select', options: [['yes', msg('按文件名匹配配图')], ['no', msg('不自动配图')]] }
+            ], msg('生成候选'));
             if (!answer) return;
             const items = v => v.split(/[,，、\s]+/).filter(Boolean);
             perform(async () => {
@@ -1005,17 +1006,17 @@ export async function editProject(project) {
               });
             });
           }, !n || running),
-          button('只换画面', () => picture.open(null), !n || running),
-          button('延长动作', () => recut(null, 'hold'), !n || running),
-          button('打包发布', async () => {
-            const answer = await formDialog('生成发布包', [
-              { type: 'static', text: '将最新成片、字幕和封面打包保存到项目目录「剪辑/发布包」。' },
-              { name: 'title', label: '发布标题', value: project.title, required: true }
-            ], '生成发布包');
+          button(msg('只换画面'), () => picture.open(null), !n || running),
+          button(msg('延长动作'), () => recut(null, 'hold'), !n || running),
+          button(msg('打包发布'), async () => {
+            const answer = await formDialog(msg('生成发布包'), [
+              { type: 'static', text: msg('将最新成片、字幕和封面打包保存到项目目录「剪辑/发布包」。') },
+              { name: 'title', label: msg('发布标题'), value: project.title, required: true }
+            ], msg('生成发布包'));
             if (!answer) return;
             perform(async () => {
               const { bundle } = await send('bundle', { title: answer.title.trim() });
-              toast('已生成发布包：' + bundle.dir);
+              toast(msg('已生成发布包：') + bundle.dir);
             });
           }, !outputs.length || running)
         ),
@@ -1025,14 +1026,14 @@ export async function editProject(project) {
       );
     }
 
-    const leftPane = h('aside', { class: 'vs-left-pane', 'aria-label': '素材与动效' }, leftTabBar, leftBody);
+    const leftPane = h('aside', { class: 'vs-left-pane', 'aria-label': msg('素材与动效') }, leftTabBar, leftBody);
 
     // ── Right Inspector (Clip / Settings / Versions) ───────────────────
     const rightTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
       [
-        ['clip', '片段属性'],
-        ['settings', '成片设置'],
-        ['versions', `版本 (${outputs.length})`]
+        ['clip', msg('片段属性')],
+        ['settings', msg('成片设置')],
+        ['versions', msg`版本 (${outputs.length})`]
       ].map(([id, text]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(rightTab === id),
         class: 'vs-tab' + (rightTab === id ? ' is-active' : ''), text,
@@ -1052,26 +1053,26 @@ export async function editProject(project) {
         const isVideo = a?.kind === 'video';
         rightBody.append(
           h('div', { class: 'vs-insp-head' },
-            h('strong', { text: `第 ${active + 1} 段 · ${a?.name || ''}` }),
-            h('small', { class: 'muted', text: `${isVideo ? '视频' : '图片'} · ${sec((clip.end - clip.start) / clip.speed)}` })
+            h('strong', { text: msg`第 ${active + 1} 段 · ${a?.name || ''}` }),
+            h('small', { class: 'muted', text: `${isVideo ? msg('视频') : msg('图片')} · ${sec((clip.end - clip.start) / clip.speed)}` })
           ),
           h('fieldset', { class: 'vs-insp-form', disabled: running },
-            isVideo ? field('入点 / 秒', 'start', 0, a.duration, 0.01) : null,
-            isVideo ? field('出点 / 秒', 'end', 0.04, a.duration, 0.01) : wrap('停留 / 秒', h('input', {
+            isVideo ? field(msg('入点 / 秒'), 'start', 0, a.duration, 0.01) : null,
+            isVideo ? field(msg('出点 / 秒'), 'end', 0.04, a.duration, 0.01) : wrap(msg('停留 / 秒'), h('input', {
               type: 'number', min: 0.04, max: 3600, step: 0.05,
               value: Number(((clip.end - clip.start) / clip.speed).toFixed(3)),
               onchange: e => patch({ op: 'set', clip: active + 1, start: 0, end: e.target.valueAsNumber, speed: 1 })
             })),
-            wrap('画面适配', choose([['pad', '保留全画面'], ['crop', '裁切填满'], ['blur', '虚化铺底']], clip.fit ?? 'pad',
+            wrap(msg('画面适配'), choose([['pad', msg('保留全画面')], ['crop', msg('裁切填满')], ['blur', msg('虚化铺底')]], clip.fit ?? 'pad',
               fit => patch({ op: 'set', clip: active + 1, fit }))),
-            clip.fit === 'crop' ? field('左右焦点 0–1', 'focusX', 0, 1, 0.05) : null,
-            clip.fit === 'crop' ? field('上下焦点 0–1', 'focusY', 0, 1, 0.05) : null,
-            isVideo ? field('播放速度 / 倍', 'speed', 0.5, 2, 0.1) : null,
-            a?.hasAudio ? field('原声音量 / 倍', 'volume', 0, 2, 0.1) : null,
-            a?.hasAudio ? field('声音淡入 / 秒', 'fadeIn', 0, 30, 0.05) : null,
-            a?.hasAudio ? field('声音淡出 / 秒', 'fadeOut', 0, 30, 0.05) : null,
-            isVideo && assets.some(x => x.kind === 'image') ? wrap('画中画', choose(
-              [['', '无配图'], ...assets.filter(x => x.kind === 'image').map(x => [x.id, x.name])],
+            clip.fit === 'crop' ? field(msg('左右焦点 0–1'), 'focusX', 0, 1, 0.05) : null,
+            clip.fit === 'crop' ? field(msg('上下焦点 0–1'), 'focusY', 0, 1, 0.05) : null,
+            isVideo ? field(msg('播放速度 / 倍'), 'speed', 0.5, 2, 0.1) : null,
+            a?.hasAudio ? field(msg('原声音量 / 倍'), 'volume', 0, 2, 0.1) : null,
+            a?.hasAudio ? field(msg('声音淡入 / 秒'), 'fadeIn', 0, 30, 0.05) : null,
+            a?.hasAudio ? field(msg('声音淡出 / 秒'), 'fadeOut', 0, 30, 0.05) : null,
+            isVideo && assets.some(x => x.kind === 'image') ? wrap(msg('画中画'), choose(
+              [['', msg('无配图')], ...assets.filter(x => x.kind === 'image').map(x => [x.id, x.name])],
               clip.picture, v => patch({ op: 'set', clip: active + 1, picture: v || null })
             )) : null
           ),
@@ -1080,47 +1081,47 @@ export async function editProject(project) {
             clear: () => patch({ op: 'set', clip: active + 1, fx: null }),
             preview: fx => perform(async () => {
               state = await send('repair', { clip: active + 1, fx });
-              if (state.reused) { selected = state.output.id; previewMode = 'item'; toast('已复用同一份修复试片'); }
+              if (state.reused) { selected = state.output.id; previewMode = 'item'; toast(msg('已复用同一份修复试片')); }
             })
           })
         );
       } else {
-        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: '在底部时间轴选择任意片段即可调整入出点、裁切、变速、音量与画面修复。' }));
+        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: msg('在底部时间轴选择任意片段即可调整入出点、裁切、变速、音量与画面修复。') }));
       }
     } else if (rightTab === 'settings') {
       const selectAsset = (kind, key, off) => choose([['', off], ...assets.filter(a => a.kind === kind).map(a => [a.id, a.name])],
         plan[key], id => patch({ op: 'settings', [key]: id || null }));
       rightBody.append(h('fieldset', { class: 'vs-insp-form', disabled: running },
-        wrap('画幅比例', choose([['auto', '随第一段方向'], ['16:9', '横屏 16:9'], ['9:16', '竖屏 9:16'], ['1:1', '方形 1:1']], plan.ratio, v => patch({ op: 'settings', ratio: v }))),
-        wrap('整体色调', choose([['none', '原色'], ['cold_noir', '冷调悬疑'], ['natural_film', '自然电影'], ['warm_cinema', '暖色电影']], plan.grade ?? 'none', grade => patch({ op: 'settings', grade }))),
-        wrap('背景音乐', selectAsset('audio', 'music', '无配乐')),
-        plan.music ? wrap('音乐音量 · ' + Math.round(plan.volume * 100) + '%', h('input', {
+        wrap(msg('画幅比例'), choose([['auto', msg('随第一段方向')], ['16:9', msg('横屏 16:9')], ['9:16', msg('竖屏 9:16')], ['1:1', msg('方形 1:1')]], plan.ratio, v => patch({ op: 'settings', ratio: v }))),
+        wrap(msg('整体色调'), choose([['none', msg('原色')], ['cold_noir', msg('冷调悬疑')], ['natural_film', msg('自然电影')], ['warm_cinema', msg('暖色电影')]], plan.grade ?? 'none', grade => patch({ op: 'settings', grade }))),
+        wrap(msg('背景音乐'), selectAsset('audio', 'music', msg('无配乐'))),
+        plan.music ? wrap(msg('音乐音量 · ') + Math.round(plan.volume * 100) + '%', h('input', {
           type: 'range', min: 0, max: 100, value: Math.round(plan.volume * 100),
           onchange: e => patch({ op: 'settings', volume: Number(e.target.value) / 100 })
         })) : null,
-        plan.music ? wrap('配乐避让', choose([['auto', '按原声音量'], ['speech', '按文稿时间'], ['off', '不避让']], plan.ducking ?? 'auto', ducking => patch({ op: 'settings', ducking }))) : null,
-        plan.music ? wrap('配乐适配' + (plan.musicStart ? ' · 从 ' + sec(plan.musicStart) + ' 进' : ''),
+        plan.music ? wrap(msg('配乐避让'), choose([['auto', msg('按原声音量')], ['speech', msg('按文稿时间')], ['off', msg('不避让')]], plan.ducking ?? 'auto', ducking => patch({ op: 'settings', ducking }))) : null,
+        plan.music ? wrap(msg('配乐适配') + (plan.musicStart ? msg(' · 从 ') + sec(plan.musicStart) + msg(' 进') : ''),
           choose(Object.entries(musicFits), plan.musicFit ?? 'loop', musicFit => patch({ op: 'settings', musicFit }))) : null,
-        plan.music && n ? button('智能测算配乐入点', () => perform(async () => {
+        plan.music && n ? button(msg('智能测算配乐入点'), () => perform(async () => {
           const { music } = await send('music');
           const { musicStart, musicFit, reason } = music.suggest;
-          if (musicStart === music.now.musicStart && musicFit === music.now.musicFit) return toast('当前设置已是建议做法。' + reason);
-          if (await confirmDialog('建议从 ' + sec(musicStart) + ' 进，' + musicFits[musicFit], reason, '应用建议')) {
+          if (musicStart === music.now.musicStart && musicFit === music.now.musicFit) return toast(msg('当前设置已是建议做法。') + reason);
+          if (await confirmDialog(msg('建议从 ') + sec(musicStart) + msg(' 进，') + musicFits[musicFit], reason, msg('应用建议'))) {
             state = await send('patch', { changes: [{ op: 'settings', musicStart, musicFit }] });
           }
         }), running, 'small') : null,
-        wrap('字幕轨', selectAsset('subtitle', 'subtitle', '无字幕')),
-        plan.subtitle ? wrap('字幕时间模式', choose([['follow', '跟随剪辑'], ['fixed', '固定时间']], plan.subtitleMode ?? 'fixed', subtitleMode => patch({ op: 'settings', subtitleMode }))) : null,
+        wrap(msg('字幕轨'), selectAsset('subtitle', 'subtitle', msg('无字幕'))),
+        plan.subtitle ? wrap(msg('字幕时间模式'), choose([['follow', msg('跟随剪辑')], ['fixed', msg('固定时间')]], plan.subtitleMode ?? 'fixed', subtitleMode => patch({ op: 'settings', subtitleMode }))) : null,
         plan.subtitle ? h('label', { class: 'vs-check-row' },
           h('input', { type: 'checkbox', checked: plan.burnCaptions !== false, onchange: e => patch({ op: 'settings', burnCaptions: e.target.checked }) }),
-          h('span', { text: '导出时烧录硬字幕' })
+          h('span', { text: msg('导出时烧录硬字幕') })
         ) : null,
-        plan.subtitle && plan.burnCaptions !== false ? wrap('荧光字幕动效', choose([
-          ['none', '默认静态字幕'],
-          ['neon_highlight', '荧光逐词高亮'],
-          ['box_pop', '胶囊弹窗逐词'],
-          ['clean_karaoke', '清爽卡拉 OK'],
-          ['minimal_bar', '极简底部细条']
+        plan.subtitle && plan.burnCaptions !== false ? wrap(msg('荧光字幕动效'), choose([
+          ['none', msg('默认静态字幕')],
+          ['neon_highlight', msg('荧光逐词高亮')],
+          ['box_pop', msg('胶囊弹窗逐词')],
+          ['clean_karaoke', msg('清爽卡拉 OK')],
+          ['minimal_bar', msg('极简底部细条')]
         ], plan.captionStyle?.preset ?? 'none', preset => patch({ op: 'settings', captionStyle: preset === 'none' ? null : { ...(plan.captionStyle ?? {}), preset } }))) : null
       ));
     } else if (rightTab === 'versions') {
@@ -1130,7 +1131,7 @@ export async function editProject(project) {
         return { ...o, storyReview: rank ?? o.storyReview, recommended: cmp ? cmp.recommended === o.id : o.recommended };
       });
       if (!reviewed.length) {
-        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: '点击右上角「试播」或「导出」后，成片和试剪候选版本会保存在这里。' }));
+        rightBody.append(h('div', { class: 'vs-pane-empty muted small', text: msg('点击右上角「试播」或「导出」后，成片和试剪候选版本会保存在这里。') }));
       } else {
         const jumpTo = (o, at) => {
           selected = o.id; previewMode = 'item'; draw();
@@ -1138,7 +1139,7 @@ export async function editProject(project) {
           if (!v) return;
           v.addEventListener('loadedmetadata', () => {
             v.currentTime = Math.max(0, at - 0.65);
-            v.play().catch(() => toast('已定位到切点附近，点播放核对'));
+            v.play().catch(() => toast(msg('已定位到切点附近，点播放核对')));
           }, { once: true });
         };
         const list = h('div', { class: 'vs-version-list' });
@@ -1146,17 +1147,17 @@ export async function editProject(project) {
           list.append(h('div', { class: 'vs-version-card' + (previewMode === 'item' && selected === o.id ? ' is-active' : '') },
             h('div', { class: 'vs-version-head' },
               h('strong', { text: label(o) }),
-              o.recommended && o.revision === revision ? h('span', { class: 'badge ok', text: '推荐' }) : null
+              o.recommended && o.revision === revision ? h('span', { class: 'badge ok', text: msg('推荐') }) : null
             ),
-            h('div', { class: 'muted small', text: sec(o.duration) + (o.subtitleCount ? ` · ${o.subtitleCount} 条字幕` : '') + (o.check ? ` · 切点 ${o.check.score} 分` : '') }),
+            h('div', { class: 'muted small', text: sec(o.duration) + (o.subtitleCount ? msg` · ${o.subtitleCount} 条字幕` : '') + (o.check ? msg` · 切点 ${o.check.score} 分` : '') }),
             o.variant?.recut ? h('div', { class: 'ed-bar' },
-              ...(o.variant.recut.joins ?? [o.variant.recut.join]).map(at => button('试听接点 ' + sec(at), () => jumpTo(o, at), false, 'small'))
+              ...(o.variant.recut.joins ?? [o.variant.recut.join]).map(at => button(msg('试听接点 ') + sec(at), () => jumpTo(o, at), false, 'small'))
             ) : null,
             h('div', { class: 'vs-version-actions' },
-              button('预览', () => { selected = o.id; previewMode = 'item'; draw(); }, false, 'small'),
+              button(msg('预览'), () => { selected = o.id; previewMode = 'item'; draw(); }, false, 'small'),
               o.variant && !o.variant.repair?.original && o.variant.polish?.style !== 'original' && o.revision === revision
-                ? button('应用此版', () => perform(async () => { state = await send('adopt', { id: o.id }); active = 0; previewMode = 'timeline'; }), running, 'small primary') : null,
-              h('a', { class: 'btn small', href: url(o.id), download: project.title + '-' + label(o) + '.mp4', text: '下载' })
+                ? button(msg('应用此版'), () => perform(async () => { state = await send('adopt', { id: o.id }); active = 0; previewMode = 'timeline'; }), running, 'small primary') : null,
+              h('a', { class: 'btn small', href: url(o.id), download: project.title + '-' + label(o) + '.mp4', text: msg('下载') })
             )
           ));
         }
@@ -1164,7 +1165,7 @@ export async function editProject(project) {
       }
     }
 
-    const rightPane = h('aside', { class: 'vs-right-pane', 'aria-label': '检查器' }, rightTabBar, rightBody);
+    const rightPane = h('aside', { class: 'vs-right-pane', 'aria-label': msg('检查器') }, rightTabBar, rightBody);
 
     // ── Bottom Multi-Track Canvas Timeline ─────────────────────────────
     currentTimeline = createStudioTimeline({

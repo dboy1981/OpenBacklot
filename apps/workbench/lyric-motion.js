@@ -1,5 +1,6 @@
+import { msg } from './i18n.js';
 // Shared by the workbench's audio clock and the offline 30 fps encoder.
-export const lyricStyles={pop:'逐词弹出',zoom:'放大',fade:'渐显',color:'变色',jump:'跳动',karaoke:'卡拉 OK'};
+export const lyricStyles={pop:msg('逐词弹出'),zoom:msg('放大'),fade:msg('渐显'),color:msg('变色'),jump:msg('跳动'),karaoke:msg('卡拉 OK')};
 export function paintLyrics(canvas,words,style,t,covered=false){
   const ctx=canvas.getContext('2d'),W=canvas.width,H=canvas.height;
   ctx.clearRect(0,0,W,H);

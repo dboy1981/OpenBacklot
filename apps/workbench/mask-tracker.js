@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // Source coordinates are normalized. Only the painted region follows the
 // patch, while camera and subject motion annotations stay on the seed frame.
 
@@ -34,8 +35,8 @@ export function createMaskTracker({ h, toast, api, projectId, current, jump, ref
   async function start() {
     if (busy) return;
     const c = current(), bounds = maskBounds(c.strokes);
-    if (!c.ready || !bounds) return toast('请先暂停视频，在目标上涂抹或框选一处清晰的纹理');
-    if (!(seconds > 0 && seconds <= 10)) return toast('跟踪时长应大于 0 且最多 10 秒');
+    if (!c.ready || !bounds) return toast(msg('请先暂停视频，在目标上涂抹或框选一处清晰的纹理'));
+    if (!(seconds > 0 && seconds <= 10)) return toast(msg('跟踪时长应大于 0 且最多 10 秒'));
     const ticket = ++serial, strokes = structuredClone(c.strokes);
     busy = true; refresh();
     try {
@@ -46,7 +47,7 @@ export function createMaskTracker({ h, toast, api, projectId, current, jump, ref
       const blocked = current().marked().filter(at => at > c.at && at <= end).sort((a,b) => a-b)[0];
       if (blocked != null && blocked <= result.frames.at(-1).at) {
         result.frames = result.frames.filter(f => f.at < blocked);
-        result.lostAt = blocked; result.reason = '这里已有标注，已保留原笔迹';
+        result.lostAt = blocked; result.reason = msg('这里已有标注，已保留原笔迹');
       }
       preview = { ...result, id:c.id, start:c.at, strokes, prompt:c.prompt };
     } catch (e) { if (ticket === serial) toast(e.message); }
@@ -69,7 +70,7 @@ export function createMaskTracker({ h, toast, api, projectId, current, jump, ref
       preview = null; tracks.push(track); selected = track.id;
       syncSaved(frames,p.prompt);
       if (current().active) jump(p.start);
-      toast('已保存 ' + frames.length + ' 帧，可点时间逐帧修正或切回单帧返修');
+      toast(msg('已保存 ') + frames.length + msg(' 帧，可点时间逐帧修正或切回单帧返修'));
     } catch (e) { if (ticket === serial) toast(e.message); }
     finally { if (ticket === serial) { busy = false; refresh(); } }
   }
@@ -83,29 +84,29 @@ export function createMaskTracker({ h, toast, api, projectId, current, jump, ref
     if (preview) {
       const p = preview, frames = p.frames, index = frames.findIndex(f => f.at === c.at);
       return h('div',{class:'st-prop-card stack'},
-        h('b',{class:'small',text:busy ? '正在保存跟踪帧…' : '跟踪预览 · ' + frames.length + ' 帧'}),
-        hint(range({start:p.start,end:frames.at(-1).at}) + (index >= 0 ? ' · 匹配 ' + Math.round(frames[index].confidence*100) + '%' : '')),
-        p.lostAt != null ? h('span',{class:'small warn-text',text:p.lostAt.toFixed(3) + 's 停止 · ' + p.reason}) : null,
-        row(button('上一帧',()=>jump(frames[index-1].at),false,index<1),
-          button('下一帧',()=>jump(frames[index+1].at),false,index>=frames.length-1),
-          button('末帧',()=>jump(frames.at(-1).at)),
-          index>0 && index<frames.length-1 ? button('截到此帧',()=>{ p.frames = frames.slice(0,index+1); refresh(); }) : null),
-        row(button('保存跟踪帧',save,true,frames.length<2),
-          button('取消预览',()=>{ preview = null; jump(p.start); }),
-          p.lostAt != null ? button('放弃并定位停止帧',()=>{ preview = null; jump(p.lostAt); }) : null));
+        h('b',{class:'small',text:busy ? msg('正在保存跟踪帧…') : msg('跟踪预览 · ') + frames.length + msg(' 帧')}),
+        hint(range({start:p.start,end:frames.at(-1).at}) + (index >= 0 ? msg(' · 匹配 ') + Math.round(frames[index].confidence*100) + '%' : '')),
+        p.lostAt != null ? h('span',{class:'small warn-text',text:p.lostAt.toFixed(3) + msg('s 停止 · ') + p.reason}) : null,
+        row(button(msg('上一帧'),()=>jump(frames[index-1].at),false,index<1),
+          button(msg('下一帧'),()=>jump(frames[index+1].at),false,index>=frames.length-1),
+          button(msg('末帧'),()=>jump(frames.at(-1).at)),
+          index>0 && index<frames.length-1 ? button(msg('截到此帧'),()=>{ p.frames = frames.slice(0,index+1); refresh(); }) : null),
+        row(button(msg('保存跟踪帧'),save,true,frames.length<2),
+          button(msg('取消预览'),()=>{ preview = null; jump(p.start); }),
+          p.lostAt != null ? button(msg('放弃并定位停止帧'),()=>{ preview = null; jump(p.lostAt); }) : null));
     }
     const track = currentTrack();
     const input = h('input',{type:'number',min:'0.01',max:'10',step:'0.1',value:String(seconds),
-      'aria-label':'向后跟踪秒数',class:'st-follow-duration',disabled:busy});
+      'aria-label':msg('向后跟踪秒数'),class:'st-follow-duration',disabled:busy});
     input.oninput = () => { seconds = Number(input.value); };
     return h('div',{class:'st-prop-card stack'},
-      h('b',{class:'small',text:'本地遮罩跟踪'}),
-      row(hint('向后'),input,hint('秒'),button(busy?'跟踪中…':'跟踪预览',start)),
-      hint('单目标平移 · 最长 10 秒。遇到遮挡或已有标注会暂停。'),
-      tracks.length ? row(button('仅当前帧',()=>{ selected = null; refresh(); },!track),
+      h('b',{class:'small',text:msg('本地遮罩跟踪')}),
+      row(hint(msg('向后')),input,hint(msg('秒')),button(busy?msg('跟踪中…'):msg('跟踪预览'),start)),
+      hint(msg('单目标平移 · 最长 10 秒。遇到遮挡或已有标注会暂停。')),
+      tracks.length ? row(button(msg('仅当前帧'),()=>{ selected = null; refresh(); },!track),
         tracks.map(t=>button(range(t),()=>{ selected = t.id; jump(t.start); },track?.id===t.id))) : null,
-      track ? hint('派发范围为 ' + range(track) + '，共 ' + track.frames.length + ' 帧。') : null,
-      button('先试本地跳删 · 仅改草稿',()=>skipLocal(track || {start:c.at,end:Math.min(c.duration,c.at+seconds)})));
+      track ? hint(msg('派发范围为 ') + range(track) + msg('，共 ') + track.frames.length + msg(' 帧。')) : null,
+      button(msg('先试本地跳删 · 仅改草稿'),()=>skipLocal(track || {start:c.at,end:Math.min(c.duration,c.at+seconds)})));
   }
   return { reset, panel, overlay, currentTrack, pending:()=>!!preview || busy, setTracks:list=>{ tracks = list; } };
 }

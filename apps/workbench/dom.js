@@ -1,3 +1,4 @@
+import { msg, languages, languagePreference, changeLanguage, locale } from './i18n.js';
 // Shared DOM primitives, API client, state store, and UI constants for the OpenBacklot workbench.
 export const $ = (sel, root = document) => root.querySelector(sel);
 
@@ -18,6 +19,7 @@ export function h(tag, attrs, ...kids) {
 }
 
 export const ICONS = {
+  globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2a16 16 0 0 1 0 20 16 16 0 0 1 0-20',
   down: 'm6 9 6 6 6-6',
   prev: 'm15 6-6 6 6 6',
   star: 'm12 2.8 2.9 6 6.6.9-4.8 4.7 1.2 6.6-5.9-3.1L6.1 21l1.2-6.6-4.8-4.7 6.6-.9Z',
@@ -73,7 +75,34 @@ export function icon(name) {
   return svg;
 }
 
-export class ApiError extends Error { constructor(status, body) { super(body?.error?.message ?? 'HTTP ' + status); this.status = status; this.body = body; } }
+// Keep the service payload intact for recovery actions and troubleshooting.
+// Only the summary is localized. Provider diagnostics may contain project text.
+function errorSummary(code) {
+  switch (code) {
+    case 'UNAUTHORIZED': return msg('请重新打开工作台链接。');
+    case 'FORBIDDEN': case 'LEASE_INVALID': return msg('没有权限执行此操作。');
+    case 'NOT_FOUND': case 'PROJECT_MISSING': return msg('找不到作品或所需的素材。');
+    case 'CONFLICT': case 'PLAN_CURSOR': return msg('内容已更改，请刷新后重试。');
+    case 'INVALID': return msg('请检查输入内容。');
+    case 'ROUTE_MISSING': case 'ROUTE_UNVERIFIED': case 'ROUTE_UNAVAILABLE': return msg('请检查模型配置与可用性。');
+    case 'PRIVACY_BLOCKED': return msg('当前设置不允许外发此内容。');
+    case 'DISK_FULL': return msg('磁盘空间不足。');
+    case 'TOOL_MISSING': return msg('缺少必要的本机工具。');
+    case 'UNAVAILABLE': case 'FETCH_FAILED': return msg('无法连接服务，请检查连接。');
+    case 'RESULT_UNKNOWN': return msg('提交结果未知，请先核对任务状态，避免重复提交。');
+    default: return '';
+  }
+}
+
+export class ApiError extends Error {
+  constructor(status, body) {
+    const original = body?.error?.message ?? 'HTTP ' + status;
+    const summary = locale === 'zh-CN' ? '' : errorSummary(body?.error?.code);
+    super(summary ? summary + ' ' + original : original);
+    this.status = status;
+    this.body = body;
+  }
+}
 
 export async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch('/api' + path, {
@@ -122,7 +151,7 @@ export async function fileBase64(file) {
 }
 
 export const short = id => id ? id.slice(0, 8) : '—';
-export const when = iso => iso ? new Date(iso).toLocaleString() : '';
+export const when = iso => iso ? new Date(iso).toLocaleString(locale) : '';
 
 const openModals = () => [...(document.querySelectorAll?.('dialog[open]') ?? [])];
 const topLayerHost = () => openModals().at(-1) ?? document.body;
@@ -136,7 +165,7 @@ export function toast(text) {
   clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2500);
 }
 
-export function clickable(node, onToggle, label = '展开', { expands = true } = {}) {
+export function clickable(node, onToggle, label = msg('展开'), { expands = true } = {}) {
   node.classList.add('clickable');
   node.tabIndex = 0;
   node.setAttribute('role', 'button');
@@ -188,17 +217,17 @@ export function showError(error, extraActions = []) {
   };
   if (['ROUTE_MISSING', 'ROUTE_UNAVAILABLE', 'ROUTE_UNVERIFIED'].includes(code)) {
     const href = S.project ? `#/p/${S.project.projectId}/settings?section=models` : '#/settings/routing';
-    fixes.push(h('a', { class: 'btn small primary', href, text: '去配置工具', onclick: closeModals }));
+    fixes.push(h('a', { class: 'btn small primary', href, text: msg('去配置工具'), onclick: closeModals }));
   } else if (code === 'PRIVACY_BLOCKED' && S.project) {
-    fixes.push(h('a', { class: 'btn small primary', href: `#/p/${S.project.projectId}/settings?section=models`, text: '去允许外发', onclick: closeModals }));
+    fixes.push(h('a', { class: 'btn small primary', href: `#/p/${S.project.projectId}/settings?section=models`, text: msg('去允许外发'), onclick: closeModals }));
   }
-  const box = h('div', { id: 'action-error', role: 'alert' }, h('b', { text: '操作失败' }), h('span', { text: error.message }),
-    details ? h('details', {}, h('summary', { class: 'muted small', text: '查看完整错误' }), h('pre', { class: 'diff', text: JSON.stringify(details, null, 2) })) : null,
-    h('div', { class: 'row' }, ...fixes, h('button', { class: 'small', text: '关闭', onclick: () => box.remove() })));
+  const box = h('div', { id: 'action-error', role: 'alert' }, h('b', { text: msg('操作失败') }), h('span', { text: error.message }),
+    details ? h('details', {}, h('summary', { class: 'muted small', text: msg('查看完整错误') }), h('pre', { class: 'diff', text: JSON.stringify(details, null, 2) })) : null,
+    h('div', { class: 'row' }, ...fixes, h('button', { class: 'small', text: msg('关闭'), onclick: () => box.remove() })));
   topLayerHost()?.append?.(box);
 }
 
-export async function act(button, work, busy = '处理中…') {
+export async function act(button, work, busy = msg('处理中…')) {
   const label = button?.textContent;
   if (button) { button.disabled = true; button.textContent = busy; }
   try { await work(); }
@@ -263,80 +292,80 @@ if (typeof globalThis.document?.addEventListener === 'function' && !globalThis._
 }
 
 export const KIND = {
-  director: { label: '导演设定', icon: 'director', episode: false },
-  outline: { label: '大纲', icon: 'outline', episode: false },
-  assets: { label: '设定库', icon: 'assets', episode: false },
-  episode: { label: '剧本', icon: 'script', episode: true },
-  story_state: { label: '剧情状态', icon: 'script', episode: true },
-  blocking: { label: '场面调度', icon: 'board', episode: true },
-  storyboard: { label: '分镜', icon: 'board', episode: true }
+  director: { label: msg('导演设定'), icon: 'director', episode: false },
+  outline: { label: msg('大纲'), icon: 'outline', episode: false },
+  assets: { label: msg('设定库'), icon: 'assets', episode: false },
+  episode: { label: msg('剧本'), icon: 'script', episode: true },
+  story_state: { label: msg('剧情状态'), icon: 'script', episode: true },
+  blocking: { label: msg('场面调度'), icon: 'board', episode: true },
+  storyboard: { label: msg('分镜'), icon: 'board', episode: true }
 };
 
 export const PRIMARY_TABS = [
-  ['story', '故事', 'script'],
-  ['assets', '资产', 'assets'],
-  ['board', '分镜', 'board'],
-  ['final', '成片', 'final']
+  ['story', msg('故事'), 'script'],
+  ['assets', msg('资产'), 'assets'],
+  ['board', msg('分镜'), 'board'],
+  ['final', msg('成片'), 'final']
 ];
 
 export const TABS = [
-  ['story', '故事', 'script'], ['plan', '制片进度', 'production'], ['originals', '原稿', 'original'], ['outline', '大纲', 'outline'],
-  ['director', '导演设定', 'director'], ['assets', '资产', 'assets'], ['script', '剧本', 'script'],
-  ['board', '分镜', 'board'], ['final', '成片', 'final'], ['settings', '项目设置', 'models']
+  ['story', msg('故事'), 'script'], ['plan', msg('制片进度'), 'production'], ['originals', msg('原稿'), 'original'], ['outline', msg('大纲'), 'outline'],
+  ['director', msg('导演设定'), 'director'], ['assets', msg('资产'), 'assets'], ['script', msg('剧本'), 'script'],
+  ['board', msg('分镜'), 'board'], ['final', msg('成片'), 'final'], ['settings', msg('项目设置'), 'models']
 ];
 
 export const STATE = {
-  accepted: ['已采用', 'ok'], candidate: ['待确认', 'warn'], rejected: ['已退回', 'bad'], stale: ['剧本已更新', 'warn'], superseded: ['历史版本', '']
+  accepted: [msg('已采用'), 'ok'], candidate: [msg('待确认'), 'warn'], rejected: [msg('已退回'), 'bad'], stale: [msg('剧本已更新'), 'warn'], superseded: [msg('历史版本'), '']
 };
 
-export const SOURCE = s => !s ? '未知' : s === 'user:web' ? '网页' : s === 'external' ? '外部修改' : s === 'local_repair' ? '本地剪辑' : s === 'cli' ? '命令行' : s === 'agent:autoadvance' ? '自动推进' : s === 'agent:autonomy' ? '一致率自动采纳' : s.startsWith('agent:') ? 'Agent · ' + s.slice(6) : s;
-export const USE_LABEL = { first_frame: '首帧', last_frame: '尾帧', video: '视频', voice: '配音', portrait: '定妆照', sheet: '多视图', voice_sample: '声音样本' };
-export const MEDIA_STATE = { accepted: ['已采用', 'ok'], candidate: ['待确认', 'warn'], rejected: ['已退回', 'bad'], superseded: ['历史版本', ''] };
-export const GEN_STATE = { reserved: ['排单中', 'info'], submitted: ['生成中', 'info'], succeeded: ['已生成', 'ok'], failed: ['生成失败', 'bad'], unknown: ['待核对结果', 'warn'], released: ['已取消', ''] };
+export const SOURCE = s => !s ? msg('未知') : s === 'user:web' ? msg('网页') : s === 'external' ? msg('外部修改') : s === 'local_repair' ? msg('本地剪辑') : s === 'cli' ? msg('命令行') : s === 'agent:autoadvance' ? msg('自动推进') : s === 'agent:autonomy' ? msg('一致率自动采纳') : s.startsWith('agent:') ? 'Agent · ' + s.slice(6) : s;
+export const USE_LABEL = { first_frame: msg('首帧'), last_frame: msg('尾帧'), video: msg('视频'), voice: msg('配音'), portrait: msg('定妆照'), sheet: msg('多视图'), voice_sample: msg('声音样本') };
+export const MEDIA_STATE = { accepted: [msg('已采用'), 'ok'], candidate: [msg('待确认'), 'warn'], rejected: [msg('已退回'), 'bad'], superseded: [msg('历史版本'), ''] };
+export const GEN_STATE = { reserved: [msg('排单中'), 'info'], submitted: [msg('生成中'), 'info'], succeeded: [msg('已生成'), 'ok'], failed: [msg('生成失败'), 'bad'], unknown: [msg('待核对结果'), 'warn'], released: [msg('已取消'), ''] };
 export const WAIT_TONE = { provider_unknown: 'warn', stale_reserved: 'bad', in_progress: 'info', waiting_author: 'warn', waiting_config: 'bad', waiting_grant: 'warn', waiting_portrait: '' };
-export const PLAN_STATE = { draft: ['待确认', ''], running: ['拍摄中', 'info'], paused: ['已暂停', 'warn'], completed: ['已完成', 'ok'], cancelled: ['已取消', ''] };
-export const STEP_STATE = { pending: ['未开始', ''], queued: ['排队中', 'info'], working: ['制作中', 'info'], review: ['待拍板', 'warn'], rejected: ['已退回', 'bad'], cancelled: ['已取消', ''], done: ['完成', 'ok'], current: ['当前镜', 'info'] };
+export const PLAN_STATE = { draft: [msg('待确认'), ''], running: [msg('拍摄中'), 'info'], paused: [msg('已暂停'), 'warn'], completed: [msg('已完成'), 'ok'], cancelled: [msg('已取消'), ''] };
+export const STEP_STATE = { pending: [msg('未开始'), ''], queued: [msg('排队中'), 'info'], working: [msg('制作中'), 'info'], review: [msg('待拍板'), 'warn'], rejected: [msg('已退回'), 'bad'], cancelled: [msg('已取消'), ''], done: [msg('完成'), 'ok'], current: [msg('当前镜'), 'info'] };
 export const STATUS_TONE = { blocked: 'waiting_config', waiting_host: 'waiting_host', waiting_author: 'waiting_author', in_progress: 'in_progress', waiting_claim: 'waiting_claim' };
-export const CONCLUSION = { pass: '通过', fail: '不通过', unverified: '未核验', not_applicable: '不适用' };
-export const OUTCOME = { pass: ['审片通过', 'ok'], fail: ['审片不通过', 'bad'], pending: ['证据不足，待审', 'warn'] };
-export const RENDER_STATE = { running: ['合成中', 'info'], done: ['完成', 'ok'], failed: ['失败', 'bad'], interrupted: ['已中断', 'warn'] };
-export const MODE_NAME = { preview: '预览', trial: '试剪', final: '成片' };
-export const scopeLabel = { project: '本作品', global: '本机工作区全部作品' };
+export const CONCLUSION = { pass: msg('通过'), fail: msg('不通过'), unverified: msg('未核验'), not_applicable: msg('不适用') };
+export const OUTCOME = { pass: [msg('审片通过'), 'ok'], fail: [msg('审片不通过'), 'bad'], pending: [msg('证据不足，待审'), 'warn'] };
+export const RENDER_STATE = { running: [msg('合成中'), 'info'], done: [msg('完成'), 'ok'], failed: [msg('失败'), 'bad'], interrupted: [msg('已中断'), 'warn'] };
+export const MODE_NAME = { preview: msg('预览'), trial: msg('试剪'), final: msg('成片') };
+export const scopeLabel = { project: msg('本作品'), global: msg('本机工作区全部作品') };
 
 export const FIELD_LABELS = {
-  id: '镜头编号', seq: '镜号', duration: '时长（秒）', scene: '场景', framing: '景别', shot_size: '景别',
-  camera: '运镜', movement: '运镜', action: '镜头动作', description: '画面描述', characters: '出场人物',
-  speaker: '说话人', line: '台词', dialogue: '台词', lines: '台词', prop_refs: '道具',
-  script_line: '剧本原句', source: '剧本原句', source_excerpt: '剧本原句', basis: '剧情依据', story_evidence: '叙事细节',
-  light: '光线', camera_motive: '运镜动机', camera_reason: '运镜动机', business: '人物动作', emotion: '情绪变化',
-  speech_mode: '声音方式', image_prompt: '首帧提示词', video_prompt: '视频提示词',
-  first_frame: '首帧说明', first_frame_source: '首帧来源', first_frame_reason: '起幅依据',
-  scene_view: '场景机位', code_template: '镜头模板', reuse_of: '复用镜号', use_first_frame: '使用首帧',
-  continuity_state: '接戏状态', end_state: '镜尾状态', no_face: '不露正脸'
+  id: msg('镜头编号'), seq: msg('镜号'), duration: msg('时长（秒）'), scene: msg('场景'), framing: msg('景别'), shot_size: msg('景别'),
+  camera: msg('运镜'), movement: msg('运镜'), action: msg('镜头动作'), description: msg('画面描述'), characters: msg('出场人物'),
+  speaker: msg('说话人'), line: msg('台词'), dialogue: msg('台词'), lines: msg('台词'), prop_refs: msg('道具'),
+  script_line: msg('剧本原句'), source: msg('剧本原句'), source_excerpt: msg('剧本原句'), basis: msg('剧情依据'), story_evidence: msg('叙事细节'),
+  light: msg('光线'), camera_motive: msg('运镜动机'), camera_reason: msg('运镜动机'), business: msg('人物动作'), emotion: msg('情绪变化'),
+  speech_mode: msg('声音方式'), image_prompt: msg('首帧提示词'), video_prompt: msg('视频提示词'),
+  first_frame: msg('首帧说明'), first_frame_source: msg('首帧来源'), first_frame_reason: msg('起幅依据'),
+  scene_view: msg('场景机位'), code_template: msg('镜头模板'), reuse_of: msg('复用镜号'), use_first_frame: msg('使用首帧'),
+  continuity_state: msg('接戏状态'), end_state: msg('镜尾状态'), no_face: msg('不露正脸')
 };
 export const fieldLabel = key => Object.hasOwn(FIELD_LABELS, key) ? FIELD_LABELS[key] : key;
 
-export const ASSET_KIND_LABEL = { image: '图片', video: '视频', audio: '音频', text: '文本' };
+export const ASSET_KIND_LABEL = { image: msg('图片'), video: msg('视频'), audio: msg('音频'), text: msg('文本') };
 export const POLICY_LABELS = {
-  localAsset: { prefer_local: '优先本地素材，缺失时 AI 补齐', strict_local_only: '严格仅用本地素材', ai_always: '统一按设定 AI 生图' },
-  conflict: { latest: '自动采用最新导入', ask: '暂停让我选择' },
-  firstFrame: { off: '关闭', independent_only: '仅独立起幅', on: '全部镜头' },
-  stillPreviz: { disabled: '关闭', complex_shots: '复杂镜头', on: '全部首帧镜' },
-  previzVideo: { disabled: '禁用', on_failure: '失败达阈值时触发', complex_shots: '复杂镜头前置', always: '每镜前置' },
-  sheetMode: { off: '关闭', lead_only: '仅主角', all: '全部角色' },
-  sceneViewMode: { by_shot: '按镜头补出机位图', main_only: '优先复用主场景图' },
-  initialMode: { match_board: '随实际分镜数', custom: '固定/先拍前 N 镜' },
-  sampleMode: { none: '不试拍（直接全集）', first: '先试拍第 1 镜', custom: '指定试拍镜号' },
-  aspectRatio: { portrait: '竖屏 9:16', landscape: '横屏 16:9', cinema_21_9: '电影宽银幕 21:9', square: '方形 1:1' },
-  reviewMode: { minimal: '规则过即自动推进', milestones: '大纲与设定人工审', every_step: '每步文字稿人工审', auto_all: '全部文稿与分镜规则过即自动采纳' },
-  retakesMode: { default: '模板默认', quarter: '25% 镜数', half: '50% 镜数', full: '每镜 1 次', none: '0 次' },
-  voiceMode: { original: '沿用配音或原声', local: '缺配音时本机语音补齐' },
-  voiceMix: { replace: '外挂配音替换原声', duck: '压低原片环境声混入配音', keep_ambient: '保留较多环境声混入配音' },
-  calibrationMode: { none: '零停顿全自动到底', visual_lock: '先出定妆照看图确认 1 次再全自动', bible_only: '筹备定调后校准 1 次再全自动', bible_and_sample: '定调校准 + 试拍第 1 镜后再全自动' },
-  subtitleMode: { soft_srt: '合成软字幕轨 + .srt 文件', burn_in: '烧录硬字幕 + .srt 文件', srt_only: '仅导出外挂 .srt 字幕', none: '不生成字幕' },
-  batchPolicy: { auto: '按模型支持自动批量/单镜', force_single: '逐镜独立生成（最高可控性）', prefer_batch: '优先同场景多镜并发连出' },
-  dialoguePolicy: { auto: '优先模型原生人声，缺口本机补音', native_audio: '强制尝试视频模型原生同步人声', tts_dub: '统一外挂配音音色对齐' },
-  sceneViewTemplate: { auto: '随剧本动态生成机位', master_only: '每场仅主场景定调图', shot_reverse: '主场景 + 正反打机位', full_coverage: '主全景 + 正反打 + 关键特写' }
+  localAsset: { prefer_local: msg('优先本地素材，缺失时 AI 补齐'), strict_local_only: msg('严格仅用本地素材'), ai_always: msg('统一按设定 AI 生图') },
+  conflict: { latest: msg('自动采用最新导入'), ask: msg('暂停让我选择') },
+  firstFrame: { off: msg('关闭'), independent_only: msg('仅独立起幅'), on: msg('全部镜头') },
+  stillPreviz: { disabled: msg('关闭'), complex_shots: msg('复杂镜头'), on: msg('全部首帧镜') },
+  previzVideo: { disabled: msg('禁用'), on_failure: msg('失败达阈值时触发'), complex_shots: msg('复杂镜头前置'), always: msg('每镜前置') },
+  sheetMode: { off: msg('关闭'), lead_only: msg('仅主角'), all: msg('全部角色') },
+  sceneViewMode: { by_shot: msg('按镜头补出机位图'), main_only: msg('优先复用主场景图') },
+  initialMode: { match_board: msg('随实际分镜数'), custom: msg('固定/先拍前 N 镜') },
+  sampleMode: { none: msg('不试拍（直接全集）'), first: msg('先试拍第 1 镜'), custom: msg('指定试拍镜号') },
+  aspectRatio: { portrait: msg('竖屏 9:16'), landscape: msg('横屏 16:9'), cinema_21_9: msg('电影宽银幕 21:9'), square: msg('方形 1:1') },
+  reviewMode: { minimal: msg('规则过即自动推进'), milestones: msg('大纲与设定人工审'), every_step: msg('每步文字稿人工审'), auto_all: msg('全部文稿与分镜规则过即自动采纳') },
+  retakesMode: { default: msg('模板默认'), quarter: msg('25% 镜数'), half: msg('50% 镜数'), full: msg('每镜 1 次'), none: msg('0 次') },
+  voiceMode: { original: msg('沿用配音或原声'), local: msg('缺配音时本机语音补齐') },
+  voiceMix: { replace: msg('外挂配音替换原声'), duck: msg('压低原片环境声混入配音'), keep_ambient: msg('保留较多环境声混入配音') },
+  calibrationMode: { none: msg('零停顿全自动到底'), visual_lock: msg('先出定妆照看图确认 1 次再全自动'), bible_only: msg('筹备定调后校准 1 次再全自动'), bible_and_sample: msg('定调校准 + 试拍第 1 镜后再全自动') },
+  subtitleMode: { soft_srt: msg('合成软字幕轨 + .srt 文件'), burn_in: msg('烧录硬字幕 + .srt 文件'), srt_only: msg('仅导出外挂 .srt 字幕'), none: msg('不生成字幕') },
+  batchPolicy: { auto: msg('按模型支持自动批量/单镜'), force_single: msg('逐镜独立生成（最高可控性）'), prefer_batch: msg('优先同场景多镜并发连出') },
+  dialoguePolicy: { auto: msg('优先模型原生人声，缺口本机补音'), native_audio: msg('强制尝试视频模型原生同步人声'), tts_dub: msg('统一外挂配音音色对齐') },
+  sceneViewTemplate: { auto: msg('随剧本动态生成机位'), master_only: msg('每场仅主场景定调图'), shot_reverse: msg('主场景 + 正反打机位'), full_coverage: msg('主全景 + 正反打 + 关键特写') }
 };
 
 export const mediaUrl = id => `/api/projects/${S.project.projectId}/media/${id}/file`;
@@ -386,7 +415,7 @@ export function route() {
 
 export const go = hash => { if (location.hash !== hash) location.hash = hash; else S.render?.(); };
 
-export function confirmDialog(title, message, confirmLabel = '确定', { danger = false, cancelLabel = '取消' } = {}) {
+export function confirmDialog(title, message, confirmLabel = msg('确定'), { danger = false, cancelLabel = msg('取消') } = {}) {
   return new Promise(resolve => {
     let done = false;
     const dialog = h('dialog', {},
@@ -403,7 +432,7 @@ export function confirmDialog(title, message, confirmLabel = '确定', { danger 
   });
 }
 
-export function formDialog(title, fields, submitLabel = '确定', { closeOnBackdrop = false, extraActions = [] } = {}) {
+export function formDialog(title, fields, submitLabel = msg('确定'), { closeOnBackdrop = false, extraActions = [] } = {}) {
   return new Promise(resolve => {
     const inputs = {};
     const readValues = () => {
@@ -433,10 +462,10 @@ export function formDialog(title, fields, submitLabel = '确定', { closeOnBackd
             input.value = cur ? (cur.endsWith('；') || cur.endsWith('。') ? cur + tag : cur + '；' + tag) : tag;
             input.focus();
           } }))) : null;
-        return h('label', { class: 'field' }, h('span', { text: f.label }), input, chips);
+        return h('label', { class: 'field' }, h('span', { text: f.label, class: f.hideLabel ? 'sr-only-copy' : null }), input, chips);
       }),
       h('div', { class: 'dialog-actions' },
-        h('button', { type: 'button', text: '取消', onclick: () => { dialog.close(); } }),
+        h('button', { type: 'button', text: msg('取消'), onclick: () => { dialog.close(); } }),
         ...extraActions.map(a => h('button', {
           type: 'button', class: a.class ?? '', text: a.label,
           disabled: Boolean(a.disabled), ...(a.title ? { title: a.title } : {}),
@@ -462,7 +491,7 @@ export function heading(title, state, ...tools) {
     extras.length ? h('div', { class: 'toolbar' }, extras) : null);
 }
 
-export function moreMenu(items = [], label = '更多') {
+export function moreMenu(items = [], label = msg('更多')) {
   const clean = items.filter(Boolean);
   if (!clean.length) return null;
   return h('details', { class: 'ui-menu' },
@@ -475,9 +504,9 @@ export function episodePicker(r, episodes, tab, status = {}, { inline = false } 
   const sorted = [...nums].sort((a, b) => a - b);
   const max = Math.max(1, ...sorted);
   if (inline || sorted.length > 4) {
-    return h('label', { class: 'ep-select-wrap', 'aria-label': '选择分集' },
+    return h('label', { class: 'ep-select-wrap', 'aria-label': msg('选择分集') },
       h('select', {
-        class: 'ep-select', 'aria-label': '分集',
+        class: 'ep-select', 'aria-label': msg('分集'),
         onchange: e => {
           const val = e.target.value;
           go(`#/p/${S.project.projectId}/${tab}/${val === 'new' ? max + 1 : val}`);
@@ -486,14 +515,14 @@ export function episodePicker(r, episodes, tab, status = {}, { inline = false } 
       sorted.map(n => h('option', {
         value: String(n),
         selected: n === r.episode,
-        text: `第 ${n} 集${status[n] === 'ok' ? ' ✓' : status[n] === 'warn' ? ' •' : ''}`
+        text: msg`第 ${n} 集${status[n] === 'ok' ? ' ✓' : status[n] === 'warn' ? ' •' : ''}`
       })),
-      h('option', { value: 'new', text: `+ 新建第 ${max + 1} 集` })));
+      h('option', { value: 'new', text: msg`+ 新建第 ${max + 1} 集` })));
   }
-  return h('nav', { class: 'episodes', 'aria-label': '分集' },
+  return h('nav', { class: 'episodes', 'aria-label': msg('分集') },
     sorted.map(n => h('a', { href: `#/p/${S.project.projectId}/${tab}/${n}`, 'aria-current': n === r.episode ? 'page' : null },
-      h('span', { class: 'dot ' + (status[n] ?? '') }), `第 ${n} 集`)),
-    h('a', { href: `#/p/${S.project.projectId}/${tab}/${max + 1}` }, '+ 新一集'));
+      h('span', { class: 'dot ' + (status[n] ?? '') }), msg`第 ${n} 集`)),
+    h('a', { href: `#/p/${S.project.projectId}/${tab}/${max + 1}` }, msg('+ 新一集')));
 }
 
 function summarizeIssues(list) {
@@ -510,7 +539,7 @@ function summarizeIssues(list) {
     if (items.length <= 2) { rows.push(...items); continue; }
     const wheres = items.map(x => x.where || `#${x.seq}`).join('、');
     const shortMsg = items[0].message.replace(/：[^。]*。?/u, '（多镜同类问题）');
-    rows.push({ code, where: `${wheres} 共 ${items.length} 镜`, message: shortMsg });
+    rows.push({ code, where: msg`${wheres} 共 ${items.length} 镜`, message: shortMsg });
   }
   return [...rows, ...solo];
 }
@@ -529,15 +558,15 @@ export function warningGroups(warnings) {
 
 export function boardFixInstructions(episode, revisionId, errors, warnings, seq = null) {
   const { pending } = warningGroups(warnings);
-  const target = `第 ${episode} 集${seq == null ? '分镜' : `第 ${seq} 镜`}`;
+  const target = msg`第 ${episode} 集${seq == null ? msg('分镜') : msg`第 ${seq} 镜`}`;
   const instructions = [
-    `请读取${target}${revisionId ? `（版本 ${revisionId}）` : ''}的检查结果，逐项处理。先核对创作要求和剧本，修复后复检。核实为误报时，按本版警告编号逐条登记原句、时间码或动作依据。两次修订仍未解决，或必须改变原意时，再列出差异和可选方案请用户决定。保留已有订单，不要重新下单。`,
-    ...errors.map(x => `- [错误] ${x.where ?? ''} ${x.message}`),
-    ...pending.map(x => `- [警告${x.warningId ? ' ' + x.warningId : ''}] ${x.where ?? ''} ${x.message}`)
+    `请读取${target}${revisionId ? msg`（版本 ${revisionId}）` : ''}的检查结果，逐项处理。先核对创作要求和剧本，修复后复检。核实为误报时，按本版警告编号逐条登记原句、时间码或动作依据。两次修订仍未解决，或必须改变原意时，再列出差异和可选方案请用户决定。保留已有订单，不要重新下单。`,
+    ...errors.map(x => msg`- [错误] ${x.where ?? ''} ${x.message}`),
+    ...pending.map(x => msg`- [警告${x.warningId ? ' ' + x.warningId : ''}] ${x.where ?? ''} ${x.message}`)
   ];
   // Long boards can exceed the task text limit. The revision remains the source of truth.
   const full = instructions.join('\n');
-  return full.length <= 20000 ? full : instructions[0] + `\n共 ${errors.length} 个错误、${pending.length} 条待处理提示，请读取该版完整检查结果。`;
+  return full.length <= 20000 ? full : instructions[0] + msg`\n共 ${errors.length} 个错误、${pending.length} 条待处理提示，请读取该版完整检查结果。`;
 }
 
 export function checksBar(checks, actions = {}) {
@@ -557,20 +586,35 @@ export function checksBar(checks, actions = {}) {
       detail.replaceChildren(h('b', { text: title }), h('ul', {}, rows.map(c => h('li', {},
         h('span', { text: (c.where ? `[${c.where}] ` : '') + (c.code ? c.code + ' ' : '') + c.message }),
         list === justified ? h('p', { class: 'check-evidence' },
-          c.resolution.source ? h('span', { class: 'small muted', text: c.resolution.source === 'rule' ? '规则核验 · ' : 'Agent 核验 · ' }) : null,
+          c.resolution.source ? h('span', { class: 'small muted', text: c.resolution.source === 'rule' ? msg('规则核验 · ') : msg('Agent 核验 · ') }) : null,
           h('span', { text: c.resolution.evidence })) : null))));
     } });
     toggles.push(button);
     return button;
   };
   return h('div', { class: 'stack' },
-    h('div', { class: 'checks', role: 'group', 'aria-label': '规则检查' },
-      toggle(errors, 'bad', '错误'),
-      !errors.length && !pending.length ? h('span', { class: 'badge ok', text: '检查通过' }) : null,
-      toggle(pending, 'warn', '待处理', '待处理警告', true),
-      toggle(justified, 'ok', '已核实', '保留原安排的依据', true),
-      toggle(advisory, 'warn', '提示', '警告'),
-      actions.onFixAgent && (errors.length || pending.length) ? h('button', { type: 'button', class: 'small', text: pending.length ? '交给 Agent 处理' : '请 Agent 修复', onclick: () => actions.onFixAgent(errors, pending) }) : null,
+    h('div', { class: 'checks', role: 'group', 'aria-label': msg('规则检查') },
+      toggle(errors, 'bad', msg('错误')),
+      !errors.length && !pending.length ? h('span', { class: 'badge ok', text: msg('检查通过') }) : null,
+      toggle(pending, 'warn', msg('待处理'), msg('待处理警告'), true),
+      toggle(justified, 'ok', msg('已核实'), msg('保留原安排的依据'), true),
+      toggle(advisory, 'warn', msg('提示'), msg('警告')),
+      actions.onFixAgent && (errors.length || pending.length) ? h('button', { type: 'button', class: 'small', text: pending.length ? msg('交给 Agent 处理') : msg('请 Agent 修复'), onclick: () => actions.onFixAgent(errors, pending) }) : null,
       checks.note ? h('span', { class: 'muted small', text: checks.note }) : null),
     detail);
+}
+
+
+export function languageButton(css = 'ui-ghost-btn') {
+  const label = msg('界面语言');
+  return h('button', { type: 'button', class: css, title: label + ' · ' + languages[locale],
+    'aria-label': label, 'aria-haspopup': 'dialog', onclick: async () => {
+      const result = await formDialog(label, [
+        { name: 'lang', label, hideLabel: true, type: 'select', value: languagePreference,
+          options: [['auto', msg('跟随浏览器')], ...Object.entries(languages)] },
+        { type: 'static', text: msg('切换语言会重新载入当前页面，请先保存修改。') }
+      ], msg('应用语言'));
+      if (result?.lang && result.lang !== languagePreference) changeLanguage(result.lang);
+    }
+  }, icon('globe'));
 }

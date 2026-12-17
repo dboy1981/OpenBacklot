@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // Local style preview only. The editor never executes template or user HTML.
 import { WEB_MOTION_THEMES } from '../../packages/media/web-motion-templates.js';
 
@@ -46,8 +47,8 @@ function background(ctx, palette, w, h, glow) {
 
 function chat(ctx, spec, p, w, t, duration, opacity) {
   const messages = spec.lines?.length ? spec.lines : [
-    { sender: '对方', text: spec.title },
-    ...(spec.subtitle ? [{ sender: '我', text: spec.subtitle, side: 'right' }] : [])
+    { sender: msg('对方'), text: spec.title },
+    ...(spec.subtitle ? [{ sender: msg('我'), text: spec.subtitle, side: 'right' }] : [])
   ];
   const step = Math.min(1.1, Math.max(.42, (duration - .8) / messages.length));
   let y = w * .09;

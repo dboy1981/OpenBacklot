@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // 片场导演工作站（Unified Director Studio · M4/M5/视频精剪/遮罩返修 四合一全屏悬浮工作站）
 // 深度参考 open-ai-canvas 悬浮磨砂胶囊 + 左侧竖向工具轨 + 全画幅监视器 + 右侧属性/小影助手 + 底部多轨时间轴设计：
 // 1. 舞台 (stage)：3D 世界搭建（天气/古今城池布景/建筑/花木/组件/19骨角色）、主摄影机视锥线框、RGB 三轴 Gizmo、地面右键 A/B/C 标点与走位编排
@@ -56,11 +57,11 @@ function setChildren(el, ...kids) {
 }
 
 const RENDER_MODES = [
-  ['beauty', '实景彩模'],
-  ['clay', '素模白模'],
-  ['depth', '米制深度'],
-  ['normal', '法线通道'],
-  ['pose', '19骨姿态']
+  ['beauty', msg('实景彩模')],
+  ['clay', msg('素模白模')],
+  ['depth', msg('米制深度')],
+  ['normal', msg('法线通道')],
+  ['pose', msg('19骨姿态')]
 ];
 
 const FOCAL_PRESETS = [18, 24, 35, 50, 85, 135];
@@ -584,7 +585,7 @@ function drawStudioHudOverlay({ overlay, stageScene, renderInfo, selection, view
       ctx.fillStyle = 'rgba(103, 232, 249, 0.10)'; ctx.fill(); ctx.stroke();
     }
     ctx.font = '600 12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
-    const camText = `🎥 ${stageCameraAt(stageScene, playhead)?.name || '主摄影机'}`;
+    const camText = `🎥 ${stageCameraAt(stageScene, playhead)?.name || msg('主摄影机')}`;
     const tw = ctx.measureText(camText).width + 18;
     drawRoundedPill(ctx, camSp.x - tw / 2, camSp.y - 30, tw, 22, 7);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.94)'; ctx.fill();
@@ -696,32 +697,32 @@ function drawStage3dTimeline(canvas, stage, playhead, selection, activeVoice, sh
   const cssW = canvas.clientWidth || 960;
   const dur = Math.max(0.5, Number(stage.duration) || 5);
   const camera = stageCameraAt(stage, playhead);
-  const cameraName = camera?.name || '主摄影机';
+  const cameraName = camera?.name || msg('主摄影机');
   const rows = [
-    { kind: 'master', id: 'master', icon: '◆', label: '镜头总轨', clipText: `${stage.title?.split('·').pop()?.trim() || '当前镜头'} · ${dur.toFixed(2)}s`, tint: '#dbeafe', textCol: '#1e3a8a', keys: [0, dur] },
-    { kind: 'cut', id: 'cut', icon: '▤', label: '机位切换', clipText: '', tint: '#e0e7ff', textCol: '#312e81', frames: stage.cameraCuts },
-    { kind: 'camera', id: 'main_camera', icon: '◎', label: cameraName, clipText: `${Math.round(evaluateStageCameraAt(stage, playhead).focalLength)}mm · ${(camera?.moves || []).map(m => STAGE_CAMERA_TECHNIQUES[m.technique]?.label || m.technique).join('+') || '机位参数'}`, tint: '#e0f2fe', textCol: '#0c4a6e', frames: camera?.keyframes }
+    { kind: 'master', id: 'master', icon: '◆', label: msg('镜头总轨'), clipText: `${stage.title?.split('·').pop()?.trim() || msg('当前镜头')} · ${dur.toFixed(2)}s`, tint: '#dbeafe', textCol: '#1e3a8a', keys: [0, dur] },
+    { kind: 'cut', id: 'cut', icon: '▤', label: msg('机位切换'), clipText: '', tint: '#e0e7ff', textCol: '#312e81', frames: stage.cameraCuts },
+    { kind: 'camera', id: 'main_camera', icon: '◎', label: cameraName, clipText: `${Math.round(evaluateStageCameraAt(stage, playhead).focalLength)}mm · ${(camera?.moves || []).map(m => STAGE_CAMERA_TECHNIQUES[m.technique]?.label || m.technique).join('+') || msg('机位参数')}`, tint: '#e0f2fe', textCol: '#0c4a6e', frames: camera?.keyframes }
   ];
   for (const act of stage.actors || []) {
     const pts = act.motionPath?.points || [];
     const moveEnd = Number(act.motionPath?.duration) > 0 ? Math.min(dur, Number(act.motionPath.duration)) : dur;
     rows.push({
       kind: 'actor', id: act.id, icon: '›', label: act.name,
-      clipText: pts.length >= 2 ? `${STAGE_MANNEQUIN_POSES[act.pose]?.label || '移动'} · ${pts.length} 关键点 (0 → ${moveEnd.toFixed(1)}s)` : `${STAGE_MANNEQUIN_POSES[act.pose]?.label || '站立'} · 静态站位`,
+      clipText: pts.length >= 2 ? msg`${STAGE_MANNEQUIN_POSES[act.pose]?.label || msg('移动')} · ${pts.length} 关键点 (0 → ${moveEnd.toFixed(1)}s)` : msg`${STAGE_MANNEQUIN_POSES[act.pose]?.label || msg('站立')} · 静态站位`,
       tint: pts.length >= 2 ? '#dcfce7' : '#f1f5f9', textCol: '#14532d', spanEnd: pts.length >= 2 ? moveEnd : dur,
       frames: act.keyframes
     });
   }
   if (activeVoice || shotMeta?.line) {
     rows.push({
-      kind: 'voice', id: 'voice_ref', icon: '🎙', label: shotMeta?.speaker ? `${shotMeta.speaker}配音` : '对白参考轨',
-      clipText: activeVoice ? `已同步配音 v${activeVoice.number} · ${activeVoice.inputs?.text || '外部配音'}` : `台词参考：${shotMeta?.line || ''}`,
+      kind: 'voice', id: 'voice_ref', icon: '🎙', label: shotMeta?.speaker ? msg`${shotMeta.speaker}配音` : msg('对白参考轨'),
+      clipText: activeVoice ? msg`已同步配音 v${activeVoice.number} · ${activeVoice.inputs?.text || msg('外部配音')}` : msg`台词参考：${shotMeta?.line || ''}`,
       tint: '#fef3c7', textCol: '#92400e', keys: [0]
     });
   }
   for (const prop of stage.props || []) {
     rows.push({
-      kind: 'prop', id: prop.id, icon: '▫', label: prop.name || STAGE_PROP_CATALOG[prop.catalogId]?.label || '布景组件',
+      kind: 'prop', id: prop.id, icon: '▫', label: prop.name || STAGE_PROP_CATALOG[prop.catalogId]?.label || msg('布景组件'),
       clipText: `${STAGE_PROP_CATALOG[prop.catalogId]?.label || prop.catalogId}`, tint: '#f8fafc', textCol: textCol, frames: prop.keyframes
     });
   }
@@ -739,7 +740,7 @@ function drawStage3dTimeline(canvas, stage, playhead, selection, activeVoice, sh
 
   ctx.fillStyle = bg; ctx.fillRect(0, 0, cssW, cssH);
   ctx.fillStyle = rulerBg; ctx.fillRect(0, 0, labelColW, cssH);
-  ctx.fillStyle = mutedCol; ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'; ctx.fillText('轨道', 14, 16);
+  ctx.fillStyle = mutedCol; ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif'; ctx.fillText(msg('轨道'), 14, 16);
   ctx.strokeStyle = lineCol; ctx.beginPath(); ctx.moveTo(0, headerH); ctx.lineTo(cssW, headerH); ctx.stroke();
 
   const stepSec = dur <= 6 ? 1 : dur <= 15 ? 2 : 5;
@@ -771,10 +772,10 @@ function drawStage3dTimeline(canvas, stage, playhead, selection, activeVoice, sh
         const x = timeToX(t), w = timeToX(starts[i + 1] ?? dur) - x;
         ctx.save(); ctx.beginPath(); ctx.rect(x, y + 4, w, rowH - 8); ctx.clip();
         if (i % 2) { ctx.fillStyle = dark ? '#393d50' : '#c7d2fe'; ctx.fillRect(x, y + 4, w, rowH - 8); }
-        ctx.fillStyle = dark ? textCol : r.textCol; ctx.fillText(stageCameraAt(stage, t)?.name || '主摄影机', x + 9, y + 17.5); ctx.restore();
+        ctx.fillStyle = dark ? textCol : r.textCol; ctx.fillText(stageCameraAt(stage, t)?.name || msg('主摄影机'), x + 9, y + 17.5); ctx.restore();
       });
     } else {
-      ctx.fillText(r.frames?.length ? `${r.frames.length} 关键帧 · 拖动菱形改时` : r.clipText.slice(0, 52), bx + 8, y + 17.5);
+      ctx.fillText(r.frames?.length ? msg`${r.frames.length} 关键帧 · 拖动菱形改时` : r.clipText.slice(0, 52), bx + 8, y + 17.5);
     }
     for (const kt of r.frames?.map(k => k.time) || r.keys || []) {
       const kx = timeToX(kt), ky = y + rowH / 2;
@@ -860,7 +861,7 @@ export function openStageEditorDialog({
   // 角色试音与配音状态
   const defaultVoiceState = () => ({
     subPanel: 'cast', // 'cast' | 'line' | 'lipsync' | 'foley'
-    character: shotMeta.speaker || stage.actors?.[0]?.name || projectCharacters?.[0] || '主角',
+    character: shotMeta.speaker || stage.actors?.[0]?.name || projectCharacters?.[0] || msg('主角'),
     presetId: 'aloof_heroine',
     auditionText: '',
     dialogueText: shotMeta.line || '',
@@ -948,11 +949,11 @@ export function openStageEditorDialog({
   const pipGlCanvas = h('canvas', { width: 234, height: 416, class: 'st-pip-gl-canvas' });
   const pipHudCanvas = h('canvas', { width: 234, height: 416, class: 'st-pip-hud-canvas' });
   const pipPipe = initWebGLPipeline(pipGlCanvas);
-  const pipTitleLabel = h('span', { class: 'st-pip-title', text: '主摄影机 · 9:16' });
+  const pipTitleLabel = h('span', { class: 'st-pip-title', text: msg('主摄影机 · 9:16') });
   const pipWrap = h('aside', { class: 'st-pip-monitor' },
     h('div', { class: 'st-pip-head' }, pipTitleLabel,
       h('div', { class: 'row' },
-        h('button', { type: 'button', class: 'st-mini-btn', text: '切主屏', onclick: () => { mainViewMode = mainViewMode === 'camera' ? 'orbit' : 'camera'; syncChrome(); repaintAll(); } }),
+        h('button', { type: 'button', class: 'st-mini-btn', text: msg('切主屏'), onclick: () => { mainViewMode = mainViewMode === 'camera' ? 'orbit' : 'camera'; syncChrome(); repaintAll(); } }),
         h('button', { type: 'button', class: 'st-mini-btn', text: '×', onclick: () => { showSecondScreen = false; syncChrome(); } }))),
     h('div', { class: 'st-pip-stage' }, pipGlCanvas, pipHudCanvas));
 
@@ -960,7 +961,7 @@ export function openStageEditorDialog({
   const primaryVideoEl = h('video', { class: 'st-theater-video', playsinline: true, preload: 'auto' });
   const spliceVideoEl = h('video', { class: 'st-theater-video st-splice-source', playsinline: true, preload: 'auto', hidden: true });
   const compareVideoEl = h('video', { class: 'st-theater-video', playsinline: true, preload: 'auto', muted: true, hidden: true });
-  const fallbackPosterImg = h('img', { class: 'st-theater-poster', alt: '镜头画面参考', hidden: true });
+  const fallbackPosterImg = h('img', { class: 'st-theater-poster', alt: msg('镜头画面参考'), hidden: true });
   const emptyMediaBanner = h('div', { class: 'st-empty-media-card stack', hidden: true });
   const voiceVisCanvas = h('canvas', { width: 560, height: 86, class: 'st-voice-vis-canvas', hidden: true });
   const auditionAudioEl = new Audio();
@@ -1060,7 +1061,7 @@ export function openStageEditorDialog({
     audio.play().catch(err => {
       if (err.name === 'AbortError' || id !== loadedVoiceId || !dialog.open) return;
       voicePlayBlocked = true;
-      toast('配音播放失败，请暂停后再试或切回原声。');
+      toast(msg('配音播放失败，请暂停后再试或切回原声。'));
     });
   }
 
@@ -1090,20 +1091,20 @@ export function openStageEditorDialog({
     };
     return h('div', { class: 'st-prop-card stack' },
       h('div', { class: 'row between' },
-        h('b', { text: '同步对听' }),
-        h('button', { type: 'button', class: 'st-mini-btn', text: '从头试听', disabled: !active && !activeVideoObj(),
+        h('b', { text: msg('同步对听') }),
+        h('button', { type: 'button', class: 'st-mini-btn', text: msg('从头试听'), disabled: !active && !activeVideoObj(),
           onclick: () => selectVoicePreview(active?.id || 'original', true) })),
       h('div', { class: 'st-chip-wrap' },
-        monitorButton('原声', 'original', !activeVideoObj()),
-        monitorButton(accepted ? `已采纳 v${accepted.number}` : '已采纳', accepted?.id, !accepted),
-        monitorButton(candidate ? `候选 v${candidate.number}` : '候选', candidate?.id, !candidate)),
-      h('span', { class: 'small muted', text: active ? `正在对听 v${active.number} · ${active.inputs?.voice || '导入配音'}。切换保留播放位置，不更改采纳结果。`
-        : activeVideoObj() ? '当前对听视频原声，切换不会更改采纳结果。' : '暂无视频，可先合成配音试听。' }));
+        monitorButton(msg('原声'), 'original', !activeVideoObj()),
+        monitorButton(accepted ? msg`已采纳 v${accepted.number}` : msg('已采纳'), accepted?.id, !accepted),
+        monitorButton(candidate ? msg`候选 v${candidate.number}` : msg('候选'), candidate?.id, !candidate)),
+      h('span', { class: 'small muted', text: active ? msg`正在对听 v${active.number} · ${active.inputs?.voice || msg('导入配音')}。切换保留播放位置，不更改采纳结果。`
+        : activeVideoObj() ? msg('当前对听视频原声，切换不会更改采纳结果。') : msg('暂无视频，可先合成配音试听。') }));
   }
 
   function voiceAdjustmentControls() {
     const slider = (key, label, min, max, step, unit, fallback) => {
-      const current = () => voiceState[key] === '' ? '自动' : voiceState[key] + unit;
+      const current = () => voiceState[key] === '' ? msg('自动') : voiceState[key] + unit;
       const readout = h('output', { class: 'small', text: current() });
       const input = h('input', { type: 'range', min, max, step, 'aria-label': label,
         value: String(voiceState[key] === '' ? fallback : voiceState[key]) });
@@ -1118,15 +1119,15 @@ export function openStageEditorDialog({
     };
     return h('div', { class: 'stack' },
       h('div', { class: 'row between' },
-        h('b', { class: 'small', text: '生成参数' }),
-        h('button', { type: 'button', class: 'st-mini-btn', text: '恢复自动', onclick: () => {
+        h('b', { class: 'small', text: msg('生成参数') }),
+        h('button', { type: 'button', class: 'st-mini-btn', text: msg('恢复自动'), onclick: () => {
           Object.assign(voiceState, { speed: '', pauseBeforeMs: '', gainDb: 0 });
           recordDraft('voice'); syncChrome();
         } })),
-      slider('speed', '语速', 0.5, 2, 0.01, '×', voiceDirection.speed || 1),
-      slider('pauseBeforeMs', '起句停顿', 0, 3000, 10, ' ms', voiceDirection.pauseBeforeMs ?? 120),
-      slider('gainDb', '音量', -24, 12, 0.5, ' dB', 0),
-      h('span', { class: 'muted small', text: '自动值跟随台词情绪，调节后在下一版配音中生效。' }));
+      slider('speed', msg('语速'), 0.5, 2, 0.01, '×', voiceDirection.speed || 1),
+      slider('pauseBeforeMs', msg('起句停顿'), 0, 3000, 10, ' ms', voiceDirection.pauseBeforeMs ?? 120),
+      slider('gainDb', msg('音量'), -24, 12, 0.5, ' dB', 0),
+      h('span', { class: 'muted small', text: msg('自动值跟随台词情绪，调节后在下一版配音中生效。') }));
   }
   function useSplice() { return workspace === 'edit' && editDraft.spliceEnabled && editDraft.skipPreview && !!endingVideo(); }
   function previewAt(t) {
@@ -1163,7 +1164,7 @@ export function openStageEditorDialog({
     el.play().catch(err => {
       if (err.name !== 'AbortError' && playing && el === previewAt(playhead).el) {
         stopAllPlayback();
-        toast('无法播放当前素材，请检查视频格式或重新加载');
+        toast(msg('无法播放当前素材，请检查视频格式或重新加载'));
       }
     });
   }
@@ -1191,7 +1192,7 @@ export function openStageEditorDialog({
       shotMediaData = data;
     } catch (err) {
       if (stale()) return;
-      toast('读取本镜素材失败：' + err.message);
+      toast(msg('读取本镜素材失败：') + err.message);
       if (shotMediaData) return;
     }
     const vid = activeVideoObj();
@@ -1226,11 +1227,11 @@ export function openStageEditorDialog({
         fallbackPosterImg.hidden = true;
         emptyMediaBanner.hidden = false;
         setChildren(emptyMediaBanner,
-          h('b', { text: `镜头 ${currentSeq} 尚未生成实拍视频` }),
-          h('p', { class: 'muted small', text: '您可以先切到「舞台」摆好机位导出白模，或点击下方按钮直接让 Agent 生成本镜视频；也可切到「试音」提前试听角色配音。' }),
+          h('b', { text: msg`镜头 ${currentSeq} 尚未生成实拍视频` }),
+          h('p', { class: 'muted small', text: msg('您可以先切到「舞台」摆好机位导出白模，或点击下方按钮直接让 Agent 生成本镜视频；也可切到「试音」提前试听角色配音。') }),
           h('div', { class: 'row' },
-            h('button', { type: 'button', class: 'st-chip-pill', text: '← 去 3D 舞台摆机位', onclick: () => switchWorkspace('stage') }),
-            h('button', { type: 'button', class: 'st-primary-pill-btn', text: '+ 派发 Agent 生成本镜视频', onclick: () => dispatchShotGeneration('video') }))
+            h('button', { type: 'button', class: 'st-chip-pill', text: msg('← 去 3D 舞台摆机位'), onclick: () => switchWorkspace('stage') }),
+            h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('+ 派发 Agent 生成本镜视频'), onclick: () => dispatchShotGeneration('video') }))
         );
       }
     }
@@ -1276,7 +1277,7 @@ export function openStageEditorDialog({
           operationId: opId()
         }
       });
-      toast(repairId ? '已向宿主 Agent 派发局部遮罩返修任务' : `已向宿主 Agent 派发本镜${useKind === 'video' ? '视频' : '首帧'}生成任务`);
+      toast(repairId ? msg('已向宿主 Agent 派发局部遮罩返修任务') : msg`已向宿主 Agent 派发本镜${useKind === 'video' ? msg('视频') : msg('首帧')}生成任务`);
       onUpdated?.();
     } catch (err) {
       toast(err.message || String(err));
@@ -1322,7 +1323,7 @@ export function openStageEditorDialog({
       entry.hydrated = true;
       entry.base = entry.stack[0] = JSON.stringify({ at, strokes: frame.strokes || [], prompt: frame.prompt || '' });
       Object.assign(maskState, book.read(entry)); syncChrome(); repaintAll();
-    } catch (err) { if (entry === entries.mask) toast('读取本帧笔迹失败：' + err.message); }
+    } catch (err) { if (entry === entries.mask) toast(msg('读取本帧笔迹失败：') + err.message); }
     finally { entry.loading = false; }
   }
   const maskTracker = createMaskTracker({
@@ -1353,18 +1354,18 @@ export function openStageEditorDialog({
       if (end-start < 0.05 || end-start > duration-0.15 || start < editDraft.headCut ||
         end > duration-editDraft.tailCut || editDraft.cutRanges.some(c => start < c.end && end > c.start) ||
         (editDraft.spliceEnabled && end > editDraft.spliceCutSeconds))
-        return toast('请缩短区间，避开已裁切或拼镜的片段，并保留可播放内容');
+        return toast(msg('请缩短区间，避开已裁切或拼镜的片段，并保留可播放内容'));
       editDraft.cutRanges.push({start,end});
       editDraft.skipPreview = true; recordDraft('edit');
       switchWorkspace('edit'); seekMediaOrStage(Math.max(0,start-0.6));
-      toast('已加入剪辑草稿，可试播或撤销，原视频保持不变');
+      toast(msg('已加入剪辑草稿，可试播或撤销，原视频保持不变'));
     }
   });
   function maskFrameList() {
     const prefix = keyFor('mask', activeSource, 0).slice(0, -2);
     const times = [...new Set([...book.frames(prefix), ...savedFrames])].sort((a, b) => a-b);
     if (!times.length) return null;
-    return h('div', { class: 'st-chip-wrap st-mask-frame-list' }, h('b', { class: 'small', text: '已标注帧' }),
+    return h('div', { class: 'st-chip-wrap st-mask-frame-list' }, h('b', { class: 'small', text: msg('已标注帧') }),
       times.map(t => h('button', { type: 'button', class: 'st-chip-pill' + (maskState.at === t ? ' active' : ''),
         text: t.toFixed(3) + 's', onclick: () => seekMediaOrStage(t) })));
   }
@@ -1377,7 +1378,7 @@ export function openStageEditorDialog({
       savedFrames = frames; maskTracker.setTracks(tracks);
       hydrateMaskFrame();
       if (workspace === 'mask') renderInspectorContent();
-    } catch (err) { if (ticket === maskListRequest && workspace === 'mask') toast('读取已标注帧失败：' + err.message); }
+    } catch (err) { if (ticket === maskListRequest && workspace === 'mask') toast(msg('读取已标注帧失败：') + err.message); }
   }
   function restoreSourceDrafts(source, altVid) {
     if (loadedShot === currentShotId && activeSource === source) return;
@@ -1392,8 +1393,8 @@ export function openStageEditorDialog({
   function updateDraftButtons() {
     const e = entries[workspace];
     const failed = book.failed();
-    saveStateSpan.textContent = failed ? '未保存 · 重试' : e && e.stack[e.index] !== e.base ? '草稿已存' : '无修改';
-    saveStateSpan.title = failed ? '本机存储失败，点击重试' : '草稿仅保存在当前浏览器。回写或采纳后才应用到作品';
+    saveStateSpan.textContent = failed ? msg('未保存 · 重试') : e && e.stack[e.index] !== e.base ? msg('草稿已存') : msg('无修改');
+    saveStateSpan.title = failed ? msg('本机存储失败，点击重试') : msg('草稿仅保存在当前浏览器。回写或采纳后才应用到作品');
     saveStateSpan.classList.toggle('dirty', failed);
     undoBtn.disabled = !e || e.index === 0;
     redoBtn.disabled = !e || e.index === e.stack.length - 1;
@@ -1413,7 +1414,7 @@ export function openStageEditorDialog({
     syncChrome();
   }
   function restoreHistory(delta) {
-    if (workspace === 'mask' && maskTracker.pending()) return toast('请先保存或取消跟踪预览');
+    if (workspace === 'mask' && maskTracker.pending()) return toast(msg('请先保存或取消跟踪预览'));
     const entry = entries[workspace];
     if (!entry) return;
     const snapshot = book.move(entry, delta);
@@ -1434,7 +1435,7 @@ export function openStageEditorDialog({
     syncChrome();
   }
   function canLeave() {
-    return book.retry() || window.confirm('草稿未能保存到本机。现在关闭将丢失未保存的修改，仍要关闭吗？');
+    return book.retry() || window.confirm(msg('草稿未能保存到本机。现在关闭将丢失未保存的修改，仍要关闭吗？'));
   }
 
   function nextMarkerLabel() {
@@ -1459,18 +1460,18 @@ export function openStageEditorDialog({
   }
 
   // ── 顶栏三组悬浮胶囊（左上跨镜切换+撤销，居中四合一工作区切换，右上上下文主动作） ──
-  const saveStateSpan = h('button', { type: 'button', class: 'st-save-status', text: '无修改', onclick: () => {
-    if (book.failed()) { toast(book.retry() ? '草稿已重新保存' : '存储空间不足，草稿仍在当前窗口，请勿关闭'); updateDraftButtons(); }
-    else toast('草稿保存在当前浏览器，回写或采纳后才应用到作品');
+  const saveStateSpan = h('button', { type: 'button', class: 'st-save-status', text: msg('无修改'), onclick: () => {
+    if (book.failed()) { toast(book.retry() ? msg('草稿已重新保存') : msg('存储空间不足，草稿仍在当前窗口，请勿关闭')); updateDraftButtons(); }
+    else toast(msg('草稿保存在当前浏览器，回写或采纳后才应用到作品'));
   } });
-  const undoBtn = h('button', { type: 'button', class: 'st-icon-btn', title: '撤销 (Cmd/Ctrl+Z)', onclick: undo }, icon('undo'));
-  const redoBtn = h('button', { type: 'button', class: 'st-icon-btn', title: '重做', onclick: redo }, icon('redo'));
+  const undoBtn = h('button', { type: 'button', class: 'st-icon-btn', title: msg('撤销 (Cmd/Ctrl+Z)'), onclick: undo }, icon('undo'));
+  const redoBtn = h('button', { type: 'button', class: 'st-icon-btn', title: msg('重做'), onclick: redo }, icon('redo'));
 
   const shotChoices = episodeShots.length ? episodeShots : [{ seq: currentSeq, id: currentShotId, scene: stage.sceneName || '' }];
-  const topShotSelect = h('select', { class: 'st-shot-select', title: '无缝切换本集镜头' },
-    shotChoices.map(s => h('option', { value: String(s.seq), selected: Number(s.seq) === currentSeq, text: `镜头 ${s.seq}${s.scene ? ' · ' + s.scene : ''}` })));
+  const topShotSelect = h('select', { class: 'st-shot-select', title: msg('无缝切换本集镜头') },
+    shotChoices.map(s => h('option', { value: String(s.seq), selected: Number(s.seq) === currentSeq, text: msg`镜头 ${s.seq}${s.scene ? ' · ' + s.scene : ''}` })));
   const timelineShotSelect = h('select', { class: 'st-tl-shot-select' },
-    shotChoices.map(s => h('option', { value: String(s.seq), selected: Number(s.seq) === currentSeq, text: `${s.seq}. 镜头 ${s.seq}${s.scene ? ' · ' + s.scene : ''}` })));
+    shotChoices.map(s => h('option', { value: String(s.seq), selected: Number(s.seq) === currentSeq, text: msg`${s.seq}. 镜头 ${s.seq}${s.scene ? ' · ' + s.scene : ''}` })));
 
   async function switchEpisodeShot(targetSeq) {
     const nextSeq = Number(targetSeq);
@@ -1507,7 +1508,7 @@ export function openStageEditorDialog({
       await refreshShotMedia();
       if (ticket === shotLoad) {
         onShotChange?.(currentSeq);
-        if (!embedded) toast(`已切换至第 ${currentSeq} 镜`);
+        if (!embedded) toast(msg`已切换至第 ${currentSeq} 镜`);
       }
     } catch (err) {
       if (ticket !== shotLoad) return;
@@ -1528,10 +1529,10 @@ export function openStageEditorDialog({
   }
   const close = () => { if (canLeave()) { stopAllPlayback(); dialog.close(); } };
 
-  const mobileInspector = h('button', { class: 'st-mobile-inspector', type: 'button', text: '属性',
+  const mobileInspector = h('button', { class: 'st-mobile-inspector', type: 'button', text: msg('属性'),
     onclick: () => { showInspector = !showInspector; syncChrome(); repaintAll(); } });
   const topLeftPill = h('div', { class: 'st-pill st-top-left' },
-    embedded ? null : h('button', { type: 'button', class: 'st-icon-btn', title: '关闭导演工作站', text: '×', onclick: close }),
+    embedded ? null : h('button', { type: 'button', class: 'st-icon-btn', title: msg('关闭导演工作站'), text: '×', onclick: close }),
     embedded ? null : topShotSelect,
     embedded ? null : h('span', { class: 'st-divider' }),
     undoBtn, redoBtn, saveStateSpan, mobileInspector);
@@ -1565,10 +1566,10 @@ export function openStageEditorDialog({
 
   const wsTabsBar = h('div', { class: 'st-seg-group' },
     ...[
-      ['stage', '舞台 · 走位'],
-      ['voice', '试音 · 配音'],
-      ['edit', '剪辑 · 精修'],
-      ['mask', '返修 · 遮罩']
+      ['stage', msg('舞台 · 走位')],
+      ['voice', msg('试音 · 配音')],
+      ['edit', msg('剪辑 · 精修')],
+      ['mask', msg('返修 · 遮罩')]
     ].map(([k, lbl]) => {
       const b = h('button', { type: 'button', class: 'st-seg-btn', text: lbl, onclick: () => switchWorkspace(k) });
       wsTabButtons.set(k, b);
@@ -1591,7 +1592,7 @@ export function openStageEditorDialog({
     if (bindToCast || attachAsSample) bindingInProgress = true;
     const request = ++voiceRequest;
     const shotId = currentShotId;
-    const charName = voiceState.character || '主角';
+    const charName = voiceState.character || msg('主角');
     const presetId = voiceState.presetId;
     stopAllPlayback();
     try {
@@ -1604,7 +1605,7 @@ export function openStageEditorDialog({
       if (bindToCast || attachAsSample) {
         onUpdated?.(res);
         syncChrome();
-        toast(bindToCast ? `已为「${charName}」绑定 ${res.voice}` : `已保存「${charName}」的声音样本候选`);
+        toast(bindToCast ? msg`已为「${charName}」绑定 ${res.voice}` : msg`已保存「${charName}」的声音样本候选`);
         return;
       }
       if (request !== voiceRequest || workspace !== 'voice' || charName !== voiceState.character || presetId !== voiceState.presetId || playing) return;
@@ -1612,7 +1613,7 @@ export function openStageEditorDialog({
       voiceState.auditionProgress = 0;
       auditionAudioEl.src = res.dataUrl;
       await auditionAudioEl.play();
-      toast(`试听「${charName}」· ${res.voice}，角色绑定未改变`);
+      toast(msg`试听「${charName}」· ${res.voice}，角色绑定未改变`);
     } catch (err) {
       if (dialog.open && currentShotId === shotId && request === voiceRequest && err.name !== 'AbortError') toast(err.message || String(err));
     } finally {
@@ -1622,14 +1623,14 @@ export function openStageEditorDialog({
 
   async function synthesizeShotDialogueVoice() {
     const line = voiceState.dialogueText.trim() || shotMeta.line?.trim();
-    if (!line) return toast('请先输入本镜要朗读的台词内容');
+    if (!line) return toast(msg('请先输入本镜要朗读的台词内容'));
     const shotId = currentShotId;
     const request = ++voiceRender;
     const valid = () => dialog.open && currentShotId === shotId && request === voiceRender;
     ++voiceRequest;
     stopAllPlayback();
     try {
-      toast('正在按情绪韵律合成配音候选…');
+      toast(msg('正在按情绪韵律合成配音候选…'));
       const res = await api(`/projects/${projectId}/voice`, {
         method: 'POST',
         body: { episode, shot: shotId, text: line, force: true, operationId: opId(),
@@ -1638,13 +1639,13 @@ export function openStageEditorDialog({
           gainDb: Number(voiceState.gainDb) }
       });
       if (!valid()) return;
-      if (!res.media?.id) throw new Error('未获得配音版本，请重新加载音轨。');
+      if (!res.media?.id) throw new Error(msg('未获得配音版本，请重新加载音轨。'));
       await refreshShotMedia();
       if (!valid()) return;
       const vox = voiceVersions().find(v => v.id === res.media.id);
-      if (!vox) throw new Error('配音已生成，音轨列表尚未更新，请重新打开本镜。');
+      if (!vox) throw new Error(msg('配音已生成，音轨列表尚未更新，请重新打开本镜。'));
       if (workspace === 'voice') selectVoicePreview(vox.id, true);
-      toast(`${res.duplicate ? '已找到相同' : '已生成'}配音 v${vox.number}${res.warning ? ' · ' + res.warning : ''}`);
+      toast(msg`${res.duplicate ? msg('已找到相同') : msg('已生成')}配音 v${vox.number}${res.warning ? ' · ' + res.warning : ''}`);
       onUpdated?.(res);
     } catch (err) { if (valid()) toast(err.message || String(err)); }
   }
@@ -1659,7 +1660,7 @@ export function openStageEditorDialog({
       });
       if (!dialog.open || currentShotId !== decisionShot) return;
       onVoiceDecision(mediaItem, verdict);
-      toast(verdict === 'approve' ? `已采纳第 ${mediaItem.number} 版` : verdict === 'clear' ? '已恢复原声' : `已退回第 ${mediaItem.number} 版`);
+      toast(verdict === 'approve' ? msg`已采纳第 ${mediaItem.number} 版` : verdict === 'clear' ? msg('已恢复原声') : msg`已退回第 ${mediaItem.number} 版`);
       await refreshShotMedia();
       onUpdated?.();
     } catch (err) { toast(err.message || String(err)); }
@@ -1667,43 +1668,43 @@ export function openStageEditorDialog({
 
   async function runAutoTrimDetect() {
     const vid = activeVideoObj();
-    if (!vid) return toast('当前没有可检测的视频版本');
+    if (!vid) return toast(msg('当前没有可检测的视频版本'));
     try {
-      toast('正在用 FFmpeg 检测首尾黑帧、冻帧与色差漂移…');
+      toast(msg('正在用 FFmpeg 检测首尾黑帧、冻帧与色差漂移…'));
       const insp = await api(`/projects/${projectId}/review`, { method: 'POST', body: { mediaId: vid.id } });
       if (vid.id !== activeVideoId || !dialog.open) return;
       const sug = insp?.suggestedLocalRepair;
       if (!sug || (!sug.headCut && !sug.tailCut && !sug.colorAnchor)) {
-        return toast('首尾画面干净连贯，未检出需要裁切的黑帧或冻帧');
+        return toast(msg('首尾画面干净连贯，未检出需要裁切的黑帧或冻帧'));
       }
       if (sug.headCut) editDraft.headCut = Number(sug.headCut);
       if (sug.tailCut) editDraft.tailCut = Number(sug.tailCut);
       if (sug.colorAnchor) editDraft.colorAnchor = true;
       syncChrome();
       repaintAll();
-      toast(`已自动填入微创修补建议（去头 ${editDraft.headCut}s · 去尾 ${editDraft.tailCut}s${editDraft.colorAnchor ? ' · 尾端拉色' : ''}）`);
+      toast(msg`已自动填入微创修补建议（去头 ${editDraft.headCut}s · 去尾 ${editDraft.tailCut}s${editDraft.colorAnchor ? msg(' · 尾端拉色') : ''}）`);
     } catch (err) { toast(err.message || String(err)); }
   }
 
   async function exportEditedVideoVersion() {
     const vid = activeVideoObj();
-    if (!vid) return toast('本镜尚无视频可剪辑');
+    if (!vid) return toast(msg('本镜尚无视频可剪辑'));
     if (exportPending) return;
     const context = entries.edit;
     const sourceState = JSON.stringify(editDraft);
     try {
       const operations = editRequest(editDraft, endingVideo());
-      if (!Object.keys(operations).length) return toast('请先设置裁切、删段、拼镜、变速或调色');
+      if (!Object.keys(operations).length) return toast(msg('请先设置裁切、删段、拼镜、变速或调色'));
       exportPending = true;
       stopAllPlayback();
-      toast(operations.spliceTakes ? `正在拼接 v${vid.number} 和 v${endingVideo().number} 并应用剪辑参数…` : '正在生成剪辑候选…');
+      toast(operations.spliceTakes ? msg`正在拼接 v${vid.number} 和 v${endingVideo().number} 并应用剪辑参数…` : msg('正在生成剪辑候选…'));
       const res = await api(`/projects/${projectId}/media/${vid.id}/repair-local`, {
         method: 'POST', body: { ...operations, keepCandidate: true, operationId: opId() }
       });
       if (dialog.open && context === entries.edit && sourceState === JSON.stringify(editDraft)) {
         if (res.media?.id) { playhead = 0; await useVideoSource(res.media.id); }
         else await refreshShotMedia();
-        toast(`已生成第 ${res.media?.number ?? '新'} 版候选，原版和草稿已保留`);
+        toast(msg`已生成第 ${res.media?.number ?? msg('新')} 版候选，原版和草稿已保留`);
       }
       onUpdated?.(res);
     } catch (err) { toast(err.message || String(err)); }
@@ -1713,14 +1714,14 @@ export function openStageEditorDialog({
   async function saveMaskAndOptionallyDispatch(dispatchToAgent = false) {
     const targetMedia = maskSource();
     if (maskSaving) return;
-    if (maskTracker.pending()) return toast('请先保存或取消跟踪预览');
+    if (maskTracker.pending()) return toast(msg('请先保存或取消跟踪预览'));
     const track = maskTracker.currentTrack();
     const context = entries.mask;
     const mark = maskState.at, prompt = maskState.prompt.trim();
-    if (!targetMedia) return toast('请先生成至少一版视频或首帧，再使用局部遮罩返修');
-    if (!maskState.strokes.length) return toast('请先在画面上涂抹需要局部重绘的区域或绘制运镜箭头');
+    if (!targetMedia) return toast(msg('请先生成至少一版视频或首帧，再使用局部遮罩返修'));
+    if (!maskState.strokes.length) return toast(msg('请先在画面上涂抹需要局部重绘的区域或绘制运镜箭头'));
     try {
-      if (!maskFrameReady()) return toast('底片还在定位，请等画面载入后再保存');
+      if (!maskFrameReady()) return toast(msg('底片还在定位，请等画面载入后再保存'));
       maskSaving = true;
       const hasInpaint = maskState.strokes.some(s => s.kind === 'inpaint' || s.kind === 'note_box');
       const maskBase64 = hasInpaint ? exportBinaryInpaintMaskBase64(maskCanvas.width, maskCanvas.height, maskState.strokes) : null;
@@ -1737,18 +1738,18 @@ export function openStageEditorDialog({
         }
       });
       if (context !== entries.mask || !dialog.open || workspace !== 'mask') {
-        if (dialog.open) toast('已保存原帧标注。底片或位置已切换，未派发返修');
+        if (dialog.open) toast(msg('已保存原帧标注。底片或位置已切换，未派发返修'));
         return;
       }
       if (!savedFrames.includes(mark)) savedFrames.push(mark);
       syncChrome();
-      toast(`已保存 v${targetMedia.number} · ${mark.toFixed(3)}s 标注`);
+      toast(msg`已保存 v${targetMedia.number} · ${mark.toFixed(3)}s 标注`);
       if (dispatchToAgent) {
         const versions = targetMedia.kind === 'image' ? firstFrameVersions() : videoVersions();
         if (versions.at(-1)?.id !== targetMedia.id || !['candidate','rejected'].includes(targetMedia.state))
-          return toast('标注已保存。仅最新待审或退回版可派发返修，请切换底片');
+          return toast(msg('标注已保存。仅最新待审或退回版可派发返修，请切换底片'));
         if (targetMedia.state === 'candidate') {
-          const text = (prompt || '按当前帧的画面标注返修').slice(0, 600);
+          const text = (prompt || msg('按当前帧的画面标注返修')).slice(0, 600);
           const notes = shotMediaData.notes ||= [];
           if (!notes.some(n => n.mediaId === targetMedia.id && !n.resolved && n.at === mark && n.text === text)) {
             const result = await api(`/projects/${projectId}/media/${targetMedia.id}/notes`, {
@@ -1758,7 +1759,7 @@ export function openStageEditorDialog({
           }
           if (context !== entries.mask || !dialog.open || workspace !== 'mask') return;
         }
-        await dispatchShotGeneration(targetMedia.kind === 'image' ? 'first_frame' : 'video', targetMedia.id, `源帧 ${mark}s · ${track ? '仅区间 ' + track.start + '–' + track.end + 's · ' : ''}${prompt}`, repairMaskId);
+        await dispatchShotGeneration(targetMedia.kind === 'image' ? 'first_frame' : 'video', targetMedia.id, msg`源帧 ${mark}s · ${track ? msg('仅区间 ') + track.start + '–' + track.end + 's · ' : ''}${prompt}`, repairMaskId);
       } else onUpdated?.();
     } catch (err) { toast(err.message || String(err)); }
     finally { maskSaving = false; }
@@ -1781,7 +1782,7 @@ export function openStageEditorDialog({
   }
 
   function toggleUnifiedPlay(forcePlay = null) {
-    if (workspace === 'mask') return toast('返修已定格，请用逐帧键或时间轴定位');
+    if (workspace === 'mask') return toast(msg('返修已定格，请用逐帧键或时间轴定位'));
     if (!(forcePlay ?? !playing)) { stopAllPlayback(); repaintAll(); return; }
     stopAllPlayback();
     const hasVideo = workspace !== 'stage' && activeVideoObj();
@@ -1789,7 +1790,7 @@ export function openStageEditorDialog({
     const skip = edit && editDraft.skipPreview;
     const end = activeMediaDuration() - (skip ? editDraft.tailCut : 0);
     if (skip && (end <= editDraft.headCut || (editDraft.spliceEnabled && !endingVideo())))
-      return toast('请检查入出点和后段素材');
+      return toast(msg('请检查入出点和后段素材'));
     if (playhead >= end - 0.005 || (skip && playhead < editDraft.headCut)) seekMediaOrStage(skip ? editDraft.headCut : 0);
     playing = true;
     playToggleBtn.textContent = '⏸';
@@ -1949,28 +1950,28 @@ export function openStageEditorDialog({
         stage.markers.push(added);
         selection = { kind: 'marker', id: added.id };
         pinCandidate = null; pushHistory(); rebuildPinPopover(); repaintAll();
-        toast(`已标记为点 ${nextLbl}`);
-      } }, h('span', { class: 'st-pin-badge', text: nextLbl }), h('span', { text: `标记为点 ${nextLbl}` }), h('span', { class: 'muted small st-pin-hint', text: '可说「从 A 到 B」' })),
+        toast(msg`已标记为点 ${nextLbl}`);
+      } }, h('span', { class: 'st-pin-badge', text: nextLbl }), h('span', { text: msg`标记为点 ${nextLbl}` }), h('span', { class: 'muted small st-pin-hint', text: msg('可说「从 A 到 B」') })),
       h('button', { type: 'button', class: 'st-pin-row', onclick: async () => {
         const snippet = `@舞台点(X=${gx.toFixed(2)}, Z=${gz.toFixed(2)})`;
-        if (await copyText(snippet)) toast(`已复制坐标：${snippet}`);
-      } }, h('span', { text: '📋 复制坐标' })),
+        if (await copyText(snippet)) toast(msg`已复制坐标：${snippet}`);
+      } }, h('span', { text: msg('📋 复制坐标') })),
       h('button', { type: 'button', class: 'st-pin-row', onclick: () => {
         editTransform(currentCamera(), 'camera', { position: [gx, evaluateStageCameraAt(stage, playhead).position[1], gz] });
         selection = { kind: 'camera', id: 'main_camera' };
         pinCandidate = null; pushHistory(); rebuildPinPopover(); repaintAll();
-      } }, h('span', { text: `→ 把「${currentCamera()?.name || '主摄影机'}」放到这里` })),
+      } }, h('span', { text: msg`→ 把「${currentCamera()?.name || msg('主摄影机')}」放到这里` })),
       activeActor ? h('div', { class: 'st-pin-actor-actions' },
-        h('div', { class: 'small muted', text: `让「${activeActor.name}」移动到这里：` }),
+        h('div', { class: 'small muted', text: msg`让「${activeActor.name}」移动到这里：` }),
         h('div', { class: 'row' },
-          [['walk', '步行'], ['run', '跑步'], ['sword_fly', '轻功']].map(([gaitKey, lbl]) =>
+          [['walk', msg('步行')], ['run', msg('跑步')], ['sword_fly', msg('轻功')]].map(([gaitKey, lbl]) =>
             h('button', { type: 'button', class: 'st-chip-pill', text: lbl, onclick: () => {
               stage = applyMarkerChoreography(stage, { actorId: activeActor.id, fromPoint: activeActor.position, toPoint: [gx, 0, gz], gait: gaitKey, moveSeconds: Math.min(3.2, Number(stage.duration) || 5), cameraMode: 'follow' });
               pinCandidate = null; pushHistory(); rebuildPinPopover(); toggleUnifiedPlay(true);
             } })))) : null,
       stage.markers?.length ? h('button', { type: 'button', class: 'st-pin-row danger', onclick: () => {
         stage.markers = []; pinCandidate = null; pushHistory(); rebuildPinPopover(); repaintAll();
-      } }, h('span', { text: `🗑 清除全部标记点（${existingLabels}）` })) : null
+      } }, h('span', { text: msg`🗑 清除全部标记点（${existingLabels}）` })) : null
     );
   }
 
@@ -1986,7 +1987,7 @@ export function openStageEditorDialog({
   }
   const rightTabBtn1 = h('button', { type: 'button', role: 'tab', class: 'st-rtab-btn', onclick: () => selectRightTab('world') });
   const rightTabBtn2 = h('button', { type: 'button', role: 'tab', class: 'st-rtab-btn', onclick: () => selectRightTab('lens') });
-  const rightTabBtn3 = h('button', { type: 'button', role: 'tab', class: 'st-rtab-btn', text: '小影助手', onclick: () => selectRightTab('assistant') });
+  const rightTabBtn3 = h('button', { type: 'button', role: 'tab', class: 'st-rtab-btn', text: msg('小影助手'), onclick: () => selectRightTab('assistant') });
   const inspectorBody = h('div', { class: 'st-inspector-body' });
   const rightInspector = h('aside', { class: 'st-right-inspector' },
     h('div', { class: 'st-rtab-bar', role: 'tablist' }, rightTabBtn1, rightTabBtn2, rightTabBtn3),
@@ -2010,45 +2011,45 @@ export function openStageEditorDialog({
   function addActorToStage(name, archetype = 'man') {
     const palette = ['#2563eb', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6'];
     const idx = stage.actors?.length || 0;
-    const actor = { id: `actor_${Date.now().toString(36)}_${idx + 1}`, name: name || `演员${idx + 1}`, archetype, pose: 'stand', color: palette[idx % palette.length], position: [round2((idx % 2 === 0 ? 1 : -1) * (0.8 + idx * 0.4)), 0, 0.4], yawDeg: 0, visible: true };
+    const actor = { id: `actor_${Date.now().toString(36)}_${idx + 1}`, name: name || msg`演员${idx + 1}`, archetype, pose: 'stand', color: palette[idx % palette.length], position: [round2((idx % 2 === 0 ? 1 : -1) * (0.8 + idx * 0.4)), 0, 0.4], yawDeg: 0, visible: true };
     stage.actors ??= []; stage.actors.push(actor); selection = { kind: 'actor', id: actor.id }; choreoState.actorId = actor.id;
     pushHistory(); repaintAll();
   }
 
   function renderTopRightActions() {
     if (workspace === 'stage') {
-      const revBtn = h('button', { type: 'button', class: 'st-action-btn', text: '预演', onclick: () => { showReviewPopover = !showReviewPopover; repaintAll(); } });
-      const snapBtn = h('button', { type: 'button', class: 'st-action-btn', text: '截图', onclick: async e => {
+      const revBtn = h('button', { type: 'button', class: 'st-action-btn', text: msg('预演'), onclick: () => { showReviewPopover = !showReviewPopover; repaintAll(); } });
+      const snapBtn = h('button', { type: 'button', class: 'st-action-btn', text: msg('截图'), onclick: async e => {
         const button = e.currentTarget;
         const entry = entries.stage, saved = JSON.stringify(stage);
         button.disabled = true;
         try {
           const mode = renderMode === 'beauty' ? 'clay' : renderMode;
           const res = await api(`/projects/${projectId}/episodes/${episode}/shots/${currentSeq}/stage/capture`, { method: 'POST', body: { stage, use: 'previz_still', renderMode: mode, pngBase64: captureHighResFramePngBase64(mode, playhead) } });
-          committedStage(entry, saved); toast('已导出白模构图静帧并挂载到本镜'); onUpdated?.(res);
+          committedStage(entry, saved); toast(msg('已导出白模构图静帧并挂载到本镜')); onUpdated?.(res);
         } catch (err) { toast(err.message || String(err)); } finally { button.disabled = false; }
       } });
-      const recBtn = h('button', { type: 'button', class: 'st-action-btn', text: '录屏', onclick: async e => {
+      const recBtn = h('button', { type: 'button', class: 'st-action-btn', text: msg('录屏'), onclick: async e => {
         const button = e.currentTarget;
         const entry = entries.stage, saved = JSON.stringify(stage);
         button.disabled = true;
         try {
           const dur = Math.max(2, Number(stage.duration) || 5), sampleFps = 12, total = Math.min(180, Math.max(12, Math.round(dur * sampleFps)));
           const mode = renderMode === 'beauty' ? 'clay' : renderMode;
-          toast(`正在采样 ${total} 帧合成 24fps 动态预演 MP4…`);
+          toast(msg`正在采样 ${total} 帧合成 24fps 动态预演 MP4…`);
           const framesBase64 = Array.from({ length: total }, (_, i) => captureHighResFramePngBase64(mode, (dur * i) / Math.max(1, total - 1)));
           const res = await api(`/projects/${projectId}/episodes/${episode}/shots/${currentSeq}/stage/capture`, { method: 'POST', body: { stage, use: 'previz_video', renderMode: mode, sampleFps, duration: dur, framesBase64 } });
-          committedStage(entry, saved); toast(`已合成 ${dur.toFixed(1)}s 预演 MP4 并挂载`); onUpdated?.(res);
+          committedStage(entry, saved); toast(msg`已合成 ${dur.toFixed(1)}s 预演 MP4 并挂载`); onUpdated?.(res);
         } catch (err) { toast(err.message || String(err)); } finally { button.disabled = false; }
       } });
-      const pipBtn = h('button', { type: 'button', class: 'st-action-btn' + (showSecondScreen ? ' active' : ''), text: '第二屏', onclick: () => { showSecondScreen = !showSecondScreen; syncChrome(); repaintAll(); } });
-      const wbBtn = h('button', { type: 'button', class: 'st-primary-pill-btn', text: '回写构图', onclick: async e => {
+      const pipBtn = h('button', { type: 'button', class: 'st-action-btn' + (showSecondScreen ? ' active' : ''), text: msg('第二屏'), onclick: () => { showSecondScreen = !showSecondScreen; syncChrome(); repaintAll(); } });
+      const wbBtn = h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('回写构图'), onclick: async e => {
         const button = e.currentTarget;
         const entry = entries.stage, saved = JSON.stringify(stage);
         button.disabled = true;
         try {
           const res = await api(`/projects/${projectId}/episodes/${episode}/shots/${currentSeq}/stage`, { method: 'POST', body: { stage, syncBlocking: true, syncShotPrompt: true } });
-          committedStage(entry, saved); toast(['舞台已保存', res.compiled?.blockingSynced ? '调度已回写' : '调度未回写', res.compiled?.promptSynced ? '提示词已回写' : '提示词未回写',
+          committedStage(entry, saved); toast([msg('舞台已保存'), res.compiled?.blockingSynced ? msg('调度已回写') : msg('调度未回写'), res.compiled?.promptSynced ? msg('提示词已回写') : msg('提示词未回写'),
             ...Object.values(res.compiled?.syncErrors || {})].join(' · ')); onUpdated?.(res);
         } catch (err) { toast(err.message || String(err)); } finally { button.disabled = false; }
       } });
@@ -2059,9 +2060,9 @@ export function openStageEditorDialog({
     if (workspace === 'voice') {
       const vox = activeVoiceObj();
       setChildren(topRightPill,
-        h('button', { type: 'button', class: 'st-action-btn', text: '试听声线', onclick: () => runCharacterAudition() }),
-        vox && ['candidate', 'superseded'].includes(vox.state) ? h('button', { type: 'button', class: 'st-action-btn', text: `✓ 采纳配音 v${vox.number}`, onclick: () => decideMediaItem(vox, 'approve') }) : null,
-        h('button', { type: 'button', class: 'st-primary-pill-btn', text: '生成本镜配音', onclick: synthesizeShotDialogueVoice })
+        h('button', { type: 'button', class: 'st-action-btn', text: msg('试听声线'), onclick: () => runCharacterAudition() }),
+        vox && ['candidate', 'superseded'].includes(vox.state) ? h('button', { type: 'button', class: 'st-action-btn', text: msg`✓ 采纳配音 v${vox.number}`, onclick: () => decideMediaItem(vox, 'approve') }) : null,
+        h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('生成本镜配音'), onclick: synthesizeShotDialogueVoice })
       );
       return;
     }
@@ -2069,7 +2070,7 @@ export function openStageEditorDialog({
     if (workspace === 'edit') {
       const vid = activeVideoObj();
       setChildren(topRightPill,
-        !fromEpisodeTimeline && !embedded ? h('button', { type: 'button', class: 'st-action-btn', text: '整集时间轴', onclick: async () => {
+        !fromEpisodeTimeline && !embedded ? h('button', { type: 'button', class: 'st-action-btn', text: msg('整集时间轴'), onclick: async () => {
           if (!canLeave()) return;
           try {
             const { openEpisodeTimeline } = await import('./episode-timeline.js');
@@ -2078,22 +2079,22 @@ export function openStageEditorDialog({
             dialog.close();
           } catch (err) { toast(err.message); }
         } }) : null,
-        h('button', { type: 'button', class: 'st-action-btn', text: '智能裁冻帧', onclick: runAutoTrimDetect }),
-        h('button', { type: 'button', class: 'st-action-btn' + (abCompare ? ' active' : ''), text: 'A/B 对比', onclick: () => {
-          if (videoVersions().length < 2) return toast('至少需要 2 个视频版本才可开启同屏 A/B 对比');
+        h('button', { type: 'button', class: 'st-action-btn', text: msg('智能裁冻帧'), onclick: runAutoTrimDetect }),
+        h('button', { type: 'button', class: 'st-action-btn' + (abCompare ? ' active' : ''), text: msg('A/B 对比'), onclick: () => {
+          if (videoVersions().length < 2) return toast(msg('至少需要 2 个视频版本才可开启同屏 A/B 对比'));
           abCompare = !abCompare; refreshShotMedia();
         } }),
-        vid && vid.state !== 'accepted' ? h('button', { type: 'button', class: 'st-action-btn', text: `✓ 采纳 v${vid.number}`, onclick: () => decideMediaItem(vid, 'approve') }) : null,
-        h('button', { type: 'button', class: 'st-primary-pill-btn', text: '生成剪辑版', onclick: exportEditedVideoVersion })
+        vid && vid.state !== 'accepted' ? h('button', { type: 'button', class: 'st-action-btn', text: msg`✓ 采纳 v${vid.number}`, onclick: () => decideMediaItem(vid, 'approve') }) : null,
+        h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('生成剪辑版'), onclick: exportEditedVideoVersion })
       );
       return;
     }
 
     // workspace === 'mask'
     setChildren(topRightPill,
-      h('button', { type: 'button', class: 'st-action-btn', text: '清空画布', disabled: maskTracker.pending(), onclick: () => { maskState.strokes = []; syncChrome(); repaintAll(); } }),
-      h('button', { type: 'button', class: 'st-action-btn', text: '保存遮罩批注', onclick: () => saveMaskAndOptionallyDispatch(false) }),
-      h('button', { type: 'button', class: 'st-primary-pill-btn', text: '保存并派发返修', onclick: () => saveMaskAndOptionallyDispatch(true) })
+      h('button', { type: 'button', class: 'st-action-btn', text: msg('清空画布'), disabled: maskTracker.pending(), onclick: () => { maskState.strokes = []; syncChrome(); repaintAll(); } }),
+      h('button', { type: 'button', class: 'st-action-btn', text: msg('保存遮罩批注'), onclick: () => saveMaskAndOptionallyDispatch(false) }),
+      h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('保存并派发返修'), onclick: () => saveMaskAndOptionallyDispatch(true) })
     );
   }
 
@@ -2104,55 +2105,55 @@ export function openStageEditorDialog({
 
     if (workspace === 'stage') {
       setChildren(leftDock,
-        h('div', { class: 'st-rail-group-title', text: '搭世界' }),
+        h('div', { class: 'st-rail-group-title', text: msg('搭世界') }),
         ...[
-          ['weather', 'sun', '天气', 'world'],
-          ['set', 'assets', '布景', 'world'],
-          ['building', 'home', '建筑', 'world'],
-          ['foliage', 'tree', '花木', 'world'],
-          ['prop', 'models', '组件', 'world'],
-          ['actor', 'person', '角色', 'world']
+          ['weather', 'sun', msg('天气'), 'world'],
+          ['set', 'assets', msg('布景'), 'world'],
+          ['building', 'home', msg('建筑'), 'world'],
+          ['foliage', 'tree', msg('花木'), 'world'],
+          ['prop', 'models', msg('组件'), 'world'],
+          ['actor', 'person', msg('角色'), 'world']
         ].map(([id, ic, lbl, tab]) => mkBtn(leftCategory === id, ic, lbl, () => { leftCategory = id; rightTab = tab; showInspector = true; syncChrome(); })),
-        h('div', { class: 'st-rail-group-title', text: '拍戏' }),
+        h('div', { class: 'st-rail-group-title', text: msg('拍戏') }),
         ...[
-          ['camera', 'director', '机位', 'lens'],
-          ['lens', 'final', '镜头', 'lens'],
-          ['anim', 'studio', '动画', 'assistant']
+          ['camera', 'director', msg('机位'), 'lens'],
+          ['lens', 'final', msg('镜头'), 'lens'],
+          ['anim', 'studio', msg('动画'), 'assistant']
         ].map(([id, ic, lbl, tab]) => mkBtn(leftCategory === id, ic, lbl, () => { leftCategory = id; rightTab = tab; showInspector = true; syncChrome(); })),
-        h('div', { class: 'st-rail-group-title', text: '出片' }),
-        mkBtn(renderMode === 'clay', 'models', '白模', () => { renderMode = renderMode === 'clay' ? 'beauty' : 'clay'; syncChrome(); repaintAll(); }),
-        mkBtn(renderMode === 'depth', 'layers', '深度', () => { renderMode = renderMode === 'depth' ? 'beauty' : 'depth'; syncChrome(); repaintAll(); })
+        h('div', { class: 'st-rail-group-title', text: msg('出片') }),
+        mkBtn(renderMode === 'clay', 'models', msg('白模'), () => { renderMode = renderMode === 'clay' ? 'beauty' : 'clay'; syncChrome(); repaintAll(); }),
+        mkBtn(renderMode === 'depth', 'layers', msg('深度'), () => { renderMode = renderMode === 'depth' ? 'beauty' : 'depth'; syncChrome(); repaintAll(); })
       );
       return;
     }
 
     if (workspace === 'voice') {
       setChildren(leftDock,
-        h('div', { class: 'st-rail-group-title', text: '声优坊' }),
-        mkBtn(voiceState.subPanel === 'cast', 'volume', '试音台', () => { voiceState.subPanel = 'cast'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(voiceState.subPanel === 'line', 'mic', '配音', () => { voiceState.subPanel = 'line'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        h('div', { class: 'st-rail-group-title', text: '声场' }),
-        mkBtn(voiceState.subPanel === 'lipsync', 'captions', '口型', () => { voiceState.subPanel = 'lipsync'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(voiceState.subPanel === 'foley', 'music', '拟音', () => { voiceState.subPanel = 'foley'; rightTab = 'world'; showInspector = true; syncChrome(); })
+        h('div', { class: 'st-rail-group-title', text: msg('声优坊') }),
+        mkBtn(voiceState.subPanel === 'cast', 'volume', msg('试音台'), () => { voiceState.subPanel = 'cast'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(voiceState.subPanel === 'line', 'mic', msg('配音'), () => { voiceState.subPanel = 'line'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        h('div', { class: 'st-rail-group-title', text: msg('声场') }),
+        mkBtn(voiceState.subPanel === 'lipsync', 'captions', msg('口型'), () => { voiceState.subPanel = 'lipsync'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(voiceState.subPanel === 'foley', 'music', msg('拟音'), () => { voiceState.subPanel = 'foley'; rightTab = 'world'; showInspector = true; syncChrome(); })
       );
       return;
     }
 
     if (workspace === 'edit') {
       setChildren(leftDock,
-        h('div', { class: 'st-rail-group-title', text: '精剪台' }),
-        mkBtn(editLeftCategory === 'trim', 'scissors', '裁切', () => { editLeftCategory = 'trim'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(editLeftCategory === 'splice', 'layers', '拼镜', () => { editLeftCategory = 'splice'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(editLeftCategory === 'speed', 'clock', '变速', () => { editLeftCategory = 'speed'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        mkBtn(editLeftCategory === 'color', 'sliders', '调色', () => { editLeftCategory = 'color'; rightTab = 'world'; showInspector = true; syncChrome(); }),
-        h('div', { class: 'st-rail-group-title', text: '监看' }),
-        mkBtn(grayscaleCheck, 'contrast', '灰度', () => {
+        h('div', { class: 'st-rail-group-title', text: msg('精剪台') }),
+        mkBtn(editLeftCategory === 'trim', 'scissors', msg('裁切'), () => { editLeftCategory = 'trim'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(editLeftCategory === 'splice', 'layers', msg('拼镜'), () => { editLeftCategory = 'splice'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(editLeftCategory === 'speed', 'clock', msg('变速'), () => { editLeftCategory = 'speed'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        mkBtn(editLeftCategory === 'color', 'sliders', msg('调色'), () => { editLeftCategory = 'color'; rightTab = 'world'; showInspector = true; syncChrome(); }),
+        h('div', { class: 'st-rail-group-title', text: msg('监看') }),
+        mkBtn(grayscaleCheck, 'contrast', msg('灰度'), () => {
           grayscaleCheck = !grayscaleCheck;
           theaterVideoRow.classList.toggle('is-grayscale', grayscaleCheck);
           syncChrome();
         }),
-        mkBtn(abCompare, 'panel', '对比', () => {
-          if (videoVersions().length < 2) return toast('至少有 2 个视频版本时可开启左右同屏对比');
+        mkBtn(abCompare, 'panel', msg('对比'), () => {
+          if (videoVersions().length < 2) return toast(msg('至少有 2 个视频版本时可开启左右同屏对比'));
           abCompare = !abCompare; refreshShotMedia();
         })
       );
@@ -2161,44 +2162,44 @@ export function openStageEditorDialog({
 
     // workspace === 'mask'
     setChildren(leftDock,
-      h('div', { class: 'st-rail-group-title', text: '返修笔' }),
-      mkBtn(maskState.brushTool === 'inpaint', 'brush', '遮罩', () => { maskState.brushTool = 'inpaint'; syncChrome(); }),
-      mkBtn(maskState.brushTool === 'cam_vec', 'forward', '运镜', () => { maskState.brushTool = 'cam_vec'; syncChrome(); }),
-      mkBtn(maskState.brushTool === 'sub_vec', 'person', '动势', () => { maskState.brushTool = 'sub_vec'; syncChrome(); }),
-      mkBtn(maskState.brushTool === 'note_box', 'focus', '框选', () => { maskState.brushTool = 'note_box'; syncChrome(); }),
-      h('div', { class: 'st-rail-group-title', text: '辅助' }),
-      mkBtn(maskState.showGoldenGuides, 'grid', '黄金线', () => { maskState.showGoldenGuides = !maskState.showGoldenGuides; syncChrome(); repaintAll(); })
+      h('div', { class: 'st-rail-group-title', text: msg('返修笔') }),
+      mkBtn(maskState.brushTool === 'inpaint', 'brush', msg('遮罩'), () => { maskState.brushTool = 'inpaint'; syncChrome(); }),
+      mkBtn(maskState.brushTool === 'cam_vec', 'forward', msg('运镜'), () => { maskState.brushTool = 'cam_vec'; syncChrome(); }),
+      mkBtn(maskState.brushTool === 'sub_vec', 'person', msg('动势'), () => { maskState.brushTool = 'sub_vec'; syncChrome(); }),
+      mkBtn(maskState.brushTool === 'note_box', 'focus', msg('框选'), () => { maskState.brushTool = 'note_box'; syncChrome(); }),
+      h('div', { class: 'st-rail-group-title', text: msg('辅助') }),
+      mkBtn(maskState.showGoldenGuides, 'grid', msg('黄金线'), () => { maskState.showGoldenGuides = !maskState.showGoldenGuides; syncChrome(); repaintAll(); })
     );
   }
 
   function renderBottomDockAndTimelineBar() {
-    const tlToggle = h('button', { type: 'button', class: 'st-dock-btn' + (showTimeline ? ' active' : ''), onclick: () => { showTimeline = !showTimeline; syncChrome(); repaintAll(); } }, icon('studio'), h('span', { text: '时间轴' }));
-    const propToggle = h('button', { type: 'button', class: 'st-dock-btn' + (showInspector ? ' active' : ''), onclick: () => { showInspector = !showInspector; syncChrome(); } }, icon('sliders'), h('span', { text: '属性' }));
+    const tlToggle = h('button', { type: 'button', class: 'st-dock-btn' + (showTimeline ? ' active' : ''), onclick: () => { showTimeline = !showTimeline; syncChrome(); repaintAll(); } }, icon('studio'), h('span', { text: msg('时间轴') }));
+    const propToggle = h('button', { type: 'button', class: 'st-dock-btn' + (showInspector ? ' active' : ''), onclick: () => { showInspector = !showInspector; syncChrome(); } }, icon('sliders'), h('span', { text: msg('属性') }));
 
     if (workspace === 'stage') {
       const mkTool = (k, ic, lbl) => h('button', { type: 'button', class: 'st-dock-btn' + (toolMode === k ? ' active' : ''), onclick: () => { toolMode = k; syncChrome(); repaintAll(); } }, h('span', { class: 'st-dock-ic', text: ic }), h('span', { text: lbl }));
       const mkView = (k, lbl) => h('button', { type: 'button', class: 'st-dock-view-btn' + (mainViewMode === k ? ' active' : ''), text: lbl, onclick: () => { mainViewMode = k; syncChrome(); repaintAll(); } });
       setChildren(bottomActionDock,
-        mkTool('select', '↖', '选择'), mkTool('move', '✥', '移动'), mkTool('rotate', '↻', '旋转'), mkTool('scale', '⤢', '缩放'),
+        mkTool('select', '↖', msg('选择')), mkTool('move', '✥', msg('移动')), mkTool('rotate', '↻', msg('旋转')), mkTool('scale', '⤢', msg('缩放')),
         h('span', { class: 'st-divider' }),
-        mkTool('draw_path', '〰', '画运镜'), mkTool('pin', '📍', '标点'),
+        mkTool('draw_path', '〰', msg('画运镜')), mkTool('pin', '📍', msg('标点')),
         h('span', { class: 'st-divider' }),
-        mkView('orbit', '3D'), mkView('camera', '机位'), mkView('top', '俯视'), mkView('front', '正视'),
+        mkView('orbit', '3D'), mkView('camera', msg('机位')), mkView('top', msg('俯视')), mkView('front', msg('正视')),
         h('span', { class: 'st-divider' }),
         h('button', { type: 'button', class: 'st-dock-btn', onclick: () => {
           const a = (stage.actors || []).find(x => selection?.kind === 'actor' && x.id === selection.id) || stage.actors?.[0];
           orbitState.target = a ? [a.position[0], 1.1, a.position[2]] : [0, 1.2, 0]; orbitState.radius = 6.8; mainViewMode = 'orbit'; syncChrome(); repaintAll();
-        } }, h('span', { class: 'st-dock-ic', text: '⌖' }), h('span', { text: '聚焦' })),
-        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => { orbitState.target = [0, 1.3, -1.5]; orbitState.radius = 15.5; orbitState.yawDeg = 22; orbitState.pitchDeg = 20; mainViewMode = 'orbit'; syncChrome(); repaintAll(); } }, h('span', { class: 'st-dock-ic', text: '⛶' }), h('span', { text: '全景' })),
+        } }, h('span', { class: 'st-dock-ic', text: '⌖' }), h('span', { text: msg('聚焦') })),
+        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => { orbitState.target = [0, 1.3, -1.5]; orbitState.radius = 15.5; orbitState.yawDeg = 22; orbitState.pitchDeg = 20; mainViewMode = 'orbit'; syncChrome(); repaintAll(); } }, h('span', { class: 'st-dock-ic', text: '⛶' }), h('span', { text: msg('全景') })),
         h('span', { class: 'st-divider' }),
         tlToggle, propToggle
       );
       setChildren(tlRightTools,
-        h('button', { type: 'button', class: 'st-tl-chip' + (autoKeyframe ? ' active' : ''), text: '◎ 自动关键帧', title: '开启后变换会在当前时刻落帧，关闭后可用加帧手动记录', onclick: () => { autoKeyframe = !autoKeyframe; syncChrome(); } }),
-        h('button', { type: 'button', class: 'st-tl-chip', text: '＋关键帧', onclick: () => manualStageKey(false) }),
-        h('button', { type: 'button', class: 'st-tl-chip', text: '删当前帧', title: '删除选中对象在播放头处的关键帧', onclick: () => manualStageKey(true) }),
-        h('button', { type: 'button', class: 'st-tl-chip' + (snapGrid ? ' active' : ''), text: '吸附', onclick: () => { snapGrid = !snapGrid; syncChrome(); } }),
-        h('button', { type: 'button', class: 'st-tl-chip', text: '清轨迹', onclick: () => {
+        h('button', { type: 'button', class: 'st-tl-chip' + (autoKeyframe ? ' active' : ''), text: msg('◎ 自动关键帧'), title: msg('开启后变换会在当前时刻落帧，关闭后可用加帧手动记录'), onclick: () => { autoKeyframe = !autoKeyframe; syncChrome(); } }),
+        h('button', { type: 'button', class: 'st-tl-chip', text: msg('＋关键帧'), onclick: () => manualStageKey(false) }),
+        h('button', { type: 'button', class: 'st-tl-chip', text: msg('删当前帧'), title: msg('删除选中对象在播放头处的关键帧'), onclick: () => manualStageKey(true) }),
+        h('button', { type: 'button', class: 'st-tl-chip' + (snapGrid ? ' active' : ''), text: msg('吸附'), onclick: () => { snapGrid = !snapGrid; syncChrome(); } }),
+        h('button', { type: 'button', class: 'st-tl-chip', text: msg('清轨迹'), onclick: () => {
           const obj = selectedObjRef();
           if (!obj || selection.kind === 'marker') return;
           delete obj.motionPath; delete obj.keyframes;
@@ -2214,18 +2215,18 @@ export function openStageEditorDialog({
     const setInPoint = () => {
       const dur = activeMediaDuration();
       editDraft.headCut = round2(clamp(playhead, 0, Math.max(0, dur - editDraft.tailCut - 0.25)));
-      syncChrome(); repaintAll(); toast(`已设入点 ${editDraft.headCut.toFixed(2)}s`);
+      syncChrome(); repaintAll(); toast(msg`已设入点 ${editDraft.headCut.toFixed(2)}s`);
     };
     const setOutPoint = () => {
       const dur = activeMediaDuration();
       const outPos = clamp(playhead, editDraft.headCut + 0.25, dur);
       editDraft.tailCut = round2(Math.max(0, dur - outPos));
-      syncChrome(); repaintAll(); toast(`已设出点 ${outPos.toFixed(2)}s（去尾 ${editDraft.tailCut.toFixed(2)}s）`);
+      syncChrome(); repaintAll(); toast(msg`已设出点 ${outPos.toFixed(2)}s（去尾 ${editDraft.tailCut.toFixed(2)}s）`);
     };
     const markCutRange = () => {
       if (editDraft.pendingCutStart == null) {
         editDraft.pendingCutStart = round2(playhead);
-        syncChrome(); toast(`已记删段起点 ${editDraft.pendingCutStart}s，移动红线后再点「删止」即可剔除该段`);
+        syncChrome(); toast(msg`已记删段起点 ${editDraft.pendingCutStart}s，移动红线后再点「删止」即可剔除该段`);
       } else {
         const s = Math.min(editDraft.pendingCutStart, playhead), en = Math.max(editDraft.pendingCutStart, playhead);
         editDraft.pendingCutStart = null;
@@ -2236,34 +2237,34 @@ export function openStageEditorDialog({
 
     if (workspace === 'voice') {
       const transport = (title, label, action) => h('button', { type: 'button', class: 'st-dock-btn', text: label, title, onclick: action });
-      setChildren(bottomActionDock, transport('前一帧', '◀ 上一帧', () => stepFrame(-1)),
-        transport('声画对听', playing ? '暂停' : '▶ 对听', () => toggleUnifiedPlay()),
-        transport('后一帧', '下一帧 ▶', () => stepFrame(1)), tlToggle, propToggle);
+      setChildren(bottomActionDock, transport(msg('前一帧'), msg('◀ 上一帧'), () => stepFrame(-1)),
+        transport(msg('声画对听'), playing ? msg('暂停') : msg('▶ 对听'), () => toggleUnifiedPlay()),
+        transport(msg('后一帧'), msg('下一帧 ▶'), () => stepFrame(1)), tlToggle, propToggle);
     } else if (workspace === 'mask') {
       setChildren(bottomActionDock,
         ...[
-          ['inpaint', '🖌', '重绘遮罩'],
-          ['cam_vec', '🔵', '镜头运镜'],
-          ['sub_vec', '🟢', '主体动势'],
-          ['note_box', '⭕', '问题红框']
+          ['inpaint', '🖌', msg('重绘遮罩')],
+          ['cam_vec', '🔵', msg('镜头运镜')],
+          ['sub_vec', '🟢', msg('主体动势')],
+          ['note_box', '⭕', msg('问题红框')]
         ].map(([k, ic, lbl]) => h('button', { type: 'button', class: 'st-dock-btn' + (maskState.brushTool === k ? ' active' : ''), onclick: () => { maskState.brushTool = k; syncChrome(); } }, h('span', { class: 'st-dock-ic', text: ic }), h('span', { text: lbl }))),
         h('span', { class: 'st-divider' }),
-        ...[[18, '细笔'], [34, '中笔'], [58, '粗笔']].map(([sz, lbl]) => h('button', { type: 'button', class: 'st-dock-view-btn' + (maskState.brushSize === sz ? ' active' : ''), text: lbl, onclick: () => { maskState.brushSize = sz; syncChrome(); } })),
+        ...[[18, msg('细笔')], [34, msg('中笔')], [58, msg('粗笔')]].map(([sz, lbl]) => h('button', { type: 'button', class: 'st-dock-view-btn' + (maskState.brushSize === sz ? ' active' : ''), text: lbl, onclick: () => { maskState.brushSize = sz; syncChrome(); } })),
         h('span', { class: 'st-divider' }),
-        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => stepFrame(-1) }, h('span', { class: 'st-dock-ic', text: '◀' }), h('span', { text: '上一帧' })),
-        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => stepFrame(1) }, h('span', { class: 'st-dock-ic', text: '▶' }), h('span', { text: '下一帧' })),
+        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => stepFrame(-1) }, h('span', { class: 'st-dock-ic', text: '◀' }), h('span', { text: msg('上一帧') })),
+        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => stepFrame(1) }, h('span', { class: 'st-dock-ic', text: '▶' }), h('span', { text: msg('下一帧') })),
         h('span', { class: 'st-divider' }),
         tlToggle, propToggle
       );
     } else {
       setChildren(bottomActionDock,
-        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => toggleUnifiedPlay() }, h('span', { class: 'st-dock-ic', text: playing ? '⏸' : '▶' }), h('span', { text: playing ? '暂停' : '播放' })),
-        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => stepFrame(-1) }, h('span', { class: 'st-dock-ic', text: '◀' }), h('span', { text: '-1帧' })),
-        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => stepFrame(1) }, h('span', { class: 'st-dock-ic', text: '▶' }), h('span', { text: '+1帧' })),
+        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => toggleUnifiedPlay() }, h('span', { class: 'st-dock-ic', text: playing ? '⏸' : '▶' }), h('span', { text: playing ? msg('暂停') : msg('播放') })),
+        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => stepFrame(-1) }, h('span', { class: 'st-dock-ic', text: '◀' }), h('span', { text: msg('-1帧') })),
+        h('button', { type: 'button', class: 'st-dock-btn', onclick: () => stepFrame(1) }, h('span', { class: 'st-dock-ic', text: '▶' }), h('span', { text: msg('+1帧') })),
         h('span', { class: 'st-divider' }),
-        h('button', { type: 'button', class: 'st-dock-btn', onclick: setInPoint }, h('span', { class: 'st-dock-ic', text: '[' }), h('span', { text: '入点 I' })),
-        h('button', { type: 'button', class: 'st-dock-btn', onclick: setOutPoint }, h('span', { class: 'st-dock-ic', text: ']' }), h('span', { text: '出点 O' })),
-        h('button', { type: 'button', class: 'st-dock-btn' + (editDraft.pendingCutStart != null ? ' active' : ''), onclick: markCutRange }, h('span', { class: 'st-dock-ic', text: '✂' }), h('span', { text: editDraft.pendingCutStart != null ? '记删止' : '中段删帧' })),
+        h('button', { type: 'button', class: 'st-dock-btn', onclick: setInPoint }, h('span', { class: 'st-dock-ic', text: '[' }), h('span', { text: msg('入点 I') })),
+        h('button', { type: 'button', class: 'st-dock-btn', onclick: setOutPoint }, h('span', { class: 'st-dock-ic', text: ']' }), h('span', { text: msg('出点 O') })),
+        h('button', { type: 'button', class: 'st-dock-btn' + (editDraft.pendingCutStart != null ? ' active' : ''), onclick: markCutRange }, h('span', { class: 'st-dock-ic', text: '✂' }), h('span', { text: editDraft.pendingCutStart != null ? msg('记删止') : msg('中段删帧') })),
         h('span', { class: 'st-divider' }),
         ...[0.75, 1, 1.25, 1.5].map(sp => h('button', {
           type: 'button', class: 'st-dock-view-btn' + (Math.abs(editDraft.speed - sp) < 0.02 ? ' active' : ''), text: `${sp}x`,
@@ -2275,13 +2276,13 @@ export function openStageEditorDialog({
     }
 
     if (workspace !== 'edit') {
-      setChildren(tlRightTools, h('span', { class: 'small muted', text: workspace === 'voice' ? '对听 · 原始时间' : '定格 · 源片时间' }));
+      setChildren(tlRightTools, h('span', { class: 'small muted', text: workspace === 'voice' ? msg('对听 · 原始时间') : msg('定格 · 源片时间') }));
       return;
     }
     setChildren(tlRightTools,
-      h('button', { type: 'button', class: 'st-tl-chip' + (editDraft.skipPreview ? ' active' : ''), text: '跳删试播', onclick: () => { editDraft.skipPreview = !editDraft.skipPreview; syncChrome(); } }),
-      editDraft.cutRanges.length ? h('button', { type: 'button', class: 'st-tl-chip', text: `清删段(${editDraft.cutRanges.length})`, onclick: () => { editDraft.cutRanges = []; syncChrome(); repaintAll(); } }) : null,
-      (editDraft.headCut > 0 || editDraft.tailCut > 0) ? h('button', { type: 'button', class: 'st-tl-chip', text: '重置入出点', onclick: () => { editDraft.headCut = 0; editDraft.tailCut = 0; syncChrome(); repaintAll(); } }) : null
+      h('button', { type: 'button', class: 'st-tl-chip' + (editDraft.skipPreview ? ' active' : ''), text: msg('跳删试播'), onclick: () => { editDraft.skipPreview = !editDraft.skipPreview; syncChrome(); } }),
+      editDraft.cutRanges.length ? h('button', { type: 'button', class: 'st-tl-chip', text: msg`清删段(${editDraft.cutRanges.length})`, onclick: () => { editDraft.cutRanges = []; syncChrome(); repaintAll(); } }) : null,
+      (editDraft.headCut > 0 || editDraft.tailCut > 0) ? h('button', { type: 'button', class: 'st-tl-chip', text: msg('重置入出点'), onclick: () => { editDraft.headCut = 0; editDraft.tailCut = 0; syncChrome(); repaintAll(); } }) : null
     );
   }
 
@@ -2296,10 +2297,10 @@ export function openStageEditorDialog({
     rightInspector.classList.toggle('dark-assistant', rightTab === 'assistant');
 
     // 设置顶栏 3 个页签名
-    if (workspace === 'stage') { rightTabBtn1.textContent = '世界'; rightTabBtn2.textContent = '镜头'; rightTabBtn3.textContent = '小影助手'; }
-    else if (workspace === 'voice') { rightTabBtn1.textContent = '试音与配音'; rightTabBtn2.textContent = `音轨(${voiceVersions().length})`; rightTabBtn3.textContent = '小影声导'; }
-    else if (workspace === 'edit') { rightTabBtn1.textContent = '精剪参数'; rightTabBtn2.textContent = `版本(${videoVersions().length})`; rightTabBtn3.textContent = '小影剪辑'; }
-    else { rightTabBtn1.textContent = '遮罩画笔'; rightTabBtn2.textContent = '返修源版'; rightTabBtn3.textContent = '小影返修'; }
+    if (workspace === 'stage') { rightTabBtn1.textContent = msg('世界'); rightTabBtn2.textContent = msg('镜头'); rightTabBtn3.textContent = msg('小影助手'); }
+    else if (workspace === 'voice') { rightTabBtn1.textContent = msg('试音与配音'); rightTabBtn2.textContent = msg`音轨(${voiceVersions().length})`; rightTabBtn3.textContent = msg('小影声导'); }
+    else if (workspace === 'edit') { rightTabBtn1.textContent = msg('精剪参数'); rightTabBtn2.textContent = msg`版本(${videoVersions().length})`; rightTabBtn3.textContent = msg('小影剪辑'); }
+    else { rightTabBtn1.textContent = msg('遮罩画笔'); rightTabBtn2.textContent = msg('返修源版'); rightTabBtn3.textContent = msg('小影返修'); }
 
     // ══════════ 1. 舞台 (stage) 检视器 ══════════
     if (workspace === 'stage') {
@@ -2316,15 +2317,15 @@ export function openStageEditorDialog({
           catBody = h('div', { class: 'stack' },
             h('div', { class: 'st-chip-wrap' }, Object.entries(STAGE_WEATHER_PRESETS).map(([k, sp]) =>
               h('button', { type: 'button', class: 'st-chip-pill' + (env.weather === k ? ' active' : ''), text: `${sp.icon} ${sp.label}`, onclick: () => { stage.environment = { ...env, weather: k, fogDensity: k === 'rain' || k === 'mist' ? 0.42 : 0.22 }; pushHistory(); repaintAll(); } }))),
-            h('label', { class: 'small muted', text: `日照时刻：${evaluateStageEnvironment(stage.environment).timeText}` }), hourSlider,
-            h('label', { class: 'small muted', text: '远景雾浓度' }), fogSlider);
+            h('label', { class: 'small muted', text: msg`日照时刻：${evaluateStageEnvironment(stage.environment).timeText}` }), hourSlider,
+            h('label', { class: 'small muted', text: msg('远景雾浓度') }), fogSlider);
         } else if (leftCategory === 'actor') {
           const uncast = (projectCharacters || []).filter(n => !(stage.actors || []).some(a => a.name === n));
           catBody = h('div', { class: 'stack' },
             h('div', { class: 'st-chip-wrap' }, (stage.actors || []).map(a =>
               h('button', { type: 'button', class: 'st-chip-pill' + (selection?.kind === 'actor' && selection?.id === a.id ? ' active' : ''), text: `🧍 ${a.name}`, onclick: () => { selection = { kind: 'actor', id: a.id }; syncChrome(); repaintAll(); } }))),
             uncast.length ? h('div', { class: 'st-chip-wrap' }, uncast.map(n => h('button', { type: 'button', class: 'st-chip-pill', text: `+ ${n}`, onclick: () => addActorToStage(n, 'woman') }))) : null,
-            h('div', { class: 'st-chip-wrap' }, [['通用成人', 'man'], ['女演员', 'woman'], ['少年儿童', 'child'], ['威严长者', 'elderly']].map(([l, ar]) =>
+            h('div', { class: 'st-chip-wrap' }, [[msg('通用成人'), 'man'], [msg('女演员'), 'woman'], [msg('少年儿童'), 'child'], [msg('威严长者'), 'elderly']].map(([l, ar]) =>
               h('button', { type: 'button', class: 'st-chip-pill', text: `+ ${l}`, onclick: () => addActorToStage(`${l}${(stage.actors?.length || 0) + 1}`, ar) }))));
         } else {
           const targetCat = ['set', 'building', 'foliage', 'prop'].includes(leftCategory) ? leftCategory : 'set';
@@ -2337,16 +2338,16 @@ export function openStageEditorDialog({
         const prop = selection?.kind === 'prop' ? (stage.props || []).find(p => p.id === selection.id) : null;
         let selCard = null;
         if (act) {
-          const poseSel = h('select', { class: 'small' }, Object.entries(STAGE_MANNEQUIN_POSES).map(([k, v]) => h('option', { value: k, text: `姿态：${v.label}`, selected: (act.pose || 'stand') === k })));
+          const poseSel = h('select', { class: 'small' }, Object.entries(STAGE_MANNEQUIN_POSES).map(([k, v]) => h('option', { value: k, text: msg`姿态：${v.label}`, selected: (act.pose || 'stand') === k })));
           poseSel.onchange = () => { act.pose = poseSel.value; pushHistory(); repaintAll(); };
           const actorYaw = Math.round(currentTransform(act, 'actor').yawDeg);
           const yawIn = h('input', { type: 'range', min: '-180', max: '180', step: '5', value: String(actorYaw) });
           yawIn.oninput = () => { editTransform(act, 'actor', { yawDeg: Number(yawIn.value) }); repaintAll(); };
           yawIn.onchange = () => pushHistory();
           selCard = h('div', { class: 'st-prop-card stack' },
-            h('div', { class: 'row between' }, h('b', { class: 'small', text: `选中角色 · ${act.name}` }),
-              h('button', { type: 'button', class: 'st-mini-btn', text: '去试音 →', onclick: () => { voiceState.character = act.name; switchWorkspace('voice'); } })),
-            poseSel, h('label', { class: 'small muted', text: `朝向 ${actorYaw}°` }), yawIn);
+            h('div', { class: 'row between' }, h('b', { class: 'small', text: msg`选中角色 · ${act.name}` }),
+              h('button', { type: 'button', class: 'st-mini-btn', text: msg('去试音 →'), onclick: () => { voiceState.character = act.name; switchWorkspace('voice'); } })),
+            poseSel, h('label', { class: 'small muted', text: msg`朝向 ${actorYaw}°` }), yawIn);
         } else if (prop) {
           const at = evaluateStagePropAt(prop, playhead);
           const yawIn = h('input', { type: 'range', min: '-180', max: '180', step: '5', value: String(Math.round(at.yawDeg || 0)) });
@@ -2354,9 +2355,9 @@ export function openStageEditorDialog({
           yawIn.oninput = () => { editTransform(prop, 'prop', { yawDeg: Number(yawIn.value) }); repaintAll(); }; yawIn.onchange = () => pushHistory();
           scIn.oninput = () => { editTransform(prop, 'prop', { scale: Number(scIn.value) }); repaintAll(); }; scIn.onchange = () => pushHistory();
           selCard = h('div', { class: 'st-prop-card stack' },
-            h('div', { class: 'row between' }, h('b', { class: 'small', text: `组件 · ${prop.name}` }),
-              h('button', { type: 'button', class: 'st-mini-btn danger', text: '删除', onclick: () => { stage.props = stage.props.filter(x => x.id !== prop.id); pushHistory(); repaintAll(); } })),
-            h('label', { class: 'small muted', text: '旋转 / 缩放' }), yawIn, scIn);
+            h('div', { class: 'row between' }, h('b', { class: 'small', text: msg`组件 · ${prop.name}` }),
+              h('button', { type: 'button', class: 'st-mini-btn danger', text: msg('删除'), onclick: () => { stage.props = stage.props.filter(x => x.id !== prop.id); pushHistory(); repaintAll(); } })),
+            h('label', { class: 'small muted', text: msg('旋转 / 缩放') }), yawIn, scIn);
         }
         setChildren(inspectorBody, h('div', { class: 'stack' }, catBody, selCard));
         return;
@@ -2368,7 +2369,7 @@ export function openStageEditorDialog({
         const curTech = cam?.moves?.find(m => !STAGE_CAMERA_TECHNIQUES[m.technique]?.layer)?.technique || 'static';
         const hasHandheld = (cam?.moves || []).some(m => m.technique === 'handheld');
         const hasShake = (cam?.moves || []).some(m => m.technique === 'shake');
-        const nameInput = h('input', { type: 'text', class: 'small', placeholder: '新机位名称（可选）', maxlength: '30' });
+        const nameInput = h('input', { type: 'text', class: 'small', placeholder: msg('新机位名称（可选）'), maxlength: '30' });
         const switchCamera = action => {
           stopAllPlayback();
           const at = stageKeyTime(playhead, stage.duration);
@@ -2386,22 +2387,22 @@ export function openStageEditorDialog({
           pushHistory(); repaintAll();
         };
         setChildren(inspectorBody, h('div', { class: 'stack' },
-          h('b', { text: '机位库 · 点击机位在播放头处切换' }),
+          h('b', { text: msg('机位库 · 点击机位在播放头处切换') }),
           h('div', { class: 'st-chip-wrap' }, [stage.camera, ...(stage.cameraBank || [])].map(c => h('button', {
-            type: 'button', class: 'st-chip-pill' + (cam === c ? ' active' : ''), text: c?.name || '主摄影机',
+            type: 'button', class: 'st-chip-pill' + (cam === c ? ' active' : ''), text: c?.name || msg('主摄影机'),
             onclick: () => switchCamera(t => cutStageCamera(stage, t, c === stage.camera ? 'main_camera' : c.id))
           }))),
           nameInput,
           h('div', { class: 'st-chip-wrap' },
-            h('button', { type: 'button', class: 'st-chip-pill', text: '复制并切到新机位', onclick: () => switchCamera(t => duplicateStageCamera(stage, t, nameInput.value)) }),
-            h('button', { type: 'button', class: 'st-chip-pill', text: '移除当前切点', onclick: () => {
+            h('button', { type: 'button', class: 'st-chip-pill', text: msg('复制并切到新机位'), onclick: () => switchCamera(t => duplicateStageCamera(stage, t, nameInput.value)) }),
+            h('button', { type: 'button', class: 'st-chip-pill', text: msg('移除当前切点'), onclick: () => {
               const t = stageKeyTime(playhead, stage.duration);
-              if (!stage.cameraCuts?.some(k => k.time === t)) return toast('请先点击机位切换轨上的菱形');
+              if (!stage.cameraCuts?.some(k => k.time === t)) return toast(msg('请先点击机位切换轨上的菱形'));
               switchCamera(() => { stage.cameraCuts = stage.cameraCuts.filter(k => k.time !== t); });
             } })),
-          h('b', { text: 'Super35 摄影机焦段（恒定水平视场）' }),
+          h('b', { text: msg('Super35 摄影机焦段（恒定水平视场）') }),
           h('div', { class: 'st-chip-wrap' }, FOCAL_PRESETS.map(mm => h('button', { type: 'button', class: 'st-chip-pill' + (Math.abs(curFocal - mm) <= 3 ? ' active' : ''), text: `${mm}mm`, onclick: () => { editTransform(currentCamera(), 'camera', { focalLength: mm }); pushHistory(); repaintAll(); } }))),
-          h('b', { text: '标准景别一键架机' }),
+          h('b', { text: msg('标准景别一键架机') }),
           h('div', { class: 'st-chip-wrap' }, Object.entries(STAGE_SHOT_SIZES).map(([k, sp]) => h('button', { type: 'button', class: 'st-chip-pill' + (stage.shotSize === k ? ' active' : ''), text: sp.code ? `${sp.code} ${sp.label}` : sp.label, onclick: () => {
             stage.shotSize = k;
             const d = framingDistance(sp.extent, sp.defaultLens, stage.aspectRatio || '9:16');
@@ -2410,15 +2411,15 @@ export function openStageEditorDialog({
             editTransform(currentCamera(), 'camera', { focalLength: sp.defaultLens, target: [tx, round2(ty + height * sp.aimRatio), tz], position: [tx, round2(ty + height * sp.eyeRatio), round2(tz + d)] });
             pushHistory(); repaintAll();
           } }))),
-          h('b', { text: '机位快速方位' }),
+          h('b', { text: msg('机位快速方位') }),
           h('div', { class: 'st-chip-wrap' }, [
-            ['正面主轴', [0, 1.55, 4.2], [0, 1.35, 0]],
-            ['左过肩反打', [-1.25, 1.58, 2.5], [0.45, 1.38, -0.3]],
-            ['右过肩反打', [1.25, 1.58, 2.5], [-0.45, 1.38, -0.3]],
-            ['低机位英雄仰拍', [0, 0.58, 3.2], [0, 1.45, 0]],
-            ['城楼俯瞰大景', [0, 6.2, 10.5], [0, 1.2, -3.5]]
+            [msg('正面主轴'), [0, 1.55, 4.2], [0, 1.35, 0]],
+            [msg('左过肩反打'), [-1.25, 1.58, 2.5], [0.45, 1.38, -0.3]],
+            [msg('右过肩反打'), [1.25, 1.58, 2.5], [-0.45, 1.38, -0.3]],
+            [msg('低机位英雄仰拍'), [0, 0.58, 3.2], [0, 1.45, 0]],
+            [msg('城楼俯瞰大景'), [0, 6.2, 10.5], [0, 1.2, -3.5]]
           ].map(([lbl, pos, tgt]) => h('button', { type: 'button', class: 'st-chip-pill', text: lbl, onclick: () => { editTransform(currentCamera(), 'camera', { position: pos, target: tgt }); pushHistory(); repaintAll(); } }))),
-          h('b', { text: '运镜技法与手持质感' }),
+          h('b', { text: msg('运镜技法与手持质感') }),
           h('div', { class: 'st-chip-wrap' }, Object.entries(STAGE_CAMERA_TECHNIQUES).filter(([, v]) => !v.layer).map(([k, v]) => h('button', {
             type: 'button', class: 'st-chip-pill' + (curTech === k ? ' active' : ''), text: v.label,
             onclick: () => {
@@ -2430,15 +2431,15 @@ export function openStageEditorDialog({
             }
           }))),
           h('div', { class: 'st-chip-wrap' },
-            h('button', { type: 'button', class: 'st-chip-pill' + (hasHandheld ? ' active' : ''), text: '+ 手持呼吸感', onclick: () => toggleLayer('handheld') }),
-            h('button', { type: 'button', class: 'st-chip-pill' + (hasShake ? ' active' : ''), text: '+ 撞击震屏', onclick: () => toggleLayer('shake') })),
-          h('b', { text: '渲染通道' }),
+            h('button', { type: 'button', class: 'st-chip-pill' + (hasHandheld ? ' active' : ''), text: msg('+ 手持呼吸感'), onclick: () => toggleLayer('handheld') }),
+            h('button', { type: 'button', class: 'st-chip-pill' + (hasShake ? ' active' : ''), text: msg('+ 撞击震屏'), onclick: () => toggleLayer('shake') })),
+          h('b', { text: msg('渲染通道') }),
           h('div', { class: 'st-chip-wrap' }, RENDER_MODES.map(([k, l]) => h('button', { type: 'button', class: 'st-chip-pill' + (renderMode === k ? ' active' : ''), text: l, onclick: () => { renderMode = k; syncChrome(); repaintAll(); } }))),
-          hasBlender ? h('button', { type: 'button', class: 'st-primary-pill-btn', text: '后台 Blender 物理精渲', onclick: async e => {
+          hasBlender ? h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('后台 Blender 物理精渲'), onclick: async e => {
             const button = e.currentTarget;
             const entry = entries.stage, saved = JSON.stringify(stage);
             button.disabled = true;
-            try { toast('正在调用 Blender 渲染物理白模…'); const res = await api(`/projects/${projectId}/episodes/${episode}/shots/${currentSeq}/stage/blender`, { method: 'POST', body: { stage } }); committedStage(entry, saved); toast('Blender 白模已挂载'); onUpdated?.(res); }
+            try { toast(msg('正在调用 Blender 渲染物理白模…')); const res = await api(`/projects/${projectId}/episodes/${episode}/shots/${currentSeq}/stage/blender`, { method: 'POST', body: { stage } }); committedStage(entry, saved); toast(msg('Blender 白模已挂载')); onUpdated?.(res); }
             catch (err) { toast(err.message || String(err)); } finally { button.disabled = false; }
           } }) : null));
         return;
@@ -2450,8 +2451,8 @@ export function openStageEditorDialog({
       const chosen = actors.find(a => a.id === choreoState.actorId) || actors[0];
       const mA = (stage.markers || []).find(m => m.label === 'A') || stage.markers?.[0];
       const mB = (stage.markers || []).find(m => m.label === 'B') || stage.markers?.[1];
-      const routeOpts = [['B_to_A', '从 B 点 → A 点'], ['A_to_B', '从 A 点 → B 点'], ['cur_to_A', '从原位 → A 点'], ['cur_to_cam', '走向机位特写']];
-      const bubble = `将「${chosen?.name || '主角'}」${routeOpts.find(r => r[0] === choreoState.routePreset)?.[1] || '从 B 点移到 A 点'}`;
+      const routeOpts = [['B_to_A', msg('从 B 点 → A 点')], ['A_to_B', msg('从 A 点 → B 点')], ['cur_to_A', msg('从原位 → A 点')], ['cur_to_cam', msg('走向机位特写')]];
+      const bubble = msg`将「${chosen?.name || msg('主角')}」${routeOpts.find(r => r[0] === choreoState.routePreset)?.[1] || msg('从 B 点移到 A 点')}`;
       const directionShot = currentShotId || currentSeq;
       const directionStage = stage;
       setChildren(inspectorBody, h('div', { class: 'st-assistant-wrap stack' },
@@ -2466,19 +2467,19 @@ export function openStageEditorDialog({
             mainViewMode = 'camera';
             pushHistory();
             seekMediaOrStage(0);
-            toast('已应用到本镜舞台草稿，可撤销');
+            toast(msg('已应用到本镜舞台草稿，可撤销'));
           }
         }),
         h('div', { class: 'st-user-bubble', text: bubble }),
         h('div', { class: 'st-dark-card stack' },
-          h('b', { class: 'small', text: '确认角色 A/B 点走位与跟拍设定' }),
+          h('b', { class: 'small', text: msg('确认角色 A/B 点走位与跟拍设定') }),
           h('div', { class: 'st-chip-wrap' }, actors.map(a => h('button', { type: 'button', class: 'st-dark-pill' + (choreoState.actorId === a.id ? ' active' : ''), text: a.name, onclick: () => { choreoState.actorId = a.id; renderInspectorContent(); } }))),
           h('div', { class: 'st-chip-wrap' }, routeOpts.map(([k, l]) => h('button', { type: 'button', class: 'st-dark-pill' + (choreoState.routePreset === k ? ' active' : ''), text: l, onclick: () => { choreoState.routePreset = k; renderInspectorContent(); } }))),
-          h('div', { class: 'st-chip-wrap' }, [['run', '跑步(推荐)'], ['walk', '步行'], ['dash', '疾冲'], ['sword_fly', '轻功']].map(([k, l]) => h('button', { type: 'button', class: 'st-dark-pill' + (choreoState.gait === k ? ' active' : ''), text: l, onclick: () => { choreoState.gait = k; renderInspectorContent(); } }))),
-          h('div', { class: 'st-chip-wrap' }, [['follow', '主摄影机跟拍'], ['look_at', '定点跟摇'], ['static', '固定机位']].map(([k, l]) => h('button', { type: 'button', class: 'st-dark-pill' + (choreoState.cameraMode === k ? ' active' : ''), text: l, onclick: () => { choreoState.cameraMode = k; renderInspectorContent(); } }))),
+          h('div', { class: 'st-chip-wrap' }, [['run', msg('跑步(推荐)')], ['walk', msg('步行')], ['dash', msg('疾冲')], ['sword_fly', msg('轻功')]].map(([k, l]) => h('button', { type: 'button', class: 'st-dark-pill' + (choreoState.gait === k ? ' active' : ''), text: l, onclick: () => { choreoState.gait = k; renderInspectorContent(); } }))),
+          h('div', { class: 'st-chip-wrap' }, [['follow', msg('主摄影机跟拍')], ['look_at', msg('定点跟摇')], ['static', msg('固定机位')]].map(([k, l]) => h('button', { type: 'button', class: 'st-dark-pill' + (choreoState.cameraMode === k ? ' active' : ''), text: l, onclick: () => { choreoState.cameraMode = k; renderInspectorContent(); } }))),
           h('div', { class: 'row between' },
-            h('button', { type: 'button', class: 'st-dark-btn', text: '复制 @ 走位指令', onclick: async () => { if (await copyText(`@第${episode}集第${currentSeq}镜 ${bubble}`)) toast('已复制走位指令'); } }),
-            h('button', { type: 'button', class: 'st-dark-primary-btn', text: '确认并生成走位', onclick: () => {
+            h('button', { type: 'button', class: 'st-dark-btn', text: msg('复制 @ 走位指令'), onclick: async () => { if (await copyText(`@第${episode}集第${currentSeq}镜 ${bubble}`)) toast(msg('已复制走位指令')); } }),
+            h('button', { type: 'button', class: 'st-dark-primary-btn', text: msg('确认并生成走位'), onclick: () => {
               if (!chosen) return;
               const camP = evaluateStageCameraAt(stage, 0).position;
               const fp = choreoState.routePreset === 'B_to_A' ? (mB?.position || [1.2, 0, 1.2]) : choreoState.routePreset === 'A_to_B' ? (mA?.position || [-1.8, 0, -3.2]) : chosen.position;
@@ -2495,21 +2496,21 @@ export function openStageEditorDialog({
       const selectedDirection = selectedVoice?.inputs?.voiceDirection;
       const selectedLipSync = selectedVoice?.inputs?.postLipSync ?? postLipSync;
       if (rightTab === 'world') {
-        const allChars = [...new Set([shotMeta.speaker, ...(shotMeta.characters || []), ...(stage.actors || []).map(a => a.name), ...(projectCharacters || []), '主角'].filter(Boolean))];
+        const allChars = [...new Set([shotMeta.speaker, ...(shotMeta.characters || []), ...(stage.actors || []).map(a => a.name), ...(projectCharacters || []), msg('主角')].filter(Boolean))];
         const presetsList = Array.isArray(voicePresets) && voicePresets.length
           ? voicePresets.map(p => [p.id, `${p.label}`])
           : DEFAULT_VOICE_PRESETS;
-        const audInput = h('input', { type: 'text', class: 'small', placeholder: '试音台词（留空使用角色性格默认试音词）', value: voiceState.auditionText });
+        const audInput = h('input', { type: 'text', class: 'small', placeholder: msg('试音台词（留空使用角色性格默认试音词）'), value: voiceState.auditionText });
         audInput.oninput = () => { voiceState.auditionText = audInput.value; recordDraft('voice', pendingDraftInput === audInput); pendingDraftInput = audInput; };
 
-        const lineArea = h('textarea', { rows: 3, class: 'small', placeholder: '输入本镜对白，支持加（冷笑）（怒吼）（哽咽）自动控制语速气口', value: voiceState.dialogueText });
+        const lineArea = h('textarea', { rows: 3, class: 'small', placeholder: msg('输入本镜对白，支持加（冷笑）（怒吼）（哽咽）自动控制语速气口'), value: voiceState.dialogueText });
         lineArea.oninput = () => { voiceState.dialogueText = lineArea.value; recordDraft('voice', pendingDraftInput === lineArea); pendingDraftInput = lineArea; };
 
         setChildren(inspectorBody, h('div', { class: 'stack' },
           voiceMonitorControls(),
           h('div', { class: 'st-prop-card stack' + (voiceState.subPanel === 'cast' ? ' is-focused' : '') },
-            h('b', { text: '1. 角色声线' }),
-            h('span', { class: 'muted small', text: `${voiceState.character} · ${voiceCast[voiceState.character] || '尚未绑定'}。试听不改变全剧声线。` }),
+            h('b', { text: msg('1. 角色声线') }),
+            h('span', { class: 'muted small', text: msg`${voiceState.character} · ${voiceCast[voiceState.character] || msg('尚未绑定')}。试听不改变全剧声线。` }),
             h('div', { class: 'st-chip-wrap' }, allChars.map(c => h('button', {
               type: 'button', class: 'st-chip-pill' + (voiceState.character === c ? ' active' : ''),
               text: `${c}${voiceCast[c] ? ' ✓' : ''}`,
@@ -2518,26 +2519,26 @@ export function openStageEditorDialog({
             h('div', { class: 'st-catalog-grid' }, presetsList.map(([pid, lbl]) => h('button', {
               type: 'button', class: 'st-catalog-card' + (voiceState.presetId === pid ? ' selected' : ''),
               onclick: () => { voiceState.presetId = pid; voiceState.subPanel = 'cast'; recordDraft('voice'); syncChrome(); runCharacterAudition(); }
-            }, h('b', { class: 'small', text: lbl }), h('span', { class: 'muted small', text: voiceState.presetId === pid ? '当前选中 · 点击试听' : '点击试听' })))),
+            }, h('b', { class: 'small', text: lbl }), h('span', { class: 'muted small', text: voiceState.presetId === pid ? msg('当前选中 · 点击试听') : msg('点击试听') })))),
             audInput,
             h('div', { class: 'row between' },
-              h('button', { type: 'button', class: 'st-chip-pill', text: '仅存为声音样本', onclick: () => runCharacterAudition('sample') }),
-              h('button', { type: 'button', class: 'st-primary-pill-btn', text: '绑定到角色', onclick: () => runCharacterAudition('bind') }))),
+              h('button', { type: 'button', class: 'st-chip-pill', text: msg('仅存为声音样本'), onclick: () => runCharacterAudition('sample') }),
+              h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('绑定到角色'), onclick: () => runCharacterAudition('bind') }))),
           h('div', { class: 'st-prop-card stack' + (voiceState.subPanel === 'line' ? ' is-focused' : '') },
-            h('b', { text: `2. 镜头 ${currentSeq} · ${shotMeta.speaker || '本镜'}配音` }),
-            h('span', { class: 'muted small', text: `本镜使用 ${voiceCast[shotMeta.speaker] || '默认音色'}。改词仅用于生成配音。` }),
+            h('b', { text: msg`2. 镜头 ${currentSeq} · ${shotMeta.speaker || msg('本镜')}配音` }),
+            h('span', { class: 'muted small', text: msg`本镜使用 ${voiceCast[shotMeta.speaker] || msg('默认音色')}。改词仅用于生成配音。` }),
             h('div', { class: 'st-chip-wrap' }, ['（冷笑）', '（怒吼）', '（哽咽）', '（低语）', '（急促）', '（坚定）'].map(tag => h('button', {
-              type: 'button', class: 'st-chip-pill', text: `+ ${tag}`,
+              type: 'button', class: 'st-chip-pill', text: `+ ${msg(tag)}`,
               onclick: () => { voiceState.subPanel = 'line'; voiceState.dialogueText = tag + voiceState.dialogueText.replace(/^（[^）]+）/, ''); lineArea.value = voiceState.dialogueText; recordDraft('voice'); syncChrome(); }
             }))),
             lineArea,
             voiceAdjustmentControls(),
-            h('button', { type: 'button', class: 'st-primary-pill-btn', text: '🎙 生成本镜情绪配音', onclick: synthesizeShotDialogueVoice })),
+            h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('🎙 生成本镜情绪配音'), onclick: synthesizeShotDialogueVoice })),
           h('div', { class: 'st-prop-card small stack' + ((voiceState.subPanel === 'lipsync' || voiceState.subPanel === 'foley') ? ' is-focused' : '') },
-            h('b', { class: 'small', text: '3. 口型同步门控与自动拟音' }),
-            selectedDirection ? h('span', { text: `试听版 v${selectedVoice.number} · ${selectedDirection.speed}× · 停顿 ${selectedDirection.pauseBeforeMs} ms · ${selectedDirection.gainDb ?? 0} dB` }) : null,
-            h('span', { class: 'muted', text: selectedLipSync.reason || (selectedLipSync.needed ? '建议校准口型' : '无需校准口型') }),
-            autoFoleyCues.length ? h('span', { class: 'ok-text', text: `自动拟音：成片合成将自动叠入 ${autoFoleyCues.map(c => c.kind.replace('foley_', '')).join('、')}` }) : h('span', { class: 'muted', text: '自动拟音：按镜头动作词在合成时自动叠入环境/交锋音效' }))));
+            h('b', { class: 'small', text: msg('3. 口型同步门控与自动拟音') }),
+            selectedDirection ? h('span', { text: msg`试听版 v${selectedVoice.number} · ${selectedDirection.speed}× · 停顿 ${selectedDirection.pauseBeforeMs} ms · ${selectedDirection.gainDb ?? 0} dB` }) : null,
+            h('span', { class: 'muted', text: selectedLipSync.reason || (selectedLipSync.needed ? msg('建议校准口型') : msg('无需校准口型')) }),
+            autoFoleyCues.length ? h('span', { class: 'ok-text', text: msg`自动拟音：成片合成将自动叠入 ${autoFoleyCues.map(c => c.kind.replace('foley_', '')).join('、')}` }) : h('span', { class: 'muted', text: msg('自动拟音：按镜头动作词在合成时自动叠入环境/交锋音效') }))));
         return;
       }
 
@@ -2545,25 +2546,25 @@ export function openStageEditorDialog({
         const list = [...voiceVersions()].reverse();
         setChildren(inspectorBody, h('div', { class: 'stack' },
           voiceMonitorControls(),
-          h('b', { text: `本镜配音版本（${list.length}）` }),
+          h('b', { text: msg`本镜配音版本（${list.length}）` }),
           list.length ? list.map(v => h('div', { class: 'st-prop-card stack' + (selectedVoice?.id === v.id ? ' is-focused' : '') },
             h('div', { class: 'row between' },
-              h('b', { class: 'small', text: `配音 v${v.number} · ${v.state === 'accepted' ? '已采纳 ✓' : v.state === 'rejected' ? '已退回' : v.state === 'superseded' ? '历史版' : '待审候选'}` }),
+              h('b', { class: 'small', text: msg`配音 v${v.number} · ${v.state === 'accepted' ? msg('已采纳 ✓') : v.state === 'rejected' ? msg('已退回') : v.state === 'superseded' ? msg('历史版') : msg('待审候选')}` }),
               h('div', { class: 'row' },
-                h('button', { type: 'button', class: 'st-mini-btn', text: selectedVoice?.id === v.id ? '从头听' : '对听', onclick: () => selectVoicePreview(v.id, !playing || selectedVoice?.id === v.id) }),
-                v.state === 'rejected' ? null : v.state !== 'accepted' ? h('button', { type: 'button', class: 'st-mini-btn', text: '采纳', onclick: () => decideMediaItem(v, 'approve') }) : h('button', { type: 'button', class: 'st-mini-btn danger', text: '改回原声', onclick: () => decideMediaItem(v, 'clear') }))),
-            h('span', { class: 'small', text: v.inputs?.text || '外部配音' }),
-            h('span', { class: 'small muted', text: v.inputs?.voiceDirection ? `${v.inputs.voice} · ${v.inputs.voiceDirection.speed}× · ${v.inputs.voiceDirection.pauseBeforeMs} ms · ${v.inputs.voiceDirection.gainDb ?? 0} dB` : '未记录生成参数' })))
-            : h('p', { class: 'muted small', text: '本镜尚未生成外挂配音，默认保留视频原声。' })));
+                h('button', { type: 'button', class: 'st-mini-btn', text: selectedVoice?.id === v.id ? msg('从头听') : msg('对听'), onclick: () => selectVoicePreview(v.id, !playing || selectedVoice?.id === v.id) }),
+                v.state === 'rejected' ? null : v.state !== 'accepted' ? h('button', { type: 'button', class: 'st-mini-btn', text: msg('采纳'), onclick: () => decideMediaItem(v, 'approve') }) : h('button', { type: 'button', class: 'st-mini-btn danger', text: msg('改回原声'), onclick: () => decideMediaItem(v, 'clear') }))),
+            h('span', { class: 'small', text: v.inputs?.text || msg('外部配音') }),
+            h('span', { class: 'small muted', text: v.inputs?.voiceDirection ? `${v.inputs.voice} · ${v.inputs.voiceDirection.speed}× · ${v.inputs.voiceDirection.pauseBeforeMs} ms · ${v.inputs.voiceDirection.gainDb ?? 0} dB` : msg('未记录生成参数') })))
+            : h('p', { class: 'muted small', text: msg('本镜尚未生成外挂配音，默认保留视频原声。') })));
         return;
       }
 
       setChildren(inspectorBody, h('div', { class: 'st-assistant-wrap stack' },
-        h('div', { class: 'st-user-bubble', text: `为镜头 ${currentSeq} 配音并对戏` }),
+        h('div', { class: 'st-user-bubble', text: msg`为镜头 ${currentSeq} 配音并对戏` }),
         h('div', { class: 'st-dark-card stack' },
-          h('b', { class: 'small', text: '舞台 · 试音 · 剪辑已同轨打通' }),
-          h('span', { class: 'st-dark-sub', text: '在此生成或采纳配音后，切回「舞台」点击播放即可听着真实台词调角色走位；切到「剪辑」即可对照波形卡准切点。' }),
-          h('button', { type: 'button', class: 'st-dark-primary-btn', text: '一键合成并试听本镜台词', onclick: synthesizeShotDialogueVoice }))));
+          h('b', { class: 'small', text: msg('舞台 · 试音 · 剪辑已同轨打通') }),
+          h('span', { class: 'st-dark-sub', text: msg('在此生成或采纳配音后，切回「舞台」点击播放即可听着真实台词调角色走位；切到「剪辑」即可对照波形卡准切点。') }),
+          h('button', { type: 'button', class: 'st-dark-primary-btn', text: msg('一键合成并试听本镜台词'), onclick: synthesizeShotDialogueVoice }))));
       return;
     }
 
@@ -2583,17 +2584,17 @@ export function openStageEditorDialog({
 
         setChildren(inspectorBody, h('div', { class: 'stack' },
           h('div', { class: 'row between' },
-            h('b', { text: vid ? `当前剪辑源 · 第 ${vid.number} 版` : '等待视频素材' }),
-            h('button', { type: 'button', class: 'st-chip-pill', text: '智能裁冻帧', onclick: runAutoTrimDetect })),
+            h('b', { text: vid ? msg`当前剪辑源 · 第 ${vid.number} 版` : msg('等待视频素材') }),
+            h('button', { type: 'button', class: 'st-chip-pill', text: msg('智能裁冻帧'), onclick: runAutoTrimDetect })),
           h('div', { class: 'st-prop-card stack' + (editLeftCategory === 'trim' ? ' is-focused' : '') },
-            h('b', { class: 'small', text: '首尾精确裁切（也可直接拖底部黄色手柄）' }),
-            h('div', { class: 'row between small' }, h('span', { text: '裁掉开头(s)' }), headIn),
-            h('div', { class: 'row between small' }, h('span', { text: '裁掉结尾(s)' }), tailIn)),
+            h('b', { class: 'small', text: msg('首尾精确裁切（也可直接拖底部黄色手柄）') }),
+            h('div', { class: 'row between small' }, h('span', { text: msg('裁掉开头(s)') }), headIn),
+            h('div', { class: 'row between small' }, h('span', { text: msg('裁掉结尾(s)') }), tailIn)),
           h('div', { class: 'st-prop-card stack' + (editLeftCategory === 'splice' ? ' is-focused' : '') },
             h('div', { class: 'row between' },
-              h('b', { class: 'small', text: '🔀 跨版本拼镜（救活两版半截好戏）' }),
+              h('b', { class: 'small', text: msg('🔀 跨版本拼镜（救活两版半截好戏）') }),
               h('input', { type: 'checkbox', checked: editDraft.spliceEnabled, onchange: e => {
-                if (e.currentTarget.checked && !others.length) { e.currentTarget.checked = false; return toast('本镜至少需要 2 个视频版本才能跨版拼镜'); }
+                if (e.currentTarget.checked && !others.length) { e.currentTarget.checked = false; return toast(msg('本镜至少需要 2 个视频版本才能跨版拼镜')); }
                 editLeftCategory = 'splice';
                 editDraft.spliceEnabled = e.currentTarget.checked;
                 if (others[0] && !editDraft.spliceEndingMediaId) editDraft.spliceEndingMediaId = others[0].id;
@@ -2602,62 +2603,62 @@ export function openStageEditorDialog({
             editDraft.spliceEnabled && others.length ? h('div', { class: 'stack small' },
               h('div', { class: 'st-chip-wrap' }, others.map(o => h('button', {
                 type: 'button', class: 'st-chip-pill' + (editDraft.spliceEndingMediaId === o.id ? ' active' : ''),
-                text: `后段接 v${o.number}`, onclick: () => { editLeftCategory = 'splice'; editDraft.spliceEndingMediaId = o.id; syncChrome(); repaintAll(); }
+                text: msg`后段接 v${o.number}`, onclick: () => { editLeftCategory = 'splice'; editDraft.spliceEndingMediaId = o.id; syncChrome(); repaintAll(); }
               }))),
               h('div', { class: 'row between' },
-                h('span', { text: `切换点：${editDraft.spliceCutSeconds.toFixed(2)}s` }),
-                h('button', { type: 'button', class: 'st-chip-pill', text: '取当前播放头', onclick: () => {
+                h('span', { text: msg`切换点：${editDraft.spliceCutSeconds.toFixed(2)}s` }),
+                h('button', { type: 'button', class: 'st-chip-pill', text: msg('取当前播放头'), onclick: () => {
                   editLeftCategory = 'splice';
                   editDraft.spliceCutSeconds = round2(clamp(playhead, 0.2, activeMediaDuration() - 0.2));
                   editDraft.spliceEndingStart = editDraft.spliceCutSeconds;
                   syncChrome(); repaintAll();
-                } }))) : h('span', { class: 'muted small', text: '前段用当前版，后段无缝接另一版（零 Token 本地合成）' })),
+                } }))) : h('span', { class: 'muted small', text: msg('前段用当前版，后段无缝接另一版（零 Token 本地合成）') })),
           h('div', { class: 'st-prop-card stack' + (editLeftCategory === 'speed' ? ' is-focused' : '') },
-            h('b', { class: 'small', text: `变速与尾段推镜（当前 ${editDraft.speed}x · 推镜 ${editDraft.zoomEnd.toFixed(2)}x）` }),
+            h('b', { class: 'small', text: msg`变速与尾段推镜（当前 ${editDraft.speed}x · 推镜 ${editDraft.zoomEnd.toFixed(2)}x）` }),
             h('div', { class: 'st-chip-wrap' }, [0.5, 0.75, 1, 1.25, 1.5, 2].map(sp => h('button', {
               type: 'button', class: 'st-chip-pill' + (Math.abs(editDraft.speed - sp) < 0.02 ? ' active' : ''),
               text: `${sp}x`, onclick: () => { editLeftCategory = 'speed'; editDraft.speed = sp; previewAt(playhead).el.playbackRate = sp; syncChrome(); }
             }))),
             zoomSlider),
           h('div', { class: 'st-prop-card stack' + (editLeftCategory === 'color' ? ' is-focused' : '') },
-            h('b', { class: 'small', text: '色差拉齐与画面监看' }),
+            h('b', { class: 'small', text: msg('色差拉齐与画面监看') }),
             h('label', { class: 'row small' },
               h('input', { type: 'checkbox', checked: editDraft.colorAnchor, onchange: e => { editLeftCategory = 'color'; editDraft.colorAnchor = e.currentTarget.checked; syncChrome(); } }),
-              h('span', { text: '首尾色差自动拉齐（消除段尾色偏漂移）' })),
+              h('span', { text: msg('首尾色差自动拉齐（消除段尾色偏漂移）') })),
             h('label', { class: 'row small' },
               h('input', { type: 'checkbox', checked: grayscaleCheck, onchange: e => { editLeftCategory = 'color'; grayscaleCheck = e.currentTarget.checked; theaterVideoRow.classList.toggle('is-grayscale', grayscaleCheck); syncChrome(); } }),
-              h('span', { text: '开启画面灰度预检（核查明暗层次对比）' }))),
+              h('span', { text: msg('开启画面灰度预检（核查明暗层次对比）') }))),
           h('div', { class: 'row between' },
-            h('button', { type: 'button', class: 'st-chip-pill', text: '去局部遮罩返修 →', onclick: () => switchWorkspace('mask') }),
-            h('button', { type: 'button', class: 'st-primary-pill-btn', text: 'FFmpeg 生成剪辑版', onclick: exportEditedVideoVersion }))));
+            h('button', { type: 'button', class: 'st-chip-pill', text: msg('去局部遮罩返修 →'), onclick: () => switchWorkspace('mask') }),
+            h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('FFmpeg 生成剪辑版'), onclick: exportEditedVideoVersion }))));
         return;
       }
 
       if (rightTab === 'lens') {
         const list = [...videoVersions()].reverse();
         setChildren(inspectorBody, h('div', { class: 'stack' },
-          h('b', { text: `本镜视频版本库（${list.length}）` }),
+          h('b', { text: msg`本镜视频版本库（${list.length}）` }),
           list.length ? list.map(v => h('div', { class: 'st-prop-card stack' + (activeVideoId === v.id ? ' is-focused' : '') },
             h('div', { class: 'row between' },
-              h('b', { class: 'small', text: `第 ${v.number} 版 · ${v.state === 'accepted' ? '已采纳 ✓' : v.state === 'rejected' ? '已退回' : '待审候选'}` }),
-              h('span', { class: 'muted small', text: activeVideoId === v.id ? '主屏预览中' : '' })),
+              h('b', { class: 'small', text: msg`第 ${v.number} 版 · ${v.state === 'accepted' ? msg('已采纳 ✓') : v.state === 'rejected' ? msg('已退回') : msg('待审候选')}` }),
+              h('span', { class: 'muted small', text: activeVideoId === v.id ? msg('主屏预览中') : '' })),
             h('div', { class: 'st-chip-wrap' },
-              h('button', { type: 'button', class: 'st-chip-pill' + (activeVideoId === v.id ? ' active' : ''), text: '主屏加载', onclick: () => { useVideoSource(v.id); } }),
-              v.id !== activeVideoId ? h('button', { type: 'button', class: 'st-chip-pill' + (abCompare && compareVideoBId === v.id ? ' active' : ''), text: '设为 B 对照', onclick: () => { compareVideoBId = v.id; abCompare = true; refreshShotMedia(); } }) : null,
-              v.state !== 'accepted' ? h('button', { type: 'button', class: 'st-chip-pill', text: '✓ 采纳', onclick: () => decideMediaItem(v, 'approve') }) : null,
-              v.state !== 'rejected' ? h('button', { type: 'button', class: 'st-chip-pill', text: '退回', onclick: () => decideMediaItem(v, 'reject', '工作站退回重修') }) : null)))
-            : h('p', { class: 'muted small', text: '暂无视频版本。' })));
+              h('button', { type: 'button', class: 'st-chip-pill' + (activeVideoId === v.id ? ' active' : ''), text: msg('主屏加载'), onclick: () => { useVideoSource(v.id); } }),
+              v.id !== activeVideoId ? h('button', { type: 'button', class: 'st-chip-pill' + (abCompare && compareVideoBId === v.id ? ' active' : ''), text: msg('设为 B 对照'), onclick: () => { compareVideoBId = v.id; abCompare = true; refreshShotMedia(); } }) : null,
+              v.state !== 'accepted' ? h('button', { type: 'button', class: 'st-chip-pill', text: msg('✓ 采纳'), onclick: () => decideMediaItem(v, 'approve') }) : null,
+              v.state !== 'rejected' ? h('button', { type: 'button', class: 'st-chip-pill', text: msg('退回'), onclick: () => decideMediaItem(v, 'reject', msg('工作站退回重修')) }) : null)))
+            : h('p', { class: 'muted small', text: msg('暂无视频版本。') })));
         return;
       }
 
       setChildren(inspectorBody, h('div', { class: 'st-assistant-wrap stack' },
-        h('div', { class: 'st-user-bubble', text: `对镜头 ${currentSeq} 进行精剪或重拍` }),
+        h('div', { class: 'st-user-bubble', text: msg`对镜头 ${currentSeq} 进行精剪或重拍` }),
         h('div', { class: 'st-dark-card stack' },
-          h('b', { class: 'small', text: '小影 · 零费用修补优先策略' }),
-          h('span', { class: 'st-dark-sub', text: '首尾冻帧、节奏拖沓或两版各好一半时，优先用「智能裁冻帧」或「跨版拼镜」零费用秒出成片；只有主体穿帮时再切到「返修 · 遮罩」修手不换脸。' }),
+          h('b', { class: 'small', text: msg('小影 · 零费用修补优先策略') }),
+          h('span', { class: 'st-dark-sub', text: msg('首尾冻帧、节奏拖沓或两版各好一半时，优先用「智能裁冻帧」或「跨版拼镜」零费用秒出成片；只有主体穿帮时再切到「返修 · 遮罩」修手不换脸。') }),
           h('div', { class: 'row between' },
-            h('button', { type: 'button', class: 'st-dark-btn', text: '智能检测冻帧', onclick: runAutoTrimDetect }),
-            h('button', { type: 'button', class: 'st-dark-primary-btn', text: '+ 派发 AI 新拍一版', onclick: () => dispatchShotGeneration('video') })))));
+            h('button', { type: 'button', class: 'st-dark-btn', text: msg('智能检测冻帧'), onclick: runAutoTrimDetect }),
+            h('button', { type: 'button', class: 'st-dark-primary-btn', text: msg('+ 派发 AI 新拍一版'), onclick: () => dispatchShotGeneration('video') })))));
       return;
     }
 
@@ -2665,37 +2666,37 @@ export function openStageEditorDialog({
     if (rightTab === 'world') {
       const sizeSlider = h('input', { type: 'range', min: '12', max: '80', step: '2', value: String(maskState.brushSize) });
       sizeSlider.oninput = () => { maskState.brushSize = Number(sizeSlider.value); syncChrome(); };
-      const lightPrompt = h('textarea', { rows: 4, class: 'small', value: maskState.prompt, placeholder: '描述白色遮罩区域要如何修改（如：把右手多余手指重绘为握紧长剑，保持人物脸部与背景不动）…' });
+      const lightPrompt = h('textarea', { rows: 4, class: 'small', value: maskState.prompt, placeholder: msg('描述白色遮罩区域要如何修改（如：把右手多余手指重绘为握紧长剑，保持人物脸部与背景不动）…') });
       lightPrompt.disabled = maskTracker.pending();
       lightPrompt.oninput = () => { maskState.prompt = lightPrompt.value; recordDraft('mask', pendingDraftInput === lightPrompt); pendingDraftInput = lightPrompt; };
 
       setChildren(inspectorBody, h('div', { class: 'stack' },
         h('div', { class: 'st-prop-card stack is-focused' },
-          h('b', { class: 'small', text: '1. 选择返修画笔类型' }),
+          h('b', { class: 'small', text: msg('1. 选择返修画笔类型') }),
           h('div', { class: 'st-chip-wrap' }, [
-            ['inpaint', '🖌 重绘遮罩'],
-            ['cam_vec', '🔵 镜头运镜'],
-            ['sub_vec', '🟢 主体轨迹'],
-            ['note_box', '⭕ 问题红框']
+            ['inpaint', msg('🖌 重绘遮罩')],
+            ['cam_vec', msg('🔵 镜头运镜')],
+            ['sub_vec', msg('🟢 主体轨迹')],
+            ['note_box', msg('⭕ 问题红框')]
           ].map(([k, l]) => h('button', { type: 'button', class: 'st-chip-pill' + (maskState.brushTool === k ? ' active' : ''), text: l, onclick: () => { maskState.brushTool = k; syncChrome(); } }))),
           h('div', { class: 'row between small' },
-            h('span', { class: 'muted', text: `画笔粗细：${maskState.brushSize}px` }),
-            h('div', { class: 'st-chip-wrap' }, [[18, '细'], [34, '中'], [58, '粗']].map(([sz, l]) =>
+            h('span', { class: 'muted', text: msg`画笔粗细：${maskState.brushSize}px` }),
+            h('div', { class: 'st-chip-wrap' }, [[18, msg('细')], [34, msg('中')], [58, msg('粗')]].map(([sz, l]) =>
               h('button', { type: 'button', class: 'st-chip-pill' + (maskState.brushSize === sz ? ' active' : ''), text: l, onclick: () => { maskState.brushSize = sz; syncChrome(); } })))),
           sizeSlider),
         h('div', { class: 'st-prop-card stack' },
           h('div', { class: 'row between' },
-            h('b', { class: 'small', text: `2. 当前帧 ${playhead.toFixed(2)}s · 已绘 ${maskState.strokes.length} 笔` }),
+            h('b', { class: 'small', text: msg`2. 当前帧 ${playhead.toFixed(2)}s · 已绘 ${maskState.strokes.length} 笔` }),
             h('div', { class: 'row' },
-              h('button', { type: 'button', class: 'st-mini-btn', text: '撤回一笔', disabled: maskTracker.pending() || !maskState.strokes.length, onclick: () => { maskState.strokes.pop(); syncChrome(); repaintAll(); } }),
-              h('button', { type: 'button', class: 'st-mini-btn danger', text: '清空', disabled: maskTracker.pending() || !maskState.strokes.length, onclick: () => { maskState.strokes = []; syncChrome(); repaintAll(); } }))),
+              h('button', { type: 'button', class: 'st-mini-btn', text: msg('撤回一笔'), disabled: maskTracker.pending() || !maskState.strokes.length, onclick: () => { maskState.strokes.pop(); syncChrome(); repaintAll(); } }),
+              h('button', { type: 'button', class: 'st-mini-btn danger', text: msg('清空'), disabled: maskTracker.pending() || !maskState.strokes.length, onclick: () => { maskState.strokes = []; syncChrome(); repaintAll(); } }))),
           maskTracker.panel(),
           maskFrameList(),
-          h('span', { class: 'small muted', text: maskSource() ? `底片 v${maskSource().number} · 第 ${Math.round(playhead * sourceFps())} 帧` : '请先选择底片' }),
+          h('span', { class: 'small muted', text: maskSource() ? msg`底片 v${maskSource().number} · 第 ${Math.round(playhead * sourceFps())} 帧` : msg('请先选择底片') }),
           lightPrompt,
           h('div', { class: 'row between' },
-            h('button', { type: 'button', class: 'st-chip-pill', text: '仅保存遮罩', onclick: () => saveMaskAndOptionallyDispatch(false) }),
-            h('button', { type: 'button', class: 'st-primary-pill-btn', text: '保存并派发返修', onclick: () => saveMaskAndOptionallyDispatch(true) })))));
+            h('button', { type: 'button', class: 'st-chip-pill', text: msg('仅保存遮罩'), onclick: () => saveMaskAndOptionallyDispatch(false) }),
+            h('button', { type: 'button', class: 'st-primary-pill-btn', text: msg('保存并派发返修'), onclick: () => saveMaskAndOptionallyDispatch(true) })))));
       return;
     }
 
@@ -2704,44 +2705,44 @@ export function openStageEditorDialog({
       const dur = activeMediaDuration();
       setChildren(inspectorBody, h('div', { class: 'stack' },
         maskFrameList(),
-        h('b', { text: '定格取样时刻（快速跳帧画遮罩）' }),
+        h('b', { text: msg('定格取样时刻（快速跳帧画遮罩）') }),
         h('div', { class: 'st-chip-wrap' }, [
-          [0, '首帧 0.0s'],
-          [round2(dur * 0.5), `中段 ${round2(dur * 0.5)}s`],
-          [round2(Math.max(0, dur - 0.08)), `尾帧 ${round2(Math.max(0, dur - 0.08))}s`]
+          [0, msg('首帧 0.0s')],
+          [round2(dur * 0.5), msg`中段 ${round2(dur * 0.5)}s`],
+          [round2(Math.max(0, dur - 0.08)), msg`尾帧 ${round2(Math.max(0, dur - 0.08))}s`]
         ].map(([t, l]) => h('button', { type: 'button', class: 'st-chip-pill' + (Math.abs(playhead - t) < 0.08 ? ' active' : ''), text: l, onclick: () => { stopAllPlayback(); seekMediaOrStage(t); syncChrome(); } }))),
-        h('b', { text: `切换返修底片版本（${list.length}）` }),
+        h('b', { text: msg`切换返修底片版本（${list.length}）` }),
         list.length ? list.map(v => h('div', { class: 'st-prop-card stack' + (activeVideoId === v.id ? ' is-focused' : '') },
           h('div', { class: 'row between' },
-            h('b', { class: 'small', text: `第 ${v.number} 版 · ${v.state === 'accepted' ? '已采纳 ✓' : '候选版'}` }),
-            h('button', { type: 'button', class: 'st-chip-pill' + (activeVideoId === v.id ? ' active' : ''), text: activeVideoId === v.id ? '当前底片' : '选为底片', onclick: () => { useVideoSource(v.id); } })),
-          activeVideoId !== v.id ? h('button', { type: 'button', class: 'st-chip-pill', text: '与当前底片同步对比', onclick: () => {
+            h('b', { class: 'small', text: msg`第 ${v.number} 版 · ${v.state === 'accepted' ? msg('已采纳 ✓') : msg('候选版')}` }),
+            h('button', { type: 'button', class: 'st-chip-pill' + (activeVideoId === v.id ? ' active' : ''), text: activeVideoId === v.id ? msg('当前底片') : msg('选为底片'), onclick: () => { useVideoSource(v.id); } })),
+          activeVideoId !== v.id ? h('button', { type: 'button', class: 'st-chip-pill', text: msg('与当前底片同步对比'), onclick: () => {
             const at = maskState.at;
             compareVideoBId = v.id; abCompare = true;
             switchWorkspace('edit'); refreshShotMedia(); seekMediaOrStage(at);
           } }) : null))
-          : h('p', { class: 'muted small', text: '当前无视频版本，正在以首帧或 3D 舞台帧作为返修底片。' })));
+          : h('p', { class: 'muted small', text: msg('当前无视频版本，正在以首帧或 3D 舞台帧作为返修底片。') })));
       return;
     }
 
-    const promptBox = h('textarea', { rows: 4, class: 'st-dark-textarea', value: maskState.prompt, placeholder: '描述白色遮罩区域要如何修改…' });
+    const promptBox = h('textarea', { rows: 4, class: 'st-dark-textarea', value: maskState.prompt, placeholder: msg('描述白色遮罩区域要如何修改…') });
     promptBox.disabled = maskTracker.pending();
     promptBox.oninput = () => { maskState.prompt = promptBox.value; recordDraft('mask', pendingDraftInput === promptBox); pendingDraftInput = promptBox; };
     setChildren(inspectorBody, h('div', { class: 'st-assistant-wrap stack' },
-      h('div', { class: 'st-user-bubble', text: '局部重绘遮罩 + 手绘运镜返修' }),
+      h('div', { class: 'st-user-bubble', text: msg('局部重绘遮罩 + 手绘运镜返修') }),
       h('div', { class: 'st-dark-card stack' },
-        h('b', { class: 'small', text: '白色涂抹区重绘 · 黑色背景锁脸锁构图' }),
-        h('span', { class: 'st-dark-sub', text: `当前停在第 ${playhead.toFixed(2)}s 帧 · 已绘制 ${maskState.strokes.length} 笔` }),
+        h('b', { class: 'small', text: msg('白色涂抹区重绘 · 黑色背景锁脸锁构图') }),
+        h('span', { class: 'st-dark-sub', text: msg`当前停在第 ${playhead.toFixed(2)}s 帧 · 已绘制 ${maskState.strokes.length} 笔` }),
         h('div', { class: 'st-chip-wrap' }, [
-          ['inpaint', '🖌 重绘遮罩'],
-          ['cam_vec', '🔵 镜头运镜'],
-          ['sub_vec', '🟢 主体轨迹'],
-          ['note_box', '⭕ 问题红框']
+          ['inpaint', msg('🖌 重绘遮罩')],
+          ['cam_vec', msg('🔵 镜头运镜')],
+          ['sub_vec', msg('🟢 主体轨迹')],
+          ['note_box', msg('⭕ 问题红框')]
         ].map(([k, l]) => h('button', { type: 'button', class: 'st-dark-pill' + (maskState.brushTool === k ? ' active' : ''), text: l, onclick: () => { maskState.brushTool = k; syncChrome(); } }))),
         promptBox,
         h('div', { class: 'row between' },
-          h('button', { type: 'button', class: 'st-dark-btn', text: '仅保存遮罩', onclick: () => saveMaskAndOptionallyDispatch(false) }),
-          h('button', { type: 'button', class: 'st-dark-primary-btn', text: '保存并派发返修', onclick: () => saveMaskAndOptionallyDispatch(true) })))));
+          h('button', { type: 'button', class: 'st-dark-btn', text: msg('仅保存遮罩'), onclick: () => saveMaskAndOptionallyDispatch(false) }),
+          h('button', { type: 'button', class: 'st-dark-primary-btn', text: msg('保存并派发返修'), onclick: () => saveMaskAndOptionallyDispatch(true) })))));
   }
 
   function syncChrome() {
@@ -2762,7 +2763,7 @@ export function openStageEditorDialog({
 
     timelineDrawer.hidden = !showTimeline;
     rightInspector.hidden = !showInspector;
-    mobileInspector.textContent = showInspector ? '收起' : '属性';
+    mobileInspector.textContent = showInspector ? msg('收起') : msg('属性');
     mobileInspector.setAttribute('aria-expanded', String(showInspector));
     dialog.dataset.area = workspace;
     dialog.classList.toggle('timeline-collapsed', !showTimeline);
@@ -2809,7 +2810,7 @@ export function openStageEditorDialog({
       if (showSecondScreen && mainViewMode !== 'camera') {
         const pipInfo = renderStageToCanvas({ canvas: pipGlCanvas, pipeline: pipPipe, stageScene: stage, viewMode: 'camera', orbitState, playhead, renderMode, depthRange });
         drawStudioHudOverlay({ overlay: pipHudCanvas, stageScene: stage, renderInfo: pipInfo, selection, viewMode: 'camera', toolMode, pinCandidate: null, showGuides: true, playhead });
-        pipTitleLabel.textContent = `${currentCamera()?.name || '主摄影机'} · ${Math.round(pipInfo.camEval.focalLength)}mm`;
+        pipTitleLabel.textContent = `${currentCamera()?.name || msg('主摄影机')} · ${Math.round(pipInfo.camEval.focalLength)}mm`;
       }
       if (showTimeline) lastStageTlMeta = drawStage3dTimeline(timelineCanvas, stage, playhead, selection, activeVoiceObj(), shotMeta);
 
@@ -2820,17 +2821,17 @@ export function openStageEditorDialog({
           lastReviewedStage = snapshot;
           const geoNotes = reviewStageGeometry(stage);
           setChildren(reviewFloatingToast, geoNotes.length
-            ? h('div', { class: 'stack small' }, h('b', { text: '全镜几何自检' }),
+            ? h('div', { class: 'stack small' }, h('b', { text: msg('全镜几何自检') }),
               geoNotes.map(n => h('div', { class: 'warn-text' }, n.message,
                 (n.intervals || []).map(({ start, end }) => h('button', {
-                  type: 'button', class: 'st-mini-btn', text: `查看 ${start.toFixed(2)}s`,
+                  type: 'button', class: 'st-mini-btn', text: msg`查看 ${start.toFixed(2)}s`,
                   onclick: () => {
                     stopAllPlayback();
                     if (n.actorId) selection = { kind: 'actor', id: n.actorId };
                     mainViewMode = 'camera'; seekMediaOrStage((start + end) / 2); syncChrome();
                   }
                 })))))
-            : h('div', { class: 'ok-text small', text: `全镜几何自检通过 · 深度 [${depthRange.near}m, ${depthRange.far}m]` }));
+            : h('div', { class: 'ok-text small', text: msg`全镜几何自检通过 · 深度 [${depthRange.near}m, ${depthRange.far}m]` }));
         }
       }
       return;
@@ -2848,8 +2849,8 @@ export function openStageEditorDialog({
         wave,
         sample ? voiceState.auditionProgress : clamp(playhead / total, 0, 1),
         sample ? sample.speaker : shotMeta.speaker || voiceState.character,
-        sample ? sample.line : vox ? direction?.cleanLine || vox.inputs?.text || `配音 v${vox.number}` : voiceDirection.cleanLine || shotMeta.line || '',
-        sample ? '试听声线' : vox ? `v${vox.number}` : '原声'
+        sample ? sample.line : vox ? direction?.cleanLine || vox.inputs?.text || msg`配音 v${vox.number}` : voiceDirection.cleanLine || shotMeta.line || '',
+        sample ? msg('试听声线') : vox ? `v${vox.number}` : msg('原声')
       );
     }
 
@@ -2898,11 +2899,11 @@ export function openStageEditorDialog({
   function manualStageKey(remove) {
     stopAllPlayback();
     const obj = selectedObjRef();
-    if (!obj || selection.kind === 'marker') return toast('请先选中演员、机位或布景组件');
+    if (!obj || selection.kind === 'marker') return toast(msg('请先选中演员、机位或布景组件'));
     const t = stageKeyTime(playhead, stage.duration);
     if (remove) {
       const index = obj.keyframes?.findIndex(k => k.time === t) ?? -1;
-      if (index < 0) return toast('当前帧没有关键帧，点击轨道上的菱形可定位');
+      if (index < 0) return toast(msg('当前帧没有关键帧，点击轨道上的菱形可定位'));
       obj.keyframes.splice(index, 1);
     } else writeStageKeyframe(stage, obj, selection.kind, t);
     pushHistory(); seekMediaOrStage(t);
@@ -3065,9 +3066,9 @@ export function openStageEditorDialog({
   };
   maskCanvas.addEventListener('pointerdown', e => {
     e.preventDefault();
-    if (maskTracker.pending()) return toast('请先保存或取消跟踪预览，再修正笔迹');
+    if (maskTracker.pending()) return toast(msg('请先保存或取消跟踪预览，再修正笔迹'));
     maskCanvas.setPointerCapture?.(e.pointerId);
-    if (!maskFrameReady()) return toast('请先载入视频或首帧并等待定位完成');
+    if (!maskFrameReady()) return toast(msg('请先载入视频或首帧并等待定位完成'));
     const [nx, ny] = maskNormPt(e);
     activeMaskStroke = maskState.brushTool === 'inpaint'
       ? { kind: 'inpaint', brushSize: maskState.brushSize, pts: [[nx, ny]] }
@@ -3193,9 +3194,9 @@ export function openCameraAngleGizmoDialog({ initialRotate = 0, initialTilt = 0,
   const summaryText = h('div', { class: 'small' });
 
   function describeAngle() {
-    const hWord = Math.abs(rotate) <= 15 ? '正面平对主体' : Math.abs(rotate) >= 155 ? '绕至主体正背面（反打/背影）' : rotate > 0 ? `向右环绕 ${rotate}°（主体右前/右侧面）` : `向左环绕 ${Math.abs(rotate)}°（主体左前/左侧面）`;
-    const vWord = Math.abs(tilt) <= 10 ? '平视机位' : tilt > 0 ? `高机位俯拍 ${tilt}°` : `低机位仰拍 ${Math.abs(tilt)}°`;
-    const dWord = dist <= 3 ? '近景特写' : dist >= 7 ? '全景远拉' : '中景标准物距';
+    const hWord = Math.abs(rotate) <= 15 ? msg('正面平对主体') : Math.abs(rotate) >= 155 ? msg('绕至主体正背面（反打/背影）') : rotate > 0 ? msg`向右环绕 ${rotate}°（主体右前/右侧面）` : msg`向左环绕 ${Math.abs(rotate)}°（主体左前/左侧面）`;
+    const vWord = Math.abs(tilt) <= 10 ? msg('平视机位') : tilt > 0 ? msg`高机位俯拍 ${tilt}°` : msg`低机位仰拍 ${Math.abs(tilt)}°`;
+    const dWord = dist <= 3 ? msg('近景特写') : dist >= 7 ? msg('全景远拉') : msg('中景标准物距');
     return `${dWord}，${hWord}，${vWord}`;
   }
 
@@ -3213,7 +3214,7 @@ export function openCameraAngleGizmoDialog({ initialRotate = 0, initialTilt = 0,
     const px = cx + Math.sin(yaw) * Math.cos(pitch) * r, py = cy - Math.sin(pitch) * r;
     ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(cx, cy); ctx.stroke();
     ctx.fillStyle = Math.cos(yaw) >= 0 ? '#38bdf8' : '#f59e0b'; ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.fill();
-    summaryText.textContent = `镜头角度指令：${describeAngle()}`;
+    summaryText.textContent = msg`镜头角度指令：${describeAngle()}`;
   }
 
   let drag = null;
@@ -3226,14 +3227,14 @@ export function openCameraAngleGizmoDialog({ initialRotate = 0, initialTilt = 0,
 
   const dlg = h('dialog', { class: 'angle-gizmo-dialog' });
   dlg.append(h('div', { class: 'stack' },
-    h('div', { class: 'row between' }, h('h3', { text: '3D 球面机位换角微调' }), h('button', { type: 'button', class: 'small', text: '关闭', onclick: () => dlg.close() })),
-    h('div', { class: 'small muted', text: '拖拽球面蓝色机位点旋转水平/俯仰角度，滑杆调节物距景别：' }),
+    h('div', { class: 'row between' }, h('h3', { text: msg('3D 球面机位换角微调') }), h('button', { type: 'button', class: 'small', text: msg('关闭'), onclick: () => dlg.close() })),
+    h('div', { class: 'small muted', text: msg('拖拽球面蓝色机位点旋转水平/俯仰角度，滑杆调节物距景别：') }),
     gizmoCanvas,
-    h('label', { class: 'row small' }, h('span', { text: '景别物距（近→远）' }), distRange),
+    h('label', { class: 'row small' }, h('span', { text: msg('景别物距（近→远）') }), distRange),
     summaryText,
     h('div', { class: 'row between' },
-      h('button', { type: 'button', class: 'small', text: '重置正面平视', onclick: () => { rotate = 0; tilt = 0; dist = 5; distRange.value = '5'; paintGizmo(); } }),
-      h('button', { type: 'button', class: 'primary small', text: '应用机位角度指令', onclick: () => { onApply?.({ rotate, tilt, distance: dist, promptDirective: describeAngle() }); dlg.close(); } }))));
+      h('button', { type: 'button', class: 'small', text: msg('重置正面平视'), onclick: () => { rotate = 0; tilt = 0; dist = 5; distRange.value = '5'; paintGizmo(); } }),
+      h('button', { type: 'button', class: 'primary small', text: msg('应用机位角度指令'), onclick: () => { onApply?.({ rotate, tilt, distance: dist, promptDirective: describeAngle() }); dlg.close(); } }))));
   dlg.addEventListener('close', () => dlg.remove());
   document.body.append(dlg);
   dlg.showModal();

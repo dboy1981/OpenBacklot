@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // Undo stacks live in this dialog. Only the current snapshot is persisted per browser.
 export function studioDraftKey(project, episode, shot, area, media = '', frame = '') {
   return 'ob.studio.v1:' + JSON.stringify([project, episode, shot, area, media, frame]);
@@ -71,7 +72,7 @@ export function createDraftBook(getStorage = () => globalThis.localStorage) {
 
 export function editRequest(draft, ending) {
   if (draft.spliceEnabled && (!ending || ending.id !== draft.spliceEndingMediaId))
-    throw new Error('选中的后段素材已不可用，请重新选择拼镜版本');
+    throw new Error(msg('选中的后段素材已不可用，请重新选择拼镜版本'));
   const ops = {};
   if (draft.spliceEnabled) ops.spliceTakes = {
     endingMediaId: ending.id, cutSeconds: draft.spliceCutSeconds,

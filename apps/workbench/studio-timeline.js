@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // Video Studio multi-track Canvas timeline (OpenMotion-inspired).
 // Zero external dependencies, strict CSP (no inline style attributes).
 import { h, icon } from './dom.js';
@@ -30,11 +31,11 @@ export function studioIcon(name) {
 export function studioPanes(root, leftName) {
   const compact = window.matchMedia('(max-width: 880px)').matches;
   if (compact) root.classList.add('vs-hide-left', 'vs-hide-right');
-  const labels = { left: leftName, right: '检查器' };
+  const labels = { left: leftName, right: msg('检查器') };
   const sync = (key, btn) => {
     const focus = root.classList.contains('vs-focus');
     const shown = key === 'focus' ? focus : !focus && !root.classList.contains('vs-hide-' + key);
-    btn.title = key === 'focus' ? (focus ? '退出专注预览' : '专注预览') : (shown ? '收起' : '展开') + labels[key];
+    btn.title = key === 'focus' ? (focus ? msg('退出专注预览') : msg('专注预览')) : (shown ? msg('收起') : msg('展开')) + labels[key];
     btn.setAttribute('aria-label', btn.title);
     btn.setAttribute(key === 'focus' ? 'aria-pressed' : 'aria-expanded', String(shown));
     if (key === 'focus') btn.replaceChildren(studioIcon(focus ? 'restore' : 'focus'));
@@ -260,7 +261,7 @@ export function createStudioTimeline({
     max: 6,
     step: 0.1,
     value: zoom,
-    'aria-label': '缩放时间轴',
+    'aria-label': msg('缩放时间轴'),
     oninput: () => {
       zoom = Number(zoomInput.value);
       prefs.zoom = zoom;
@@ -275,7 +276,7 @@ export function createStudioTimeline({
     max: 0,
     step: 0.05,
     value: 0,
-    'aria-label': '滚动时间轴',
+    'aria-label': msg('滚动时间轴'),
     oninput: () => {
       scrollSec = Number(scrollInput.value);
       prefs.scroll = scrollSec;
@@ -286,8 +287,8 @@ export function createStudioTimeline({
   const snapBtn = h('button', {
     type: 'button',
     class: 'vs-icon-btn' + (snap ? ' is-active' : ''),
-    title: '片段边缘吸附',
-    'aria-label': '片段边缘吸附',
+    title: msg('片段边缘吸附'),
+    'aria-label': msg('片段边缘吸附'),
     onclick: () => {
       snap = !snap;
       prefs.snap = snap;
@@ -305,32 +306,32 @@ export function createStudioTimeline({
     type: 'button',
     class: 'vs-icon-btn',
     disabled: running || !canSplit,
-    title: '在播放头处分割当前视频片段 (S)',
+    title: msg('在播放头处分割当前视频片段 (S)'),
     onclick: () => onSplit?.(curTime)
-  }, icon('scissors'), h('span', { text: '分割' }));
+  }, icon('scissors'), h('span', { text: msg('分割') }));
 
   const toolbar = h('div', { class: 'vs-tl-toolbar' },
     h('div', { class: 'vs-tl-tools-left' },
       timecodeEl,
       splitBtn,
-      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active <= 0, title: '前移片段', onclick: () => onMove?.(active, active - 1) }, icon('back')),
-      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active >= layout.rows.length - 1, title: '后移片段', onclick: () => onMove?.(active, active + 1) }, studioIcon('forward')),
-      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips, title: '复制选中片段', onclick: () => onDuplicate?.(active) }, studioIcon('copy')),
-      h('button', { type: 'button', class: 'vs-icon-btn is-danger', disabled: running || !hasClips, title: '移出选中片段', onclick: () => onRemove?.(active) }, studioIcon('remove'))
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active <= 0, title: msg('前移片段'), onclick: () => onMove?.(active, active - 1) }, icon('back')),
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active >= layout.rows.length - 1, title: msg('后移片段'), onclick: () => onMove?.(active, active + 1) }, studioIcon('forward')),
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips, title: msg('复制选中片段'), onclick: () => onDuplicate?.(active) }, studioIcon('copy')),
+      h('button', { type: 'button', class: 'vs-icon-btn is-danger', disabled: running || !hasClips, title: msg('移出选中片段'), onclick: () => onRemove?.(active) }, studioIcon('remove'))
     ),
     h('div', { class: 'vs-tl-tools-right' },
       snapBtn,
-      h('button', { type: 'button', class: 'vs-icon-btn', title: '缩小', text: '−', onclick: () => setZoom(zoom / 1.3) }),
+      h('button', { type: 'button', class: 'vs-icon-btn', title: msg('缩小'), text: '−', onclick: () => setZoom(zoom / 1.3) }),
       zoomInput,
-      h('button', { type: 'button', class: 'vs-icon-btn', title: '放大', text: '+', onclick: () => setZoom(zoom * 1.3) }),
-      h('button', { type: 'button', class: 'vs-icon-btn', title: '适配全片', text: '全片', onclick: () => { scrollSec = 0; prefs.scroll = 0; setZoom(1); } })
+      h('button', { type: 'button', class: 'vs-icon-btn', title: msg('放大'), text: '+', onclick: () => setZoom(zoom * 1.3) }),
+      h('button', { type: 'button', class: 'vs-icon-btn', title: msg('适配全片'), text: msg('全片'), onclick: () => { scrollSec = 0; prefs.scroll = 0; setZoom(1); } })
     )
   );
 
   const lockBtn = h('button', {
     type: 'button',
     class: 'vs-track-ctrl' + (prefs.lockedV ? ' is-active' : ''),
-    title: prefs.lockedV ? '解锁主画面轨' : '锁定主画面轨（防误拖）',
+    title: prefs.lockedV ? msg('解锁主画面轨') : msg('锁定主画面轨（防误拖）'),
     onclick: () => {
       prefs.lockedV = !prefs.lockedV;
       lockBtn.classList.toggle('is-active', prefs.lockedV);
@@ -339,25 +340,25 @@ export function createStudioTimeline({
   }, icon('lock'));
 
   const headers = h('div', { class: 'vs-tl-headers' },
-    h('div', { class: 'vs-tl-ruler-pad', text: '轨道' }),
+    h('div', { class: 'vs-tl-ruler-pad', text: msg('轨道') }),
     h('div', { class: 'vs-tl-head vs-tl-head-v' },
-      h('span', { class: 'vs-tl-head-label' }, icon('final'), h('span', { text: 'V1 画面' })),
+      h('span', { class: 'vs-tl-head-label' }, icon('final'), h('span', { text: msg('V1 画面') })),
       lockBtn
     ),
     h('div', { class: 'vs-tl-head vs-tl-head-a' },
-      h('span', { class: 'vs-tl-head-label' }, icon('music'), h('span', { text: musicAsset ? 'A1 配乐' : 'A1 音频' })),
-      h('span', { class: 'vs-tl-head-meta', text: musicAsset ? `${Math.round((plan.volume ?? 0.18) * 100)}%` : '空' })
+      h('span', { class: 'vs-tl-head-label' }, icon('music'), h('span', { text: musicAsset ? msg('A1 配乐') : msg('A1 音频') })),
+      h('span', { class: 'vs-tl-head-meta', text: musicAsset ? `${Math.round((plan.volume ?? 0.18) * 100)}%` : msg('空') })
     ),
     subAsset ? h('div', { class: 'vs-tl-head vs-tl-head-t' },
-      h('span', { class: 'vs-tl-head-label' }, icon('captions'), h('span', { text: 'T1 字幕' })),
-      h('span', { class: 'vs-tl-head-meta', text: plan.subtitleMode === 'follow' ? '跟随' : '固定' })
+      h('span', { class: 'vs-tl-head-label' }, icon('captions'), h('span', { text: msg('T1 字幕') })),
+      h('span', { class: 'vs-tl-head-meta', text: plan.subtitleMode === 'follow' ? msg('跟随') : msg('固定') })
     ) : null
   );
 
   const canvas = h('canvas', {
     class: 'vs-tl-canvas',
     tabIndex: 0,
-    'aria-label': '多轨时间轴：点击标尺定位播放头，拖动片段重排，拖动左右手柄裁切入出点'
+    'aria-label': msg('多轨时间轴：点击标尺定位播放头，拖动片段重排，拖动左右手柄裁切入出点')
   });
 
   function setZoom(next) {
@@ -455,7 +456,7 @@ export function createStudioTimeline({
       ctx.fillStyle = mutedCol;
       ctx.font = '12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.textBaseline = 'middle';
-      ctx.fillText('拖入素材开始剪辑', 20, V_Y + V_H / 2);
+      ctx.fillText(msg('拖入素材开始剪辑'), 20, V_Y + V_H / 2);
     } else {
       for (const row of layout.rows) {
         let from = row.from, to = row.to;
@@ -496,7 +497,7 @@ export function createStudioTimeline({
         ctx.fillStyle = img ? '#f8fafc' : textCol;
         ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
         ctx.textBaseline = 'top';
-        const title = `${row.index + 1}. ${row.asset?.name || '片段'}`;
+        const title = `${row.index + 1}. ${row.asset?.name || msg('片段')}`;
         ctx.fillText(title, x + 8, V_Y + 6, Math.max(10, w - 16));
 
         ctx.fillStyle = img ? 'rgba(241,245,249,0.85)' : mutedCol;
@@ -565,7 +566,7 @@ export function createStudioTimeline({
       ctx.fillStyle = mutedCol;
       ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.textBaseline = 'middle';
-      ctx.fillText('暂无背景音乐（可在右侧「成片设置」选择或拖入音频）', 20, A_Y + A_H / 2);
+      ctx.fillText(msg('暂无背景音乐（可在右侧「成片设置」选择或拖入音频）'), 20, A_Y + A_H / 2);
     }
 
     // T1 Subtitle Track
@@ -578,7 +579,7 @@ export function createStudioTimeline({
       ctx.fillStyle = '#ccfbf1';
       ctx.font = '10px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`字幕 · ${subAsset.name} (${subAsset.count ?? 0} 条)`, tx + 8, T_Y + T_H / 2, Math.max(20, tw - 16));
+      ctx.fillText(msg`字幕 · ${subAsset.name} (${subAsset.count ?? 0} 条)`, tx + 8, T_Y + T_H / 2, Math.max(20, tw - 16));
     }
 
     // Playhead (OpenMotion green vertical line + triangle cap)

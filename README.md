@@ -1,5 +1,6 @@
 <h1 align="center">
-  <img src="apps/workbench/favicon.svg" width="42" height="42" align="middle" alt=""> OpenBacklot
+  <img src="apps/workbench/favicon.svg" width="64" height="64" alt=""><br>
+  OpenBacklot
 </h1>
 
 <p align="center"><strong>Make short films with an AI agent. Direct in chat and edit on your own machine.</strong></p>
@@ -52,7 +53,7 @@ Follow *The Last Tram* from the project gallery to the edit. The sample project 
 
 | Choose a project | Review the storyboard |
 | --- | --- |
-| [![Six projects and two starter stories in the gallery](.github/readme/gallery.webp)](.github/readme/gallery.webp) | [![Six shots from The Last Tram with framing, duration and approval status](.github/readme/storyboard.webp)](.github/readme/storyboard.webp) |
+| [![Six projects and two starter stories in the gallery](.github/readme/en/gallery.webp)](.github/readme/en/gallery.webp) | [![Six shots from The Last Tram with framing, duration and approval status](.github/readme/en/storyboard.webp)](.github/readme/en/storyboard.webp) |
 | Open a project by its cover or start with the *Last Tram* template. | Compare framing and timing. Which shot should finally reveal the ticket? |
 
 ### Try a cut on the timeline
@@ -61,11 +62,11 @@ Follow *The Last Tram* from the project gallery to the edit. The sample project 
 
 Your agent checks the marked ranges, hand positions and eyelines across the cut. The preview keeps both originals intact. In Video Studio, adjust the cut, listen for the music cue and check the subtitle timing.
 
-[![The Last Tram in Video Studio with seven clips, a music waveform and a subtitle track](.github/readme/studio.webp)](.github/readme/studio.webp)
+[![The Last Tram in Video Studio with seven clips, a music waveform and a subtitle track](.github/readme/en/studio.webp)](.github/readme/en/studio.webp)
 
 | Edit by transcript | Add an opening title |
 | --- | --- |
-| [![The transcript panel with sentence selection, timing and audio playback](.github/readme/transcript.webp)](.github/readme/transcript.webp) | [![An amber opening title with editable text, duration and insertion point](.github/readme/motion.webp)](.github/readme/motion.webp) |
+| [![The transcript panel with sentence selection, timing and audio playback](.github/readme/en/transcript.webp)](.github/readme/en/transcript.webp) | [![An amber opening title with editable text, duration and insertion point](.github/readme/en/motion.webp)](.github/readme/en/motion.webp) |
 | Listen to each line. Select a sentence to cut the corresponding picture and sound together. | Pick a template, edit the text and play it back. Insert it at the start or between clips. |
 
 ## Work on an episode
@@ -101,25 +102,27 @@ Usable takes are reused. Suitable stills and reaction inserts get local camera m
 
 ## Find your way around the console
 
-On **剧集作品**, choose **新建作品** to start with a story idea or **导入剧本** to use a script. Star a project to keep it in the sidebar. Open its cover to see the storyboard, or use **…** for production progress and Video Studio. Favorites and the grid or list preference stay in this browser. After you visit episode 1, the gallery can show an approved first frame in place of the built-in artwork.
+**Choose your language.** OpenBacklot follows your browser’s language preferences and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean. Use the globe in the top bar or the Video Studio sidebar to change it. Save your work first. The page reloads at the same project and episode, and this browser remembers your choice. Scripts, captions, project names and media stay in their original language.
 
-Switch among script, outline, direction and originals under **故事**. Use the episode number in the top bar to find or add episodes. The storyboard's **…** menu includes batch upload and animatic preview. On **成片**, use **播放版本** to select the version for playback, download and approval. Check a project's model and sharing permissions under **项目设置 → 模型与外发授权**.
+On **Projects**, choose **New project** to start with a story idea or **Import script** to use a script. Star a project to keep it in the sidebar. Open its cover to see the storyboard, or use **…** for production progress and Video Studio. Favorites and the grid or list preference stay in this browser. After you visit episode 1, the gallery can show an approved first frame in place of the built-in artwork.
 
-Inside Video Studio, **工程** opens the project switcher. Collapse either side panel independently, or use **专注预览** on the monitor to hide both until you exit focus mode.
+Switch among script, outline, direction and originals under **Story**. Use the episode number in the top bar to find or add episodes. The storyboard's **…** menu includes batch upload and animatic preview. On **Final cut**, use **Playback version** to select the version for playback, download and approval. Check a project's model and sharing permissions under **Project settings → Models and sharing permissions**.
+
+Inside Video Studio, **Projects** opens the project switcher. Collapse either side panel independently, or use **Focus mode** on the monitor to hide both until you exit focus mode.
 
 ## Edit existing footage & drama episodes in Video Studio
 
-Open the standalone **视频 Studio** module (`#/studio`) from the workbench sidebar or home page, or jump straight in from any episode's storyboard or final delivery page (`#/studio/drama/<projectId>/<episode>`). Video Studio is the unified editor for both drama episodes (multi-track cut-plan timeline, single-shot trimming/stage/voice/mask tools, local score, SRT subtitle editing, AI auto-cut, and episode rendering) and standalone edit projects (importing video, images, music, SRT subtitles, or rendering HTML motion cards).
+Open the standalone **Video Studio** module (`#/studio`) from the workbench sidebar or home page, or jump straight in from any episode's storyboard or final delivery page (`#/studio/drama/<projectId>/<episode>`). Video Studio is the unified editor for both drama episodes (multi-track cut-plan timeline, single-shot trimming/stage/voice/mask tools, local score, SRT subtitle editing, AI auto-cut, and episode rendering) and standalone edit projects (importing video, images, music, SRT subtitles, or rendering HTML motion cards).
 
-In a standalone edit, choose **素材 → 添加动效**. Pick a title, chapter, conversation, or countdown, edit the text, and press **播放预览**. Choose a position and press **加入时间线**, or select **仅保存为素材** to check the rendered clip first. Built-in templates require no HTML.
+In a standalone edit, choose **Media → Add motion**. Pick a title, chapter, conversation, or countdown, edit the text, and press **Play preview**. Choose a position and press **Add to timeline**, or select **Save to media only** to check the rendered clip first. Built-in templates require no HTML.
 
-Under **文稿**, use **试听** to listen to a sentence. Check the lines to remove and press **剪掉 N 句**. The selection survives searches. Confirm to cut the matching picture and sound together, with a single undo.
+Under **Transcript**, use **Listen** to listen to a sentence. Check the lines to remove and press **Cut N lines**. The selection survives searches. Confirm to cut the matching picture and sound together, with a single undo.
 
 | What you want to change | What to try |
 | --- | --- |
 | A reaction comes too late | Replace two seconds of picture with another take while keeping the dialogue, music, and subtitles. |
-| Two cameras started at different times | Choose **按原声对齐** to align by shared audio. Drag over a continuous, normal-speed section and preview the other angle with the original sound and subtitles. |
-| You have a still or a frame in mind | Choose **找相似画面** to search other clips by layout and color, without tagging them. Check the actual shot before using it. |
+| Two cameras started at different times | Choose **Sync by audio** to align by shared audio. Drag over a continuous, normal-speed section and preview the other angle with the original sound and subtitles. |
+| You have a still or a frame in mind | Ask your agent to find similar frames in other clips by layout and color, without tagging them. Check the actual shot before using it. |
 | An interview runs long | Preview pauses measured against room noise. Timed captions, marked reactions and previously replaced picture protect important beats. |
 | The opening feels slow | Compare cuts that start with the setting, a question, or a reaction. Preview each opening against the original. |
 | You like how another video is cut | Tell the agent to study it as a reference, not to cut it. OB measures where it cuts, holds, and brings sound in, with timecodes, and says what it could not see (no audio track, a cover image only). You can save the extracted pacing as an editable local `Blueprint.md` template and apply it across projects. The reference never enters your material or your exports. |
@@ -131,7 +134,7 @@ Under **文稿**, use **试听** to listen to a sentence. Check the lines to rem
 
 Audio matching checks up to 60 seconds for a stable offset within ±15 seconds. If the sound is missing or ambiguous, set the in-point manually. Shot scans use frame timestamps and suppress short flashes. These operations run locally. Music fitting relies on measured loudness and beat estimates, and the key check looks at sampled frames only, so preview the joins and the full keyed clip. [Editing commands and short progress queries](plugins/cindy/manual/workflow/references/edit.md) are grouped by task.
 
-The workbench currently uses Chinese labels. The [English guide](plugins/cindy/GUIDE.md) walks you through the controls. For editing in English, describe the change to your agent in chat. The workbench’s built-in text shortcuts recognize common Chinese phrases.
+Use the translated shortcuts for quick cuts. The local parser recognizes free-form commands in Chinese. For instructions in other languages, describe the edit to your agent in chat. See the [English guide](plugins/cindy/GUIDE.md) for more examples.
 
 ## Run from source
 

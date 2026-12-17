@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // All clip edges and splits are stored in source seconds. The playhead runs in output seconds.
 export const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 export const round = n => Number(n.toFixed(3));
@@ -62,7 +63,7 @@ export function splitClip(plan, index, playhead) {
   const row = layoutEpisode(plan)[index];
   const c = row.clip;
   const at = sourceTime(row, playhead);
-  if (at - c.in < 0.1999 || c.out - at < 0.1999) throw new Error('请把播放头移到片段内，分割后两侧各需保留至少 0.2 秒素材');
+  if (at - c.in < 0.1999 || c.out - at < 0.1999) throw new Error(msg('请把播放头移到片段内，分割后两侧各需保留至少 0.2 秒素材'));
   const right = structuredClone(c);
   const seconds = (at - c.in) / (c.speed || 1);
   right.in = at;

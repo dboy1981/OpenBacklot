@@ -22,6 +22,12 @@
 .vs-rail-btn svg { width: 18px; height: 18px; }
 .vs-rail-btn:hover { background: var(--soft); color: var(--text); }
 .vs-show-projects { color: var(--text); background: var(--soft); }
+.vs-show-projects span { max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
+@media (min-width: 821px) {
+  .vs-shell:lang(ja) { --rail: 78px; }
+  .vs-shell:lang(ja) .vs-show-projects { width: 66px; }
+  .vs-shell:is(:lang(ko), :lang(en)) .vs-show-projects { width: 44px; font-size: 10px; }
+}
 dialog.vs-projects-drawer {
   position: fixed; inset: 0 auto 0 0; margin: 0; width: min(345px,94vw); max-width: none;
   height: 100dvh; max-height: none; border: 0; border-inline-end: 1px solid var(--line);

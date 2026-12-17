@@ -249,9 +249,9 @@ test('P1+P2 导演机器门禁 D01-D05：画幅冲突、模型兼容、景别运
 
 test('P1+P2 工作台 UI、结果卡文案与 inspectReviewMedia 导演参考联动', async () => {
   const domSrc = fs.readFileSync(new URL('../apps/workbench/dom.js', import.meta.url), 'utf8');
-  assert.match(domSrc, /director:\s*\{\s*label:\s*'导演设定'/);
-  assert.match(domSrc, /\['director',\s*'导演设定'/);
-  assert.match(domSrc, /cinema_21_9:\s*'电影宽银幕 21:9'/);
+  assert.match(domSrc, /director:\s*\{\s*label:\s*msg\('导演设定'\)/);
+  assert.match(domSrc, /\['director',\s*msg\('导演设定'\)/);
+  assert.match(domSrc, /cinema_21_9:\s*msg\('电影宽银幕 21:9'\)/);
   const appSrc = fs.readFileSync(new URL('../apps/workbench/app.js', import.meta.url), 'utf8');
   assert.match(appSrc, /tab === 'director'/);
   assert.match(appSrc, /function directorView/);

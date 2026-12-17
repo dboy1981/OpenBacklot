@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 import {api, h, confirmDialog, showError} from './dom.js';
 
 // Poll only while an installation is visible. The service owns the job, so
@@ -9,7 +10,7 @@ export function engineSetup(tool, initial, {compact=false}={}) {
     if(!box.isConnected)return;
     try {render(await api('/tools/engine?tool='+tool));}
     catch(e) {
-      box.replaceChildren(h('button',{type:'button',class:'small',text:'重新检查本机环境',onclick:refresh}));
+      box.replaceChildren(h('button',{type:'button',class:'small',text:msg('重新检查本机环境'),onclick:refresh}));
     }
   }
   async function run(info,action,modelId) {
@@ -18,11 +19,11 @@ export function engineSetup(tool, initial, {compact=false}={}) {
     try {
       const install=action==='install';
       const choice=info.choices?.find(c=>c.id===modelId);
-      if(modelId&&choice?.mb&&!await confirmDialog('下载并切换识别模型',
-        (info.needsCli?(info.machine.platform==='win32'?'同时从 GitHub 下载 Windows 版 whisper.cpp。':'同时启用随包的 whisper.cpp。'):'')+
-        '从 Hugging Face 或 ModelScope 下载 '+choice.label+'，约 '+choice.mb+' MB。保留现有模型，通过校验和试运行后切换。','同意并下载'))return;
-      if(!modelId&&install&&!await confirmDialog('配置 '+info.label,info.consent+'文件保存在本机 OB 目录，不修改系统 Python。下载期间可以离开本页。','同意并安装'))return;
-      box.replaceChildren(h('span',{role:'status',text:'正在检查本机环境…'}));
+      if(modelId&&choice?.mb&&!await confirmDialog(msg('下载并切换识别模型'),
+        (info.needsCli?(info.machine.platform==='win32'?msg('同时从 GitHub 下载 Windows 版 whisper.cpp。'):msg('同时启用随包的 whisper.cpp。')):'')+
+        msg('从 Hugging Face 或 ModelScope 下载 ')+choice.label+msg('，约 ')+choice.mb+msg(' MB。保留现有模型，通过校验和试运行后切换。'),msg('同意并下载')))return;
+      if(!modelId&&install&&!await confirmDialog(msg('配置 ')+info.label,info.consent+msg('文件保存在本机 OB 目录，不修改系统 Python。下载期间可以离开本页。'),msg('同意并安装')))return;
+      box.replaceChildren(h('span',{role:'status',text:msg('正在检查本机环境…')}));
       render(await api('/tools/repair',{method:'POST',body:{tool,action,confirmed:install,modelId}}));
     } catch(e){showError(e); render(info);}
     finally{busy=false;}
@@ -33,35 +34,35 @@ export function engineSetup(tool, initial, {compact=false}={}) {
     if(compact&&info.present&&info.ffmpegReady&&!running&&!failed){box.replaceChildren();return;}
     const install=!info.present||(failed&&!info.choices?.length);
     const control=running||install&&(!info.canInstall||(!compact&&info.choices?.length))?null:h('button',{type:'button',class:'small'+(install?' primary':''),
-      text:install?(failed?'重试安装':'一键安装'):'验证环境',onclick:()=>run(info,install?'install':'rescan')});
+      text:install?(failed?msg('重试安装'):msg('一键安装')):msg('验证环境'),onclick:()=>run(info,install?'install':'rescan')});
     const row=h('div',{class:'row between'},
       h('div',{class:'row'},h('b',{text:info.label}),h('span',{class:'badge '+(ready?'ok':info.state==='detected'?'':'warn'),
-        text:({detected:'已检测到',ready:'验证通过',missing:'待安装',manual:'手动配置',running:'处理中',failed:'未完成'})[info.state]})),control);
+        text:({detected:msg('已检测到'),ready:msg('验证通过'),missing:msg('待安装'),manual:msg('手动配置'),running:msg('处理中'),failed:msg('未完成')})[info.state]})),control);
     box.replaceChildren(row,h('span',{class:'muted',role:'status',text:info.message}));
     if(!compact&&info.machine){
       const {device,ram,recommended}=info.machine;
-      box.append(h('span',{class:'muted',text:(info.verifiedDevice?'实测使用 '+info.verifiedDevice:device)+' · '+ram+' GB 内存 · 建议 '+recommended}));
-      if(info.active)box.append(h('span',{text:'当前使用 '+info.engine+' · '+info.model}));
-      if(info.fallback)box.append(h('span',{role:'status',text:'上次选择的模型已不可用。'+(info.active?'已临时使用现有模型。':'请重新安装。')}));
-      if(info.locked)box.append(h('span',{class:'muted',text:'自定义环境变量已指定识别工具或模型。'}));
+      box.append(h('span',{class:'muted',text:(info.verifiedDevice?msg('实测使用 ')+info.verifiedDevice:device)+' · '+ram+msg(' GB 内存 · 建议 ')+recommended}));
+      if(info.active)box.append(h('span',{text:msg('当前使用 ')+info.engine+' · '+info.model}));
+      if(info.fallback)box.append(h('span',{role:'status',text:msg('上次选择的模型已不可用。')+(info.active?msg('已临时使用现有模型。'):msg('请重新安装。'))}));
+      if(info.locked)box.append(h('span',{class:'muted',text:msg('自定义环境变量已指定识别工具或模型。')}));
       else if(!running&&info.choices.length){
-        const picker=h('select',{'aria-label':'离线语音识别模型'},
-          info.present?h('option',{value:'auto',selected:info.selected==='auto',text:'自动选择已安装模型'}):null,
+        const picker=h('select',{'aria-label':msg('离线语音识别模型')},
+          info.present?h('option',{value:'auto',selected:info.selected==='auto',text:msg('自动选择已安装模型')}):null,
           info.choices.map(c=>h('option',{value:c.id,selected:c.id===(info.present?info.selected:recommended),
-            text:c.label+' · '+(c.installed?c.engine:'下载 '+c.mb+' MB')+(c.id===recommended?' · 推荐':'')})));
+            text:c.label+' · '+(c.installed?c.engine:msg('下载 ')+c.mb+' MB')+(c.id===recommended?msg(' · 推荐'):'')})));
         const apply=h('button',{type:'button',class:'small',onclick:()=>run(info,'install',picker.value)});
         const sync=()=>{
           const choice=info.choices.find(c=>c.id===picker.value);
-          apply.textContent=choice?.mb?'下载并切换':'验证并切换';
+          apply.textContent=choice?.mb?msg('下载并切换'):msg('验证并切换');
           apply.disabled=picker.value===info.selected&&!info.fallback;
         };
         picker.addEventListener('change',sync);
         sync();
-        box.append(h('div',{class:'row'},picker,apply),h('span',{class:'muted',text:'口播、歌词和短剧字幕共用此设置。已保存的文稿和歌词不会被改写。'}));
+        box.append(h('div',{class:'row'},picker,apply),h('span',{class:'muted',text:msg('口播、歌词和短剧字幕共用此设置。已保存的文稿和歌词不会被改写。')}));
       }
     }
     if(install&&info.canInstall&&!running&&(compact||!info.choices?.length))box.append(h('span',{class:'muted',text:info.consent}));
-    if(!info.ffmpegReady&&compact)box.append(h('a',{href:'#/settings/routing?section=local',text:'检查 FFmpeg 与 ffprobe'}));
+    if(!info.ffmpegReady&&compact)box.append(h('a',{href:'#/settings/routing?section=local',text:msg('检查 FFmpeg 与 ffprobe')}));
     if(running)timer=setTimeout(refresh,1800);
   }
   if(initial)render(initial);
@@ -72,9 +73,9 @@ export function engineSetup(tool, initial, {compact=false}={}) {
 export function engineCard(engines) {
   if(!engines)return null;
   return h('section',{class:'card stack',id:'sec-engines'},
-    h('h2',{text:'本机识别与数字人'}),
-    h('p',{class:'muted small',text:'只安装要用的功能。写剧本、做分镜和管理作品无需这些环境。'}),
+    h('h2',{text:msg('本机识别与数字人')}),
+    h('p',{class:'muted small',text:msg('只安装要用的功能。写剧本、做分镜和管理作品无需这些环境。')}),
     engineSetup('whisper',engines.whisper),engineSetup('avatar',engines.avatar),
-    h('div',{class:'row small'},h('b',{text:'Blender 白模预演'}),
-      h('span',{class:'muted',text:engines.blender?'已检测到本机程序':'需要 Blender 4.2 或更高版本。手动安装后重新打开本页。'})));
+    h('div',{class:'row small'},h('b',{text:msg('Blender 白模预演')}),
+      h('span',{class:'muted',text:engines.blender?msg('已检测到本机程序'):msg('需要 Blender 4.2 或更高版本。手动安装后重新打开本页。')})));
 }

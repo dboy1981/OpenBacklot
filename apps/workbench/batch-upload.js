@@ -1,3 +1,4 @@
+import { msg } from './i18n.js';
 // Unified batch media uploader: slot-matrix form, folder pick/drop, local path scan, and ZIP unpack.
 import { h, api, apiRaw, opId, toast, showError, USE_LABEL } from './dom.js';
 
@@ -141,7 +142,7 @@ function buildRowsAndSlots({ mode, episode, assetData, episodeData }) {
       rows.push({
         rowKey: a.name,
         title: a.name,
-        subtitle: a.type === 'character' ? '角色' : '场景',
+        subtitle: a.type === 'character' ? msg('角色') : msg('场景'),
         missingAny: rowSlots.some(s => !s.hasAccepted),
         slots: rowSlots
       });
@@ -156,7 +157,7 @@ function buildRowsAndSlots({ mode, episode, assetData, episodeData }) {
         const slot = {
           slotKey,
           seq: s.seq,
-          label: `第 ${s.seq} 镜 · ${USE_LABEL[use] || use}`,
+          label: msg`第 ${s.seq} 镜 · ${USE_LABEL[use] || use}`,
           use,
           address: { episode, shot: s.id, use },
           existingThumb: acc?.id ? `${mediaPrefix}/${encodeURIComponent(acc.id)}/file` : null,
@@ -191,7 +192,7 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
 
   const { rows, slots } = buildRowsAndSlots({ mode, episode, assetData, episodeData });
   if (!slots.length) {
-    toast(mode === 'assets' ? '还没有角色或场景设定，请先建立设定库' : '本集还没有镜头，请先生成或创建分镜');
+    toast(mode === 'assets' ? msg('还没有角色或场景设定，请先建立设定库') : msg('本集还没有镜头，请先生成或创建分镜'));
     return;
   }
 
@@ -228,7 +229,7 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
 
   const assignToSlot = (slot, item) => {
     if (!acceptsKind(slot.use, item.kind)) {
-      toast(`${item.name}（${item.kind}）不匹配「${slot.label}」格式`);
+      toast(msg`${item.name}（${item.kind}）不匹配「${slot.label}」格式`);
       return false;
     }
     if (slot.item) pool.push(slot.item);
@@ -269,8 +270,8 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
         poolCount++;
       }
     }
-    if (!matchedCount && !poolCount) toast('没有发现可用图片、视频或音频文件');
-    else toast(`已载入 ${matchedCount + poolCount} 份素材（自动匹配 ${matchedCount} 项${poolCount ? `，待手动分配 ${poolCount} 项` : ''}）`);
+    if (!matchedCount && !poolCount) toast(msg('没有发现可用图片、视频或音频文件'));
+    else toast(msg`已载入 ${matchedCount + poolCount} 份素材（自动匹配 ${matchedCount} 项${poolCount ? msg`，待手动分配 ${poolCount} 项` : ''}）`);
   };
 
   const handleZipFile = async file => {
@@ -294,7 +295,7 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
         };
       });
       ingestEntries(entries);
-      if (res.skipped?.length) toast(`压缩包另有 ${res.skipped.length} 份非媒体文件已跳过`);
+      if (res.skipped?.length) toast(msg`压缩包另有 ${res.skipped.length} 份非媒体文件已跳过`);
     } catch (e) {
       showError(e);
     } finally {
@@ -373,7 +374,7 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
   const submitAll = async () => {
     if (busy || zipBusy) return;
     const pending = slots.filter(s => s.item && s.status !== 'done');
-    if (!pending.length) { toast('还没有待上传的新素材'); return; }
+    if (!pending.length) { toast(msg('还没有待上传的新素材')); return; }
     busy = true;
     renderDialog();
 
@@ -410,7 +411,7 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
           const match = groupSlots.find(s => String(s.item.source.entryKey) === String(r.entryKey));
           if (!match) continue;
           if (r.ok) match.status = 'done';
-          else { match.status = 'error'; match.error = r.error || '导入失败'; }
+          else { match.status = 'error'; match.error = r.error || msg('导入失败'); }
         }
       } catch (e) {
         for (const s of groupSlots) { s.status = 'error'; s.error = e.message; }
@@ -432,18 +433,18 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
     const failCount = slots.filter(s => s.status === 'error').length;
     const doneCount = slots.filter(s => s.status === 'done').length;
     if (failCount === 0 && doneCount > 0) {
-      toast(`已批量导入并采纳 ${doneCount} 份素材`);
+      toast(msg`已批量导入并采纳 ${doneCount} 份素材`);
       dialog.close();
       await onDone?.();
     } else {
       if (doneCount > 0) await onDone?.();
-      toast(failCount ? `成功 ${doneCount} 项，失败 ${failCount} 项（可单独重试）` : '导入完成');
+      toast(failCount ? msg`成功 ${doneCount} 项，失败 ${failCount} 项（可单独重试）` : msg('导入完成'));
       renderDialog();
     }
   };
 
   function thumbNode(src, kind, alt) {
-    if (!src) return h('div', { class: 'batch-thumb-empty', text: kind === 'audio' ? '音频' : kind === 'video' ? '视频' : '图片' });
+    if (!src) return h('div', { class: 'batch-thumb-empty', text: kind === 'audio' ? msg('音频') : kind === 'video' ? msg('视频') : msg('图片') });
     if (kind === 'video') return h('video', { class: 'batch-thumb', src, muted: true, playsInline: true });
     if (kind === 'audio') return h('div', { class: 'batch-thumb-audio', text: '🎵 ' + alt });
     return h('img', { class: 'batch-thumb', src, alt, loading: 'lazy' });
@@ -465,7 +466,7 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
       const f = picker.files?.[0];
       if (!f) return;
       const kind = guessKind(f.name);
-      if (!kind || !acceptsKind(slot.use, kind)) { toast(`格式不符，需要${USE_LABEL[slot.use] || slot.use}`); return; }
+      if (!kind || !acceptsKind(slot.use, kind)) { toast(msg`格式不符，需要${USE_LABEL[slot.use] || slot.use}`); return; }
       assignToSlot(slot, {
         id: opId(), name: f.name, relPath: f.name, kind, size: f.size,
         source: { type: 'file', file: f }, preview: makeItemPreview(kind, f)
@@ -488,7 +489,7 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
       const f = e.dataTransfer?.files?.[0];
       if (!f) return;
       const kind = guessKind(f.name);
-      if (!kind || !acceptsKind(slot.use, kind)) { toast(`格式不符，需要${USE_LABEL[slot.use] || slot.use}`); return; }
+      if (!kind || !acceptsKind(slot.use, kind)) { toast(msg`格式不符，需要${USE_LABEL[slot.use] || slot.use}`); return; }
       assignToSlot(slot, {
         id: opId(), name: f.name, relPath: f.name, kind, size: f.size,
         source: { type: 'file', file: f }, preview: makeItemPreview(kind, f)
@@ -509,10 +510,10 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
       h('span', { class: 'small', text: USE_LABEL[slot.use] || slot.use }),
       slot.item
         ? h('button', {
-          type: 'button', class: 'link small', disabled: busy || slot.status === 'done', text: '清空',
+          type: 'button', class: 'link small', disabled: busy || slot.status === 'done', text: msg('清空'),
           onclick: e => { e.stopPropagation(); pool.push(slot.item); slot.item = null; slot.status = 'idle'; slot.error = ''; renderDialog(); }
         })
-        : h('span', { class: 'badge ' + (slot.hasAccepted ? 'ok' : ''), text: slot.hasAccepted ? '已有' : '待补' }));
+        : h('span', { class: 'badge ' + (slot.hasAccepted ? 'ok' : ''), text: slot.hasAccepted ? msg('已有') : msg('待补') }));
 
     let preview;
     if (slot.item) {
@@ -520,11 +521,11 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
     } else if (slot.existingThumb) {
       preview = thumbNode(slot.existingThumb, slot.existingKind || 'image', slot.label);
     } else {
-      preview = h('div', { class: 'batch-slot-placeholder', text: canDropPool ? '点击填入此项' : '点击或拖入文件' });
+      preview = h('div', { class: 'batch-slot-placeholder', text: canDropPool ? msg('点击填入此项') : msg('点击或拖入文件') });
     }
 
-    const footText = slot.status === 'uploading' ? '上传中…'
-      : slot.status === 'done' ? '✓ 已导入采纳'
+    const footText = slot.status === 'uploading' ? msg('上传中…')
+      : slot.status === 'done' ? msg('✓ 已导入采纳')
       : slot.status === 'error' ? `✗ ${slot.error}`
       : slot.item ? `${slot.item.name}${slot.item.size ? ` (${formatBytes(slot.item.size)})` : ''}` : '';
 
@@ -555,14 +556,14 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
     const dropzone = h('div', { class: 'batch-dropzone stack' },
       h('div', { class: 'row between' },
         h('div', { class: 'stack' },
-          h('b', { text: zipBusy ? '正在解析压缩包…' : '拖入多个文件、整个文件夹，或 .zip 压缩包（按文件夹名/文件名自动归位）' }),
+          h('b', { text: zipBusy ? msg('正在解析压缩包…') : msg('拖入多个文件、整个文件夹，或 .zip 压缩包（按文件夹名/文件名自动归位）') }),
           h('small', { class: 'muted', text: mode === 'assets'
-            ? '命名推荐：「角色名/定妆照.png」「角色名_多视图.png」「角色名_声音.wav」；或直接拖拽到下方对应角色格子。'
-            : '命名推荐：「E01/03.mp4」「第3镜_首帧.png」；或直接拖拽到下方对应镜头格子。' })),
+            ? msg('命名推荐：「角色名/定妆照.png」「角色名_多视图.png」「角色名_声音.wav」；或直接拖拽到下方对应角色格子。')
+            : msg('命名推荐：「E01/03.mp4」「第3镜_首帧.png」；或直接拖拽到下方对应镜头格子。') })),
         h('div', { class: 'row' },
-          h('button', { type: 'button', class: 'small', disabled: busy || zipBusy, text: '选择多文件', onclick: () => multiPicker.click() }),
-          h('button', { type: 'button', class: 'small', disabled: busy || zipBusy, text: '选择文件夹', onclick: () => dirPicker.click() }),
-          h('button', { type: 'button', class: 'small', disabled: busy || zipBusy, text: zipBusy ? '解包中…' : '上传 .zip 包', onclick: () => zipPicker.click() }))),
+          h('button', { type: 'button', class: 'small', disabled: busy || zipBusy, text: msg('选择多文件'), onclick: () => multiPicker.click() }),
+          h('button', { type: 'button', class: 'small', disabled: busy || zipBusy, text: msg('选择文件夹'), onclick: () => dirPicker.click() }),
+          h('button', { type: 'button', class: 'small', disabled: busy || zipBusy, text: zipBusy ? msg('解包中…') : msg('上传 .zip 包'), onclick: () => zipPicker.click() }))),
       multiPicker, dirPicker, zipPicker);
 
     dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('is-dragover'); });
@@ -583,19 +584,19 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
 
     const scanInput = h('input', {
       type: 'text', value: scanPathVal,
-      placeholder: '输入本机绝对路径（例如 ~/Downloads/角色素材），大文件不经过浏览器直接导入'
+      placeholder: msg('输入本机绝对路径（例如 ~/Downloads/角色素材），大文件不经过浏览器直接导入')
     });
     scanInput.oninput = () => { scanPathVal = scanInput.value; };
     const localDirScan = h('details', { class: 'small' },
-      h('summary', { class: 'muted', text: '本机路径扫描导入（适合 >20MB 大视频或本机文件夹零上传直挂）' }),
+      h('summary', { class: 'muted', text: msg('本机路径扫描导入（适合 >20MB 大视频或本机文件夹零上传直挂）') }),
       h('div', { class: 'row tool-path-row' },
         scanInput,
-        h('button', { type: 'button', class: 'small', disabled: busy, text: '扫描并填入', onclick: handleScanLocalDir })));
+        h('button', { type: 'button', class: 'small', disabled: busy, text: msg('扫描并填入'), onclick: handleScanLocalDir })));
 
     const poolBox = pool.length ? h('section', { class: 'batch-pool stack' },
       h('div', { class: 'row between' },
-        h('b', { class: 'small', text: `待分配素材（${pool.length} 项）— 点选一项再点下方空白格子即可放入` }),
-        selectedPoolId ? h('button', { type: 'button', class: 'link small', text: '取消选中', onclick: () => { selectedPoolId = null; renderDialog(); } }) : null),
+        h('b', { class: 'small', text: msg`待分配素材（${pool.length} 项）— 点选一项再点下方空白格子即可放入` }),
+        selectedPoolId ? h('button', { type: 'button', class: 'link small', text: msg('取消选中'), onclick: () => { selectedPoolId = null; renderDialog(); } }) : null),
       h('div', { class: 'batch-pool-list' }, pool.map(item => {
         const card = h('button', {
           type: 'button',
@@ -611,7 +612,7 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
       shownRows.length ? shownRows.map(row => h('div', { class: 'batch-row' },
         h('div', { class: 'batch-row-label' }, h('b', { text: row.title }), row.subtitle ? h('small', { class: 'muted', text: row.subtitle }) : null),
         h('div', { class: 'batch-row-slots' }, row.slots.map(slotCell))))
-        : h('div', { class: 'empty', text: '所有项都已配齐！取消勾选「只看缺失项」可查看或替换已有素材。' }));
+        : h('div', { class: 'empty', text: msg('所有项都已配齐！取消勾选「只看缺失项」可查看或替换已有素材。') }));
 
     const onlyMissingBox = h('input', { type: 'checkbox', class: 'check', checked: onlyMissing });
     onlyMissingBox.onchange = () => { onlyMissing = onlyMissingBox.checked; renderDialog(); };
@@ -619,22 +620,22 @@ export async function openBatchUploadDialog({ project, mode = 'assets', episode 
     body.replaceChildren(...[
       h('div', { class: 'row between' },
         h('div', {},
-          h('h2', { text: mode === 'assets' ? '批量配齐设定图与音频' : `批量上传第 ${episode} 集镜头素材` }),
-          h('small', { class: 'muted', text: '个人工作台导入的素材将直接生效并自动采纳。' })),
+          h('h2', { text: mode === 'assets' ? msg('批量配齐设定图与音频') : msg`批量上传第 ${episode} 集镜头素材` }),
+          h('small', { class: 'muted', text: msg('个人工作台导入的素材将直接生效并自动采纳。') })),
         h('div', { class: 'row' },
-          h('label', { class: 'row small' }, onlyMissingBox, '只看缺失项'),
-          h('button', { type: 'button', disabled: busy, text: '关闭', onclick: () => dialog.close() }))),
+          h('label', { class: 'row small' }, onlyMissingBox, msg('只看缺失项')),
+          h('button', { type: 'button', disabled: busy, text: msg('关闭'), onclick: () => dialog.close() }))),
       dropzone,
       localDirScan,
       poolBox,
       matrix,
       h('div', { class: 'row between' },
-        h('small', { class: 'muted', text: doneCount ? `本轮已导入 ${doneCount} 项` : `待导入 ${readyCount} 项` }),
+        h('small', { class: 'muted', text: doneCount ? msg`本轮已导入 ${doneCount} 项` : msg`待导入 ${readyCount} 项` }),
         h('div', { class: 'row' },
           h('button', {
             type: 'button', class: 'primary',
             disabled: busy || zipBusy || !readyCount,
-            text: busy ? '正在批量导入…' : `确认上传并采纳（${readyCount}）`,
+            text: busy ? msg('正在批量导入…') : msg`确认上传并采纳（${readyCount}）`,
             onclick: submitAll
           })))
     ].filter(Boolean));
