@@ -1,22 +1,37 @@
-# <img src="apps/workbench/favicon.svg" width="40" height="40" align="middle" alt=""> OpenBacklot
+<h1 align="center">
+  <img src="apps/workbench/favicon.svg" width="42" height="42" align="middle" alt=""> OpenBacklot
+</h1>
 
-**OpenBacklot is a local workspace for making short films with an AI agent.** Direct the work in chat, compare takes in your browser, and choose what goes into the final cut. Each project folder holds the scripts, storyboards, footage, and edit history.
+<p align="center"><strong>Make short films with an AI agent. Direct in chat and edit on your own machine.</strong></p>
 
-[简体中文](README.zh-CN.md) · [Latest release](https://github.com/dboy1981/OpenBacklot/releases/latest) · [Install a plugin](#get-started) · [Connect an agent](#connect-an-agent) · [Run from source](#run-from-source)
+<p align="center">
+  <a href="README.zh-CN.md">简体中文</a> ·
+  <a href="https://github.com/dboy1981/OpenBacklot/releases/latest">Download</a> ·
+  <a href="#get-started">Quick start</a> ·
+  <a href="#console-tour">Screenshots</a> ·
+  <a href="#connect-an-agent">Connect an agent</a> ·
+  <a href="#run-from-source">Run from source</a>
+</p>
 
-![The Last Tram concept art. On a rainy night, a conductor finds a ticket beside the tram.](plugins/cindy/assets/readme/last-tram.webp)
+![From script to final cut. The Last Tram in Video Studio, with picture, music and subtitle tracks.](.github/readme/hero-en.webp)
 
-> I like how the conductor picks up the ticket in take one and glances up in take two. Can we cut those moments together? Keep the original sound and show me a preview.
+<p align="center">
+  <a href="LICENSE"><img src=".github/readme/license.svg" alt="MIT License"></a>
+  <a href="#run-from-source"><img src=".github/readme/node.svg" alt="Node.js 22.13+"></a>
+  <a href="#connect-an-agent"><img src=".github/readme/mcp.svg" alt="MCP · stdio"></a>
+</p>
 
-OpenBacklot pulls up both takes and the ranges you marked. Your agent checks the conductor’s hands and eyeline across the cut. Watch the preview alongside the originals before deciding whether to reshoot.
+OpenBacklot is a local workspace for scripts, storyboards, footage and edit history. Start with a story idea or bring your own clips. You choose which takes make the final cut.
 
 ## Get started
 
 Choose a client on the computer where you keep your footage. Clients connected to the same local workspace share projects, versions, and review decisions.
 
-- **DeepSeek Harness** — Extract the plugin ZIP to a permanent location. In **Plugins → Add plugin → Install third-party plugin**, select the local `dsh-plugin-openbacklot` folder containing `package.json`. Enable the plugin and open a standard chat. [Find the DeepSeek ZIP on the releases page](https://github.com/dboy1981/OpenBacklot/releases/latest) · [Installation guide](plugins/deepseek/README.md)
-- **Cindy Desktop** — Open **Plugins**, import the `.cindy` file directly, and enable OpenBacklot. Cindy provides inline review cards and background task dispatch. [Find the Cindy plugin on the releases page](https://github.com/dboy1981/OpenBacklot/releases/latest) · [Beginner guide](plugins/cindy/GUIDE.md)
-- **Other MCP clients** — [Connect your agent](#connect-an-agent) over stdio. You can also [open the browser workbench](#run-from-source) on its own.
+| Client | How to get started |
+| --- | --- |
+| [Cindy Desktop](plugins/cindy/GUIDE.md) | Import the [`.cindy` file](https://github.com/dboy1981/OpenBacklot/releases/latest) under **Plugins** and enable OpenBacklot. Cindy supports review cards and background jobs. |
+| [DeepSeek Harness](plugins/deepseek/README.md) | Extract the [plugin ZIP](https://github.com/dboy1981/OpenBacklot/releases/latest) to a permanent folder. Under **Plugins → Add plugin → Install third-party plugin**, select the `dsh-plugin-openbacklot` folder containing `package.json`. Enable it and open a standard chat. |
+| Other MCP clients | [Connect your agent](#connect-an-agent) over stdio or [run the workbench](#run-from-source) on its own. |
 
 Try this in chat. Your agent can write the script and storyboard before you set up any image or video models.
 
@@ -24,7 +39,34 @@ Try this in chat. Your agent can write the script and storyboard before you set 
 
 Open the one-time review link on the computer running OpenBacklot, or use the review card in Cindy. Accept the draft or ask for a change, such as “Let us hear the ticket punch first. Wait until the conductor looks up before showing the date.”
 
+<details>
+<summary>View a script review in Cindy</summary>
+
 ![A script review card for The Last Tram, with the draft and review controls in Chinese.](plugins/cindy/assets/readme/review.webp)
+
+</details>
+
+## Console tour
+
+Follow *The Last Tram* from the project gallery to the edit. The sample project uses different crops of [one concept still](plugins/cindy/assets/readme/last-tram.webp) for its shots. Click any screenshot to enlarge it.
+
+| Choose a project | Review the storyboard |
+| --- | --- |
+| [![Six projects and two starter stories in the gallery](.github/readme/gallery.webp)](.github/readme/gallery.webp) | [![Six shots from The Last Tram with framing, duration and approval status](.github/readme/storyboard.webp)](.github/readme/storyboard.webp) |
+| Open a project by its cover or start with the *Last Tram* template. | Compare framing and timing. Which shot should finally reveal the ticket? |
+
+### Try a cut on the timeline
+
+> I like the way she picks up the ticket in take one and looks up in take two. Can we cut those moments together? Keep the original sound and show me a preview.
+
+Your agent checks the marked ranges, hand positions and eyelines across the cut. The preview keeps both originals intact. In Video Studio, adjust the cut, listen for the music cue and check the subtitle timing.
+
+[![The Last Tram in Video Studio with seven clips, a music waveform and a subtitle track](.github/readme/studio.webp)](.github/readme/studio.webp)
+
+| Edit by transcript | Add an opening title |
+| --- | --- |
+| [![The transcript panel with sentence selection, timing and audio playback](.github/readme/transcript.webp)](.github/readme/transcript.webp) | [![An amber opening title with editable text, duration and insertion point](.github/readme/motion.webp)](.github/readme/motion.webp) |
+| Listen to each line. Select a sentence to cut the corresponding picture and sound together. | Pick a template, edit the text and play it back. Insert it at the start or between clips. |
 
 ## Work on an episode
 
@@ -32,11 +74,18 @@ Choose **Full Auto** to let the agent work within your permissions and budget, o
 
 - **Plan the shots.** Turn the approved script into a storyboard. Preview the timing as an animatic and adjust the reveal before generating footage.
 - **Compare takes.** Review frames, mark usable ranges, and try a different cut. Ask the agent to find a moment by what happens in it; a search for “looks back” also finds footage logged as “turns her head” and says which wording matched. A preview can include a take you’re still considering. For the final episode render, each shot needs an approved video that matches the current storyboard.
-- **Pick up where you left off.** In a new chat, ask “Resume episode one of *The Last Tram*. Check pending jobs and show me what needs my approval.” The production sheet tracks accepted versions, jobs in progress, and decisions still open. At the top of the sheet, the production floor lays the episode out as a strip of shots: which are generating, which are waiting on you, which have hit trouble, and how many video orders each has used. A shot shows a placeholder until its take is stored, an order with no known result is marked for checking against the original order, and nothing is shown as a percentage. Ask how much is left, and the agent reports which shots can be reused, which have takes waiting for review, and which need a reshoot, as a count of video generations rather than a price. For actions the storyboard or your brief says must be seen, such as a hand letting go of a ticket, the same report points to the take and seconds where review saw it happen, and separates takes that only show the result from footage nobody has reviewed yet. After a cut is rendered, OpenBacklot checks it against the same evidence. If an edit trims away part of a confirmed action, the receipt names the missing seconds of the source and how far to move the out point, so you fix the cut instead of reshooting. The same report answers why a shot is on its current take: which version replaced which, what the review or rejection said at the time, and how two cuts differ. A change nobody explained is listed as unrecorded rather than given an invented reason. When the same kind of problem comes up again, the agent brings what happened last time in this project: how often it was handled, whether by a reshoot or a new cut, whether the result passed review, and whether it cost another video order. It also shows how many takes a model has produced for similar shots and how many passed, as plain counts that never switch models for you when the sample is small. All of this is derived from existing orders and reviews, and turning off suggestions for the project under creative preferences hides it without changing anything else.
+- **Resume in a new chat.** Ask “Resume episode one of *The Last Tram*. Check pending jobs and show me what needs my approval.” The production sheet tracks accepted versions, jobs and open decisions.
 - **Deliver the cut.** Find the first episode’s MP4 and SRT files in `04-交付/E001/` inside the project. For further editing, export FCPXML, OpenTimelineIO (OTIO), or a Jianying draft.
 
 <details>
-<summary>See the production sheet for The Last Tram</summary>
+<summary>See how the production sheet tracks decisions and reshoots</summary>
+
+- **Track the shoot.** The shot strip shows jobs in progress, takes awaiting approval, problems and video orders per shot. Shots without footage use placeholders. Orders with unknown outcomes stay flagged for verification.
+- **Estimate the remaining work.** Ask how many shots are reusable, pending review or likely to need another generation. These are counts of video orders. Prices depend on your provider.
+- **Check continuity.** For a required action like releasing the ticket, the report identifies the take and time range where the action was seen. It distinguishes shots that show only the result from unreviewed footage. After rendering, it flags missing seconds and suggests where to extend the cut.
+- **Trace a change.** Compare revisions and review notes, including any missing reasons. Past fixes show whether a recut or reshoot worked and whether it took another video order. Model history shows counts for comparable shots. Small samples never trigger an automatic model switch.
+
+These summaries use existing orders and reviews. Turn off project suggestions under creative preferences to hide them.
 
 ![The production sheet shows the episode script awaiting review and the steps that depend on it.](plugins/cindy/assets/readme/production.webp)
 
@@ -50,9 +99,21 @@ The plan follows the project's frame settings. If first-frame generation is off,
 
 Usable takes are reused. Suitable stills and reaction inserts get local camera motion and return as review candidates. Action, continuity and lip sync retain video generation. Preview and local motion incur no video orders. Existing permissions, budgets and review settings still apply.
 
+## Find your way around the console
+
+On **剧集作品**, choose **新建作品** to start with a story idea or **导入剧本** to use a script. Star a project to keep it in the sidebar. Open its cover to see the storyboard, or use **…** for production progress and Video Studio. Favorites and the grid or list preference stay in this browser. After you visit episode 1, the gallery can show an approved first frame in place of the built-in artwork.
+
+Switch among script, outline, direction and originals under **故事**. Use the episode number in the top bar to find or add episodes. The storyboard's **…** menu includes batch upload and animatic preview. On **成片**, use **播放版本** to select the version for playback, download and approval. Check a project's model and sharing permissions under **项目设置 → 模型与外发授权**.
+
+Inside Video Studio, **工程** opens the project switcher. Collapse either side panel independently, or use **专注预览** on the monitor to hide both until you exit focus mode.
+
 ## Edit existing footage & drama episodes in Video Studio
 
 Open the standalone **视频 Studio** module (`#/studio`) from the workbench sidebar or home page, or jump straight in from any episode's storyboard or final delivery page (`#/studio/drama/<projectId>/<episode>`). Video Studio is the unified editor for both drama episodes (multi-track cut-plan timeline, single-shot trimming/stage/voice/mask tools, local score, SRT subtitle editing, AI auto-cut, and episode rendering) and standalone edit projects (importing video, images, music, SRT subtitles, or rendering HTML motion cards).
+
+In a standalone edit, choose **素材 → 添加动效**. Pick a title, chapter, conversation, or countdown, edit the text, and press **播放预览**. Choose a position and press **加入时间线**, or select **仅保存为素材** to check the rendered clip first. Built-in templates require no HTML.
+
+Under **文稿**, use **试听** to listen to a sentence. Check the lines to remove and press **剪掉 N 句**. The selection survives searches. Confirm to cut the matching picture and sound together, with a single undo.
 
 | What you want to change | What to try |
 | --- | --- |
