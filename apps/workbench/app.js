@@ -7,7 +7,7 @@ import {
   confirmDialog, formDialog, heading, moreMenu, episodePicker, checksBar, warningGroups, boardFixInstructions,
   modKey, pathJoin, copyText, fieldLabel, formatContextMention
 } from './dom.js';
-import { editProject } from './edit-project.js';
+import { studioView } from './studio-view.js';
 import { importWizard } from './import-wizard.js';
 import { openBatchUploadDialog } from './batch-upload.js';
 import { kickoffWizard } from './kickoff-wizard.js';
@@ -18,7 +18,6 @@ import { planTab } from './plan-view.js';
 import { rememberFeedback, moveDialog, deleteDialog, projectSettingsTab, settingsView } from './settings-view.js';
 import { finalTab, deliveredVersion } from './delivery-view.js';
 import { renderDirectorDashboard } from './director-view.js';
-import { openStageEditorDialog } from './stage-editor.js';
 
 window.addEventListener('hashchange', () => render());
 
@@ -117,11 +116,13 @@ function sidebar(r) {
     h('span', { class: 'sb-label', text: label }),
     count != null ? h('span', { class: 'count' + (countTone ? ' ' + countTone : ''), text: String(count) }) : null);
   const groups = [];
+  const dramaCount = S.projects.filter(p => p.mode !== 'edit').length;
+  const studioCount = S.projects.length;
   if (r.view === 'project' && S.project) {
     const pid = S.project.projectId;
     const badges = S.project.tabBadges ?? {};
     groups.push(h('div', { class: 'sb-project' },
-      h('a', { href: '#/' }, icon('back'), h('span', { class: 'sb-label', text: '所有作品' })),
+      h('a', { href: '#/' }, icon('back'), h('span', { class: 'sb-label', text: '所有剧集' })),
       h('span', { class: 'sb-project-name', title: S.project.title, text: S.project.title })));
     groups.push(h('div', { class: 'sb-group sb-stage-group' },
       h('div', { class: 'sb-group-label', text: '创作主线' }),
@@ -133,17 +134,19 @@ function sidebar(r) {
           { countTone: b?.tone || '', stepNum: String(idx + 1).padStart(2, '0'), extraClass: 'sb-stage-link' }
         );
       })));
-    if(S.project.mode!=='edit') groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: '制片管理' }),
+    if (S.project.mode !== 'edit') groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: '制片管理' }),
       link(`#/p/${pid}/plan`, '制片进度', 'production', r.tab === 'plan', badges.plan?.count || null, { countTone: badges.plan?.tone || '' }),
       link(`#/p/${pid}/kickoff`, '开局引导', 'production', r.tab === 'kickoff'),
       link(`#/p/${pid}/import`, '导入材料', 'original', r.tab === 'import'),
       link(`#/p/${pid}/settings`, '项目设置', 'settings', r.tab === 'settings')));
     groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: '工作台' }),
+      link(`#/studio/drama/${encodeURIComponent(pid)}/${r.episode || 1}`, '视频 Studio', 'studio', false),
       link('#/library', '全局资源库', 'assets', false),
       link('#/settings/routing', '工具与宿主', 'models', false)));
   } else {
     groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: '工作台' }),
-      link('#/', '作品', 'home', r.view === 'home', S.projects.length || null),
+      link('#/', '剧集作品', 'home', r.view === 'home', dramaCount || null),
+      link('#/studio', '视频 Studio', 'studio', r.view === 'studio', studioCount || null),
       link('#/library', '全局资源库', 'assets', r.view === 'library')));
     groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: '设置' }),
       link('#/settings/routing', 'Agent 与媒体工具', 'models', r.view === 'settings' && r.page === 'routing'),
@@ -883,15 +886,16 @@ async function homeView(r, quiet = false) {
     if (st === 'completed') return { text: '已完成', cls: 'is-running' };
     return { text: '筹备中', cls: '' };
   };
-  const list = h('div', { class: 'project-grid', 'data-layout': homeLayout }, data.map(p => {
-    const badge = p.mode==='edit'?{cls:'ok',text:'纯剪辑'}:planBadgeOf(p);
+  const dramaData = data.filter(p => p.mode !== 'edit');
+  const list = h('div', { class: 'project-grid', 'data-layout': homeLayout }, dramaData.map(p => {
+    const badge = planBadgeOf(p);
     const last = p.lastActiveAt || p.opened;
     const time = last ? new Date(last).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-    const board = p.mode==='edit' ? '#/p/'+p.projectId+'/edit' : `#/p/${p.projectId}/board/1`;
+    const board = `#/p/${p.projectId}/board/1`;
     const plan = `#/p/${p.projectId}/plan`;
     const more = moreMenu([
       h('div', { class: 'project-location small muted' }, h('b', { text: p.title }), h('div', { text: p.path })),
-      p.available && p.mode!=='edit' ? h('button', { text: '设为样板', onclick: () => saveTemplateDialog(p) }) : null,
+      p.available ? h('button', { text: '设为样板', onclick: () => saveTemplateDialog(p) }) : null,
       p.available ? h('button', { text: '迁移位置', onclick: () => moveDialog(p) }) : null,
       h('button', { class: 'danger', text: p.available ? '删除作品' : '从列表移除', onclick: () => deleteDialog(p) })
     ], '作品操作');
@@ -906,26 +910,26 @@ async function homeView(r, quiet = false) {
             time ? h('time', { title: when(last), text: time }) : null))),
       more,
       status ? h('div', { class: 'project-card-status', title: status, text: status }) : null,
-      h('div', { class: 'project-card-foot' }, p.available && p.mode==='edit' ? h('a',{href:board},icon('final'),'继续剪辑') : p.available ? [
+      h('div', { class: 'project-card-foot' }, p.available ? [
         h('a', { href: board }, icon('board'), '进入分镜'),
         h('a', { href: plan }, icon('production'), '制片进度')
       ] : h('button', { class: 'link', onclick: () => openProjectDialog() }, icon('folder'), '重新打开作品')));
   }));
-  const noMatch = h('div', { class: 'empty no-match', hidden: true }, '没有匹配的作品',
+  const noMatch = h('div', { class: 'empty no-match', hidden: true }, '没有匹配的剧集作品',
     h('button', { class: 'link', text: '清除筛选', onclick: () => { search.value = ''; filterProjects(); search.focus(); } }));
   const count = h('span', { class: 'home-count', 'aria-live': 'polite' });
-  const search = h('input', { type: 'search', 'aria-label': '筛选作品', placeholder: '筛选作品', value: homeFilter });
+  const search = h('input', { type: 'search', 'aria-label': '筛选作品', placeholder: '筛选剧集作品', value: homeFilter });
   function filterProjects() {
     homeFilter = search.value;
     const query = homeFilter.trim().toLocaleLowerCase();
     let matched = 0;
-    data.forEach((p, index) => {
+    dramaData.forEach((p, index) => {
       const show = !query || p.title.toLocaleLowerCase().includes(query);
       list.children[index].hidden = !show;
       if (show) matched++;
     });
-    count.textContent = query ? `${matched} / ${data.length}` : String(data.length);
-    noMatch.hidden = matched > 0 || !data.length;
+    count.textContent = query ? `${matched} / ${dramaData.length}` : String(dramaData.length);
+    noMatch.hidden = matched > 0 || !dramaData.length;
     list.hidden = !matched;
   }
   search.addEventListener('input', filterProjects);
@@ -942,11 +946,11 @@ async function homeView(r, quiet = false) {
       }, icon(value))));
   const projectsSection = h('section', { class: 'home-section' },
     h('div', { class: 'home-section-head' },
-      h('h2', {}, '最近作品', count),
-      data.length ? h('div', { class: 'home-tools' }, h('label', { class: 'project-search' }, icon('search'), search), viewSwitch) : null),
-    data.length ? [list, noMatch] : h('div', { class: 'empty project-empty' },
-      brandIcon(), h('b', { text: '第一部作品会出现在这里' }),
-      h('p', { text: '写下一句灵感，或从下方样板开始改编。' })));
+      h('h2', {}, '最近剧集', count),
+      dramaData.length ? h('div', { class: 'home-tools' }, h('label', { class: 'project-search' }, icon('search'), search), viewSwitch) : null),
+    dramaData.length ? [list, noMatch] : h('div', { class: 'empty project-empty' },
+      brandIcon(), h('b', { text: '第一部剧集作品会出现在这里' }),
+      h('p', { text: '写下一句灵感，或从下方样板开始改编；视频剪辑请进入左侧「视频 Studio」。' })));
   const pending = tasks.length ? h('div', { class: 'studio-list' }, tasks.map(t => h('a', { class: 'studio-row', href: `#/p/${t.projectId}/plan` },
     h('span', { class: 'studio-meta' }, h('b', { text: `${t.projectTitle} · ${KIND[t.kind]?.label ?? t.kind}${t.episode ? ' · 第 ' + t.episode + ' 集' : ''}` }),
       h('small', { text: t.waiting?.message ?? '' })),
@@ -1094,17 +1098,8 @@ async function homeView(r, quiet = false) {
     if (!form?.path?.trim()) return;
     try {
       const p = await api('/projects/open', { method: 'POST', body: { path: form.path.trim() } });
-      go(`#/p/${p.projectId}/plan`);
+      go(p.mode === 'edit' ? `#/studio/${p.projectId}` : `#/p/${p.projectId}/plan`);
     } catch (error) { showError(error); }
-  };
-  const createEditDialog=async()=>{
-    const form=await formDialog('新建纯剪辑项目',[{name:'title',label:'项目名称',placeholder:'例如 旅行短片'}],'开始剪辑');
-    if(!form)return;
-    if(!form.title?.trim())return toast('请输入项目名称');
-    try {
-      const p=await api('/projects/create',{method:'POST',body:{mode:'edit',title:form.title.trim()}});
-      go('#/p/'+p.projectId+'/edit');
-    } catch(e){showError(e)}
   };
   const createImportDialog = async () => {
     const form = await formDialog('新建作品并导入原稿', [
@@ -1138,7 +1133,7 @@ async function homeView(r, quiet = false) {
     h('h1', { text: '今天想拍什么？' }),
     quickBar,
     h('div', { class: 'home-quick-actions' },
-      h('button',{type:'button',onclick:createEditDialog},icon('final'),'新建纯剪辑项目'),
+      h('a', { class: 'btn', href: '#/studio' }, icon('studio'), '进入视频 Studio'),
       h('button', { type: 'button', onclick: createImportDialog }, icon('upload'), '导入剧本'),
       h('button', { type: 'button', onclick: openProjectDialog }, icon('folder'), '打开本地作品')));
   frame(r, [['作品']], h('div', { class: 'home' },
@@ -1694,27 +1689,10 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
     S.boardSelectedSeq = null;
     render({ quiet: true });
   };
-  const launchStudio = (shot, seq, initialWorkspace) => async e => act(e.currentTarget, async () => {
-    const info = await api(`/projects/${S.project.projectId}/episodes/${episode}/shots/${seq}/stage`);
-    openStageEditorDialog({
-      projectId: S.project.projectId,
-      episode,
-      shot: { seq, id: shot.id },
-      initialStage: info.stage,
-      shotMeta: info.shotMeta,
-      voiceCast: info.voiceCast,
-      voicePresets: info.voicePresets,
-      voiceDirection: info.voiceDirection,
-      postLipSync: info.postLipSync,
-      autoFoleyCues: info.autoFoleyCues,
-      episodeShots: info.episodeShots,
-      projectCharacters: info.projectCharacters,
-      hasBlender: Boolean(info.hasBlender),
-      initialWorkspace,
-      api,
-      onUpdated: () => render({ quiet: true })
-    });
-  });
+  const launchStudio = (_shot, seq, initialWorkspace) => () => {
+    const q = initialWorkspace ? `?tool=${encodeURIComponent(initialWorkspace)}` : '';
+    go(`#/studio/drama/${encodeURIComponent(S.project.projectId)}/${episode}/${seq}${q}`);
+  };
 
   // ── 二级详情页（点击任意分镜卡进入，页内双栏工作区，不使用弹窗）────────────────────
   const detailIdx = S.boardDetailSeq != null ? shots.findIndex((s, i) => (s.seq ?? i + 1) === S.boardDetailSeq) : -1;
@@ -2115,7 +2093,7 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
         h('div', { class: 'shot-foot' },
           entry ? h('button', { type: 'button', class: 'small', text: '素材', onclick: () => openShotDetail(seq, { mode: 'media' }) }) : null,
           h('button', { type: 'button', class: 'small', text: '⚡ 交 Agent 改', title: '一句话直接发给 Cindy Agent 调整此镜', onclick: () => quickDirectorNoteDialog({ episode, seq, shotId: shot.id, defaultAction: hasVideo ? 'retake_video' : 'fix_shot' }) }),
-          h('button', { type: 'button', class: 'small', text: '工作站', title: '3D 舞台 / 试音配音 / 多轨精剪', onclick: launchStudio(shot, seq, hasVideo ? 'edit' : 'stage') }),
+          h('button', { type: 'button', class: 'small', text: 'Studio 编辑', title: '在独立视频 Studio 编辑此镜（精剪 / 舞台 / 试音 / 遮罩）', onclick: launchStudio(shot, seq, null) }),
           shotMore,
           h('span', { class: 'spacer' }),
           h('button', { type: 'button', class: 'small shot-enter-btn', text: editable ? '编辑 →' : '详情 →', onclick: () => openShotDetail(seq, { mode: 'edit' }) }))));
@@ -2162,6 +2140,7 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
     shots.length > 1 ? [h('div', { class: 'filter-bar' }, filterBtns), mobileFilter] : h('span'),
     h('div', { class: 'row' },
       media ? h('span', { class: 'badge ' + (doneVideos === shots.length ? 'ok' : ''), text: `成片视频 ${doneVideos}/${shots.length}` }) : null,
+      h('a', { class: 'btn small', href: `#/studio/drama/${encodeURIComponent(S.project.projectId)}/${episode}`, title: '前往独立视频 Studio 编辑本集时间轴、镜头与配乐' }, icon('studio'), '视频 Studio'),
       shots.length > 1 ? h('div', { class: 'view-seg', role: 'group', 'aria-label': '视图切换' }, gridBtn, listBtn) : null));
   return h('div', { class: 'stack' }, controlsBar, bulkBanner, listWrap, emptyFiltered);
 }
@@ -2381,10 +2360,10 @@ function progressCapsule(r) {
 
 async function projectView(r) {
   S.project = await api('/projects/' + encodeURIComponent(r.id));
-  if(S.project.mode==='edit'){
-    S.es?.close();S.es=null;
-    const page=await editProject(S.project);
-    return frame(r,[['作品','#/'],[S.project.title],['纯剪辑']],page);
+  if (S.project.mode === 'edit') {
+    S.es?.close(); S.es = null;
+    history.replaceState(null, '', '#/studio/' + encodeURIComponent(S.project.projectId));
+    return studioView({ view: 'studio', id: S.project.projectId });
   }
   const boardScope = `${S.project.projectId}:${r.episode}`;
   if (S._boardScope !== boardScope) {
@@ -2551,6 +2530,7 @@ async function render({ quiet } = {}) {
     if (!S.projects.length && r.view !== 'home') { try { S.projects = await api('/projects'); } catch {} }
     if (r.view !== 'project') { S.es?.close(); S.es = null; S.project = null; S.drawerOpen = false; }
     if (r.view === 'home') { if (await homeView(r, quiet) === false) return; }
+    else if (r.view === 'studio') await studioView(r);
     else if (r.view === 'library') await libraryView(r);
     else if (r.view === 'settings') await settingsView(r, frame);
     else await projectView(r);
@@ -2582,7 +2562,7 @@ S.askAgent = askAgent;
 }
 render();
 function periodicSync() {
-  if(S.project?.mode==='edit')return;
+  if (S.project?.mode === 'edit' || route().view === 'studio') return;
   if (document.hidden) return;
   const editing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName ?? '');
   if (S.project) {

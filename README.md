@@ -50,9 +50,9 @@ The plan follows the project's frame settings. If first-frame generation is off,
 
 Usable takes are reused. Suitable stills and reaction inserts get local camera motion and return as review candidates. Action, continuity and lip sync retain video generation. Preview and local motion incur no video orders. Existing permissions, budgets and review settings still apply.
 
-## Edit existing footage
+## Edit existing footage & drama episodes in Video Studio
 
-Choose **新建纯剪辑项目** (new editing project) on the workbench home page. Drop in video, images, music, or SRT subtitles. You can start cutting immediately and keep the original files intact.
+Open the standalone **视频 Studio** module (`#/studio`) from the workbench sidebar or home page, or jump straight in from any episode's storyboard or final delivery page (`#/studio/drama/<projectId>/<episode>`). Video Studio is the unified editor for both drama episodes (multi-track cut-plan timeline, single-shot trimming/stage/voice/mask tools, local score, SRT subtitle editing, AI auto-cut, and episode rendering) and standalone edit projects (importing video, images, music, SRT subtitles, or rendering HTML motion cards).
 
 | What you want to change | What to try |
 | --- | --- |

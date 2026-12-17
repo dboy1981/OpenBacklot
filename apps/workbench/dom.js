@@ -45,6 +45,21 @@ export const ICONS = {
   spark: 'M10 3c.9 6.6 2.2 8 8 9-5.8 1-7.1 2.4-8 9-.9-6.6-2.2-8-8-9 5.8-1 7.1-2.4 8-9zM19 2v5m-2.5-2.5h5',
   clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM12 7v5l3 2',
   menu: 'M3 5h18M3 12h18M3 19h18',
+  studio: 'M3 5h18v14H3zM7 5v14M17 5v14M3 9h4M17 9h4M3 15h4M17 15h4M10.5 9.5 14.5 12l-4 2.5z',
+  scissors: 'M6 6a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 13a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8.2 9.5 20 18M8.2 14.5 20 6',
+  undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 1 1 0 11H11',
+  redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 1 0 0 11H13',
+  layers: 'M12 3 2 8l10 5 10-5-10-5zM2 13l10 5 10-5M2 18l10 5 10-5',
+  sliders: 'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M11 16v4',
+  code: 'M8 7 3 12l5 5M16 7l5 5-5 5M14 5l-4 14',
+  music: 'M9 18V6l11-2v12M6.5 18a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM17.5 16a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  captions: 'M3 5h18v14H3zM7 11h4M7 15h6M13 11h4M15 15h2',
+  play: 'M7 5l12 7-12 7z',
+  pause: 'M7 5h4v14H7zM13 5h4v14h-4z',
+  volume: 'M4 9h4l5-4v14l-5-4H4zM16 8a5 5 0 0 1 0 8M19 5a9 9 0 0 1 0 14',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
+  eye: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6-10-6-10-6zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+  export: 'M12 3v12m-4-4 4 4 4-4M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3',
   settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2V21a2 2 0 1 1-4 0v-.1A1.7 1.7 0 0 0 7 19.4a1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 1.2 14H1a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 7a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 1.2V1a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 2.9 1.2l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0 1.2 2.9H23a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z'
 };
 
@@ -338,7 +353,28 @@ export function formatContextMention({ projectId, episode, shotSeq, shotId, asse
 }
 
 export function route() {
-  const parts = location.hash.replace(/^#\/?/, '').split('/').filter(Boolean).map(decodeURIComponent);
+  const raw = location.hash.replace(/^#\/?/, '');
+  const qAt = raw.indexOf('?');
+  const pathPart = qAt >= 0 ? raw.slice(0, qAt) : raw;
+  const query = qAt >= 0 ? new URLSearchParams(raw.slice(qAt + 1)) : new URLSearchParams();
+  const parts = pathPart.split('/').filter(Boolean).map(decodeURIComponent);
+  if (parts[0] === 'studio') {
+    if (parts[1] === 'drama' && parts[2]) {
+      return {
+        view: 'studio',
+        kind: 'drama',
+        id: parts[2],
+        episode: Number(parts[3]) || 1,
+        seq: parts[4] ? Number(parts[4]) || null : null,
+        tool: query.get('tool') || null,
+        mediaId: query.get('mediaId') || null
+      };
+    }
+    if (parts[1] === 'edit' && parts[2]) {
+      return { view: 'studio', kind: 'edit', id: parts[2], episode: 1, seq: null, tool: query.get('tool') || null, mediaId: query.get('mediaId') || null };
+    }
+    return { view: 'studio', kind: null, id: parts[1] || null, episode: 1, seq: null, tool: query.get('tool') || null, mediaId: query.get('mediaId') || null };
+  }
   if (parts[0] === 'p' && parts[1]) return { view: 'project', id: parts[1], tab: parts[2] || 'plan', episode: Number(parts[3]) || 1, resultType: parts[3], versionId: parts[4] };
   if (parts[0] === 'library') return { view: 'library' };
   if (parts[0] === 'settings') return { view: 'settings', page: parts[1] || 'routing' };

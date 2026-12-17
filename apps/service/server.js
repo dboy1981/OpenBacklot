@@ -22,6 +22,9 @@ const staticFiles = {
   '/edit-picture.js': ['edit-picture.js', 'text/javascript; charset=utf-8'],
   '/edit-repair.js': ['edit-repair.js', 'text/javascript; charset=utf-8'],
   '/edit-project.js': ['edit-project.js', 'text/javascript; charset=utf-8'],
+  '/studio-timeline.js': ['studio-timeline.js', 'text/javascript; charset=utf-8'],
+  '/studio-drama.js': ['studio-drama.js', 'text/javascript; charset=utf-8'],
+  '/studio-view.js': ['studio-view.js', 'text/javascript; charset=utf-8'],
   '/dom.js': ['dom.js', 'text/javascript; charset=utf-8'],
   '/stage-direction-panel.js': ['stage-direction-panel.js', 'text/javascript; charset=utf-8'],
   '/stage-direction.js': ['../../packages/production/stage-direction.js', 'text/javascript; charset=utf-8'],
@@ -632,6 +635,9 @@ export async function startService({
       }
       if (parts[2] === 'delivery' && parts.length === 5 && parts[4] === 'subtitles' && req.method === 'POST') {
         return call('patchDeliverySubtitles', { ...body, projectId, episode: parts[3] });
+      }
+      if (parts[2] === 'delivery' && parts.length === 5 && parts[4] === 'handoff-studio' && req.method === 'POST') {
+        return call('handoffDeliveryToStudio', { ...body, projectId, episode: parts[3] });
       }
       if (parts[2] === 'delivery' && parts.length === 5 && parts[4] === 'verify' && req.method === 'POST') {
         return call('verifyDelivery', { ...body, projectId, episode: parts[3] });

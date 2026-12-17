@@ -1,0 +1,231 @@
+// Unified standalone Video Studio module shell (OpenMotion-inspired).
+// Serves BOTH drama episodes (direct editing of shots, cut-plan, score, subtitles, stage/voice/mask)
+// AND standalone edit projects (mode === 'edit'), fully decoupled from the drama sidebar.
+import { $, S, h, api, icon, go, showError, formDialog, moreMenu, preferences } from './dom.js';
+import { editProject } from './edit-project.js';
+import { studioDramaEditor } from './studio-drama.js';
+import { moveDialog, deleteDialog } from './settings-view.js';
+
+const setChildren = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false));
+
+let projectsOpen = true;
+let searchText = '';
+const groupOpen = {
+  drama: preferences.getItem('openbacklot.studioGroup.drama') !== '0',
+  edit: preferences.getItem('openbacklot.studioGroup.edit') !== '0'
+};
+
+function toggleThemeButton() {
+  const current = document.documentElement.dataset.theme ?? 'system';
+  const nextOf = { system: 'dark', dark: 'light', light: 'system' };
+  const labelOf = { system: '主题：跟随系统', dark: '主题：深色', light: '主题：浅色' };
+  const icOf = { system: 'system', dark: 'moon', light: 'sun' };
+  const btn = h('button', {
+    type: 'button',
+    class: 'vs-rail-btn',
+    title: labelOf[current],
+    'aria-label': labelOf[current],
+    onclick: () => {
+      const next = nextOf[document.documentElement.dataset.theme ?? 'system'];
+      if (next === 'system') {
+        delete document.documentElement.dataset.theme;
+        preferences.removeItem('openbacklot.theme');
+      } else {
+        document.documentElement.dataset.theme = next;
+        preferences.setItem('openbacklot.theme', next);
+      }
+      btn.title = labelOf[next];
+      btn.setAttribute('aria-label', labelOf[next]);
+      setChildren(btn, icon(icOf[next]));
+    }
+  }, icon(icOf[current]));
+  return btn;
+}
+
+export async function studioView(r) {
+  const all = await api('/projects');
+  S.projects = all;
+  const dramaProjects = all.filter(p => p.mode !== 'edit');
+  const editProjects = all.filter(p => p.mode === 'edit');
+
+  // Resolve target project (either drama episode or standalone edit project)
+  let target = null;
+  let targetKind = r.kind;
+  if (r.id) {
+    const hit = all.find(p => p.projectId === r.id);
+    if (hit) {
+      target = hit;
+      targetKind = hit.mode === 'edit' ? 'edit' : 'drama';
+    }
+  } else {
+    target = all.find(p => p.available) ?? all[0] ?? null;
+    if (target) {
+      targetKind = target.mode === 'edit' ? 'edit' : 'drama';
+      const canonical = targetKind === 'drama'
+        ? `#/studio/drama/${encodeURIComponent(target.projectId)}/1`
+        : `#/studio/edit/${encodeURIComponent(target.projectId)}`;
+      history.replaceState(null, '', canonical);
+    }
+  }
+
+  const createStudioProject = async () => {
+    const form = await formDialog('新建自由剪辑工程', [
+      { name: 'title', label: '工程名称', placeholder: '例如 宣传片精剪 / 旅行短片', required: true }
+    ], '创建并进入 Studio');
+    if (!form?.title?.trim()) return;
+    try {
+      const created = await api('/projects/create', { method: 'POST', body: { mode: 'edit', title: form.title.trim() } });
+      go('#/studio/edit/' + encodeURIComponent(created.projectId));
+    } catch (e) { showError(e); }
+  };
+
+  // Left narrow icon rail (OpenMotion far-left bar)
+  const rail = h('nav', { class: 'vs-rail', 'aria-label': '视频 Studio 模块导航' },
+    h('div', { class: 'vs-rail-top' },
+      h('a', { class: 'vs-rail-brand', href: '#/studio', title: 'OpenBacklot Video Studio' },
+        h('img', { src: '/favicon.svg', alt: '', width: 24, height: 24 })
+      ),
+      h('button', {
+        type: 'button',
+        class: 'vs-rail-btn' + (projectsOpen ? ' is-active' : ''),
+        title: projectsOpen ? '收起工程列表' : '展开工程列表',
+        onclick: () => {
+          projectsOpen = !projectsOpen;
+          drawer.classList.toggle('is-collapsed', !projectsOpen);
+        }
+      }, icon('studio')),
+      h('a', { class: 'vs-rail-btn', href: '#/', title: '切换到剧集管理' }, icon('home')),
+      h('a', { class: 'vs-rail-btn', href: '#/library', title: '全局资源库' }, icon('assets'))
+    ),
+    h('div', { class: 'vs-rail-bottom' },
+      toggleThemeButton(),
+      h('a', { class: 'vs-rail-btn', href: '#/settings/routing', title: '工具与宿主设置' }, icon('settings'))
+    )
+  );
+
+  // Secondary Projects Drawer (Both Drama Projects + Standalone Edit Projects)
+  const searchInput = h('input', {
+    type: 'search',
+    class: 'vs-proj-search',
+    placeholder: '搜索短剧或剪辑工程…',
+    value: searchText,
+    'aria-label': '搜索视频 Studio 工程'
+  });
+  const listEl = h('div', { class: 'vs-proj-list' });
+
+  const renderProjectRow = (p, kind) => {
+    const isCurrent = target && p.projectId === target.projectId;
+    const href = kind === 'drama'
+      ? `#/studio/drama/${encodeURIComponent(p.projectId)}/${isCurrent ? (r.episode || 1) : 1}`
+      : `#/studio/edit/${encodeURIComponent(p.projectId)}`;
+    const menu = moreMenu([
+      h('div', { class: 'project-location small muted' }, h('b', { text: p.title }), h('div', { text: p.path })),
+      kind === 'drama' && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/board/1`, text: '打开剧集分镜管理' }) : null,
+      kind === 'drama' && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/final/1`, text: '打开剧集成片交付' }) : null,
+      p.available ? h('button', { text: '在文件夹中显示', onclick: () => api(`/projects/${p.projectId}/reveal`, { method: 'POST', body: {} }).catch(showError) }) : null,
+      p.available ? h('button', { text: '迁移位置', onclick: () => moveDialog(p) }) : null,
+      h('button', { class: 'danger', text: p.available ? '删除工程' : '从列表移除', onclick: () => deleteDialog(p) })
+    ], '工程操作');
+    return h('div', { class: 'vs-proj-item' + (isCurrent ? ' is-active' : '') + (!p.available ? ' is-offline' : '') },
+      h('a', { class: 'vs-proj-link', href, title: p.title },
+        h('span', { class: 'vs-proj-name', text: p.title }),
+        h('small', { class: 'muted', text: !p.available ? '目录离线' : (kind === 'drama' ? '短剧 · 点击切集剪辑' : '自由剪辑') })
+      ),
+      menu
+    );
+  };
+
+  const renderGroup = (key, title, items) => {
+    const det = h('details', { class: 'vs-proj-group', open: Boolean(searchText.trim()) || groupOpen[key] },
+      h('summary', { class: 'vs-proj-group-label' },
+        icon('chevron'),
+        h('span', { text: `${title} (${items.length})` })
+      ),
+      h('div', { class: 'vs-proj-group-body' }, items.map(p => renderProjectRow(p, key)))
+    );
+    det.addEventListener('toggle', () => {
+      if (!searchText.trim()) {
+        groupOpen[key] = det.open;
+        preferences.setItem('openbacklot.studioGroup.' + key, det.open ? '1' : '0');
+      }
+    });
+    return det;
+  };
+
+  const renderList = () => {
+    const q = searchText.trim().toLocaleLowerCase();
+    const matchedDrama = dramaProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
+    const matchedEdit = editProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
+    const nodes = [];
+    if (matchedDrama.length) nodes.push(renderGroup('drama', '短剧作品', matchedDrama));
+    if (matchedEdit.length) nodes.push(renderGroup('edit', '自由剪辑', matchedEdit));
+    if (!nodes.length) {
+      nodes.push(h('div', { class: 'vs-pane-empty muted small', text: all.length ? '没有匹配的工程' : '暂无可编辑工程' }));
+    }
+    setChildren(listEl, ...nodes);
+  };
+  searchInput.oninput = () => { searchText = searchInput.value; renderList(); };
+  renderList();
+
+  const drawer = h('aside', { class: 'vs-projects-drawer' + (projectsOpen ? '' : ' is-collapsed') },
+    h('div', { class: 'vs-drawer-head' },
+      h('div', { class: 'vs-drawer-title' },
+        h('strong', { text: 'Video Studio' }),
+        h('span', { class: 'vs-mini-count', text: String(all.length) })
+      ),
+      h('button', { type: 'button', class: 'vs-icon-btn', title: '新建自由剪辑工程', onclick: createStudioProject }, icon('plus'))
+    ),
+    h('div', { class: 'vs-drawer-search' }, icon('search'), searchInput),
+    listEl,
+    h('div', { class: 'vs-drawer-foot' },
+      h('a', { class: 'vs-back-drama', href: '#/' }, icon('back'), h('span', { text: '返回剧集管理' }))
+    )
+  );
+
+  // Main editor slot
+  const mainSlot = h('main', { class: 'vs-main' });
+  const toggleProjects = () => {
+    projectsOpen = !projectsOpen;
+    drawer.classList.toggle('is-collapsed', !projectsOpen);
+  };
+
+  if (target && target.available) {
+    S.project = await api('/projects/' + encodeURIComponent(target.projectId));
+    const editor = targetKind === 'drama'
+      ? await studioDramaEditor(S.project, {
+        episode: r.episode || 1,
+        seq: r.seq ?? null,
+        tool: r.tool ?? null,
+        mediaId: r.mediaId ?? null,
+        toggleProjects
+      })
+      : await editProject(S.project, { toggleProjects });
+    setChildren(mainSlot, editor);
+  } else if (target && !target.available) {
+    setChildren(mainSlot, h('div', { class: 'vs-welcome' },
+      icon('folder'),
+      h('h1', { text: `工程「${target.title}」目录离线` }),
+      h('p', { class: 'muted', text: '找不到原文件夹：' + target.path }),
+      h('div', { class: 'vs-empty-actions' },
+        h('button', { type: 'button', class: 'primary', text: '新建自由剪辑工程', onclick: createStudioProject }),
+        h('a', { class: 'btn', href: '#/', text: '返回剧集管理' })
+      )
+    ));
+  } else {
+    setChildren(mainSlot, h('div', { class: 'vs-welcome' },
+      icon('studio'),
+      h('h1', { text: 'OpenBacklot Video Studio' }),
+      h('p', { class: 'muted', text: '统一的视频编辑工作室：直接编辑短剧各集的镜头、时间轴、配乐、字幕与单镜精修，也支持独立的自由剪辑与 HTML 动效制作。' }),
+      h('div', { class: 'vs-empty-actions' },
+        h('button', { type: 'button', class: 'primary', text: '+ 新建自由剪辑工程', onclick: createStudioProject }),
+        h('a', { class: 'btn', href: '#/', text: '前往剧集管理' })
+      )
+    ));
+  }
+
+  const shell = h('div', { class: 'vs-shell' }, rail, drawer, mainSlot);
+  setChildren($('#app'), shell);
+  document.title = target
+    ? `${target.title}${targetKind === 'drama' ? ` 第 ${r.episode || 1} 集` : ''} · Video Studio · OpenBacklot`
+    : 'Video Studio · OpenBacklot';
+}

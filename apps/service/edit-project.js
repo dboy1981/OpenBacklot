@@ -35,6 +35,7 @@ import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPaus
 import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
 import {referenceOperation} from './reference-film.js';
 import {MUSIC_FITS,planMusicFit,renderMusicBed} from '../../packages/media/music-fit.js';
+import {renderWebMotion,WEB_MOTION_TEMPLATES,WEB_MOTION_THEMES} from '../../packages/media/web-motion.js';
 import {musicReport,musicMeasure} from './edit-music.js';
 import {keyReport} from './edit-key.js';
 import {buildBundle} from './edit-bundle.js';
@@ -406,6 +407,36 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
       const s=load(handle(projectId));
       return brief&&s.revision?currentBrief(s):view(s);
     },
+    async importLocalFiles({projectId,files,sourceDrama=null,burnCaptions=false}){
+      const p=handle(projectId);
+      const s=load(p);
+      need(Array.isArray(files)&&files.length>0,'没有可导入的素材文件');
+      need(!busy.has(projectId),'剪辑项目正在处理任务，请稍后再试','CONFLICT');
+      busy.add(projectId);
+      const plan=structuredClone(s.plan),before=s.assets.length;
+      let importedCount=0;
+      try{
+        for(const item of files){
+          if(!item?.path||!fs.existsSync(item.path)||!fs.statSync(item.path).isFile())continue;
+          const a=await ingest(p,s,item.name||path.basename(item.path),fs.createReadStream(item.path));
+          if(!a)continue;
+          importedCount++;
+          if(a.kind==='audio')plan.music??=a.id;
+          else if(a.kind==='subtitle'){
+            if(!plan.subtitle){plan.subtitle=a.id;plan.subtitleMode='follow';plan.burnCaptions=burnCaptions;}
+          }else{
+            plan.clips.push({id:a.id});
+          }
+        }
+        need(importedCount>0,'没有成功导入任何有效素材');
+        if(sourceDrama)s.sourceDrama=sourceDrama;
+        commit(p,s,plan);
+        return {...view(s),importedCount};
+      }catch(error){
+        for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
+        throw error;
+      }finally{busy.delete(projectId)}
+    },
     edit:async function edit({projectId,revision,cutPlan:spec={},mode='preview'},caller,upload){
       const p=handle(projectId);
       need(spec&&typeof spec==='object'&&!Array.isArray(spec),'剪辑指令应为对象');
@@ -757,6 +788,45 @@ export function createEditStudio(handle,{routing,resolveReview,notify}={}){
             for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
             throw error;
           }
+        }else if(op==='webMotion'){
+          const template=String(spec.template||'title_card');
+          need(WEB_MOTION_TEMPLATES.includes(template),'未知的 HTML 动效模板');
+          const theme=String(spec.theme||'midnight');
+          need(Object.hasOwn(WEB_MOTION_THEMES,theme),'未知的动效配色主题');
+          const duration=Math.min(15,Math.max(1,Number(spec.duration)||3));
+          const refVisual=s.assets.find(a=>a.kind==='video'||a.kind==='image');
+          const defaultAspect=s.plan.ratio==='9:16'?'portrait':s.plan.ratio==='1:1'?'square':s.plan.ratio==='16:9'?'landscape':
+            (refVisual&&refVisual.height>refVisual.width?'portrait':'landscape');
+          const aspectRatio=['portrait','landscape','square'].includes(spec.aspectRatio)?spec.aspectRatio:defaultAspect;
+          const title=String(spec.title??'').trim().slice(0,120)||(template==='countdown'?'倒计时':'OpenBacklot');
+          const subtitle=String(spec.subtitle??'').trim().slice(0,240);
+          const html=template==='custom_html'?String(spec.html??''):undefined;
+          if(template==='custom_html')need(html&&html.trim().length<=60000,'自定义 HTML 内容不能为空且不超过 60KB');
+          const lines=Array.isArray(spec.lines)?spec.lines.slice(0,8):undefined;
+          const tmpOut=path.join(folder(p,'动效'),randomUUID()+'.mp4');
+          try{
+            const rendered=await renderWebMotion({
+              spec:{template,theme,title,subtitle,lines,html,duration,aspectRatio,mode:'final',...(spec.engine?{engine:spec.engine}:{}),...(spec.startSeconds?{startSeconds:spec.startSeconds}:{})},
+              output:tmpOut,
+              step:'studio_web_motion'
+            });
+            const safeTitle=title.replace(/[^\w\u4e00-\u9fa5-]+/g,'').slice(0,24)||template;
+            const fileName=`动效-${safeTitle}.mp4`;
+            const hash=createHash('sha256').update(fs.readFileSync(tmpOut)).digest('hex');
+            let entry=await ingest(p,s,fileName,fs.createReadStream(tmpOut));
+            if(!entry)entry=s.assets.find(a=>a.digest===hash);
+            need(entry,'动效渲染完成但导入失败');
+            entry.webMotion={template,theme,title,subtitle,duration:rendered.duration,aspectRatio,engine:rendered.engine};
+            if(spec.insert!==false){
+              const plan=structuredClone(s.plan);
+              const at=Number.isInteger(spec.at)?Math.max(0,Math.min(plan.clips.length,spec.at)):plan.clips.length;
+              plan.clips.splice(at,0,{id:entry.id});
+              commit(p,s,plan);
+            }else{
+              persist(p,s);
+            }
+            return {...view(s),created:(({digest,...rest})=>rest)(entry)};
+          }finally{fs.rmSync(tmpOut,{force:true})}
         }else if(op==='undo'||op==='redo'){
           commit(p,s,navigate(s,op,newPlan),true);
         }else if(op==='patch'){

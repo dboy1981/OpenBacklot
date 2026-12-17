@@ -2031,6 +2031,112 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     planCut: (input, caller) => delivery.planCut(input, caller),
     saveCutPlan: (input, caller) => delivery.saveCutPlan(input, caller),
     patchDeliverySubtitles: (input, caller) => delivery.patchDeliverySubtitles(input, caller),
+    async handoffDeliveryToStudio(input, caller) {
+      userOnly(caller, '发送到视频 Studio 精剪');
+      const project = handle(input.projectId);
+      const ep = Number(input.episode);
+      need(Number.isInteger(ep) && ep >= 1, '集数须为正整数');
+      const requestedScope = input.scope === 'shots' ? 'shots' : 'final';
+      const deliv = delivery.getDelivery({ projectId: project.manifest.projectId, episode: ep });
+      const files = [];
+      let actualScope = requestedScope;
+      let burnCaptions = false;
+
+      const pickDeliveryVersion = () => {
+        const all = [
+          ...(deliv.slots?.final?.versions ?? []).map(v => ({ mode: 'final', slot: deliv.slots.final, v })),
+          ...(deliv.slots?.preview?.versions ?? []).map(v => ({ mode: 'preview', slot: deliv.slots.preview, v })),
+          ...(deliv.slots?.trial?.versions ?? []).map(v => ({ mode: 'trial', slot: deliv.slots.trial, v }))
+        ];
+        if (input.mediaId) {
+          const hit = all.find(x => x.v.id === input.mediaId);
+          need(hit, '找不到指定的成片版本', 'NOT_FOUND');
+          return hit;
+        }
+        const acceptedFinal = (deliv.slots?.final?.versions ?? []).find(v => v.id === deliv.slots.final.accepted);
+        if (acceptedFinal) return { mode: 'final', slot: deliv.slots.final, v: acceptedFinal };
+        const latestFinal = (deliv.slots?.final?.versions ?? []).at(-1);
+        if (latestFinal) return { mode: 'final', slot: deliv.slots.final, v: latestFinal };
+        const latestPreview = (deliv.slots?.preview?.versions ?? []).at(-1);
+        if (latestPreview) return { mode: 'preview', slot: deliv.slots.preview, v: latestPreview };
+        const latestTrial = (deliv.slots?.trial?.versions ?? []).at(-1);
+        if (latestTrial) return { mode: 'trial', slot: deliv.slots.trial, v: latestTrial };
+        return null;
+      };
+
+      const picked = pickDeliveryVersion();
+      if (requestedScope === 'final' && picked) {
+        const mf = media.mediaFile({ projectId: project.manifest.projectId, mediaId: picked.v.id });
+        files.push({ path: mf.path, name: path.basename(picked.v.file || mf.path) });
+        const srtPath = mf.path.replace(/\.mp4$/i, '.srt');
+        if (fs.existsSync(srtPath) && fs.statSync(srtPath).isFile()) {
+          files.push({ path: srtPath, name: path.basename(srtPath) });
+        }
+        burnCaptions = false;
+      } else {
+        actualScope = 'shots';
+        let epMedia = null;
+        try { epMedia = media.getEpisodeMedia({ projectId: project.manifest.projectId, episode: ep }, false); } catch {}
+        const shots = epMedia?.shots ?? [];
+        for (const s of shots) {
+          const vSlot = s.uses?.video;
+          const imgSlot = s.uses?.first_frame;
+          const chosen = (vSlot?.versions ?? []).find(v => v.id === vSlot.accepted)
+            ?? (vSlot?.versions ?? []).at(-1)
+            ?? (imgSlot?.versions ?? []).find(v => v.id === imgSlot.accepted)
+            ?? (imgSlot?.versions ?? []).at(-1);
+          if (!chosen) continue;
+          try {
+            const mf = media.mediaFile({ projectId: project.manifest.projectId, mediaId: chosen.id });
+            const ext = path.extname(mf.path) || '.mp4';
+            files.push({ path: mf.path, name: `第${String(s.seq).padStart(2, '0')}镜-${path.basename(chosen.file || (chosen.id + ext))}` });
+          } catch {}
+        }
+        if (picked) {
+          try {
+            const mf = media.mediaFile({ projectId: project.manifest.projectId, mediaId: picked.v.id });
+            const srtPath = mf.path.replace(/\.mp4$/i, '.srt');
+            if (fs.existsSync(srtPath) && fs.statSync(srtPath).isFile()) {
+              files.push({ path: srtPath, name: path.basename(srtPath) });
+            }
+          } catch {}
+        }
+        burnCaptions = true;
+      }
+
+      need(files.length > 0, '本集还没有可用的成片或镜头素材，请先合成成片或生成镜头视频');
+      const scopeLabel = actualScope === 'shots' ? '分镜精剪' : '成片精剪';
+      const studioTitle = (typeof input.title === 'string' && input.title.trim())
+        ? input.title.trim().slice(0, 80)
+        : `${project.manifest.title} · 第 ${ep} 集${scopeLabel}`;
+      const created = store.createProject({ title: studioTitle, mode: 'edit' });
+      const sourceDrama = {
+        projectId: project.manifest.projectId,
+        title: project.manifest.title,
+        episode: ep,
+        scope: actualScope,
+        ...(picked && actualScope === 'final' ? { mediaId: picked.v.id, mode: picked.mode, versionNumber: picked.v.number } : {})
+      };
+      try {
+        const imported = await edits.importLocalFiles({
+          projectId: created.projectId,
+          files,
+          sourceDrama,
+          burnCaptions
+        });
+        return {
+          projectId: created.projectId,
+          title: created.title,
+          url: '#/studio/' + created.projectId,
+          importedCount: imported.importedCount,
+          scope: actualScope,
+          sourceDrama
+        };
+      } catch (err) {
+        try { store.deleteProject({ projectId: created.projectId, mode: 'trash', confirmTitle: created.title }); } catch {}
+        throw err;
+      }
+    },
     renderWebMotion: (input, caller) => media.renderWebMotion(input, caller),
     repairLocal: (input, caller) => media.repairLocal(input, caller),
     filmstripInfo: input => delivery.filmstripInfo(input),

@@ -1,10 +1,9 @@
 // Media slots, side-by-side player, timecoded notes, generation settlement/release, and review panel.
 import {
-  S, h, api, opId, fileBase64, when, toast, clickable, showError, act, formDialog, copyText, formatContextMention,
+  S, h, api, opId, fileBase64, when, toast, clickable, showError, act, formDialog, copyText, formatContextMention, go,
   SOURCE, USE_LABEL, MEDIA_STATE, GEN_STATE, WAIT_TONE, CONCLUSION, OUTCOME, mediaUrl, secs
 } from './dom.js';
 import { rememberFeedback, routeOptions } from './settings-view.js';
-import { openStageEditorDialog, openCameraAngleGizmoDialog } from './stage-editor.js';
 
 export function mediaElement(m, { controls = true } = {}) {
   if (!m) return null;
@@ -464,29 +463,11 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
         pick.a && pick.a !== m.id ? h('button', { class: 'small', text: pick.b === m.id ? '对照中' : '与 A 对照', disabled: pick.b === m.id, onclick: () => { pick = { ...pick, b: m.id }; paint(); } }) : null,
         m.kind === 'video' && data.address.shot != null ? h('button', {
           class: 'small',
-          text: '全屏精剪',
-          onclick: e => act(e.currentTarget, async () => {
-            const info = await api(`/projects/${S.project.projectId}/episodes/${data.address.episode}/shots/${data.seq}/stage`);
-            openStageEditorDialog({
-              projectId: S.project.projectId,
-              episode: data.address.episode,
-              shot: { seq: data.seq, id: data.address.shot },
-              initialStage: info.stage,
-              shotMeta: info.shotMeta,
-              voiceCast: info.voiceCast,
-              voicePresets: info.voicePresets,
-              voiceDirection: info.voiceDirection,
-              postLipSync: info.postLipSync,
-              autoFoleyCues: info.autoFoleyCues,
-              episodeShots: info.episodeShots,
-              projectCharacters: info.projectCharacters,
-              hasBlender: Boolean(info.hasBlender),
-              initialWorkspace: 'edit',
-              initialMediaId: m.id,
-              api,
-              onUpdated: () => { reload(); onDone?.(); }
-            });
-          })
+          text: '在 Studio 精剪',
+          onclick: () => {
+            dialog?.close();
+            go(`#/studio/drama/${encodeURIComponent(S.project.projectId)}/${data.address.episode}/${data.seq}?tool=edit&mediaId=${encodeURIComponent(m.id)}`);
+          }
         }) : null,
         ...quickActions(m, { compact: true }),
         h('button', { class: 'small', text: '复制 @', title: '复制精准引用标签到对话', onclick: async () => {
@@ -610,27 +591,11 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
       h('div', { class: 'row' },
         data.address?.episode != null && data.seq != null ? h('button', {
           class: 'small primary',
-          text: '3D 导演走位舞台…',
-          onclick: async e => act(e.currentTarget, async () => {
-            const info = await api(`/projects/${S.project.projectId}/episodes/${data.address.episode}/shots/${data.seq}/stage`);
-            openStageEditorDialog({
-              projectId: S.project.projectId,
-              episode: data.address.episode,
-              shot: { seq: data.seq, id: data.address.shot },
-              initialStage: info.stage,
-              shotMeta: info.shotMeta,
-              voiceCast: info.voiceCast,
-              voicePresets: info.voicePresets,
-              voiceDirection: info.voiceDirection,
-              postLipSync: info.postLipSync,
-              autoFoleyCues: info.autoFoleyCues,
-              episodeShots: info.episodeShots,
-              projectCharacters: info.projectCharacters,
-              hasBlender: Boolean(info.hasBlender),
-              api,
-              onUpdated: () => reload()
-            });
-          })
+          text: '在 Studio 打开 3D 舞台',
+          onclick: () => {
+            dialog?.close();
+            go(`#/studio/drama/${encodeURIComponent(S.project.projectId)}/${data.address.episode}/${data.seq}?tool=stage`);
+          }
         }) : null,
         h('button', { class: 'small', text: current ? '更换' + label : '导入' + label, onclick: async e => {
           const form = await formDialog(label, [{ name: 'file', label: '本地文件（20 MB 以内）', type: 'file', accept: key === 'video' ? 'video/mp4' : 'image/*' },
@@ -699,7 +664,7 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
         }); } }) : null,
         data.folder ? h('button', { role: 'menuitem', text: '打开镜头文件夹', onclick: () => { moreMenu.open = false; api(`/projects/${S.project.projectId}/reveal`, { method: 'POST', body: {} }).catch(showError); } }) : null,
         h('button', { role: 'menuitem', text: '从全局资源库导入…', onclick: () => { moreMenu.open = false; importLibraryDialog(data, use, async () => { await reload(); onDone?.(); }); } }),
-        use === 'video' && data.address.shot != null ? h('button', { role: 'menuitem', text: '代码渲染镜头…', onclick: () => { moreMenu.open = false; webMotionDialog(data, async () => { await reload(); onDone?.(); }); } }) : null,
+        use === 'video' && data.address.shot != null ? h('button', { role: 'menuitem', text: '在视频 Studio 代码渲染镜头', onclick: () => { moreMenu.open = false; dialog?.close(); go(`#/studio/drama/${encodeURIComponent(S.project.projectId)}/${data.address.episode}/${data.seq}`); } }) : null,
         use === 'voice' && data.address.shot != null ? h('button', { role: 'menuitem', text: '本机配音…', onclick: () => { moreMenu.open = false; localVoiceDialog(data, async () => { await reload(); onDone?.(); }); } }) : null,
         budget ? h('div', { class: 'muted small', text: `自主出片 ${budget.used}/${budget.limit + budget.granted} 次` }) : null));
 
@@ -707,29 +672,13 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
     const launchStageBtn = data.address?.episode != null && data.seq != null
       ? h('button', {
           class: 'small',
-          text: use === 'voice' ? '试音配音工作站…' : (use === 'video' && u.versions.length ? '片场工作站（精剪/舞台/试音）…' : '片场工作站（3D舞台/试音）…'),
-          onclick: e => act(e.currentTarget, async () => {
-            const info = await api(`/projects/${S.project.projectId}/episodes/${data.address.episode}/shots/${data.seq}/stage`);
-            openStageEditorDialog({
-              projectId: S.project.projectId,
-              episode: data.address.episode,
-              shot: { seq: data.seq, id: data.address.shot },
-              initialStage: info.stage,
-              shotMeta: info.shotMeta,
-              voiceCast: info.voiceCast,
-              voicePresets: info.voicePresets,
-              voiceDirection: info.voiceDirection,
-              postLipSync: info.postLipSync,
-              autoFoleyCues: info.autoFoleyCues,
-              episodeShots: info.episodeShots,
-              projectCharacters: info.projectCharacters,
-              hasBlender: Boolean(info.hasBlender),
-              initialWorkspace: use === 'voice' ? 'voice' : (use === 'video' && u.versions.length ? 'edit' : 'stage'),
-              initialMediaId: use === 'video' ? pick.a : null,
-              api,
-              onUpdated: () => { reload(); onDone?.(); }
-            });
-          })
+          text: use === 'voice' ? '在 Studio 试音配音' : '在视频 Studio 编辑',
+          onclick: () => {
+            dialog?.close();
+            const tool = use === 'voice' ? 'voice' : (use === 'video' && u.versions.length ? 'edit' : 'stage');
+            const mParam = use === 'video' && pick.a ? `&mediaId=${encodeURIComponent(pick.a)}` : '';
+            go(`#/studio/drama/${encodeURIComponent(S.project.projectId)}/${data.address.episode}/${data.seq}?tool=${tool}${mParam}`);
+          }
         })
       : null;
     const actionBar = h('div', { class: 'row' },

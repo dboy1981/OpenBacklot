@@ -1,0 +1,726 @@
+// Video Studio multi-track Canvas timeline (OpenMotion-inspired).
+// Zero external dependencies, strict CSP (no inline style attributes).
+import { h, icon } from './dom.js';
+
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const round3 = v => Math.round((Number(v) || 0) * 1000) / 1000;
+
+export function formatTimecode(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  const m = Math.floor(s / 60);
+  const rem = (s - m * 60).toFixed(2).padStart(5, '0');
+  return `${String(m).padStart(2, '0')}:${rem}`;
+}
+
+export function formatClock(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const rem = String(s % 60).padStart(2, '0');
+  return `${String(m).padStart(2, '0')}:${rem}`;
+}
+
+const thumbCache = new Map();
+const waveCache = new Map();
+
+function loadThumb(asset, mediaUrl, onReady) {
+  if (!asset || !['video', 'image'].includes(asset.kind)) return null;
+  const cached = thumbCache.get(asset.id);
+  if (cached) return cached.img || null;
+  const entry = { loading: true, img: null };
+  thumbCache.set(asset.id, entry);
+  if (asset.kind === 'image') {
+    const img = new Image();
+    img.crossOrigin = 'same-origin';
+    img.onload = () => { entry.loading = false; entry.img = img; onReady(); };
+    img.onerror = () => { entry.loading = false; };
+    img.src = mediaUrl;
+    return null;
+  }
+  const v = document.createElement('video');
+  v.muted = true;
+  v.playsInline = true;
+  v.preload = 'metadata';
+  v.src = mediaUrl;
+  const cleanup = () => { v.removeAttribute('src'); v.load(); };
+  v.onloadeddata = () => {
+    try {
+      const target = Math.min(Math.max(0.1, (asset.duration || 1) * 0.15), Math.max(0.05, (asset.duration || 1) - 0.05));
+      if (Math.abs(v.currentTime - target) > 0.08 && Number.isFinite(target)) {
+        v.currentTime = target;
+      } else {
+        capture();
+      }
+    } catch { capture(); }
+  };
+  const capture = () => {
+    try {
+      const w = 160, hPx = 90;
+      const off = document.createElement('canvas');
+      off.width = w; off.height = hPx;
+      const ctx = off.getContext('2d');
+      const vw = v.videoWidth || w, vh = v.videoHeight || hPx;
+      const scale = Math.max(w / vw, hPx / vh);
+      const dw = vw * scale, dh = vh * scale;
+      ctx.drawImage(v, (w - dw) / 2, (hPx - dh) / 2, dw, dh);
+      entry.img = off;
+      entry.loading = false;
+      onReady();
+    } catch { entry.loading = false; }
+    finally { cleanup(); }
+  };
+  v.onseeked = capture;
+  v.onerror = () => { entry.loading = false; cleanup(); };
+  return null;
+}
+
+function loadWaveform(asset, mediaUrl, onReady) {
+  if (!asset || asset.kind !== 'audio') return null;
+  const cached = waveCache.get(asset.id);
+  if (cached) return cached.peaks || null;
+  const entry = { loading: true, peaks: null };
+  waveCache.set(asset.id, entry);
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) { entry.loading = false; return null; }
+  fetch(mediaUrl, { credentials: 'same-origin' })
+    .then(r => (r.ok ? r.arrayBuffer() : null))
+    .then(async buf => {
+      if (!buf || buf.byteLength > 60 * 1024 * 1024) { entry.loading = false; return; }
+      const actx = new AudioCtx();
+      try {
+        const decoded = await actx.decodeAudioData(buf);
+        const ch = decoded.getChannelData(0);
+        const bins = 240;
+        const peaks = new Float32Array(bins);
+        const step = Math.max(1, Math.floor(ch.length / bins));
+        for (let i = 0; i < bins; i++) {
+          let mx = 0;
+          const s = i * step, e = Math.min(ch.length, s + step);
+          for (let j = s; j < e; j++) {
+            const a = Math.abs(ch[j]);
+            if (a > mx) mx = a;
+          }
+          peaks[i] = mx;
+        }
+        entry.peaks = peaks;
+        entry.loading = false;
+        onReady();
+      } finally {
+        await actx.close().catch(() => {});
+      }
+    })
+    .catch(() => { entry.loading = false; });
+  return null;
+}
+
+function roundRect(ctx, x, y, w, hPx, r) {
+  const rad = Math.min(r, w / 2, hPx / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + hPx, rad);
+  ctx.arcTo(x + w, y + hPx, x, y + hPx, rad);
+  ctx.arcTo(x, y + hPx, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
+export function buildClipLayout(plan, assets) {
+  const byId = new Map(assets.map(a => [a.id, a]));
+  const rows = [];
+  let cursor = 0;
+  for (let i = 0; i < plan.clips.length; i++) {
+    const clip = plan.clips[i];
+    const asset = byId.get(clip.id);
+    const speed = clip.speed || 1;
+    const len = Math.max(0.04, (clip.end - clip.start) / speed);
+    rows.push({
+      index: i,
+      clip,
+      asset,
+      from: round3(cursor),
+      to: round3(cursor + len),
+      duration: round3(len)
+    });
+    cursor += len;
+  }
+  return { rows, total: round3(cursor) };
+}
+
+export function createStudioTimeline({
+  state,
+  url,
+  active,
+  playhead,
+  running,
+  onSelectClip,
+  onSeek,
+  onSplit,
+  onMove,
+  onTrim,
+  onDuplicate,
+  onRemove,
+  onDropFiles,
+  trackPrefs
+}) {
+  const prefs = trackPrefs || { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
+  const { plan, assets } = state;
+  const layout = buildClipLayout(plan, assets);
+  const total = Math.max(layout.total, 0.1);
+  let curTime = clamp(playhead ?? 0, 0, Math.max(layout.total, 0));
+  let zoom = clamp(prefs.zoom ?? 1, 0.4, 8);
+  let scrollSec = Math.max(0, prefs.scroll ?? 0);
+  let snap = prefs.snap !== false;
+  let drag = null;
+
+  const musicAsset = plan.music ? assets.find(a => a.id === plan.music) : null;
+  const subAsset = plan.subtitle ? assets.find(a => a.id === plan.subtitle) : null;
+
+  const RULER_H = 26;
+  const V_Y = 34, V_H = 52;
+  const A_Y = 94, A_H = 38;
+  const T_Y = 140, T_H = 24;
+  const CANVAS_H = subAsset ? 172 : 142;
+
+  const timecodeEl = h('span', { class: 'vs-tl-timecode mono', text: `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}` });
+  const zoomInput = h('input', {
+    type: 'range',
+    class: 'vs-tl-zoom',
+    min: 0.4,
+    max: 6,
+    step: 0.1,
+    value: zoom,
+    'aria-label': '缩放时间轴',
+    oninput: () => {
+      zoom = Number(zoomInput.value);
+      prefs.zoom = zoom;
+      syncScrollRange();
+      paint();
+    }
+  });
+  const scrollInput = h('input', {
+    type: 'range',
+    class: 'vs-tl-scroll',
+    min: 0,
+    max: 0,
+    step: 0.05,
+    value: 0,
+    'aria-label': '滚动时间轴',
+    oninput: () => {
+      scrollSec = Number(scrollInput.value);
+      prefs.scroll = scrollSec;
+      paint();
+    }
+  });
+
+  const snapBtn = h('button', {
+    type: 'button',
+    class: 'vs-icon-btn' + (snap ? ' is-active' : ''),
+    title: '片段边缘吸附',
+    text: '吸附',
+    onclick: () => {
+      snap = !snap;
+      prefs.snap = snap;
+      snapBtn.classList.toggle('is-active', snap);
+    }
+  });
+
+  const hasClips = layout.rows.length > 0;
+  const curRow = layout.rows[active] ?? null;
+  const canSplit = Boolean(curRow && curRow.asset?.kind === 'video' && curTime > curRow.from + 0.05 && curTime < curRow.to - 0.05);
+
+  const splitBtn = h('button', {
+    type: 'button',
+    class: 'vs-icon-btn',
+    disabled: running || !canSplit,
+    title: '在播放头处分割当前视频片段 (S)',
+    onclick: () => onSplit?.(curTime)
+  }, icon('scissors'), h('span', { text: '分割' }));
+
+  const toolbar = h('div', { class: 'vs-tl-toolbar' },
+    h('div', { class: 'vs-tl-tools-left' },
+      timecodeEl,
+      splitBtn,
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active <= 0, title: '前移片段', text: '← 前移', onclick: () => onMove?.(active, active - 1) }),
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || active >= layout.rows.length - 1, title: '后移片段', text: '后移 →', onclick: () => onMove?.(active, active + 1) }),
+      h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips, title: '复制选中片段', text: '复制', onclick: () => onDuplicate?.(active) }),
+      h('button', { type: 'button', class: 'vs-icon-btn is-danger', disabled: running || !hasClips, title: '移出选中片段', text: '移出', onclick: () => onRemove?.(active) })
+    ),
+    h('div', { class: 'vs-tl-tools-right' },
+      snapBtn,
+      h('button', { type: 'button', class: 'vs-icon-btn', title: '缩小', text: '−', onclick: () => setZoom(zoom / 1.3) }),
+      zoomInput,
+      h('button', { type: 'button', class: 'vs-icon-btn', title: '放大', text: '+', onclick: () => setZoom(zoom * 1.3) }),
+      h('button', { type: 'button', class: 'vs-icon-btn', title: '适配全片', text: '全片', onclick: () => { scrollSec = 0; prefs.scroll = 0; setZoom(1); } })
+    )
+  );
+
+  const lockBtn = h('button', {
+    type: 'button',
+    class: 'vs-track-ctrl' + (prefs.lockedV ? ' is-active' : ''),
+    title: prefs.lockedV ? '解锁主画面轨' : '锁定主画面轨（防误拖）',
+    onclick: () => {
+      prefs.lockedV = !prefs.lockedV;
+      lockBtn.classList.toggle('is-active', prefs.lockedV);
+      paint();
+    }
+  }, icon('lock'));
+
+  const headers = h('div', { class: 'vs-tl-headers' },
+    h('div', { class: 'vs-tl-ruler-pad', text: '轨道' }),
+    h('div', { class: 'vs-tl-head vs-tl-head-v' },
+      h('span', { class: 'vs-tl-head-label' }, icon('final'), h('span', { text: 'V1 画面' })),
+      lockBtn
+    ),
+    h('div', { class: 'vs-tl-head vs-tl-head-a' },
+      h('span', { class: 'vs-tl-head-label' }, icon('music'), h('span', { text: musicAsset ? 'A1 配乐' : 'A1 音频' })),
+      h('span', { class: 'vs-tl-head-meta', text: musicAsset ? `${Math.round((plan.volume ?? 0.18) * 100)}%` : '空' })
+    ),
+    subAsset ? h('div', { class: 'vs-tl-head vs-tl-head-t' },
+      h('span', { class: 'vs-tl-head-label' }, icon('captions'), h('span', { text: 'T1 字幕' })),
+      h('span', { class: 'vs-tl-head-meta', text: plan.subtitleMode === 'follow' ? '跟随' : '固定' })
+    ) : null
+  );
+
+  const canvas = h('canvas', {
+    class: 'vs-tl-canvas',
+    tabIndex: 0,
+    'aria-label': '多轨时间轴：点击标尺定位播放头，拖动片段重排，拖动左右手柄裁切入出点'
+  });
+
+  function setZoom(next) {
+    zoom = clamp(next, 0.4, 6);
+    prefs.zoom = zoom;
+    zoomInput.value = String(Number(zoom.toFixed(2)));
+    syncScrollRange();
+    paint();
+  }
+
+  function metrics() {
+    const rect = canvas.getBoundingClientRect();
+    const cssW = Math.max(320, Math.floor(rect.width || 640));
+    const basePxPerSec = Math.max(24, (cssW - 36) / Math.max(total, 6));
+    const pxPerSec = basePxPerSec * zoom;
+    const contentW = Math.max(cssW, total * pxPerSec + 48);
+    const maxScrollSec = Math.max(0, (contentW - cssW) / pxPerSec);
+    return { cssW, pxPerSec, maxScrollSec };
+  }
+
+  function syncScrollRange() {
+    const { maxScrollSec } = metrics();
+    scrollSec = clamp(scrollSec, 0, maxScrollSec);
+    prefs.scroll = scrollSec;
+    scrollInput.max = String(Number(maxScrollSec.toFixed(2)));
+    scrollInput.value = String(Number(scrollSec.toFixed(2)));
+    scrollInput.hidden = maxScrollSec <= 0.05;
+  }
+
+  const timeToX = (t, pxPerSec) => 12 + (t - scrollSec) * pxPerSec;
+  const xToTime = (x, pxPerSec) => clamp(scrollSec + (x - 12) / pxPerSec, 0, Math.max(layout.total, 0));
+
+  function updateSplitButton() {
+    const row = layout.rows[active];
+    splitBtn.disabled = running || !row || row.asset?.kind !== 'video' || !(curTime > row.from + 0.05 && curTime < row.to - 0.05);
+  }
+
+  function paint() {
+    const { cssW, pxPerSec } = metrics();
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const targetW = Math.floor(cssW * dpr);
+    const targetH = Math.floor(CANVAS_H * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const dark = document.documentElement.dataset.theme === 'dark'
+      || (!document.documentElement.dataset.theme && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+
+    const bg = dark ? '#11161b' : '#f8fafc';
+    const rulerBg = dark ? '#161c23' : '#f1f5f9';
+    const trackBg = dark ? '#182028' : '#eef2f6';
+    const lineCol = dark ? '#2a3440' : '#dce3ec';
+    const textCol = dark ? '#cbd5e1' : '#334155';
+    const mutedCol = dark ? '#7c8ea3' : '#64748b';
+
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, cssW, CANVAS_H);
+
+    // Ruler
+    ctx.fillStyle = rulerBg;
+    ctx.fillRect(0, 0, cssW, RULER_H);
+    ctx.strokeStyle = lineCol;
+    ctx.beginPath();
+    ctx.moveTo(0, RULER_H + 0.5);
+    ctx.lineTo(cssW, RULER_H + 0.5);
+    ctx.stroke();
+
+    const rawStep = 80 / pxPerSec;
+    const steps = [0.25, 0.5, 1, 2, 5, 10, 15, 30, 60];
+    const major = steps.find(s => s >= rawStep) || 60;
+    const minor = major / 5;
+    const startTick = Math.floor(scrollSec / minor) * minor;
+    const endTick = scrollSec + cssW / pxPerSec + major;
+    ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, monospace';
+    ctx.textBaseline = 'top';
+    for (let t = Math.max(0, startTick); t <= endTick; t = round3(t + minor)) {
+      const x = timeToX(t, pxPerSec);
+      if (x < -20 || x > cssW + 20) continue;
+      const isMajor = Math.abs(t / major - Math.round(t / major)) < 0.01;
+      ctx.strokeStyle = isMajor ? mutedCol : lineCol;
+      ctx.beginPath();
+      ctx.moveTo(x + 0.5, isMajor ? 14 : 20);
+      ctx.lineTo(x + 0.5, RULER_H);
+      ctx.stroke();
+      if (isMajor) {
+        ctx.fillStyle = mutedCol;
+        ctx.fillText(formatClock(t), x + 3, 4);
+      }
+    }
+
+    // Track lane backgrounds
+    ctx.fillStyle = trackBg;
+    roundRect(ctx, 6, V_Y, cssW - 12, V_H, 7); ctx.fill();
+    roundRect(ctx, 6, A_Y, cssW - 12, A_H, 7); ctx.fill();
+    if (subAsset) { roundRect(ctx, 6, T_Y, cssW - 12, T_H, 6); ctx.fill(); }
+
+    // V1 Clips
+    if (!layout.rows.length) {
+      ctx.fillStyle = mutedCol;
+      ctx.font = '12px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('将视频、图片或 HTML 动效拖入此处，或从左侧素材库点击 + 加入时间线', 20, V_Y + V_H / 2);
+    } else {
+      for (const row of layout.rows) {
+        let from = row.from, to = row.to;
+        if (drag && drag.index === row.index && drag.kind === 'trim-left') from = drag.previewFrom;
+        if (drag && drag.index === row.index && drag.kind === 'trim-right') to = drag.previewTo;
+        const x = timeToX(from, pxPerSec);
+        const w = Math.max(18, (to - from) * pxPerSec - 2);
+        if (x + w < 0 || x > cssW) continue;
+        const isSel = row.index === active;
+        const isMotion = Boolean(row.asset?.webMotion);
+
+        ctx.save();
+        roundRect(ctx, x, V_Y + 2, w, V_H - 4, 6);
+        ctx.clip();
+
+        // Background fill
+        ctx.fillStyle = isMotion ? (dark ? '#1f364d' : '#dbeafe') : (dark ? '#253141' : '#cbd5e1');
+        ctx.fillRect(x, V_Y + 2, w, V_H - 4);
+
+        // Filmstrip / thumbnail tiling
+        const img = loadThumb(row.asset, url(row.clip.id), paint);
+        if (img) {
+          const tileW = Math.round((V_H - 4) * (16 / 9));
+          ctx.globalAlpha = 0.78;
+          for (let tx = x; tx < x + w; tx += tileW) {
+            ctx.drawImage(img, tx, V_Y + 2, tileW, V_H - 4);
+          }
+          ctx.globalAlpha = 1;
+          const grad = ctx.createLinearGradient(0, V_Y + 2, 0, V_Y + V_H - 2);
+          grad.addColorStop(0, 'rgba(9,13,20,0.58)');
+          grad.addColorStop(0.55, 'rgba(9,13,20,0.12)');
+          grad.addColorStop(1, 'rgba(9,13,20,0.72)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(x, V_Y + 2, w, V_H - 4);
+        }
+
+        // Labels
+        ctx.fillStyle = img ? '#f8fafc' : textCol;
+        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        ctx.textBaseline = 'top';
+        const title = `${row.index + 1}. ${row.asset?.name || '片段'}`;
+        ctx.fillText(title, x + 8, V_Y + 6, Math.max(10, w - 16));
+
+        ctx.fillStyle = img ? 'rgba(241,245,249,0.85)' : mutedCol;
+        ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+        ctx.textBaseline = 'bottom';
+        const tags = [
+          `${(to - from).toFixed(1)}s`,
+          row.clip.speed !== 1 ? `${row.clip.speed}x` : '',
+          isMotion ? 'HTML' : '',
+          row.clip.fx ? 'fx' : '',
+          row.clip.picture ? 'PIP' : ''
+        ].filter(Boolean).join(' · ');
+        ctx.fillText(tags, x + 8, V_Y + V_H - 5, Math.max(10, w - 16));
+        ctx.restore();
+
+        // Clip border
+        ctx.strokeStyle = isSel ? '#f59e0b' : (dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.18)');
+        ctx.lineWidth = isSel ? 2 : 1;
+        roundRect(ctx, x + 0.5, V_Y + 2.5, w - 1, V_H - 5, 6);
+        ctx.stroke();
+
+        // Trim handles on selected clip
+        if (isSel && !prefs.lockedV && !running) {
+          ctx.fillStyle = '#f59e0b';
+          if (row.asset?.kind === 'video') {
+            roundRect(ctx, x, V_Y + 2, 6, V_H - 4, 3); ctx.fill();
+          }
+          roundRect(ctx, x + w - 6, V_Y + 2, 6, V_H - 4, 3); ctx.fill();
+        }
+      }
+
+      // Drop indicator while reordering
+      if (drag?.kind === 'move' && Number.isInteger(drag.targetIndex)) {
+        const ref = layout.rows[drag.targetIndex];
+        const dropX = ref ? timeToX(drag.targetIndex > drag.index ? ref.to : ref.from, pxPerSec) : timeToX(layout.total, pxPerSec);
+        ctx.fillStyle = '#3b82f6';
+        ctx.fillRect(dropX - 1.5, V_Y - 2, 3, V_H + 4);
+      }
+    }
+
+    // A1 Music Track with real WebAudio waveform
+    if (musicAsset && layout.total > 0) {
+      const ax = timeToX(0, pxPerSec);
+      const aw = Math.max(24, layout.total * pxPerSec);
+      ctx.save();
+      roundRect(ctx, ax, A_Y + 2, aw, A_H - 4, 6);
+      ctx.clip();
+      ctx.fillStyle = dark ? '#312e81' : '#4338ca';
+      ctx.fillRect(ax, A_Y + 2, aw, A_H - 4);
+      const peaks = loadWaveform(musicAsset, url(musicAsset.id), paint);
+      const barCount = Math.max(20, Math.min(360, Math.floor(aw / 3)));
+      ctx.fillStyle = dark ? 'rgba(199,210,254,0.78)' : 'rgba(224,231,255,0.88)';
+      for (let i = 0; i < barCount; i++) {
+        const bx = ax + (i / barCount) * aw;
+        if (bx < 0 || bx > cssW) continue;
+        const p = peaks ? peaks[Math.floor((i / barCount) * peaks.length)] : (0.25 + 0.45 * Math.abs(Math.sin(i * 0.42)));
+        const bh = Math.max(3, p * (A_H - 12));
+        ctx.fillRect(bx, A_Y + A_H - 4 - bh, Math.max(1.5, (aw / barCount) * 0.65), bh);
+      }
+      ctx.fillStyle = '#eef2ff';
+      ctx.font = '600 10px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.textBaseline = 'top';
+      ctx.fillText(`♪ ${musicAsset.name}`, ax + 8, A_Y + 5, Math.max(20, aw - 16));
+      ctx.restore();
+    } else {
+      ctx.fillStyle = mutedCol;
+      ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('暂无背景音乐（可在右侧「成片设置」选择或拖入音频）', 20, A_Y + A_H / 2);
+    }
+
+    // T1 Subtitle Track
+    if (subAsset && layout.total > 0) {
+      const tx = timeToX(0, pxPerSec);
+      const tw = Math.max(24, layout.total * pxPerSec);
+      ctx.fillStyle = dark ? '#134e4a' : '#0f766e';
+      roundRect(ctx, tx, T_Y + 2, tw, T_H - 4, 5);
+      ctx.fill();
+      ctx.fillStyle = '#ccfbf1';
+      ctx.font = '10px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`字幕 · ${subAsset.name} (${subAsset.count ?? 0} 条)`, tx + 8, T_Y + T_H / 2, Math.max(20, tw - 16));
+    }
+
+    // Playhead (OpenMotion green vertical line + triangle cap)
+    const px = timeToX(curTime, pxPerSec);
+    if (px >= 0 && px <= cssW) {
+      ctx.fillStyle = '#16a34a';
+      ctx.beginPath();
+      ctx.moveTo(px - 6, 2);
+      ctx.lineTo(px + 6, 2);
+      ctx.lineTo(px, 12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#16a34a';
+      ctx.lineWidth = 1.75;
+      ctx.beginPath();
+      ctx.moveTo(px + 0.5, 11);
+      ctx.lineTo(px + 0.5, CANVAS_H);
+      ctx.stroke();
+    }
+  }
+
+  function hitTest(clientX, clientY) {
+    const rect = canvas.getBoundingClientRect();
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const { pxPerSec } = metrics();
+    const t = xToTime(x, pxPerSec);
+    if (y <= RULER_H) return { zone: 'ruler', x, y, t };
+    if (y >= V_Y && y <= V_Y + V_H) {
+      for (const row of layout.rows) {
+        const rx = timeToX(row.from, pxPerSec);
+        const rw = Math.max(18, row.duration * pxPerSec - 2);
+        if (x >= rx && x <= rx + rw) {
+          const edge = 9;
+          if (!prefs.lockedV && !running && row.index === active) {
+            if (row.asset?.kind === 'video' && x - rx <= edge) return { zone: 'trim-left', row, x, y, t };
+            if (rx + rw - x <= edge) return { zone: 'trim-right', row, x, y, t };
+          }
+          return { zone: 'clip', row, x, y, t };
+        }
+      }
+    }
+    return { zone: 'empty', x, y, t };
+  }
+
+  canvas.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    canvas.setPointerCapture(e.pointerId);
+    const hit = hitTest(e.clientX, e.clientY);
+    if (hit.zone === 'ruler' || hit.zone === 'empty') {
+      drag = { kind: 'scrub' };
+      curTime = hit.t;
+      timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}`;
+      updateSplitButton();
+      onSeek?.(curTime);
+      paint();
+      return;
+    }
+    if (hit.zone === 'trim-left' || hit.zone === 'trim-right') {
+      drag = {
+        kind: hit.zone,
+        index: hit.row.index,
+        row: hit.row,
+        startX: hit.x,
+        previewFrom: hit.row.from,
+        previewTo: hit.row.to
+      };
+      return;
+    }
+    if (hit.zone === 'clip') {
+      if (hit.row.index !== active) onSelectClip?.(hit.row.index, hit.t);
+      else {
+        curTime = hit.t;
+        timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}`;
+        updateSplitButton();
+        onSeek?.(curTime);
+      }
+      if (!prefs.lockedV && !running) {
+        drag = { kind: 'maybe-move', index: hit.row.index, startX: hit.x, targetIndex: hit.row.index };
+      }
+      paint();
+    }
+  });
+
+  canvas.addEventListener('pointermove', e => {
+    const { pxPerSec } = metrics();
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    if (!drag) {
+      const hit = hitTest(e.clientX, e.clientY);
+      canvas.dataset.cursor = (hit.zone === 'trim-left' || hit.zone === 'trim-right') ? 'ew-resize'
+        : hit.zone === 'clip' ? 'grab'
+        : hit.zone === 'ruler' ? 'pointer' : '';
+      return;
+    }
+    if (drag.kind === 'scrub') {
+      curTime = xToTime(x, pxPerSec);
+      if (snap) {
+        for (const r of layout.rows) {
+          if (Math.abs(curTime - r.from) * pxPerSec < 8) { curTime = r.from; break; }
+          if (Math.abs(curTime - r.to) * pxPerSec < 8) { curTime = r.to; break; }
+        }
+      }
+      timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}`;
+      updateSplitButton();
+      onSeek?.(curTime);
+      paint();
+      return;
+    }
+    if (drag.kind === 'trim-left') {
+      const dt = (x - drag.startX) / pxPerSec;
+      const maxLeft = drag.row.to - 0.08;
+      const minLeft = drag.row.from - drag.row.clip.start / drag.row.clip.speed;
+      drag.previewFrom = clamp(round3(drag.row.from + dt), minLeft, maxLeft);
+      paint();
+      return;
+    }
+    if (drag.kind === 'trim-right') {
+      const dt = (x - drag.startX) / pxPerSec;
+      const minRight = drag.row.from + 0.08;
+      const maxSourceEnd = drag.row.asset?.kind === 'image' ? 3600 : (drag.row.asset?.duration ?? drag.row.clip.end);
+      const maxRight = drag.row.from + (maxSourceEnd - drag.row.clip.start) / drag.row.clip.speed;
+      drag.previewTo = clamp(round3(drag.row.to + dt), minRight, maxRight);
+      paint();
+      return;
+    }
+    if (drag.kind === 'maybe-move' && Math.abs(x - drag.startX) > 8) {
+      drag.kind = 'move';
+    }
+    if (drag.kind === 'move') {
+      const t = xToTime(x, pxPerSec);
+      const hitIdx = layout.rows.findIndex(r => t <= (r.from + r.to) / 2);
+      drag.targetIndex = hitIdx === -1 ? layout.rows.length - 1 : hitIdx;
+      paint();
+    }
+  });
+
+  const finishDrag = () => {
+    if (!drag) return;
+    const d = drag;
+    drag = null;
+    if (d.kind === 'trim-left') {
+      const deltaTimeline = d.previewFrom - d.row.from;
+      const nextStart = round3(clamp(d.row.clip.start + deltaTimeline * d.row.clip.speed, 0, d.row.clip.end - 0.05));
+      if (Math.abs(nextStart - d.row.clip.start) >= 0.02) onTrim?.(d.index, { start: nextStart });
+    } else if (d.kind === 'trim-right') {
+      const deltaTimeline = d.previewTo - d.row.to;
+      const maxEnd = d.row.asset?.kind === 'image' ? 3600 : (d.row.asset?.duration ?? d.row.clip.end);
+      const nextEnd = round3(clamp(d.row.clip.end + deltaTimeline * d.row.clip.speed, d.row.clip.start + 0.05, maxEnd));
+      if (Math.abs(nextEnd - d.row.clip.end) >= 0.02) onTrim?.(d.index, { end: nextEnd });
+    } else if (d.kind === 'move' && d.targetIndex !== d.index) {
+      onMove?.(d.index, d.targetIndex);
+    }
+    paint();
+  };
+  canvas.addEventListener('pointerup', finishDrag);
+  canvas.addEventListener('pointercancel', finishDrag);
+
+  canvas.addEventListener('wheel', e => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      setZoom(zoom * (e.deltaY > 0 ? 0.88 : 1.14));
+    } else if (Math.abs(e.deltaX) > 0 || e.shiftKey) {
+      const { maxScrollSec, pxPerSec } = metrics();
+      if (maxScrollSec > 0) {
+        e.preventDefault();
+        scrollSec = clamp(scrollSec + (e.deltaX || e.deltaY) / pxPerSec, 0, maxScrollSec);
+        prefs.scroll = scrollSec;
+        scrollInput.value = String(Number(scrollSec.toFixed(2)));
+        paint();
+      }
+    }
+  }, { passive: false });
+
+  canvas.addEventListener('keydown', e => {
+    if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey) {
+      if (!splitBtn.disabled) { e.preventDefault(); onSplit?.(curTime); }
+    } else if (e.key === 'Delete' || e.key === 'Backspace') {
+      if (hasClips && !running) { e.preventDefault(); onRemove?.(active); }
+    }
+  });
+
+  const trackWrap = h('div', { class: 'vs-tl-stage' }, canvas, scrollInput);
+  const body = h('div', { class: 'vs-tl-body' }, headers, trackWrap);
+  const el = h('section', { class: 'vs-timeline' }, toolbar, body);
+
+  el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('is-drop'); });
+  el.addEventListener('dragleave', () => el.classList.remove('is-drop'));
+  el.addEventListener('drop', e => {
+    e.preventDefault();
+    el.classList.remove('is-drop');
+    if (!running && e.dataTransfer?.files?.length) onDropFiles?.(e.dataTransfer.files);
+  });
+
+  const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { syncScrollRange(); paint(); }) : null;
+  ro?.observe(trackWrap);
+
+  queueMicrotask(() => { syncScrollRange(); paint(); });
+
+  return {
+    el,
+    layout,
+    setPlayhead(t) {
+      curTime = clamp(Number(t) || 0, 0, Math.max(layout.total, 0));
+      timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}`;
+      updateSplitButton();
+      paint();
+    },
+    destroy() { ro?.disconnect(); }
+  };
+}

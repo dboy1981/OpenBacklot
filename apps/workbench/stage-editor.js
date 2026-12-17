@@ -809,6 +809,9 @@ export function openStageEditorDialog({
   initialMediaId = null,
   initialTime = 0,
   fromEpisodeTimeline = false,
+  embedInto = null,
+  onWorkspaceChange = null,
+  onShotChange = null,
   api,
   onUpdated
 }) {
@@ -925,7 +928,14 @@ export function openStageEditorDialog({
   let lastStageTlMeta = null;
   let lastMediaTlMeta = null;
 
-  const dialog = h('dialog', { class: 'st-studio-dialog' });
+  const embedded = Boolean(embedInto);
+  let alive = true;
+  const dialog = embedded
+    ? h('div', { class: 'st-studio-dialog is-embedded' })
+    : h('dialog', { class: 'st-studio-dialog' });
+  if (embedded) {
+    Object.defineProperty(dialog, 'open', { get: () => alive && dialog.isConnected });
+  }
 
   // ── 视口层 A：3D WebGL 舞台 + 2D HUD + 第二屏 PiP ──────────────────────
   const mainGlCanvas = h('canvas', { width: 1280, height: 760, class: 'st-main-gl-canvas' });
@@ -1493,7 +1503,10 @@ export function openStageEditorDialog({
       topShotSelect.value = String(currentSeq);
       timelineShotSelect.value = String(currentSeq);
       await refreshShotMedia();
-      if (ticket === shotLoad) toast(`已切换至第 ${currentSeq} 镜`);
+      if (ticket === shotLoad) {
+        onShotChange?.(currentSeq);
+        if (!embedded) toast(`已切换至第 ${currentSeq} 镜`);
+      }
     } catch (err) {
       if (ticket !== shotLoad) return;
       topShotSelect.value = timelineShotSelect.value = String(currentSeq);
@@ -1516,9 +1529,9 @@ export function openStageEditorDialog({
   const mobileInspector = h('button', { class: 'st-mobile-inspector', type: 'button', text: '属性',
     onclick: () => { showInspector = !showInspector; syncChrome(); repaintAll(); } });
   const topLeftPill = h('div', { class: 'st-pill st-top-left' },
-    h('button', { type: 'button', class: 'st-icon-btn', title: '关闭导演工作站', text: '×', onclick: close }),
-    topShotSelect,
-    h('span', { class: 'st-divider' }),
+    embedded ? null : h('button', { type: 'button', class: 'st-icon-btn', title: '关闭导演工作站', text: '×', onclick: close }),
+    embedded ? null : topShotSelect,
+    embedded ? null : h('span', { class: 'st-divider' }),
     undoBtn, redoBtn, saveStateSpan, mobileInspector);
 
   const weatherChipBtn = h('button', { type: 'button', class: 'st-chip-btn', onclick: () => {
@@ -1545,6 +1558,7 @@ export function openStageEditorDialog({
     }
     syncChrome();
     repaintAll();
+    onWorkspaceChange?.(workspace);
   }
 
   const wsTabsBar = h('div', { class: 'st-seg-group' },
@@ -3082,7 +3096,8 @@ export function openStageEditorDialog({
   const onKeyDown = e => {
     if (!dialog.open) return;
     const tag = document.activeElement?.tagName;
-    if (dialog !== [...document.querySelectorAll('dialog[open]')].at(-1)) return;
+    if (!embedded && dialog !== [...document.querySelectorAll('dialog[open]')].at(-1)) return;
+    if (embedded && document.querySelector('dialog[open]')) return;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); if (e.shiftKey) redo(); else undo(); return; }
     const k = e.key.toLowerCase();
@@ -3121,12 +3136,18 @@ export function openStageEditorDialog({
       timelineDrawer)
   );
 
-  dialog.addEventListener('close', () => {
+  const protectDraft = e => { if (book.failed()) { e.preventDefault(); e.returnValue = ''; } };
+  const cleanup = () => {
+    if (!alive) return;
+    alive = false;
     stopAllPlayback();
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('resize', onResize);
+    window.removeEventListener('beforeunload', protectDraft);
     dialog.remove();
-  });
+  };
+  if (embedded) dialog.close = cleanup;
+  else dialog.addEventListener('close', cleanup, { once: true });
 
   for (const element of [primaryVideoEl, fallbackPosterImg, spliceVideoEl]) {
     for (const event of ['loadedmetadata', 'loadeddata', 'seeked', 'load']) element.addEventListener(event, () => {
@@ -3135,15 +3156,24 @@ export function openStageEditorDialog({
   }
   dialog.addEventListener('focusout', () => { pendingDraftInput = null; });
   restoreShotDrafts();
-  dialog.addEventListener('cancel', e => { if (!canLeave()) e.preventDefault(); });
-  const protectDraft = e => { if (book.failed()) { e.preventDefault(); e.returnValue = ''; } };
+  if (!embedded) dialog.addEventListener('cancel', e => { if (!canLeave()) e.preventDefault(); });
   window.addEventListener('beforeunload', protectDraft);
-  dialog.addEventListener('close', () => window.removeEventListener('beforeunload', protectDraft), { once: true });
-  document.body.append(dialog);
-  dialog.showModal();
+  if (embedded) {
+    setChildren(embedInto, dialog);
+  } else {
+    document.body.append(dialog);
+    dialog.showModal();
+  }
   syncChrome();
   repaintAll();
   refreshShotMedia();
+  return {
+    switchWorkspace,
+    switchShot: switchEpisodeShot,
+    destroy: cleanup,
+    getWorkspace: () => workspace,
+    getSeq: () => currentSeq
+  };
 }
 
 export const openDirectorStudioDialog = openStageEditorDialog;
