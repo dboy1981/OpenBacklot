@@ -28,15 +28,33 @@ channel.onmessage = async function (event) {
 // Only opaque read digests. Never infer write bases, leases, permissions or order IDs.
 // One key per conversation, project and requested slice. No disk persistence.
 var readDigests = new Map();
-function readCacheKey(tool, args, session) {
-  if (!session || !args.projectId) return null;
+function readDigestSlots(tool, args, session) {
+  if (!session || !args.projectId) return [];
   if (tool === 'get_plan' && args.resume && args.includeSteps === false && !args.includeOverview && !args.knownRevisions)
-    return JSON.stringify([session, args.projectId, tool]);
+    return [{ key: JSON.stringify([session, args.projectId, tool]), arg: 'knownShotContext', read: b => b?.shotContextKey }];
   if (tool === 'get_writing_guide' && args.includeStatic === false && !args.taskId && !args.includeSchema && !args.includeExample && !args.shot && !args.shots && !args.range && !args.mode)
-    return JSON.stringify([session, args.projectId, tool, args.kind, args.episode]);
-  if ((tool === 'inspect_review_media' || (tool === 'attach_media' && args.inspect)) && args.includeRubric !== true && args.includeDetails !== true)
-    return JSON.stringify([session, args.projectId, 'review_checklist', args.use ?? (args.asset ? 'asset' : 'video')]);
-  return null;
+    return [{ key: JSON.stringify([session, args.projectId, tool, args.kind, args.episode]), arg: 'knownGuideDigest', read: b => b?.guideDigest }];
+  if (tool === 'prepare_generation' && args.includeDetails !== true)
+    return [{ key: JSON.stringify([session, args.projectId, 'gen_preferences']), arg: 'knownPreferenceKey', read: b => b?.preferenceKey }];
+  if ((tool === 'inspect_review_media' || (tool === 'attach_media' && args.inspect)) && args.includeDetails !== true) {
+    const slots = [];
+    if (args.includeRubric !== true) {
+      slots.push({
+        key: JSON.stringify([session, args.projectId, 'review_checklist', args.use ?? (args.asset ? 'asset' : 'video')]),
+        arg: 'knownChecklistDigest',
+        read: b => tool === 'attach_media' ? b?.inspection?.checklistDigest : b?.checklistDigest
+      });
+    }
+    if (args.includeGuidelines !== true) {
+      slots.push({
+        key: JSON.stringify([session, args.projectId, 'review_guidelines', args.asset ? ('asset:' + args.asset) : 'shot']),
+        arg: 'knownGuidelinesDigest',
+        read: b => tool === 'attach_media' ? b?.inspection?.guidelinesDigest : b?.guidelinesDigest
+      });
+    }
+    return slots;
+  }
+  return [];
 }
 
 // Only keep references for successful OB calls or a dispatch made by this plugin.
@@ -64,7 +82,7 @@ function checkContextBudgetAlert(tool, sessionContext) {
   if (!ALERT_TARGET_TOOLS.has(tool)) return null;
   const bloated = h.lastCacheRead >= 80000 || h.shotCalls >= 4;
   if (!bloated) return null;
-  if (h.lastAlertAtCall != null && h.shotCalls - h.lastAlertAtCall < 3) return null;
+  if (h.lastAlertAtCall != null && h.shotCalls - h.lastAlertAtCall < 8) return null;
   h.lastAlertAtCall = h.shotCalls;
   return {
     level: 'warn',
@@ -212,12 +230,11 @@ async function runHostToolCall(msg) {
     toolArgs.includeExample !== true)
     ? { ...toolArgs, includeStatic: false }
     : toolArgs;
-  const readKey = readCacheKey(msg.tool, effectiveArgs, sessionContext?.session_id);
-  const known = msg.tool === 'get_plan' ? 'knownShotContext'
-    : (msg.tool === 'inspect_review_media' || msg.tool === 'attach_media') ? 'knownChecklistDigest'
-    : 'knownGuideDigest';
-  if (readKey && effectiveArgs[known] == null && readDigests.has(readKey))
-    effectiveArgs[known] = readDigests.get(readKey);
+  const digestSlots = readDigestSlots(msg.tool, effectiveArgs, sessionContext?.session_id);
+  for (const slot of digestSlots) {
+    if (effectiveArgs[slot.arg] == null && readDigests.has(slot.key))
+      effectiveArgs[slot.arg] = readDigests.get(slot.key);
+  }
   const response = await cindy.node.request({
     method: 'tools/call',
     callId: msg.callId,
@@ -236,10 +253,14 @@ async function runHostToolCall(msg) {
     return;
   }
   const result = response.result || {};
+  let compactBody = null;
+  if (result.content?.length) {
+    const text = result.content.filter(c => c.type === 'text').map(c => c.text).join('\n');
+    try { compactBody = JSON.parse(text); } catch {}
+  }
   let body = result.structuredContent;
   if (body === undefined) {
-    const text = (result.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
-    try { body = JSON.parse(text); } catch (e) { body = { text: text }; }
+    body = compactBody ?? { text: (result.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n') };
   }
   if (result.isError) {
     const error = (body && body.error) || {};
@@ -251,14 +272,13 @@ async function runHostToolCall(msg) {
     });
     return;
   }
-  if (readKey) {
-    const digest = msg.tool === 'get_plan' ? body?.shotContextKey
-      : msg.tool === 'inspect_review_media' ? body?.checklistDigest
-      : msg.tool === 'attach_media' ? body?.inspection?.checklistDigest
-      : body?.guideDigest;
-    readDigests.delete(readKey);
-    if (typeof digest === 'string' && digest.length <= 256) readDigests.set(readKey, digest);
-    if (readDigests.size > 128) readDigests.delete(readDigests.keys().next().value);
+  if (digestSlots.length) {
+    for (const slot of digestSlots) {
+      const digest = slot.read(compactBody) ?? slot.read(body);
+      readDigests.delete(slot.key);
+      if (typeof digest === 'string' && digest.length <= 256) readDigests.set(slot.key, digest);
+      if (readDigests.size > 128) readDigests.delete(readDigests.keys().next().value);
+    }
   }
   noteUsageCall(msg, toolArgs, body, sessionContext);
   const contextAlert = checkContextBudgetAlert(msg.tool, sessionContext);

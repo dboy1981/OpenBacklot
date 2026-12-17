@@ -337,7 +337,7 @@ export function compactMcpBody(toolName, args = {}, body) {
     return body;
   }
 
-  if (args.includeDetails === true && ['get_media', 'attach_media', 'record_generation', 'record_review', 'inspect_review_media'].includes(toolName)) return body;
+  if (args.includeDetails === true && ['get_media', 'attach_media', 'record_generation', 'record_review', 'inspect_review_media', 'production_plan'].includes(toolName)) return body;
 
   if (toolName === 'compose_episode' && args.action === 'status' && args.includeDetails === false && body.slots)
     return deliveryBrief(body);
@@ -414,11 +414,39 @@ export function compactMcpBody(toolName, args = {}, body) {
         ? characterDirection?.filter(c => c.name === slot.name)
         : characterDirection;
       if (characters?.length) visual.characterDirection = characters;
-      out.context = { ...body.context, directorGuidelines: visual };
+      const guidelinesDigest = createHash('sha256')
+        .update(JSON.stringify(visual))
+        .digest('hex').slice(0, 16);
+      out.guidelinesDigest = guidelinesDigest;
+      if (args.knownGuidelinesDigest && args.knownGuidelinesDigest === guidelinesDigest) {
+        const { directorGuidelines: _dg, ...ctxRest } = body.context;
+        out.context = ctxRest;
+        out.guidelinesUnchanged = true;
+      } else {
+        out.context = { ...body.context, directorGuidelines: visual };
+      }
     }
-    if (out.perception?.selection) {
-      const { alternatives, ...selection } = out.perception.selection;
-      out.perception = { ...out.perception, selection };
+    if (out.perception && typeof out.perception === 'object') {
+      const p = { ...out.perception };
+      if (p.selection) {
+        const { alternatives, ...selection } = p.selection;
+        p.selection = selection;
+      }
+      if (!p.cachedHit && !p.finding && !p.jobKey && !p.error) {
+        delete p.finding;
+        delete p.compareFindingId;
+        delete p.cachedHit;
+        delete p.sameMediaSha256;
+        delete p.cacheKey;
+        if (p.clocks && Object.values(p.clocks).every(r => Array.isArray(r) && r[0] === 0 && r[1] === 0)) delete p.clocks;
+        if (p.budget?.used) p.budget = { used: p.budget.used };
+        if (body.media?.kind === 'image') delete p.excerpt;
+      }
+      out.perception = p;
+    }
+    if (body.media?.kind === 'image' && out.report?.video) {
+      const { codec, width, height } = out.report.video;
+      out.report = pruneEmpty({ video: pruneEmpty({ codec, width, height }) });
     }
     if (Array.isArray(body.reviews)) out.reviews = body.reviews.slice(-1).map(slimReview);
     if (args.evidence === 'followup') {
@@ -467,6 +495,19 @@ export function compactMcpBody(toolName, args = {}, body) {
     const g = body.reservation?.generation;
     if (g) out.reservation = { id: g.id, state: g.state, ...(g.jobId ? { jobId: g.jobId } : {}) };
     if (args.use === 'next' && args.includeDetails !== true) return nextShotBrief(out);
+    if (args.includeDetails !== true) {
+      for (const k of ['asset', 'budget', 'waiting']) {
+        if (out[k] === null) delete out[k];
+      }
+      if (out.route?.ok && out.route.route && (out.route.model || out.route.call?.steps || out.route.call?.ifMissing)) {
+        const { model: _m, ...routeRest } = out.route;
+        if (routeRest.call && (routeRest.call.steps || routeRest.call.ifMissing)) {
+          const { steps: _s, ifMissing: _im, ...callRest } = routeRest.call;
+          routeRest.call = callRest;
+        }
+        out.route = routeRest;
+      }
+    }
     return out;
   }
 
@@ -476,7 +517,7 @@ export function compactMcpBody(toolName, args = {}, body) {
 
   if (toolName === 'record_review' || toolName === 'attach_media') {
     const out = { ...body };
-    if (body.media) out.media = slimMedia(body.media);
+    if (body.media) out.media = pruneEmpty(slimMedia(body.media));
     if (body.review) out.review = slimReview(body.review);
     if (toolName === 'record_review' && body.actionGap) {
       // The recorded gap identifies the evidence and target independently of UI text.
@@ -494,10 +535,73 @@ export function compactMcpBody(toolName, args = {}, body) {
         findings:body.inspection.findings, suggestedLocalRepair:body.inspection.suggestedLocalRepair};
       delete out.next;
     } else if (body.inspection) {
-      const { media, machineRules, ...inspection } = compactMcpBody('inspect_review_media', args, body.inspection);
+      const { media, machineRules, projectId: _pid, fileLocation: _fl, kit: _kit, reviewTemplate: _rt, ...inspection } =
+        compactMcpBody('inspect_review_media', args, body.inspection);
+      if (Array.isArray(inspection.findings) && !inspection.findings.length) delete inspection.findings;
+      if (Array.isArray(inspection.frames) && !inspection.frames.length) delete inspection.frames;
       // The inline inspection is also used for blind review. Keep the real file path.
       if (media?.path && out.media) out.media = { ...out.media, path: media.path };
       out.inspection = inspection;
+    }
+    return out;
+  }
+
+  if (toolName === 'production_plan' && args.includeDetails !== true) {
+    const out = { ...body };
+    delete out.events;
+    if (out.plan && typeof out.plan === 'object') {
+      const { created: _c, createdBy: _cb, started: _s, startedBy: _sb, updated: _u, templateLabel: _tl, spec, ...planRest } = out.plan;
+      const slimSpec = spec && typeof spec === 'object'
+        ? (Array.isArray(out.steps) && out.steps.length ? (({ shotIds: _si, ...sp }) => pruneEmpty(sp))(spec) : pruneEmpty(spec))
+        : spec;
+      out.plan = pruneEmpty({ ...planRest, ...(slimSpec ? { spec: slimSpec } : {}) });
+    }
+    if (Array.isArray(out.steps)) {
+      out.steps = out.steps.map(s => {
+        const id = s.key?.startsWith('shot:') ? s.key.slice(5) : s.key;
+        return pruneEmpty({
+          seq: s.seq,
+          ...(id ? { id } : {}),
+          state: s.state,
+          orders: s.orders,
+          ...(s.budget && s.budget.remaining <= 2 ? { remaining: s.budget.remaining } : {}),
+          ...(s.video ? { video: s.video } : {}),
+          ...(s.pendingImages ? { pendingImages: s.pendingImages } : {})
+        });
+      });
+    }
+    if (out.motionComic && typeof out.motionComic === 'object') {
+      const mc = { ...out.motionComic };
+      if (Array.isArray(mc.routes)) {
+        mc.routes = mc.routes.map(r => pruneEmpty({
+          seq: r.seq, id: r.id, route: r.route,
+          motionPreset: r.motionPreset, frameId: r.frameId, voiceId: r.voiceId
+        }));
+      }
+      if (mc.sheets && Array.isArray(mc.sheets.comparisons)) {
+        const flagged = mc.sheets.comparisons.filter(c => Array.isArray(c.flags) && c.flags.length > 0);
+        mc.sheets = { ...mc.sheets, comparisons: flagged };
+      }
+      out.motionComic = mc;
+    }
+    if (out.runner && typeof out.runner === 'object') {
+      out.runner = pruneEmpty({
+        mode: out.runner.mode,
+        available: out.runner.available,
+        ...(out.runner.enabled ? { enabled: true, taskId: out.runner.taskId } : {}),
+        ...(out.runner.error ? { error: out.runner.error, errorCode: out.runner.errorCode } : {})
+      });
+    }
+    const gMsg = typeof out.guidance?.message === 'string' ? out.guidance.message : '';
+    if (gMsg) {
+      if (out.next?.instruction && gMsg.includes(out.next.instruction)) {
+        const { instruction: _inst, ...nextRest } = out.next;
+        out.next = nextRest;
+      }
+      if (out.status?.message && (gMsg.includes(out.status.message) || (body.next?.instruction && out.status.message.includes(body.next.instruction)))) {
+        const { message: _sm, ...statusRest } = out.status;
+        out.status = statusRest;
+      }
     }
     return out;
   }
