@@ -196,24 +196,45 @@ function roundRect(ctx, x, y, w, hPx, r) {
   ctx.closePath();
 }
 
+function curveClipDuration(clip) {
+  const srcDur = Math.max(0.04, (Number(clip.end) || 0) - (Number(clip.start) || 0));
+  const pts = clip.speedCurve?.points;
+  if (!Array.isArray(pts) || pts.length < 2) return Math.max(0.04, srcDur / (clip.speed || 1));
+  let integral = 0;
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dp = Math.max(0, b.pos - a.pos);
+    if (dp <= 0) continue;
+    integral += Math.abs(b.speed - a.speed) < 1e-6
+      ? dp / a.speed
+      : dp * Math.log(b.speed / a.speed) / (b.speed - a.speed);
+  }
+  return Math.max(0.04, srcDur * integral);
+}
+
 export function buildClipLayout(plan, assets) {
   const byId = new Map(assets.map(a => [a.id, a]));
+  const durs = plan.clips.map(curveClipDuration);
   const rows = [];
   let cursor = 0;
   for (let i = 0; i < plan.clips.length; i++) {
     const clip = plan.clips[i];
     const asset = byId.get(clip.id);
-    const speed = clip.speed || 1;
-    const len = Math.max(0.04, (clip.end - clip.start) / speed);
+    const len = durs[i];
+    const tr = i > 0 && clip.transitionIn?.type && clip.transitionIn.type !== 'none' ? clip.transitionIn : null;
+    const overlapIn = tr ? round3(Math.min(Number(tr.duration) || 0.35, Math.min(durs[i - 1], len) * 0.4)) : 0;
+    const from = round3(Math.max(0, cursor - (overlapIn >= 0.05 ? overlapIn : 0)));
+    const to = round3(from + len);
     rows.push({
       index: i,
       clip,
       asset,
-      from: round3(cursor),
-      to: round3(cursor + len),
-      duration: round3(len)
+      from,
+      to,
+      duration: round3(len),
+      ...(overlapIn >= 0.05 && { transitionOverlapIn: overlapIn })
     });
-    cursor += len;
+    cursor = to;
   }
   return { rows, total: round3(cursor) };
 }

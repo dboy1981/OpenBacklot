@@ -10,8 +10,18 @@ import {probe,run,frameAt} from '../../packages/media/tools.js';
 import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
 import {allowedRoots} from './media.js';
 import {startBatch,batchPage,runBatch} from './edit-batch.js';
-import {localQC,localPair,localSeam} from './video-tools.js';
+import {localQC,localPair,localSeam,measureSource} from './video-tools.js';
 import {effectsFor,effectGraph} from './edit-effects.js';
+import {normalizeKeyframes,normalizeCameraMotion,compileClipKeyframeGraph,CAMERA_MOTION_PRESETS,KEYFRAME_EASINGS} from '../../packages/media/keyframes.js';
+import {TRANSITION_CATALOG,VFX_CATALOG,EXTENDED_COLOR_GRADES,GRADE_NAMES,normalizeTransitionIn,normalizeClipVfx,compileClipVfxChain,buildTransitionJoinGraph} from '../../packages/media/effects-library.js';
+import {BLEND_MODES,MASK_SHAPES,normalizeLayers,applyCompositeLayersToVideo} from '../../packages/media/compositor.js';
+import {SPEED_MIN,SPEED_MAX,SPEED_CURVE_PRESETS,normalizeSpeedCurve,clipOutputDuration,buildSpeedRampSlices,buildSpeedRampFilterGraph} from '../../packages/media/speed-ramp.js';
+import {analyzeBeatGrid,shiftBeatGridToTimeline,evaluateCutBeatAlignment,planBeatSync} from '../../packages/media/beat-edit.js';
+import {DIRECTOR_STYLES,analyzeAssetHighlights,buildDirectedVariants} from './edit-director.js';
+import {MV_PRESETS} from '../../packages/media/mv-engine.js';
+import {AD_TEMPLATES,AD_PLATFORMS} from '../../packages/media/ad-engine.js';
+import {runMvOperation} from './edit-mv.js';
+import {runAdOperation} from './edit-ad.js';
 import {traceRange,outputPlan} from './edit-trace.js';
 import {seamOptions} from './edit-seams.js';
 import {prioritize,compactFrames} from './edit-priority.js';
@@ -85,12 +95,22 @@ function validate(plan,assets){
     need(['video','image'].includes(item?.kind),'片段 '+(i+1)+' 缺少视频或图片');
     const {start=0,end=item.duration,speed=1,volume=1}=c;
     need(number(start,0,86400)&&number(end,start+.04,item.kind==='image'?3600:item.duration)&&
-      number(speed,.5,2)&&number(volume,0,2),'第 '+(i+1)+' 段的入点、出点、速度或音量无效');
+      number(speed,SPEED_MIN,SPEED_MAX)&&number(volume,0,2),'第 '+(i+1)+' 段的入点、出点、速度或音量无效');
     need(c.picture==null||item.kind==='video'&&assets.some(a=>a.kind==='image'&&a.id===c.picture),'画中画必须使用素材库图片和视频片段');
     const {fit='pad',focusX=.5,focusY=.5}=c;
     need(['pad','crop','blur'].includes(fit)&&number(focusX,0,1)&&number(focusY,0,1),'第 '+(i+1)+' 段的画面适配或取景位置无效');
     const framing=fit==='crop'?{fit,focusX,focusY}:fit==='blur'?{fit}:{};
-    return {id:c.id,start,end,speed,volume,...framing,...normalizeOverrides({...c,start,end,speed},assets),...effectsFor(c,item,assets),...(c.picture&&{picture:c.picture}),...fadeFields(c,item,(end-start)/speed),anchor:c.anchor};
+    let speedCurve=null,transitionIn=null,cameraMotion=null,keyframes=null,vfx=null;
+    try{
+      speedCurve=normalizeSpeedCurve(c.speedCurve);
+      need(!speedCurve||item.kind==='video','第 '+(i+1)+' 段的曲线变速仅支持视频片段');
+      transitionIn=normalizeTransitionIn(c.transitionIn,i);
+      cameraMotion=normalizeCameraMotion(c.cameraMotion);
+      keyframes=normalizeKeyframes(c.keyframes);
+      vfx=normalizeClipVfx(c.vfx);
+    }catch(e){throw new ProjectError('INVALID','第 '+(i+1)+' 段：'+e.message)}
+    const dur=clipOutputDuration({start,end,speed,...(speedCurve&&{speedCurve})});
+    return {id:c.id,start,end,speed,volume,...(speedCurve&&{speedCurve}),...(transitionIn&&{transitionIn}),...(cameraMotion&&{cameraMotion}),...(keyframes&&{keyframes}),...(vfx&&{vfx}),...framing,...normalizeOverrides({...c,start,end,speed},assets),...effectsFor(c,item,assets),...(c.picture&&{picture:c.picture}),...fadeFields(c,item,dur),anchor:c.anchor};
   });
   const {music=null,subtitle=null,volume=.18,ratio='auto'}=plan;
   need(!music||assets.some(a=>a.id===music&&a.kind==='audio'),'音乐素材无效');
@@ -103,18 +123,19 @@ function validate(plan,assets){
   need(plan.burnCaptions===undefined||typeof plan.burnCaptions==='boolean','字幕烧录选项无效');
   const subtitleMode=subtitle?(plan.subtitleMode??'fixed'):'fixed';
   const grade=plan.grade??'none';
-  need(['none','cold_noir','warm_cinema','natural_film'].includes(grade),'未知的剪辑调色选项');
+  need(GRADE_NAMES.includes(grade),'未知的剪辑调色选项');
   const ducking=plan.ducking??'auto';
   need(['auto','speech','off'].includes(ducking),'配乐避让模式无效');
-  let captionStyle=null,callouts=[],motionOverlays=[];
+  let captionStyle=null,callouts=[],motionOverlays=[],layers=[];
   try{
     captionStyle=plan.captionStyle?normalizeCaptionStyle(plan.captionStyle):null;
     callouts=plan.callouts?normalizeCallouts(plan.callouts):[];
     motionOverlays=plan.motionOverlays?normalizeMotionOverlays(plan.motionOverlays):[];
+    layers=plan.layers?normalizeLayers(plan.layers,assets):[];
   }catch(e){throw new ProjectError('INVALID',e.message)}
-  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays})};
+  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays}),...(layers.length&&{layers})};
 }
-const seconds=plan=>round(plan.clips.reduce((n,c)=>n+(c.end-c.start)/c.speed,0));
+const seconds=plan=>round(clipTimes(plan.clips).at(-1)?.to??0);
 function commit(p,s,plan,travel=false){
   const next=validate(plan,s.assets);
   if(!travel){
@@ -241,6 +262,60 @@ async function videoInputs(c,baseFilter,width,height,asset,file,signal,key){
   return [...inputs,'-filter_complex',graph.join(';'),'-map','['+label+']'];
 }
 
+function framingOnly(c,width,height){
+  const fit='scale='+width+':'+height+':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1';
+  const fill='scale='+width+':'+height+':force_original_aspect_ratio=increase:force_divisible_by=2,setsar=1,crop='+width+':'+height;
+  if(c.fit==='crop')return fill+':(iw-ow)*'+(c.focusX??.5)+':(ih-oh)*'+(c.focusY??.5)+',format=yuv420p';
+  if(c.fit==='blur')return 'split[rbg][rfg];[rbg]'+fill+',gblur=sigma='+Math.round(Math.min(width,height)/20)+
+    ',eq=brightness=-0.12[rback];[rfg]'+fit+'[rfront];[rback][rfront]overlay=(W-w)/2:(H-h)/2,format=yuv420p';
+  return fit+',pad='+width+':'+height+':(ow-iw)/2:(oh-ih)/2,format=yuv420p';
+}
+
+function appendClipMotionAndVfx(videoArgs,c,width,height,duration){
+  const kf=compileClipKeyframeGraph({
+    keyframes:c.keyframes,cameraMotion:c.cameraMotion,width,height,duration,fps:30,
+    inLabel:'kfin',outLabel:'kfout',prefix:'ckf'
+  });
+  const vfx=compileClipVfxChain(c.vfx,{width,height,duration});
+  if(!kf&&!vfx)return videoArgs;
+
+  const fcIdx=videoArgs.indexOf('-filter_complex');
+  if(fcIdx<0){
+    const vfIdx=videoArgs.indexOf('-vf');
+    const baseFilter=videoArgs[vfIdx+1];
+    if(!kf&&vfx){
+      const next=videoArgs.slice();
+      next[vfIdx+1]=baseFilter+','+vfx;
+      return next;
+    }
+    const graph=['[0:v]'+baseFilter+'[kfin]',kf.graph];
+    let out='kfout';
+    if(vfx){graph.push('['+out+']'+vfx+'[vfinal]');out='vfinal';}
+    return ['-filter_complex',graph.join(';'),'-map','['+out+']'];
+  }
+  const mapIdx=videoArgs.lastIndexOf('-map');
+  const rawMap=videoArgs[mapIdx+1];
+  const curLabel=rawMap.replace(/^\[|\]$/g,'');
+  const extra=[];
+  let out=curLabel;
+  if(kf){
+    const kf2=compileClipKeyframeGraph({
+      keyframes:c.keyframes,cameraMotion:c.cameraMotion,width,height,duration,fps:30,
+      inLabel:out,outLabel:'kfout',prefix:'ckf'
+    });
+    extra.push(kf2.graph);
+    out='kfout';
+  }
+  if(vfx){
+    extra.push('['+out+']'+vfx+'[vfinal]');
+    out='vfinal';
+  }
+  const next=videoArgs.slice();
+  next[fcIdx+1]=videoArgs[fcIdx+1]+';'+extra.join(';');
+  next[mapIdx+1]='['+out+']';
+  return next;
+}
+
 async function render(p,s,mode,job,variant=null){
   const {signal}=job.controller;
   const full=validate(variant?.plan??s.plan,s.assets);
@@ -257,10 +332,10 @@ async function render(p,s,mode,job,variant=null){
   const dir=fs.mkdtempSync(path.join(folder(p),'render-'));
   const target=path.join(folder(p,w?'试剪':'导出'),job.id+'.mp4');
   try{
-    const parts=[];
+    const parts=[],partFiles=[],partDurs=[];
     for(const [i,c] of plan.clips.entries()){
       job.step=(variant?.label??'')+'处理片段 '+(i+1)+' / '+plan.clips.length;
-      const a=asset(c.id),duration=(c.end-c.start)/c.speed;
+      const a=asset(c.id),duration=clipOutputDuration(c);
       const input=a.kind==='image'?['-loop','1','-framerate','30']:['-ss',String(c.start)];
       const part='part-'+i+'.mp4';
       // Seek sound separately. On a shared input, tempo + padding can wait
@@ -269,23 +344,60 @@ async function render(p,s,mode,job,variant=null){
       const startAudio=audioClock&&(c.speed!==1||c.fx?.denoise||c.fx?.voice)?audioClock.clip.start:c.start;
       const sound=a.hasAudio?['-ss',String(startAudio),'-i',file(c.id)]:['-f','lavfi','-i','anullsrc=r=48000:cl=stereo'];
       const fx=await effectGraph(clock?.[i].clip??c,asset,file,signal);
-      const audio=['-map','1:a:0',...(a.hasAudio?['-af',audioChain(audioClock?.clip??c,duration,fx.audio,audioClock,startAudio!==c.start)]:[])];
-      const baseFilter=frameGraph(c,width,height,fx);
-      const video=await videoInputs(c,baseFilter,width,height,asset,file,signal,fx.key);
-      await run('ffmpeg',['-v','error',...input,'-i',file(c.id),...sound,...video,...audio,
-        '-t',String(duration),'-c:v','libx264','-preset','veryfast','-crf',mode==='preview'?'26':'18','-c:a','aac','-ac','2','-ar','48000','-b:a','160k',path.join(dir,part)],{signal});
-      parts.push('file '+part+'\nduration '+duration.toFixed(6));
+      if(c.speedCurve&&a.kind==='video'&&!c.visualOverrides&&!c.picture&&!fx.key&&!fx.crop){
+        const slices=buildSpeedRampSlices(c.speedCurve,c.start,c.end);
+        const ramp=buildSpeedRampFilterGraph({
+          slices,fps:30,hasAudio:a.hasAudio,
+          beforeVideo:fx.before,afterVideo:framingOnly(c,width,height),
+          audioEffects:fx.audio,volume:c.volume,fadeIn:c.fadeIn??0,fadeOut:c.fadeOut??0
+        });
+        let graph=ramp.filterComplex;
+        let vOut=ramp.videoOutLabel;
+        const kf=compileClipKeyframeGraph({
+          keyframes:c.keyframes,cameraMotion:c.cameraMotion,width,height,duration:ramp.totalDuration,fps:30,
+          inLabel:vOut,outLabel:'kfout',prefix:'ckf'
+        });
+        if(kf){graph+=';'+kf.graph;vOut='kfout';}
+        const vfx=compileClipVfxChain(c.vfx,{width,height,duration:ramp.totalDuration});
+        if(vfx){graph+=';['+vOut+']'+vfx+'[vfinal]';vOut='vfinal';}
+        await run('ffmpeg',['-v','error',...input,'-i',file(c.id),...sound,
+          '-filter_complex',graph,'-map','['+vOut+']','-map',ramp.audioMap,
+          '-t',String(ramp.totalDuration),'-c:v','libx264','-preset','veryfast','-crf',mode==='preview'?'26':'18','-c:a','aac','-ac','2','-ar','48000','-b:a','160k',path.join(dir,part)],{signal});
+        partFiles.push(path.join(dir,part));
+        partDurs.push(ramp.totalDuration);
+        parts.push('file '+part+'\nduration '+ramp.totalDuration.toFixed(6));
+      }else{
+        const audio=['-map','1:a:0',...(a.hasAudio?['-af',audioChain(audioClock?.clip??c,duration,fx.audio,audioClock,startAudio!==c.start)]:[])];
+        const baseFilter=frameGraph(c,width,height,fx);
+        const baseVideo=await videoInputs(c,baseFilter,width,height,asset,file,signal,fx.key);
+        const video=appendClipMotionAndVfx(baseVideo,c,width,height,duration);
+        await run('ffmpeg',['-v','error',...input,'-i',file(c.id),...sound,...video,...audio,
+          '-t',String(duration),'-c:v','libx264','-preset','veryfast','-crf',mode==='preview'?'26':'18','-c:a','aac','-ac','2','-ar','48000','-b:a','160k',path.join(dir,part)],{signal});
+        partFiles.push(path.join(dir,part));
+        partDurs.push(duration);
+        parts.push('file '+part+'\nduration '+duration.toFixed(6));
+      }
     }
     job.step='合并画面与声音';
     const list=path.join(dir,'list.txt'),joined=path.join(dir,'joined.mp4');
-    fs.writeFileSync(list,parts.join('\n')+'\n');
-    await run('ffmpeg',['-v','error','-f','concat','-safe','1','-i',list,'-c','copy','-movflags','+faststart',joined],{signal});
+    const joinGraph=buildTransitionJoinGraph(partDurs,plan.clips.map(c=>c.transitionIn??null),{fps:30});
+    if(joinGraph){
+      job.step='合成片段转场';
+      const joinInputs=partFiles.flatMap(f=>['-i',f]);
+      await run('ffmpeg',['-v','error',...joinInputs,'-filter_complex',joinGraph.filterComplex,
+        '-map',joinGraph.videoMap,'-map',joinGraph.audioMap,
+        '-c:v','libx264','-preset','veryfast','-crf',mode==='preview'?'26':'18','-pix_fmt','yuv420p',
+        '-c:a','aac','-ac','2','-ar','48000','-b:a','160k','-movflags','+faststart',joined],{signal});
+    }else{
+      fs.writeFileSync(list,parts.join('\n')+'\n');
+      await run('ffmpeg',['-v','error','-f','concat','-safe','1','-i',list,'-c','copy','-movflags','+faststart',joined],{signal});
+    }
     const result=path.join(dir,'done.mp4');
     const timed=full.burnCaptions!==false||full.ducking==='speech'||(full.captionStyle?.preset&&full.captionStyle.preset!=='none')?captions(p,{...s,plan:full}):[];
     const cues=full.burnCaptions===false?[]:!w?timed:timed.filter(q=>q.start<w.end&&q.end>w.start)
       .map(q=>({...q,start:round(Math.max(q.start,w.start)-w.start),end:round(Math.min(q.end,w.end)-w.start)}));
     const useMotionCaption=Boolean(full.captionStyle?.preset&&full.captionStyle.preset!=='none'&&cues.length);
-    const totalDur=seconds(plan);
+    const totalDur=joinGraph?joinGraph.totalDuration:seconds(plan);
     const activeCallouts=(full.callouts??[])
       .map(c=>!w?c:{...c,start:round(Math.max(c.start,w.start)-w.start),end:round(Math.min(c.end,w.end)-w.start)})
       .filter(c=>c.end>0&&c.start<totalDur&&c.end>c.start)
@@ -308,15 +420,28 @@ async function render(p,s,mode,job,variant=null){
         bgm=bed;
       }
     }
+    const activeLayers=(full.layers??[])
+      .map(l=>!w?l:{...l,start:round(Math.max(l.start,w.start)-w.start),end:round(Math.min(l.end,w.end)-w.start)})
+      .filter(l=>l.end>0&&l.start<totalDur&&l.end>l.start);
     const activeMotionOverlays=(full.motionOverlays??[])
       .map(o=>!w?o:{...o,start:round(Math.max(o.start,w.start)-w.start),end:round(Math.min(o.end,w.end)-w.start)})
       .filter(o=>o.end>0&&o.start<totalDur&&o.end>o.start);
-    const hasPostLayers=useMotionCaption||activeCallouts.length>0||activeMotionOverlays.length>0;
+    const hasPostLayers=activeLayers.length>0||useMotionCaption||activeCallouts.length>0||activeMotionOverlays.length>0;
     const postOut=hasPostLayers?path.join(dir,'post.mp4'):result;
     await postProcessEpisode({input:joined,output:postOut,format,duration:totalDur,signal,
       bgm,bgmVolume:plan.volume,burnSrt,...(fitted?.segments&&fitted.cleanStart&&{bgmFadeIn:.03}),
       colorGradePreset:plan.grade??'none',bgmSidechain:ducking==='auto',bgmSpeech:ranges,bgmWindow:w&&{offset:w.start,duration:seconds(full)}});
     let currentVideo=postOut;
+    if(activeLayers.length){
+      job.step='合成多层画中画与蒙版';
+      const compOut=(activeMotionOverlays.length||useMotionCaption||activeCallouts.length)?path.join(dir,'post-comp.mp4'):result;
+      const applied=await applyCompositeLayersToVideo({
+        input:currentVideo,output:compOut,layers:activeLayers,assetOf:asset,fileOf:file,
+        width:format.width,height:format.height,fps:format.fps,duration:totalDur,crf:format.crf,preset:format.preset,signal
+      });
+      if(applied)currentVideo=compOut;
+      else if(compOut===result)fs.renameSync(currentVideo,result);
+    }
     if(activeMotionOverlays.length){
       job.step='合成透明动效层';
       const moOut=(useMotionCaption||activeCallouts.length)?path.join(dir,'post-mo.mp4'):result;
@@ -341,7 +466,7 @@ async function render(p,s,mode,job,variant=null){
     const output={id:job.id,kind:'output',ext:'.mp4',mode,revision:s.revision,duration:info.duration,
       subtitleCount:cues.length,...(plan.music&&{ducking:plan.volume?ducking:'muted'}),
       ...(fitted&&{music:{fit:fitted.fit,start:fitted.start,joins:fitted.joins,...(fitted.notes.length&&{notes:fitted.notes})}}),
-      ...(variant&&{variant:{...(variant.repair&&{repair:variant.repair}),targets:variant.targets,lines:variant.lines,pictures:variant.pictures,...(variant.match&&{match:variant.match}),...(variant.assembly&&{assembly:variant.assembly}),...(variant.polish&&{polish:variant.polish}),...(variant.recut&&{recut:variant.recut}),...(variant.story&&{story:variant.story}),...(variant.intent&&{intent:variant.intent})}}),width:info.video.width,height:info.video.height,file:path.relative(p.root,target)};
+      ...(variant&&{variant:{...(variant.repair&&{repair:variant.repair}),...(variant.directed&&{directed:variant.directed}),...(variant.mv&&{mv:variant.mv}),...(variant.ad&&{ad:variant.ad}),targets:variant.targets,lines:variant.lines,pictures:variant.pictures,...(variant.match&&{match:variant.match}),...(variant.assembly&&{assembly:variant.assembly}),...(variant.polish&&{polish:variant.polish}),...(variant.recut&&{recut:variant.recut}),...(variant.story&&{story:variant.story}),...(variant.intent&&{intent:variant.intent})}}),width:info.video.width,height:info.video.height,file:path.relative(p.root,target)};
     signal.throwIfAborted();
     fs.renameSync(result,target);
     if(!variant){s.outputs.push(output);persist(p,s)}
@@ -626,6 +751,47 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
         return {projectId,mode:'edit',revision:s.revision,key:{...(c&&{clip:spec.clip}),id:a.id,
           ...await keyReport(p,a,mediaFile(p,s,a.id).path,{...spec,start:spec.start??c?.start,end:spec.end??c?.end,
             background:back&&{file:mediaFile(p,s,back.id).path,id:back.id}},caller?.kind==='user')}};
+      }
+      if(op==='effects_catalog'){
+        return {projectId,mode:'edit',revision:s.revision,catalog:{
+          transitions:TRANSITION_CATALOG,
+          vfx:VFX_CATALOG,
+          grades:Object.fromEntries(Object.entries(EXTENDED_COLOR_GRADES).map(([k,v])=>[k,{label:v.label}])),
+          speedCurves:Object.fromEntries(Object.entries(SPEED_CURVE_PRESETS).map(([k,v])=>[k,{label:v.label,points:v.points}])),
+          cameraMotions:Object.fromEntries(Object.entries(CAMERA_MOTION_PRESETS).map(([k,v])=>[k,{label:v.label}])),
+          easings:KEYFRAME_EASINGS,
+          blendModes:BLEND_MODES,
+          maskShapes:MASK_SHAPES,
+          directorStyles:Object.fromEntries(Object.entries(DIRECTOR_STYLES).map(([k,v])=>[k,{label:v.label,grade:v.grade,ratio:v.ratio}])),
+          mvPresets:Object.fromEntries(Object.entries(MV_PRESETS).map(([k,v])=>[k,{label:v.label,description:v.description,ratio:v.ratio,grade:v.grade}])),
+          adTemplates:Object.fromEntries(Object.entries(AD_TEMPLATES).map(([k,v])=>[k,{label:v.label,description:v.description,ratio:v.ratio,grade:v.grade}])),
+          adPlatforms:Object.fromEntries(Object.entries(AD_PLATFORMS).map(([k,v])=>[k,{label:v.label,ratio:v.ratio,goldenDurations:v.goldenDurations}]))
+        }};
+      }
+      if(op==='mv'&&(spec.action==='analyze'||spec.action==='plan'||!spec.action)){
+        const mv=await runMvOperation({p,s,spec,fileOf:id=>mediaFile(p,s,id).path,validate:plan=>validate(plan,s.assets),seconds});
+        return {projectId,mode:'edit',revision:s.revision,mv};
+      }
+      if(op==='ad'&&(spec.action==='audit'||spec.action==='plan'||!spec.action)){
+        const ad=await runAdOperation({p,s,spec,fileOf:id=>mediaFile(p,s,id).path,obsMap:observations(p,s),validate:plan=>validate(plan,s.assets),seconds});
+        return {projectId,mode:'edit',revision:s.revision,ad};
+      }
+      if(op==='beats'){
+        const id=spec.id??s.plan.music;
+        const track=s.assets.find(a=>a.id===id&&a.kind==='audio');
+        need(track,'请先导入并选择背景音乐，或用 id 指定音频素材');
+        const audioPath=mediaFile(p,s,id).path;
+        const {report:rawGrid}=await measureSource(p,track,audioPath,'beat-grid-v1',()=>analyzeBeatGrid(audioPath,{duration:track.duration,tempoHint:spec.tempoHint}));
+        const totalDur=Math.max(seconds(s.plan),track.duration);
+        const timelineGrid=shiftBeatGridToTimeline(rawGrid,{musicStart:s.plan.musicStart??0,timelineDuration:totalDur});
+        const alignment=evaluateCutBeatAlignment(clipTimes(s.plan.clips),timelineGrid,{toleranceSec:spec.toleranceSec??0.08});
+        return {projectId,mode:'edit',revision:s.revision,beats:{
+          id:track.id,name:track.name,ok:rawGrid.ok,bpm:rawGrid.bpm,confidence:rawGrid.confidence,
+          beatSec:rawGrid.beatSec,barSec:rawGrid.barSec,
+          beatCount:timelineGrid.beats.length,downbeatCount:timelineGrid.downbeats.length,
+          beats:timelineGrid.beats.slice(0,120),downbeats:timelineGrid.downbeats.slice(0,48),
+          drops:timelineGrid.drops,alignment
+        }};
       }
       if(op==='music'){
         const id=spec.id??s.plan.music;
@@ -927,11 +1093,109 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           }
           commit(p,s,plan);
         }
-        else if(op==='restore'){
+        else if(op==='beat_sync'){
+          const id=spec.id??s.plan.music;
+          const track=s.assets.find(a=>a.id===id&&a.kind==='audio');
+          need(track,'请先选择背景音乐，或用 id 指定音频素材');
+          need(s.plan.clips.length,'请先添加视频或图片');
+          const modeSync=spec.mode??'full';
+          need(['snap_cuts','drop_accents','full'].includes(modeSync),'beat_sync.mode 须为 snap_cuts、drop_accents 或 full');
+          const audioPath=mediaFile(p,s,id).path;
+          const {report:rawGrid}=await measureSource(p,track,audioPath,'beat-grid-v1',()=>analyzeBeatGrid(audioPath,{duration:track.duration,tempoHint:spec.tempoHint}));
+          const timelineGrid=shiftBeatGridToTimeline(rawGrid,{musicStart:s.plan.musicStart??0,timelineDuration:Math.max(seconds(s.plan),track.duration)});
+          const beforeAlign=evaluateCutBeatAlignment(clipTimes(s.plan.clips),timelineGrid);
+          const synced=planBeatSync({
+            plan:s.plan,assets:s.assets,clipRanges:clipTimes(s.plan.clips),timelineGrid,
+            mode:modeSync,preferDownbeats:Boolean(spec.preferDownbeats),
+            ...(spec.transitionType&&{transitionType:spec.transitionType}),
+            ...(spec.transitionDuration!=null&&{transitionDuration:Number(spec.transitionDuration)}),
+            ...(spec.accentIntensity!=null&&{accentIntensity:Number(spec.accentIntensity)})
+          });
+          const nextPlan=validate(synced.plan,s.assets);
+          const afterAlign=evaluateCutBeatAlignment(clipTimes(nextPlan.clips),timelineGrid);
+          const report={bpm:rawGrid.bpm,changed:synced.changed,adjustments:synced.adjustments,notes:synced.notes,before:beforeAlign,after:afterAlign};
+          if(spec.apply===true){
+            if(synced.changed)commit(p,s,nextPlan);
+            return {...view(s),beatSync:report};
+          }
+          return {mode:'edit',projectId,revision,beatSync:{...report,plan:nextPlan}};
+        }else if(op==='restore'){
           const old=s.history.find(h=>h.revision===spec.revision);
           need(old,'未找到历史版本');commit(p,s,old.plan);
-        }else if(op==='repair'||op==='render'||op==='transcribe'||op==='variants'||op==='highlight'||op==='assemble'||op==='polish'||op==='intent'||op==='story'||op==='recut'){
+        }else if(op==='mv'||op==='ad'||op==='direct'||op==='repair'||op==='render'||op==='transcribe'||op==='variants'||op==='highlight'||op==='assemble'||op==='polish'||op==='intent'||op==='story'||op==='recut'){
           let variants;
+          if(op==='mv'){
+            const mv=await runMvOperation({p,s,spec,fileOf:id=>mediaFile(p,s,id).path,validate:plan=>validate(plan,s.assets),seconds});
+            if(mv.action==='apply'){
+              const idx=Number.isInteger(spec.variantIndex)?spec.variantIndex:0;
+              const picked=mv.variants[idx];
+              need(picked,'指定的 variantIndex 超出范围');
+              commit(p,s,picked.plan);
+              return {...view(s),mv:{...mv,appliedVariant:picked.key,variants:mv.variants.map(({plan,...meta})=>meta)}};
+            }
+            variants=mv.variants.map(v=>({
+              plan:v.plan,label:v.name,targets:[v.duration],lines:[],pictures:[],
+              mv:{key:v.key,name:v.name,preset:v.preset,density:v.density,slotCount:v.slotCount,dropCount:v.dropCount}
+            }));
+          }
+          if(op==='ad'){
+            const ad=await runAdOperation({p,s,spec,fileOf:id=>mediaFile(p,s,id).path,obsMap:observations(p,s),validate:plan=>validate(plan,s.assets),seconds});
+            if(ad.action==='apply'){
+              const idx=Number.isInteger(spec.variantIndex)?spec.variantIndex:0;
+              const picked=ad.variants[idx];
+              need(picked,'指定的 variantIndex 超出范围');
+              commit(p,s,picked.plan);
+              return {...view(s),ad:{...ad,appliedVariant:picked.key,variants:ad.variants.map(({plan,...meta})=>meta)}};
+            }
+            variants=ad.variants.map(v=>({
+              plan:v.plan,label:v.name,targets:[v.duration],lines:[],pictures:[],
+              ad:{key:v.key,name:v.name,template:v.template,platform:v.platform,hypothesis:v.hypothesis}
+            }));
+          }
+          if(op==='direct'){
+            const visuals=s.assets.filter(a=>a.kind==='video'||a.kind==='image');
+            need(visuals.length>0,'请先导入视频或图片素材');
+            const highlights=new Map();
+            for(const a of visuals){
+              highlights.set(a.id,await analyzeAssetHighlights(p,a,mediaFile(p,s,a.id).path));
+            }
+            let timelineGrid=null;
+            if(s.plan.music){
+              const track=s.assets.find(a=>a.id===s.plan.music&&a.kind==='audio');
+              if(track){
+                const audioPath=mediaFile(p,s,track.id).path;
+                const {report:rawGrid}=await measureSource(p,track,audioPath,'beat-grid-v1',()=>analyzeBeatGrid(audioPath,{duration:track.duration}));
+                timelineGrid=shiftBeatGridToTimeline(rawGrid,{musicStart:s.plan.musicStart??0,timelineDuration:Math.max(Number(spec.targetDuration)||30,track.duration)});
+              }
+            }
+            const obsMap=observations(p,s);
+            const flatObs=[];
+            for(const [assetId,list] of obsMap.entries()){
+              for(const item of list??[])flatObs.push({...item,assetId});
+            }
+            const directed=buildDirectedVariants({
+              basePlan:s.plan,assets:s.assets,highlights,observations:flatObs,timelineGrid,spec
+            });
+            for(const v of directed.variants)v.plan=validate(v.plan,s.assets);
+            if(spec.apply===true){
+              const idx=Number.isInteger(spec.variantIndex)?spec.variantIndex:0;
+              const picked=directed.variants[idx];
+              need(picked,'指定的 variantIndex 超出范围');
+              commit(p,s,picked.plan);
+              return {...view(s),directed:{...directed,appliedVariant:picked.key,variants:directed.variants.map(({plan,...meta})=>({...meta,duration:seconds(plan),clipCount:plan.clips.length}))}};
+            }
+            if(spec.render!==true){
+              return {mode:'edit',projectId,revision,directed:{
+                ...directed,
+                highlights:[...highlights.values()].map(({assetId,name,duration,peaks})=>({assetId,name,duration,peaks})),
+                variants:directed.variants.map(v=>({...v,duration:seconds(v.plan),clipCount:v.plan.clips.length}))
+              }};
+            }
+            variants=directed.variants.map(v=>({
+              plan:v.plan,label:v.name,targets:[seconds(v.plan)],lines:[],pictures:[],
+              directed:{key:v.key,name:v.name,style:v.style,description:v.description,decisions:v.decisions}
+            }));
+          }
           if(op==='repair'){
             const c=s.plan.clips[spec.clip-1];
             need(Number.isSafeInteger(spec.clip)&&c,'请选择要修复的片段，序号从 1 开始');
@@ -1079,7 +1343,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
             need(typeof language==='string'&&/^(?:[a-z]{2,3}|auto)$/i.test(language),'转写语言代码无效');
             need(s.plan.clips.some(c=>c.volume&&s.assets.some(a=>a.id===c.id&&a.hasAudio)),'请先添加有原声的视频');
           }
-          need(['preview','final'].includes(mode)&&(s.plan.clips.length||op==='assemble'),'请添加视频或图片，并选择预览或正式导出');
+          need(['preview','final'].includes(mode)&&(s.plan.clips.length||op==='assemble'||op==='direct'||op==='mv'||op==='ad'),'请添加视频或图片，并选择预览或正式导出');
           const existing=op==='render'&&s.outputs.findLast(o=>!o.variant&&o.revision===revision&&o.mode===mode);
           if(existing&&fs.existsSync(path.join(p.root,existing.file)))return {...view(s),output:existing};
           const job={id:randomUUID(),kind:op,state:'running',step:asr?'准备本机转写':'准备导出',controller:new AbortController()};

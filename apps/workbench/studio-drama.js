@@ -23,10 +23,23 @@ const TRANSITIONS = [
   ['none', msg('硬切')],
   ['dissolve', msg('叠化')],
   ['fadeblack', msg('淡黑')],
+  ['fadewhite', msg('闪白过渡')],
   ['fade', msg('淡化')],
-  ['wipeleft', msg('向左擦除')],
+  ['zoomin', msg('缩放推进')],
+  ['hblur', msg('动感模糊切换')],
+  ['slideleft', msg('向左推入')],
+  ['slideright', msg('向右推入')],
   ['smoothleft', msg('向左滑动')],
-  ['wipeup', msg('向上擦除')]
+  ['smoothright', msg('向右滑动')],
+  ['wipeleft', msg('向左擦除')],
+  ['wiperight', msg('向右擦除')],
+  ['wipeup', msg('向上擦除')],
+  ['wipedown', msg('向下擦除')],
+  ['circleopen', msg('圆形展开')],
+  ['circleclose', msg('圆形收拢')],
+  ['radial', msg('旋转扫描')],
+  ['pixelize', msg('像素化过渡')],
+  ['diagtl', msg('斜向切入')]
 ];
 
 const ROOM_TONES = [

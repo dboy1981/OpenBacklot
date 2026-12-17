@@ -1,10 +1,13 @@
 // Positions in an edit request refer to the current cut, not to source time.
 // A revision check at the storage boundary protects the entire batch.
+import {randomUUID} from 'node:crypto';
 import {ProjectError} from '../../packages/project/index.js';
+import {clipOutputDuration} from '../../packages/media/speed-ramp.js';
+import {computeTransitionOverlaps} from '../../packages/media/effects-library.js';
 
 const fail=msg=>{throw new ProjectError('INVALID',msg)};
 const ms=t=>Math.round(t*1000)/1000;
-const span=c=>(c.end-c.start)/c.speed;
+const span=c=>clipOutputDuration(c);
 const allowed=(obj,keys)=>{
   if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!keys.includes(k)))
     fail('剪辑指令字段无效，请核对操作和参数');
@@ -15,11 +18,14 @@ const position=(n,len)=>{
 };
 
 export function clipTimes(clips){
+  const durs=clips.map(span);
+  const overlaps=computeTransitionOverlaps(clips,durs);
   let t=0;
   return clips.map((c,i)=>{
-    const from=ms(t);
-    t+=span(c);
-    return {clip:i+1,from,to:ms(t)};
+    const overlapIn=overlaps[i]??0;
+    const from=ms(Math.max(0,t-overlapIn));
+    t=from+durs[i];
+    return {clip:i+1,from,to:ms(t),...(overlapIn?{transitionOverlapIn:overlapIn}:{})};
   });
 }
 
@@ -58,11 +64,17 @@ export function patchPlan(plan,changes,validate){
           result.clips=spliceTime(clips,values.at,values.at);
           break;
         case 'set':
-          allowed(change,['op','clip','start','end','volume','speed','fadeIn','fadeOut','picture','fit','focusX','focusY','fx']);
-          Object.assign(clips[position(clip,clips.length)],values);
+          allowed(change,['op','clip','start','end','volume','speed','speedCurve','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx']);
+          {
+            const target=clips[position(clip,clips.length)];
+            for(const [k,v] of Object.entries(values)){
+              if(v===null&&['transitionIn','speedCurve','cameraMotion','keyframes','vfx','fx','picture'].includes(k))delete target[k];
+              else target[k]=v;
+            }
+          }
           break;
         case 'settings':
-          allowed(change,['op','ratio','music','musicStart','musicFit','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','captionStyle','callouts','motionOverlays']);
+          allowed(change,['op','ratio','music','musicStart','musicFit','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','captionStyle','callouts','motionOverlays','layers']);
           if('music' in values&&values.music!==result.music){
             delete result.musicStart;
             delete result.musicFit;
@@ -84,10 +96,42 @@ export function patchPlan(plan,changes,validate){
             delete result.motionOverlays;
             delete values.motionOverlays;
           }
+          if(values.layers===null){
+            delete result.layers;
+            delete values.layers;
+          }
           Object.assign(result,values);
           break;
+        case 'layer_add': {
+          allowed(change,['op','layer']);
+          if(!values.layer||typeof values.layer!=='object'||Array.isArray(values.layer))fail('layer_add 须提供 layer 对象');
+          const nextLayers=[...(result.layers??[]),{id:randomUUID(),...values.layer}];
+          result.layers=nextLayers;
+          break;
+        }
+        case 'layer_update': {
+          allowed(change,['op','id','assetId','start','end','sourceStart','speed','volume','zIndex','x','y','scale','rotate','opacity','blend','mask','keyframes']);
+          const {id,...layerPatch}=values;
+          const idx=(result.layers??[]).findIndex(l=>l.id===id);
+          if(idx<0)fail('未找到指定的叠加层');
+          const updated={...result.layers[idx]};
+          for(const [k,v] of Object.entries(layerPatch)){
+            if(v===null&&['mask','keyframes','blend'].includes(k))delete updated[k];
+            else updated[k]=v;
+          }
+          result.layers=result.layers.map((l,j)=>j===idx?updated:l);
+          break;
+        }
+        case 'layer_remove': {
+          allowed(change,['op','id']);
+          const before=(result.layers??[]).length;
+          result.layers=(result.layers??[]).filter(l=>l.id!==values.id);
+          if(result.layers.length===before)fail('未找到待删除的叠加层');
+          if(!result.layers.length)delete result.layers;
+          break;
+        }
         case 'insert':
-          allowed(change,['op','id','to','start','end','speed','volume','fadeIn','fadeOut','picture','fit','focusX','focusY','fx']);
+          allowed(change,['op','id','to','start','end','speed','speedCurve','volume','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx']);
           clips.splice(position(to??clips.length+1,clips.length+1),0,{...values,anchor:null});
           break;
         case 'move': {
