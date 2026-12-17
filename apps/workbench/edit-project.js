@@ -3,6 +3,7 @@
 // Zero frameworks, strict CSP (no inline style attributes).
 import { picturePanel } from './edit-picture.js';
 import { lyricsPanel } from './edit-lyrics.js';
+import { motionStudioPanel } from './edit-motion-panel.js';
 import { lyricStyles } from './lyric-motion.js';
 import { repairPanel, batchPanel } from './edit-repair.js';
 import { scriptPanel } from './edit-script.js';
@@ -169,7 +170,7 @@ export async function editProject(project, options = {}) {
   let state = await api(route);
   let selected = state.outputs.findLast(o => !o.variant && o.revision === state.revision)?.id ?? null;
   let previewMode = selected ? 'item' : 'timeline';
-  const reviews = new Map(), lyricUi = {}, pictureUi = {};
+  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
   let leftTab = 'assets', rightTab = 'clip', rightOpen = true, leftOpen = true;
@@ -821,11 +822,16 @@ export async function editProject(project, options = {}) {
         ))) : h('div', { class: 'vs-pane-empty muted small', text: '支持拖入 MP4、MOV、WebM、图片、音频和 SRT 字幕。原文件不会被覆盖。' })
       );
     } else if (leftTab === 'compositions') {
+      const motionStudio = motionStudioPanel({
+        state, send, patch, perform, button, choose, wrap, running, ui: motionUi,
+        reload: async () => { state = await api(route); draw(); }
+      });
       leftBody.append(
         h('div', { class: 'vs-pane-actions' },
           button('+ 新建 HTML 动效卡片', createMotionClip, running, 'small primary')
         ),
-        h('p', { class: 'muted small', text: '使用内置模板或自定义 HTML/CSS 渲染标题卡、章节卡、对话气泡与倒计时，直接加入时间线。' }),
+        h('p', { class: 'muted small', text: '使用内置模板或自定义 HTML/CSS 渲染标题卡、章节卡、对话气泡与倒计时，或展开下方完整动效/节奏蓝图面板。' }),
+        motionStudio,
         motionAssets.length ? h('div', { class: 'vs-asset-list' }, motionAssets.map(a => h('div', {
           class: 'vs-asset-card' + (previewMode === 'item' && selected === a.id ? ' is-active' : '')
         },
@@ -1118,7 +1124,14 @@ export async function editProject(project, options = {}) {
         plan.subtitle ? h('label', { class: 'vs-check-row' },
           h('input', { type: 'checkbox', checked: plan.burnCaptions !== false, onchange: e => patch({ op: 'settings', burnCaptions: e.target.checked }) }),
           h('span', { text: '导出时烧录硬字幕' })
-        ) : null
+        ) : null,
+        plan.subtitle && plan.burnCaptions !== false ? wrap('荧光字幕动效', choose([
+          ['none', '默认静态字幕'],
+          ['neon_highlight', '荧光逐词高亮'],
+          ['box_pop', '胶囊弹窗逐词'],
+          ['clean_karaoke', '清爽卡拉 OK'],
+          ['minimal_bar', '极简底部细条']
+        ], plan.captionStyle?.preset ?? 'none', preset => patch({ op: 'settings', captionStyle: preset === 'none' ? null : { ...(plan.captionStyle ?? {}), preset } }))) : null
       ));
     } else if (rightTab === 'versions') {
       const reviewed = outputs.map(o => {

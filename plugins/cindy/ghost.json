@@ -1131,7 +1131,7 @@
           },
           "webMotion": {
             "type": "object",
-            "description": "{template,title?,subtitle?,lines?,html?,theme?,duration?}"
+            "description": "{template,title?,subtitle?,badge?,kicker?,lines?,beats?,metrics?,highlight?,assetId?,html?,theme?,duration?,engine?,mode?}"
           },
           "inspect": {
             "type": "boolean"

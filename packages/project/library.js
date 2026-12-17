@@ -9,7 +9,8 @@ export const LIBRARY_CATEGORIES = {
   bgm: '配乐',
   voice: '音色样本',
   reference: '参考图/视频',
-  style: '画风基准'
+  style: '画风基准',
+  blueprint: '节奏蓝图'
 };
 
 const MEDIA_EXTS = new Map([

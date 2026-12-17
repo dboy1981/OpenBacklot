@@ -192,7 +192,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
 
   const engines = createLocalEngines();
   const avatars = createAvatarStudio({home:workspace.home,handle});
-  const edits=createEditStudio(handle,{routing,resolveReview:p=>resolveFor(p,'review'),notify:()=>runner?.wake?.()});
+  const edits=createEditStudio(handle,{home:workspace.home,routing,resolveReview:p=>resolveFor(p,'review'),notify:()=>runner?.wake?.()});
   const oralEditor = createOralEditor({ handle });
   const store = createProjectStore({
     busyEditing: id => edits.busy(id) || oralEditor.busy(id) || avatars.busy(id),

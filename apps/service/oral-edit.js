@@ -17,7 +17,7 @@ const hash = data => createHash('sha256').update(JSON.stringify(data)).digest('h
 const round = n => Math.round(n * 1000) / 1000;
 const isObject = x => x && typeof x === 'object' && !Array.isArray(x);
 const sessionPattern = /^[a-f0-9]{32}$/;
-const directions = ['options', 'remove', 'protect', 'overlays'];
+const directions = ['options', 'remove', 'protect', 'overlays', 'captionStyle', 'callouts'];
 const modes = {
   analyze: ['sources', 'images', 'language', 'asr', ...directions],
   read: ['section', 'sourceId', 'offset', 'limit'], sample: ['sourceId', 'start', 'end', 'offset'],
@@ -174,6 +174,15 @@ function revise(draft, spec) {
     if (key === 'options') {
       need(isObject(spec.options), 'options 须为对象');
       draft.edits.options = { ...draft.edits.options, ...spec.options };
+    } else if (key === 'captionStyle') {
+      if (spec.captionStyle === null) delete draft.edits.captionStyle;
+      else {
+        need(isObject(spec.captionStyle), 'captionStyle 须为对象或 null');
+        draft.edits.captionStyle = structuredClone(spec.captionStyle);
+      }
+    } else if (key === 'callouts') {
+      need(Array.isArray(spec.callouts) && spec.callouts.length <= 100, 'callouts 须为数组，最多 100 条');
+      draft.edits.callouts = structuredClone(spec.callouts);
     } else {
       need(Array.isArray(spec[key]) && spec[key].length <= 5000, key + ' 须为区间数组');
       draft.edits[key] = spec[key].map(r => {
@@ -217,9 +226,10 @@ function page(draft, spec) {
   if (['segments','words','silences'].includes(section)) {
     need(src, '没有该原片');
     items = src[section] ?? [];
-  } else if (['cuts','flags','keeps','overlays','captions'].includes(section)) items = draft.plan[section];
+  } else if (['cuts','flags','keeps','overlays','captions','captionWords','callouts'].includes(section)) items = draft.plan[section] ?? [];
   else if (['remove','protect'].includes(section)) items = draft.edits[section] ?? [];
   else if (section === 'manualOverlays') items = draft.edits.overlays ?? [];
+  else if (section === 'captionStyle') items = [draft.plan.captionStyle ?? { preset: 'none' }];
   else if (section === 'options') items = [draft.edits.options ?? {}];
   else if (section === 'images') items = draft.images.map(({id,name,label}) => ({ id,name,label }));
   else throw new ProjectError('INVALID', '未知口播清单 ' + section);
@@ -296,8 +306,11 @@ async function render(project, dir, draft, mode, caller, job) {
     signal.throwIfAborted();
     const record = await project.media.addMediaFile(episodeSlot(episode, mode), output, { signal,
       kind: 'video', ext: 'mp4', mime: 'video/mp4', source: 'render', actor: caller.actor,
-      inputs: { mode, duration: result.duration, subtitles: Boolean(result.subtitlePath), subtitleMode: result.subtitlePath ? 'soft_srt' : 'none',
-        oralCut: { sessionId, revision, cuts: plan.cuts.length, overlays: plan.overlays.length },
+      inputs: { mode, duration: result.duration, subtitles: Boolean(result.subtitlePath),
+        subtitleMode: result.captionOverlay ? (result.subtitlePath ? 'burned_motion+soft_srt' : 'burned_motion') : (result.subtitlePath ? 'soft_srt' : 'none'),
+        oralCut: { sessionId, revision, cuts: plan.cuts.length, overlays: plan.overlays.length,
+          ...(plan.captionStyle?.preset && { captionPreset: plan.captionStyle.preset }),
+          ...(plan.callouts?.length && { callouts: plan.callouts.length }) },
         manifestDigest: hash([sessionId, revision, mode, plan]) },
       sidecar: result.subtitlePath ? { ext: 'srt', bytes: fs.readFileSync(result.subtitlePath) } : null
     });
@@ -327,6 +340,9 @@ function receipt(project, draft, job, mode) {
   return { ...out, raw, duration: plan.duration, removed: round(raw - plan.duration),
     sources: draft.sources.map(({id,duration,engine,segments}) => ({ id, duration, engine, lines: segments.length })),
     images: draft.images.length, cuts: plan.cuts.length, overlays: plan.overlays.length, captions: plan.captions.length,
+    ...(plan.captionStyle?.preset && { captionStyle: plan.captionStyle }),
+    ...(plan.captionWords?.length && { captionWords: plan.captionWords.length, captionWordsEstimated: Boolean(plan.captionWordsEstimated) }),
+    ...(plan.callouts?.length && { callouts: plan.callouts.length }),
     flags: plan.flags.length, firstFlags: plan.flags.slice(0, 4).map(f => ({ ...f, text: f.text?.slice(0, 100) })),
     warnings: draft.warnings.slice(0, 5),
     next: out.output ? '已生成，成片栏可预览。' : error ? '修正问题后沿用当前 revision 重新渲染，原稿仍保留。' :

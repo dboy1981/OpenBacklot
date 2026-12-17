@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MediaError, probe, run } from './tools.js';
 import { stamp } from './compose.js';
+import { applyCaptionOverlayToVideo, hasCaptionOrCalloutOverlay } from './overlay-render.js';
 
 const step = 'oral_render';
 function check(ok, message) {
@@ -126,25 +127,44 @@ export async function renderOralCut({ sources, images = [], plan, output, mode =
   const { width, height, fps } = await outputFormat(groups[0].file.path, mode, signal);
   const srt = subtitles(plan), subtitlePath = output.replace(/\.mp4$/i, '.srt');
   check(!srt || !fs.existsSync(subtitlePath), '同名字幕已存在，请使用新文件名');
+  const hasOverlay = hasCaptionOrCalloutOverlay(plan.captionStyle, plan.callouts);
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const temp = fs.mkdtempSync(path.join(path.dirname(output), '.oral-'));
+  const rawPart = path.join(temp, hasOverlay ? 'cut-base.mp4' : 'cut.mp4');
   const part = path.join(temp, 'cut.mp4'), sub = path.join(temp, 'cut.srt'), script = path.join(temp, 'graph.txt');
   try {
     fs.writeFileSync(script, buildGraph(groups, [...pictures.values()], { width, height, fps }));
     if (srt) fs.writeFileSync(sub, srt);
     const inputs = [...groups, ...pictures.values()].flatMap(({ file }) => ['-i', path.resolve(file.path)]);
     const preview = mode === 'preview';
+    const baseCrf = hasOverlay ? (preview ? '24' : '16') : (preview ? '27' : '19');
     const render = graphOption => run('ffmpeg', ['-nostdin', '-v', 'error', ...inputs, ...(srt ? ['-f', 'srt', '-i', sub] : []),
       graphOption, script, '-map', `[base${pictures.size}]`, '-map', '[voice]',
       ...(srt ? ['-map', `${groups.length + pictures.size}:s:0`, '-c:s', 'mov_text', '-disposition:s:0', 'default'] : []),
       '-c:v', 'libx264', '-r', String(fps), '-pix_fmt', 'yuv420p', '-preset', preview ? 'veryfast' : 'medium',
-      '-crf', preview ? '27' : '19', '-c:a', 'aac', '-b:a', preview ? '128k' : '192k', '-movflags', '+faststart', part], { step, signal });
+      '-crf', baseCrf, '-c:a', 'aac', '-b:a', preview ? '128k' : '192k', '-movflags', '+faststart', rawPart], { step, signal });
     try {
       await render('-/filter_complex');
     } catch (error) {
       // Older FFmpeg builds predate the option-file syntax. Retry only a parser rejection.
       if (!error.message.includes("Unrecognized option '/filter_complex'")) throw error;
       await render('-filter_complex_script');
+    }
+    if (hasOverlay) {
+      await applyCaptionOverlayToVideo({
+        input: rawPart,
+        output: part,
+        width,
+        height,
+        fps,
+        duration: plan.duration,
+        captionStyle: plan.captionStyle ?? null,
+        words: plan.captionWords ?? [],
+        callouts: plan.callouts ?? [],
+        crf: preview ? 26 : 19,
+        preset: preview ? 'veryfast' : 'medium',
+        signal
+      });
     }
     const { video, audio, duration, subtitles: tracks } = await probe(part, { step, signal });
     const tolerance = 1 / fps + 0.025;
@@ -157,6 +177,6 @@ export async function renderOralCut({ sources, images = [], plan, output, mode =
     if (srt) fs.linkSync(sub, subtitlePath);
     try { fs.linkSync(part, output); }
     catch (error) { if (srt) fs.rmSync(subtitlePath, { force: true }); throw error; }
-    return { duration, width, height, ...(srt && { subtitlePath }) };
+    return { duration, width, height, ...(srt && { subtitlePath }), ...(hasOverlay && { captionOverlay: true }) };
   } finally { fs.rmSync(temp, { recursive: true, force: true }); }
 }

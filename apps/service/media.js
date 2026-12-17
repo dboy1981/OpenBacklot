@@ -2176,26 +2176,47 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
       if (template === 'custom_html') {
         need(typeof input.html === 'string' && input.html.trim().length > 0 && input.html.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
       }
-      const duration = Math.min(15, Math.max(1, Number(input.duration ?? shot.duration ?? 3) || 3));
+      const duration = Math.min(30, Math.max(1, Number(input.duration ?? shot.duration ?? 3) || 3));
       const aspectRatio = input.aspectRatio || project.policy?.('planDefaults')?.aspectRatio || 'portrait';
+      const inlineAssets = {};
+      if (input.assetId) {
+        const ref = project.media.getMedia(String(input.assetId));
+        need(ref?.kind === 'image', '动效引用的 assetId 须为本作品中的图片素材');
+        const abs = path.join(project.root, ref.file);
+        const st = fs.lstatSync(abs, { throwIfNoEntry: false });
+        need(st?.isFile() && st.size > 0 && st.size <= 8 * 1024 * 1024, '动效引用图片不存在或超过 8 MiB');
+        inlineAssets.primary = `data:${ref.mime || 'image/png'};base64,${fs.readFileSync(abs).toString('base64')}`;
+      }
       const staging = path.join(project.root, '.openbacklot/staging', 'wm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
       fs.mkdirSync(staging, { recursive: true });
       const outFile = path.join(staging, 'motion.mp4');
+      const previewSheet = template === 'custom_html'
+        ? path.join(project.root, '.openbacklot/cache', `wm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.png`)
+        : null;
       try {
         const rendered = await renderWebMotionVideo({
           spec: {
             template,
             title: input.title ?? shot.line ?? shot.action ?? `第 ${shot.seq} 镜`,
             subtitle: input.subtitle ?? '',
+            badge: input.badge,
+            kicker: input.kicker,
+            anchor: input.anchor,
             lines: input.lines,
+            beats: input.beats,
+            metrics: input.metrics,
+            highlight: input.highlight,
             html: input.html,
             theme: input.theme || 'midnight',
             countdownText: input.countdownText,
             startSeconds: input.startSeconds,
+            mode: input.mode,
             duration,
             aspectRatio,
             engine: input.engine || 'auto'
           },
+          assets: inlineAssets,
+          previewSheet,
           output: outFile
         });
         const bytes = fs.readFileSync(outFile);
@@ -2211,7 +2232,8 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
             template,
             theme: input.theme || 'midnight',
             engine: rendered.engine,
-            duration: rendered.duration
+            duration: rendered.duration,
+            ...(rendered.checkSheet && { checkSheet: path.relative(project.root, rendered.checkSheet) })
           }
         };
         const out = project.media.addMedia(slot, bytes, {
@@ -2234,6 +2256,8 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
           media: own ? project.media.getMedia(out.id) : out,
           duplicate: out.duplicate,
           autoApproved: !!own,
+          ...(rendered.checkSheet && { checkSheet: rendered.checkSheet }),
+          ...(rendered.blockedRequests?.length && { blockedRequests: rendered.blockedRequests }),
           next: own ? '网页代码镜头已渲染并自动采纳。' : '网页代码镜头已渲染为候选，可在工作台预览或采纳。'
         };
       } finally {

@@ -18,3 +18,12 @@
     - 参考片和抽出的画面进不了素材库，也挂不到短剧镜头上；成片只用本作品自己的素材，参考片与本剧要求冲突时服从本剧。`material.videos` 为 0 表示本作品还没有可用原片。
     - `{op:"reference",id}` 读回已存的观察，原文件不在或断网时也能用；省略 path 和 id 列出全部。分享链接不会联网读取，先让用户下载到本机；超过 10 分钟的片子先截取要学的一段。用户改主意要直接剪它时，用 `{op:"reference",id,release:true}` 取消登记后再 import。
     - 这一条在短剧作品里同样可用：`compose_episode(action="edit",projectId,episode,cutPlan={op:"reference",…})`，其他剪辑操作仍只限纯剪辑项目。
+8. **纯剪辑荧光逐词字幕与要点弹卡**。在 `patch` 的 `settings` 中可设 `captionStyle:{preset:"neon_highlight"|"box_pop"|"clean_karaoke"|"minimal_bar", position?, accentColor?, maxCharsPerLine?, emphasisWords?}`（设为 `null` 恢复静态字幕）和 `callouts:[{start,end,kind,title,body?,items?,anchor?,theme?}]`（成片秒数）。启用荧光字幕时会自动跳过传统 ASS 硬烧避免双字幕重叠。
+9. **逐帧代码动效镜头与透明叠层（Web Motion）**。支持内置 8 套母版（`title_card`、`chapter_card`、`kinetic_title`、`feature_showcase`、`metric_counter`、`chat_bubble`、`countdown`、`lower_third_callout`）以及离线沙箱的 `custom_html`（支持确定性 `window.__obRender(t, meta)` 或标准 CSS `@keyframes`，禁外网与越权路径，渲染后自动输出 3 帧联看图 `checkSheet` 供自检）。
+    - 纯剪辑独立片段：`{op:"motion",action:"add"|"update"|"remove",placement:"clip",template:"kinetic_title",theme:"apple_light",title:"…",subtitle?:"…",beats?:[0.2,1.0],assetId?:"本作品图片ID",duration:3,to?:1}`（可撤销）。
+    - 纯剪辑透明叠层：`{op:"motion",action:"add"|"update"|"remove",placement:"overlay",template:"lower_third_callout"|"custom_html",start:2,end:5,title:"…",subtitle?:"…"}`，合成时透明叠在底片之上。
+    - 短剧单镜：`attach_media(use="video",projectId,episode,shot,webMotion:{template,title,subtitle?,lines?,beats?,metrics?,highlight?,assetId?,html?,theme?,duration?})`。
+10. **参考片节奏蓝图（Blueprint.md）与本地蓝图库**（纯剪辑与短剧通用，通过 `cutPlan={op:"blueprint",…}`）。蓝图只存抽象时长、段落角色、声画落点与动效槽位，不含原片画面。
+    - `{op:"blueprint",action:"list",category?:"launch"|"oral"|"trailer"|"qa"|"recap"|"custom"}` 列出内置 5 套母版、全局用户库（`~/.openbacklot/library/blueprints`）和本作品快照。`{op:"blueprint",action:"read",id}` 读回完整结构与 Markdown。
+    - `{op:"blueprint",action:"from_reference",referenceId,id?,name?,save?:false,scope?:"project"|"library"}` 把已登记参考片的切点与声画观察转成蓝图草案；Agent 结合抽帧补全 role/carrier/template 后用 `{op:"blueprint",action:"save",scope:"project"|"library",markdown|blueprint}` 校验保存。
+    - `{op:"blueprint",action:"apply",id,bindings?:{槽位名:素材ID或文案对象}}`：纯剪辑项目自动生成带实拍/动效镜/占位卡、荧光字幕与弹卡的时间线骨架（一次原子提交，可撤销）；短剧/口播项目保存作品快照并返回 `storyboardConstraints` 与 `oralPreset`。
