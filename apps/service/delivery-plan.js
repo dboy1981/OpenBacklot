@@ -124,9 +124,10 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
     const firstFrame = !video.selected && needsFirstFrame ? cutSlot(project, episode, shot, 'first_frame', plan) : { selected: true };
     const lastFrame = !video.selected && needsLastFrame && frameOrder !== 'first_only' ? cutSlot(project, episode, shot, 'last_frame', plan) : { selected: true };
     const needsVoice = plan.spec.voiceMode === 'local' && shot.line?.trim() && !voice.selected;
+    const isMotionShot = shot.code_template === 'motion';
     const step = { seq: row.seq, key: 'shot:' + row.id, kind: 'shot', label: '第 ' + row.seq + ' 镜', orders: row.planOrders,
       budget: row.budget, state: video.selected && !needsVoice ? 'done' : 'pending', video: video.selected?.id, videoBasis: video.basis,
-      voice: voice.selected?.id, voiceBasis: voice.basis };
+      voice: voice.selected?.id, voiceBasis: voice.basis, ...(isMotionShot && { route: 'web_motion' }) };
     if (comic) step.pendingImages = Number(!firstFrame.selected) + Number(!lastFrame.selected);
     view.steps.push(step);
     if (step.state === 'done' || (awaitingSample && (sampleTake || shot.id !== sample.id))) continue;
@@ -191,6 +192,15 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
     } else if (row.latestCandidate?.submitted && row.latestReview?.outcome === 'fail') {
       work = { blocked: { kind: 'blocked', reason: 'waiting_author', mediaId: row.latestCandidate.id,
         message: step.label + '这一版审片未过但已送审，等你定夺：采纳就用它，退回再重拍' } };
+    } else if (isMotionShot) {
+      const failId = video.failed?.id ?? '0';
+      const key = `web_motion:${plan.id}:${shot.id}:${shotHash}:${failId}`;
+      const args = { planId: plan.id, episode, shot: shot.id, use: 'video',
+        webMotion: { ...(video.failed?.source === 'web-motion' ? { basedOnMediaId: video.failed.id } : { template: 'custom_html' }),
+          duration: Number(shot.duration) || 3, mode: 'final' } };
+      work = { action: 'web_motion', key, tool: 'attach_media', use: 'video', args, feedback: video.failed ?? null,
+        instruction: '本镜为代码动效镜（code_template="motion"），不占视频额度也无需首帧。请按分镜内容调用 attach_media(use="video", webMotion={...})，选用内置母版或编写离线 custom_html（可传 assets 注入本作品多张图片；先用 mode="preview" 查看联看图与 diagnostics，确认后再出 mode="final" 或传 basedOnMediaId 微调），交回后按原流程审片。' };
+      if (visualLockPending) { hasVisualLockVideoShot = true; continue; }
     } else if (route?.frameId && !video.failed && matchingAnimatic && animaticAccepted) {
       const key = ['comic', plan.id, boardRev, shot.id, route.frameId, route.voiceId, matchingAnimatic.id].join(':');
       const args = { planId: plan.id, episode, shot: shot.id, use: 'video', operationId: 'comic-' + fingerprint(key),

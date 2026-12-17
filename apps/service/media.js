@@ -40,6 +40,7 @@ import { recommendModelRoute } from '../../packages/production/model-routing-mat
 import { classifySingleShotTier } from '../../packages/production/shot-tier-compiler.js';
 import { syncPromptImageTags, stripPromptImageTags, videoRequestText, withoutSubmissionMark } from '../../packages/production/shot-prompt-template.js';
 import { renderWebMotion as renderWebMotionVideo, WEB_MOTION_TEMPLATES } from '../../packages/media/web-motion.js';
+import { normalizeAssetRefs } from './edit-motion.js';
 import { renderStatic25D } from '../../packages/media/static-25d.js';
 import { remuxSubtitles } from '../../packages/media/compose.js';
 import { createPilotTrimmer, pilotCommit } from './pilot-trim.js';
@@ -56,7 +57,63 @@ import { buildCharacterRefs, createPortraitAssetCache, enrichGateShots, extractT
 const need = (ok, message, details) => { if (!ok) throw new ProjectError('INVALID', message, details); };
 const userOnly = (caller, what) => { if (!caller?.canApprove) throw new ProjectError('FORBIDDEN', `只有本机用户可以在工作台${what}`); };
 const USE_CAPABILITY = { first_frame: 'image', last_frame: 'image', video: 'video', voice: 'voice', portrait: 'image', sheet: 'image', voice_sample: 'voice' };
-const USE_LABEL = { first_frame: '首帧', last_frame: '尾帧', video: '镜头视频', voice: '配音', portrait: '定妆照', sheet: '多视图', voice_sample: '声音样本' };
+const USE_LABEL = { first_frame: '首帧', last_frame: '尾帧', video: '镜头视频', voice: '配音', motion_overlay: '动效层', portrait: '定妆照', sheet: '多视图', voice_sample: '声音样本' };
+const MAX_MOTION_ASSET_BYTES = 8 * 1024 * 1024;
+const MAX_MOTION_TOTAL_BYTES = 24 * 1024 * 1024;
+const MOTION_SOURCE_REF_RE = /^\.openbacklot\/motion-sources\/[a-f0-9]{16,64}\.json$/;
+
+function saveMotionSource(project, payload) {
+  const dir = path.join(project.root, '.openbacklot/motion-sources');
+  fs.mkdirSync(dir, { recursive: true });
+  const raw = JSON.stringify(payload);
+  const digest = createHash('sha256').update(raw).digest('hex').slice(0, 24);
+  const rel = `.openbacklot/motion-sources/${digest}.json`;
+  const abs = path.join(project.root, rel);
+  if (!fs.existsSync(abs)) {
+    const tmp = `${abs}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
+    fs.writeFileSync(tmp, raw, 'utf8');
+    fs.renameSync(tmp, abs);
+  }
+  return rel;
+}
+
+function loadMotionSource(project, sourceRef) {
+  if (typeof sourceRef !== 'string' || !MOTION_SOURCE_REF_RE.test(sourceRef)) return null;
+  const root = path.resolve(project.root);
+  const abs = path.resolve(root, sourceRef);
+  if (!abs.startsWith(root + path.sep)) return null;
+  try {
+    const data = JSON.parse(fs.readFileSync(abs, 'utf8'));
+    return data && typeof data === 'object' ? data : null;
+  } catch {
+    return null;
+  }
+}
+
+function readMotionSourceOfMedia(project, mediaObj) {
+  const wm = mediaObj?.inputs?.webMotion;
+  if (!wm || typeof wm !== 'object') return null;
+  const stored = loadMotionSource(project, wm.sourceRef);
+  const spec = stored?.spec ?? wm.spec ?? {
+    template: wm.template,
+    theme: wm.theme,
+    duration: wm.duration,
+    ...(wm.aspectRatio && { aspectRatio: wm.aspectRatio }),
+    ...(wm.mode && { mode: wm.mode }),
+    ...(wm.start != null && { start: wm.start }),
+    ...(wm.assets && { assets: wm.assets })
+  };
+  const slot = parseSlot(mediaObj.slot);
+  return {
+    mediaId: mediaObj.id,
+    use: slot?.use ?? 'video',
+    number: mediaObj.number,
+    state: mediaObj.state,
+    sourceRef: wm.sourceRef ?? null,
+    spec,
+    ...(stored?.html != null ? { html: stored.html } : {})
+  };
+}
 const ASSET_USES = ['portrait', 'sheet', 'voice_sample'];
 const MAX_BYTES = { image: 50 * 1024 ** 2, audio: 200 * 1024 ** 2, video: 2 * 1024 ** 3 };
 
@@ -935,14 +992,15 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
     const firstFrameRequired = shotNeedsFirstFrame(project, shot);
     const tailFrameRequired = shotNeedsTailFrame(project, shot);
     const getAssets = createPortraitAssetCache(project);
-    for (const use of ['first_frame', 'last_frame', 'video', 'voice']) {
-      const st = slotStatus(project, shotSlot(episode, shot.id, use), routes[USE_CAPABILITY[use]]);
+    for (const use of ['first_frame', 'last_frame', 'video', 'voice', 'motion_overlay']) {
+      const st = slotStatus(project, shotSlot(episode, shot.id, use), USE_CAPABILITY[use] ? routes[USE_CAPABILITY[use]] : null);
       for (const v of st.versions) v.current = v.inputs?.fingerprint ? versionMatchesShot(project, shot, v, getAssets) : null;
       if (use === 'first_frame' && !firstFrameRequired && !['provider_unknown', 'in_progress', 'stale_reserved'].includes(st.waiting?.reason)) st.waiting = null;
       if (use === 'last_frame') {
         if (!tailFrameRequired && !st.versions.length && !st.generations.length) continue;
         if (!tailFrameRequired && !['provider_unknown', 'in_progress', 'stale_reserved'].includes(st.waiting?.reason)) st.waiting = null;
       }
+      if (use === 'motion_overlay' && !st.versions.length && !st.generations.length) continue;
       uses[use] = st;
     }
     return { id: shot.id, seq: shot.seq, folder: shotFolder(episode, shot.id), shotOptions: options,
@@ -1016,8 +1074,30 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
       const missing = missingReferences(shot, assetMap, project, allowPassedRefs);
       const textFallback = missingRefFallbackAllowed(project);
       const preparation = missing.length && !textFallback ? referencePrep(project, target, missing[0], caller) : null;
+      const resolveShotMotionSource = () => {
+        if (input.includeMotionSource !== true && !input.motionMediaId) return null;
+        if (input.motionMediaId) {
+          const m = project.media.getMedia(String(input.motionMediaId));
+          const at = parseSlot(m.slot);
+          need(at?.scope === 'shot' && at.episode === episode && at.shotId === shot.id, '指定的 motionMediaId 不属于当前镜头');
+          return readMotionSourceOfMedia(project, m);
+        }
+        for (const u of ['video', 'motion_overlay']) {
+          const slot = view.uses[u];
+          if (!slot?.versions?.length) continue;
+          const picked = (slot.accepted && slot.versions.find(v => v.id === slot.accepted && v.source === 'web-motion'))
+            || slot.versions.slice().reverse().find(v => v.source === 'web-motion');
+          if (picked) {
+            const src = readMotionSourceOfMedia(project, picked);
+            if (src) return src;
+          }
+        }
+        return null;
+      };
+      const webMotionSource = resolveShotMotionSource();
       const shotState = { ...view, shot, preparation, firstFrameRequired: shotNeedsFirstFrame(project, shot),
         missingReferences: missing.map(({ name, label }) => ({ name, label })),
+        ...(webMotionSource && { webMotionSource }),
         previz: { still: previzRef(project, episode, shot, 'previz_still', previzPrint(shot)),
           video: previzRef(project, episode, shot, 'previz_video', previzPrint(shot)), kit: previzKit(input.includePrevizKit === true) } };
       if (input.packet === true) {
@@ -1068,7 +1148,7 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
             : { ok: false, code: routes[k].code, reason: routes[k].reason }])
         );
         const slimShot = {};
-        for (const k of ['id', 'seq', 'duration', 'scene', 'characters', 'framing', 'camera', 'action', 'line', 'speaker', 'speech_mode', 'scene_view', 'first_frame_source', 'image_prompt', 'video_prompt', 'story_evidence', 'emotion', 'micro_acting', 'end_state']) {
+        for (const k of ['id', 'seq', 'duration', 'scene', 'characters', 'framing', 'camera', 'action', 'line', 'speaker', 'speech_mode', 'scene_view', 'code_template', 'first_frame_source', 'image_prompt', 'video_prompt', 'story_evidence', 'emotion', 'micro_acting', 'end_state']) {
           if (shot[k] !== undefined && shot[k] !== null && shot[k] !== '' && !(Array.isArray(shot[k]) && shot[k].length === 0)) {
             slimShot[k] = shot[k];
           }
@@ -1172,6 +1252,7 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
           ...(splicePreview && { splicePreview }),
           ...(trimPreview && { trimPreview }),
           ...(input.includePrevizKit === true && { previz: shotState.previz }),
+          ...(webMotionSource && { webMotionSource }),
           projectId: project.manifest.projectId,
           episode,
           storyboardRevision: board.revision,
@@ -1734,11 +1815,12 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
         const bound = project.media.bindPreviz(slot,id,print,legend,input.expectedPreviz,input.operationId,caller?.actor);
         return {projectId:input.projectId,episode,shot:shot.id,previz:bound,guidance:{owner:'agent',tool:'get_shot_media',args:{projectId:input.projectId,episode,shot:shot.id,...(input.planId && {planId:input.planId})},message:'读回本镜白模和依赖，构图确认后再准备生成。'}};
       }
-      if (input.webMotion && typeof input.webMotion === 'object' && input.use === 'video') {
+      if (input.webMotion && typeof input.webMotion === 'object' && (!input.use || input.use === 'video' || input.use === 'motion_overlay')) {
         return this.renderWebMotion({
           projectId: input.projectId,
           episode: input.episode,
           shot: input.shot,
+          use: input.use || 'video',
           planId: input.planId,
           operationId: input.operationId,
           ...input.webMotion
@@ -2171,58 +2253,116 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
       const episode = episodeOf(input);
       const board = storyboard(project, episode, input.planId);
       const shot = findShot(board, input.shot);
-      const template = input.template || 'title_card';
+      const use = input.use === 'motion_overlay' ? 'motion_overlay' : 'video';
+      const isOverlay = use === 'motion_overlay';
+
+      // Allow partial overrides based on a previously rendered web-motion candidate/accepted version.
+      let baseSpec = null;
+      let baseHtml = null;
+      const basedOnMediaId = typeof input.basedOnMediaId === 'string' && input.basedOnMediaId.trim() ? input.basedOnMediaId.trim() : null;
+      if (basedOnMediaId) {
+        const prev = project.media.getMedia(basedOnMediaId);
+        need(prev?.source === 'web-motion', 'basedOnMediaId 须为本作品中由 web-motion 生成的素材');
+        const prevSrc = readMotionSourceOfMedia(project, prev);
+        need(prevSrc, '未找到该版本保存的动效源码或参数');
+        baseSpec = prevSrc.spec || {};
+        baseHtml = prevSrc.html ?? null;
+      }
+
+      const merged = { ...(baseSpec || {}), ...input };
+      if (input.assetId && !input.assets && baseSpec?.assets) {
+        merged.assets = { ...baseSpec.assets, primary: String(input.assetId) };
+      }
+      if (merged.html === undefined && baseHtml != null) merged.html = baseHtml;
+      const template = merged.template || (isOverlay ? 'lower_third_callout' : 'title_card');
       need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / '));
       if (template === 'custom_html') {
-        need(typeof input.html === 'string' && input.html.trim().length > 0 && input.html.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
+        need(typeof merged.html === 'string' && merged.html.trim().length > 0 && merged.html.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
       }
-      const duration = Math.min(30, Math.max(1, Number(input.duration ?? shot.duration ?? 3) || 3));
-      const aspectRatio = input.aspectRatio || project.policy?.('planDefaults')?.aspectRatio || 'portrait';
+      const start = isOverlay ? Math.max(0, Math.min(30, Number(merged.start ?? 0) || 0)) : 0;
+      const defaultDur = isOverlay ? Math.max(1, (Number(shot.duration) || 3) - start) : (Number(shot.duration) || 3);
+      const duration = Math.min(30, Math.max(1, Number(merged.duration ?? defaultDur) || 3));
+      const aspectRatio = merged.aspectRatio || project.policy?.('planDefaults')?.aspectRatio || 'portrait';
+      const mode = merged.mode === 'preview' ? 'preview' : 'final';
+      const previewFrames = merged.previewFrames != null ? Math.max(1, Math.min(8, Math.round(Number(merged.previewFrames) || 5))) : 5;
+      const requestedEngine = isOverlay && merged.engine === 'builtin' ? 'chrome' : (merged.engine || 'auto');
+
+      const assetRefs = normalizeAssetRefs(merged.assetId, merged.assets);
       const inlineAssets = {};
-      if (input.assetId) {
-        const ref = project.media.getMedia(String(input.assetId));
-        need(ref?.kind === 'image', '动效引用的 assetId 须为本作品中的图片素材');
-        const abs = path.join(project.root, ref.file);
-        const st = fs.lstatSync(abs, { throwIfNoEntry: false });
-        need(st?.isFile() && st.size > 0 && st.size <= 8 * 1024 * 1024, '动效引用图片不存在或超过 8 MiB');
-        inlineAssets.primary = `data:${ref.mime || 'image/png'};base64,${fs.readFileSync(abs).toString('base64')}`;
+      if (assetRefs) {
+        let totalBytes = 0;
+        const dataById = new Map();
+        for (const [key, refId] of Object.entries(assetRefs)) {
+          if (dataById.has(refId)) {
+            inlineAssets[key] = dataById.get(refId);
+            continue;
+          }
+          const ref = project.media.getMedia(String(refId));
+          need(ref?.kind === 'image', `动效引用的图片素材无效（${key}: ${refId}）`);
+          const abs = path.join(project.root, ref.file);
+          const st = fs.lstatSync(abs, { throwIfNoEntry: false });
+          need(st?.isFile() && st.size > 0 && st.size <= MAX_MOTION_ASSET_BYTES, '动效引用图片不存在或超过 8 MiB');
+          totalBytes += st.size;
+          need(totalBytes <= MAX_MOTION_TOTAL_BYTES, '动效引用图片总大小不能超过 24 MiB');
+          const uri = `data:${ref.mime || 'image/png'};base64,${fs.readFileSync(abs).toString('base64')}`;
+          dataById.set(refId, uri);
+          inlineAssets[key] = uri;
+        }
       }
+
+      const specToSave = {
+        template,
+        title: merged.title ?? shot.line ?? shot.action ?? `第 ${shot.seq} 镜`,
+        subtitle: merged.subtitle ?? '',
+        ...(merged.badge !== undefined && { badge: merged.badge }),
+        ...(merged.kicker !== undefined && { kicker: merged.kicker }),
+        ...(merged.anchor !== undefined && { anchor: merged.anchor }),
+        ...(merged.lines !== undefined && { lines: merged.lines }),
+        ...(merged.beats !== undefined && { beats: merged.beats }),
+        ...(merged.metrics !== undefined && { metrics: merged.metrics }),
+        ...(merged.highlight !== undefined && { highlight: merged.highlight }),
+        theme: merged.theme || 'midnight',
+        ...(merged.countdownText !== undefined && { countdownText: merged.countdownText }),
+        ...(merged.startSeconds !== undefined && { startSeconds: merged.startSeconds }),
+        ...(assetRefs && { assets: assetRefs }),
+        ...(isOverlay && { start, transparent: true }),
+        mode,
+        duration,
+        aspectRatio,
+        ...(merged.fps != null && { fps: Number(merged.fps) }),
+        previewFrames,
+        engine: requestedEngine
+      };
+
       const staging = path.join(project.root, '.openbacklot/staging', 'wm-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
       fs.mkdirSync(staging, { recursive: true });
-      const outFile = path.join(staging, 'motion.mp4');
-      const previewSheet = template === 'custom_html'
+      const outExt = isOverlay ? 'mov' : 'mp4';
+      const outMime = isOverlay ? 'video/quicktime' : 'video/mp4';
+      const outFile = path.join(staging, `motion.${outExt}`);
+      const wantSheet = template === 'custom_html' || mode === 'preview' || merged.checkSheet === true;
+      const previewSheet = wantSheet
         ? path.join(project.root, '.openbacklot/cache', `wm-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.png`)
         : null;
       try {
         const rendered = await renderWebMotionVideo({
           spec: {
-            template,
-            title: input.title ?? shot.line ?? shot.action ?? `第 ${shot.seq} 镜`,
-            subtitle: input.subtitle ?? '',
-            badge: input.badge,
-            kicker: input.kicker,
-            anchor: input.anchor,
-            lines: input.lines,
-            beats: input.beats,
-            metrics: input.metrics,
-            highlight: input.highlight,
-            html: input.html,
-            theme: input.theme || 'midnight',
-            countdownText: input.countdownText,
-            startSeconds: input.startSeconds,
-            mode: input.mode,
-            duration,
-            aspectRatio,
-            engine: input.engine || 'auto'
+            ...specToSave,
+            ...(template === 'custom_html' ? { html: merged.html } : {}),
+            transparent: isOverlay
           },
           assets: inlineAssets,
           previewSheet,
           output: outFile
         });
+        const sourceRef = saveMotionSource(project, {
+          spec: specToSave,
+          ...(template === 'custom_html' ? { html: merged.html } : {})
+        });
         const bytes = fs.readFileSync(outFile);
-        const slot = shotSlot(episode, shot.id, 'video');
+        const slot = shotSlot(episode, shot.id, use);
         const inputs = {
-          use: 'video',
+          use,
+          ...(input.planId && { planId: input.planId }),
           storyboardRevision: board.revision,
           shotId: shot.id,
           seq: shot.seq,
@@ -2230,20 +2370,27 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
           shotInputs: shotInputs(shot),
           webMotion: {
             template,
-            theme: input.theme || 'midnight',
+            theme: specToSave.theme,
             engine: rendered.engine,
+            mode,
             duration: rendered.duration,
-            ...(rendered.checkSheet && { checkSheet: path.relative(project.root, rendered.checkSheet) })
+            aspectRatio,
+            ...(isOverlay && { transparent: true, start }),
+            ...(assetRefs && { assets: assetRefs }),
+            ...(basedOnMediaId && { basedOnMediaId }),
+            sourceRef,
+            ...(rendered.checkSheet && { checkSheet: path.relative(project.root, rendered.checkSheet) }),
+            ...(rendered.diagnostics && { diagnostics: rendered.diagnostics })
           }
         };
         const out = project.media.addMedia(slot, bytes, {
           kind: 'video',
-          ext: 'mp4',
-          mime: 'video/mp4',
+          ext: outExt,
+          mime: outMime,
           source: 'web-motion',
           actor: caller?.actor ?? 'user:web',
           inputs,
-          origin: `web-motion:${template}:${rendered.engine}`,
+          origin: `web-motion:${use}:${template}:${rendered.engine}`,
           operationId: input.operationId
         });
         const own = caller?.kind === 'user' && caller.canApprove && !out.duplicate && adoptOwn(project, out, caller.actor);
@@ -2252,13 +2399,21 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
           episode,
           shot: shot.id,
           seq: shot.seq,
+          use,
           engine: rendered.engine,
+          mode,
+          ...(isOverlay && { motionOverlay: true, start, duration: rendered.duration }),
+          ...(basedOnMediaId && { basedOnMediaId }),
+          sourceRef,
           media: own ? project.media.getMedia(out.id) : out,
           duplicate: out.duplicate,
           autoApproved: !!own,
-          ...(rendered.checkSheet && { checkSheet: rendered.checkSheet }),
+          ...(rendered.checkSheet && { checkSheet: rendered.checkSheet, checkSheetFrames: rendered.checkSheetFrames }),
+          ...(rendered.diagnostics && { diagnostics: rendered.diagnostics }),
           ...(rendered.blockedRequests?.length && { blockedRequests: rendered.blockedRequests }),
-          next: own ? '网页代码镜头已渲染并自动采纳。' : '网页代码镜头已渲染为候选，可在工作台预览或采纳。'
+          next: isOverlay
+            ? (own ? '镜头透明动效叠层已渲染并自动采纳，合成该集时将自动叠在镜头画面上。' : '镜头透明动效叠层已渲染为候选，可在工作台预览或采纳；合成预览会自动叠加。')
+            : (own ? '网页代码镜头已渲染并自动采纳。' : '网页代码镜头已渲染为候选，可在工作台预览或采纳；微调可传 basedOnMediaId 复用本次源码。')
         };
       } finally {
         fs.rmSync(staging, { recursive: true, force: true });

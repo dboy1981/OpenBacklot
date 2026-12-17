@@ -831,6 +831,12 @@
           },
           "includePrevizSource": {
             "type": "boolean"
+          },
+          "includeMotionSource": {
+            "type": "boolean"
+          },
+          "motionMediaId": {
+            "type": "string"
           }
         },
         "required": [
@@ -1080,7 +1086,8 @@
               "sheet",
               "voice_sample",
               "previz_still",
-              "previz_video"
+              "previz_video",
+              "motion_overlay"
             ]
           },
           "legend": {
@@ -1131,7 +1138,7 @@
           },
           "webMotion": {
             "type": "object",
-            "description": "{template,title?,subtitle?,badge?,kicker?,lines?,beats?,metrics?,highlight?,assetId?,html?,theme?,duration?,engine?,mode?}"
+            "description": "{template?,title?,subtitle?,badge?,kicker?,lines?,beats?,metrics?,highlight?,assetId?,assets?,html?,theme?,duration?,start?,engine?,mode?,previewFrames?,basedOnMediaId?}"
           },
           "inspect": {
             "type": "boolean"

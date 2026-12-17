@@ -387,6 +387,12 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const frame = art ? art[idx].frame : accepted(project, shotSlot(episode, shot.id, 'first_frame'));
       const voicePick = cut && cutSlot(project, episode, shot, 'voice');
       const voice = cut ? voicePick.selected : accepted(project, shotSlot(episode, shot.id, 'voice'));
+      const overlaySlot = project.media.listSlot(shotSlot(episode, shot.id, 'motion_overlay'));
+      const motionOverlay = mode === 'preview'
+        ? (overlaySlot.versions.find(v => v.id === overlaySlot.accepted)
+          ?? overlaySlot.versions.slice().reverse().find(v => v.state !== 'rejected')
+          ?? null)
+        : accepted(project, shotSlot(episode, shot.id, 'motion_overlay'));
       if (mode === 'final' && cut?.spec.voiceMode === 'local' && shot.line?.trim() && !voice) {
         missing.push({ seq: shot.seq, id: shot.id, reason: '尚缺审片通过的配音' });
         return null;
@@ -471,6 +477,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         ...(cut ? { videoBasis: videoPick ? videoPick.basis : take?.state, voiceBasis: voicePick.basis ?? null } : {}),
         source,
         voice: voice ? { mediaId: voice.id, digest: voice.digest, number: voice.number } : null,
+        ...(motionOverlay ? { motionOverlay: { mediaId: motionOverlay.id, digest: motionOverlay.digest, number: motionOverlay.number, start: Number(motionOverlay.inputs?.webMotion?.start) || 0 } } : {}),
         ...rangeFields,
         line: subCues && !subCues.cues.length ? '' : shot.line ?? '',
         ...(animaticMotion || animaticSlate ? { camera: shot.camera ?? '', framing: shot.framing ?? '' } : {}),
@@ -618,6 +625,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     ...(grainStrength > 0 ? ['grain', grainStrength] : []),
     ...(vignette ? ['vignette'] : []),
     ...(colorMatch?.needed ? ['cm', colorMatch] : []),
+    ...(row.motionOverlay ? ['movl', row.motionOverlay.digest, row.motionOverlay.start ?? 0] : []),
     ...(preferHardware ? ['hw'] : [])
   ]).slice(0, 32);
 
@@ -636,7 +644,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         `本机找不到 ${missingTools.join(' 和 ')}。请让 OB 重新扫描本机媒体工具，仍缺少时可授权自动配置。就绪后用原素材重新合成。`,
         { step, missingTools });
       await at('check_space');
-      const inputBytes = manifest.shots.reduce((n, r) => n + [r.source.mediaId, r.voice?.mediaId].filter(Boolean)
+      const inputBytes = manifest.shots.reduce((n, r) => n + [r.source.mediaId, r.voice?.mediaId, r.motionOverlay?.mediaId].filter(Boolean)
         .reduce((m, id) => m + (project.media.getMedia(id).size ?? 0), 0), 0);
       const needed = Math.round(inputBytes * 2.5) + 30 * 1024 * 1024;
       const avail = free(project.root);
@@ -853,6 +861,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
                 grainStrength: shotGrain,
                 vignette: shotVignette,
                 colorMatch: cm,
+                motionOverlay: row.motionOverlay ? { file: project.media.mediaPath(row.motionOverlay.mediaId), start: row.motionOverlay.start ?? 0 } : null,
                 preferHardware,
                 format,
                 output: file,

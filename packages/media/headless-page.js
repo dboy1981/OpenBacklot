@@ -122,82 +122,117 @@ const ALLOWED_SCHEMES = /^(?:about:|data:|blob:)/i;
 
 // Sandboxed, strictly offline headless Chrome page session for deterministic frame-by-frame HTML/CSS/JS rendering.
 // Blocks all network and arbitrary file:// requests via CDP Fetch interception + --proxy-server=127.0.0.1:0.
+// Keeps Chrome's OS sandbox enabled by default; set OPENBACKLOT_CHROME_NO_SANDBOX=1 only in restricted containers.
 export async function pageSession(dir, { width, height, transparent = false, signal, chrome = findChrome() } = {}) {
   signal?.throwIfAborted();
   if (!chrome) throw Error('逐帧网页动效渲染需要本机 Chrome 或 Chromium');
-  let blockedRequests = [];
-  let pipeRef = null;
-  const pipe = createPipeSession({
-    chrome,
-    args: [
-      '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-extensions',
+  const openWith = async noSandbox => {
+    let blockedRequests = [];
+    let runtimeErrors = [];
+    let consoleWarnings = [];
+    let pipeRef = null;
+    const args = [
+      '--headless=new', '--disable-gpu', ...(noSandbox ? ['--no-sandbox'] : []), '--disable-extensions',
       '--disable-background-networking', '--disable-sync', '--disable-translate',
       '--hide-scrollbars', '--mute-audio',
       '--proxy-server=http://127.0.0.1:0',
       '--no-first-run', '--no-default-browser-check',
-      '--user-data-dir=' + path.join(dir, 'page'),
+      '--user-data-dir=' + path.join(dir, noSandbox ? 'page-ns' : 'page'),
       '--remote-debugging-pipe', 'about:blank'
-    ],
-    signal,
-    onEvent(method, params) {
-      if (method === 'Fetch.requestPaused' && pipeRef) {
-        const url = String(params?.request?.url ?? '');
-        if (ALLOWED_SCHEMES.test(url)) {
-          pipeRef.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
-        } else {
-          blockedRequests.push(url.slice(0, 200));
-          pipeRef.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+    ];
+    const pipe = createPipeSession({
+      chrome,
+      args,
+      signal,
+      onEvent(method, params) {
+        if (method === 'Fetch.requestPaused' && pipeRef) {
+          const url = String(params?.request?.url ?? '');
+          if (ALLOWED_SCHEMES.test(url)) {
+            pipeRef.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
+          } else {
+            if (blockedRequests.length < 30) blockedRequests.push(url.slice(0, 200));
+            pipeRef.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+          }
+        } else if (method === 'Runtime.exceptionThrown') {
+          const details = params?.exceptionDetails;
+          const text = details?.exception?.description || details?.text || '页面脚本异常';
+          if (runtimeErrors.length < 20) runtimeErrors.push(String(text).slice(0, 300));
+        } else if (method === 'Runtime.consoleAPICalled') {
+          const type = params?.type;
+          if (type === 'error' || type === 'warning') {
+            const text = (params?.args || []).map(a => a.value ?? a.description ?? a.type ?? '').filter(Boolean).join(' ').slice(0, 300);
+            if (!text) return;
+            if (type === 'error' && runtimeErrors.length < 20) runtimeErrors.push(text);
+            if (type === 'warning' && consoleWarnings.length < 20) consoleWarnings.push(text);
+          }
         }
       }
-    }
-  });
-  pipeRef = pipe;
-
-  try {
-    const { targetId } = await pipe.send('Target.createTarget', { url: 'about:blank' }, { useSession: false });
-    const { sessionId } = await pipe.send('Target.attachToTarget', { targetId, flatten: true }, { useSession: false });
-    pipe.setSessionId(sessionId);
-
-    await pipe.send('Page.enable');
-    await pipe.send('Runtime.enable');
-    await pipe.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
-    await pipe.send('Emulation.setDeviceMetricsOverride', {
-      width: Math.max(2, Math.round(width || 1080)),
-      height: Math.max(2, Math.round(height || 1920)),
-      deviceScaleFactor: 1,
-      mobile: false
     });
-    if (transparent) {
-      await pipe.send('Emulation.setDefaultBackgroundColorOverride', {
-        color: { r: 0, g: 0, b: 0, a: 0 }
-      });
-    }
-    const { frameTree } = await pipe.send('Page.getFrameTree');
-    const frameId = frameTree.frame.id;
+    pipeRef = pipe;
 
-    return {
-      close: pipe.close,
-      blockedRequests: () => [...blockedRequests],
-      async setHtml(html) {
-        blockedRequests = [];
-        await pipe.send('Page.setDocumentContent', { frameId, html });
-        await pipe.send('Runtime.evaluate', {
-          expression: '(async()=>{try{if(document.fonts&&document.fonts.ready)await document.fonts.ready}catch{};await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true})()',
-          awaitPromise: true,
-          returnByValue: true
-        }, { timeoutMs: 15000 });
-      },
-      async evaluate(expression, { awaitPromise = false, timeoutMs = 8000 } = {}) {
-        const res = await pipe.send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true }, { timeoutMs });
-        return res.result?.value;
-      },
-      async screenshot() {
-        const { data } = await pipe.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, { timeoutMs: 15000 });
-        return Buffer.from(data, 'base64');
+    try {
+      const { targetId } = await pipe.send('Target.createTarget', { url: 'about:blank' }, { useSession: false });
+      const { sessionId } = await pipe.send('Target.attachToTarget', { targetId, flatten: true }, { useSession: false });
+      pipe.setSessionId(sessionId);
+
+      await pipe.send('Page.enable');
+      await pipe.send('Runtime.enable');
+      await pipe.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+      await pipe.send('Emulation.setDeviceMetricsOverride', {
+        width: Math.max(2, Math.round(width || 1080)),
+        height: Math.max(2, Math.round(height || 1920)),
+        deviceScaleFactor: 1,
+        mobile: false
+      });
+      if (transparent) {
+        await pipe.send('Emulation.setDefaultBackgroundColorOverride', {
+          color: { r: 0, g: 0, b: 0, a: 0 }
+        });
       }
-    };
+      const { frameTree } = await pipe.send('Page.getFrameTree');
+      const frameId = frameTree.frame.id;
+
+      return {
+        close: pipe.close,
+        blockedRequests: () => [...blockedRequests],
+        diagnostics: () => ({
+          runtimeErrors: [...runtimeErrors],
+          consoleWarnings: [...consoleWarnings],
+          blockedRequests: [...blockedRequests]
+        }),
+        async setHtml(html) {
+          blockedRequests = [];
+          runtimeErrors = [];
+          consoleWarnings = [];
+          await pipe.send('Page.setDocumentContent', { frameId, html });
+          await pipe.send('Runtime.evaluate', {
+            expression: '(async()=>{try{if(document.fonts&&document.fonts.ready)await document.fonts.ready}catch{};await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true})()',
+            awaitPromise: true,
+            returnByValue: true
+          }, { timeoutMs: 15000 });
+        },
+        async evaluate(expression, { awaitPromise = false, timeoutMs = 8000 } = {}) {
+          const res = await pipe.send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true }, { timeoutMs });
+          return res.result?.value;
+        },
+        async screenshot() {
+          const { data } = await pipe.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, { timeoutMs: 15000 });
+          return Buffer.from(data, 'base64');
+        }
+      };
+    } catch (e) {
+      await pipe.close();
+      throw e;
+    }
+  };
+
+  const forceNoSandbox = process.env.OPENBACKLOT_CHROME_NO_SANDBOX === '1';
+  try {
+    return await openWith(forceNoSandbox);
   } catch (e) {
-    await pipe.close();
+    if (!forceNoSandbox && process.platform === 'linux' && !signal?.aborted) {
+      return openWith(true);
+    }
     throw e;
   }
 }

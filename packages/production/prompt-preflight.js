@@ -29,7 +29,7 @@ export const preflightFixes = {
 };
 
 // 代码镜头模板（原 video/code.js）：分镜填了 code_template 就按它；没填时，没有人物也没有台词的空镜算 still。
-export const CODE_TEMPLATES = ['still', 'dialogue'];
+export const CODE_TEMPLATES = ['still', 'dialogue', 'motion'];
 export function templateOf(shot) {
   if (typeof shot.code_template === 'string') return CODE_TEMPLATES.includes(shot.code_template) ? shot.code_template : '';
   return !(shot.characters || []).length && !shot.line ? 'still' : '';

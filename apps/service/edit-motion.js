@@ -9,6 +9,9 @@ import { probe, run } from '../../packages/media/tools.js';
 const need = (ok, msg, code = 'INVALID') => { if (!ok) throw new ProjectError(code, msg); };
 const round = n => Math.round(n * 1000) / 1000;
 const MAX_INLINE_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_TOTAL_INLINE_BYTES = 24 * 1024 * 1024;
+const MAX_INLINE_IMAGES = 8;
+const ASSET_KEY_RE = /^[a-zA-Z0-9_-]{1,32}$/;
 
 export function ratioToAspect(ratio) {
   if (ratio === '16:9') return 'landscape';
@@ -20,6 +23,32 @@ export function inlineImageAsset(filePath, mime = 'image/png') {
   const st = fs.lstatSync(filePath, { throwIfNoEntry: false });
   need(st?.isFile() && st.size > 0 && st.size <= MAX_INLINE_IMAGE_BYTES, '动效引用图片不存在或超过 8 MiB');
   return `data:${mime};base64,${fs.readFileSync(filePath).toString('base64')}`;
+}
+
+export function normalizeAssetRefs(assetId, assets) {
+  const refs = {};
+  if (assetId) refs.primary = String(assetId);
+  if (Array.isArray(assets)) {
+    need(assets.length <= MAX_INLINE_IMAGES, `动效最多引用 ${MAX_INLINE_IMAGES} 张图片素材`);
+    assets.forEach((id, i) => {
+      need(typeof id === 'string' && id.trim(), `动效 assets 第 ${i + 1} 项须为有效素材编号`);
+      const key = `img${i + 1}`;
+      refs[key] = id.trim();
+      if (i === 0 && !refs.primary) refs.primary = id.trim();
+    });
+  } else if (assets && typeof assets === 'object') {
+    const entries = Object.entries(assets);
+    need(entries.length <= MAX_INLINE_IMAGES, `动效最多引用 ${MAX_INLINE_IMAGES} 张图片素材`);
+    for (const [k, v] of entries) {
+      need(ASSET_KEY_RE.test(k), `动效素材键名无效：${k}（仅支持字母、数字、下划线与连字符）`);
+      need(typeof v === 'string' && v.trim(), `动效素材 ${k} 须为有效素材编号`);
+      refs[k] = v.trim();
+    }
+    if (!refs.primary && entries.length) refs.primary = String(entries[0][1]).trim();
+  }
+  const uniqueIds = new Set(Object.values(refs));
+  need(uniqueIds.size <= MAX_INLINE_IMAGES, `动效最多引用 ${MAX_INLINE_IMAGES} 张不同图片素材`);
+  return Object.keys(refs).length ? refs : null;
 }
 
 export function normalizeMotionOverlays(raw) {
@@ -53,6 +82,8 @@ export function validateMotionSpec(spec) {
   need(Number.isFinite(duration) && duration >= 1 && duration <= 30, '动效时长须为 1–30 秒');
   const engine = spec.engine || 'auto';
   need(['auto', 'builtin', 'chrome'].includes(engine), 'engine 须为 auto、builtin 或 chrome');
+  const assetRefs = normalizeAssetRefs(spec.assetId, spec.assets);
+  const previewFrames = spec.previewFrames != null ? Math.max(1, Math.min(8, Math.round(Number(spec.previewFrames) || 5))) : undefined;
   return {
     template,
     theme,
@@ -69,6 +100,8 @@ export function validateMotionSpec(spec) {
     ...(spec.highlight && typeof spec.highlight === 'object' && { highlight: spec.highlight }),
     ...(spec.startSeconds != null && { startSeconds: Number(spec.startSeconds) }),
     ...(spec.assetId && { assetId: String(spec.assetId) }),
+    ...(assetRefs && { assets: assetRefs }),
+    ...(previewFrames != null && { previewFrames }),
     ...(spec.mode && { mode: spec.mode === 'preview' ? 'preview' : 'final' }),
     ...(template === 'custom_html' && { html: spec.html })
   };
@@ -146,7 +179,31 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     return { removed: removed.id, clip: spec.clip, placement: 'clip' };
   }
 
-  const normalized = validateMotionSpec(spec);
+  // When updating an existing overlay or clip, allow partial overrides merged onto the stored spec.
+  let mergedSpec = spec;
+  if (action === 'update') {
+    if (placement === 'overlay') {
+      need(typeof spec.id === 'string' && spec.id, '更新动效层请提供 id');
+      const prev = (s.plan.motionOverlays ?? []).find(o => o.id === spec.id);
+      need(prev, '未找到待更新的动效层', 'NOT_FOUND');
+      if (prev.spec && typeof prev.spec === 'object') {
+        mergedSpec = {
+          ...prev.spec,
+          start: prev.start,
+          end: prev.end,
+          ...spec
+        };
+      }
+    } else if (Number.isInteger(spec.clip) && spec.clip >= 1 && spec.clip <= s.plan.clips.length) {
+      const prevClip = s.plan.clips[spec.clip - 1];
+      const prevAsset = s.assets.find(a => a.id === prevClip.id);
+      if (prevAsset?.motionSpec && typeof prevAsset.motionSpec === 'object') {
+        mergedSpec = { ...prevAsset.motionSpec, ...spec };
+      }
+    }
+  }
+
+  const normalized = validateMotionSpec(mergedSpec);
   const ratio = s.plan.ratio === 'auto'
     ? (s.plan.clips.length
       ? (() => {
@@ -155,23 +212,38 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       })()
       : '9:16')
     : s.plan.ratio;
-  const aspectRatio = spec.aspectRatio || ratioToAspect(ratio);
+  const aspectRatio = mergedSpec.aspectRatio || ratioToAspect(ratio);
 
   const inlineAssets = {};
-  if (normalized.assetId) {
-    const imgAsset = s.assets.find(a => a.id === normalized.assetId && a.kind === 'image');
-    need(imgAsset, '动效引用的 assetId 须是本剪辑项目中的图片素材');
-    const info = fileOf(imgAsset.id);
-    inlineAssets.primary = inlineImageAsset(info.path, info.mime);
+  if (normalized.assets) {
+    let totalBytes = 0;
+    const dataById = new Map();
+    for (const [key, assetId] of Object.entries(normalized.assets)) {
+      if (dataById.has(assetId)) {
+        inlineAssets[key] = dataById.get(assetId);
+        continue;
+      }
+      const imgAsset = s.assets.find(a => a.id === assetId && a.kind === 'image');
+      need(imgAsset, `动效引用的图片素材无效（${key}: ${assetId}）`);
+      const info = fileOf(imgAsset.id);
+      const st = fs.lstatSync(info.path, { throwIfNoEntry: false });
+      need(st?.isFile() && st.size > 0 && st.size <= MAX_INLINE_IMAGE_BYTES, '动效引用图片不存在或超过 8 MiB');
+      totalBytes += st.size;
+      need(totalBytes <= MAX_TOTAL_INLINE_BYTES, '动效引用图片总大小不能超过 24 MiB');
+      const uri = `data:${info.mime || 'image/png'};base64,${fs.readFileSync(info.path).toString('base64')}`;
+      dataById.set(assetId, uri);
+      inlineAssets[key] = uri;
+    }
   }
 
   const id = randomUUID();
   const checkDir = path.join(p.root, '.openbacklot/cache');
-  const previewSheet = normalized.template === 'custom_html' ? path.join(checkDir, `wm-${id.slice(0, 12)}.png`) : null;
+  const wantSheet = normalized.template === 'custom_html' || normalized.mode === 'preview' || mergedSpec.checkSheet === true;
+  const previewSheet = wantSheet ? path.join(checkDir, `wm-${id.slice(0, 12)}.png`) : null;
 
   if (placement === 'overlay') {
-    const start = Number(spec.start ?? 0);
-    const end = Number(spec.end ?? (start + normalized.duration));
+    const start = Number(mergedSpec.start ?? 0);
+    const end = Number(mergedSpec.end ?? (start + normalized.duration));
     need(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start, '透明动效层须指定有效的 start 与 end');
     const dur = round(Math.min(30, Math.max(1, end - start)));
     const layerDir = folder('动效层');
@@ -205,7 +277,8 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       placement: 'overlay',
       overlay: entry,
       engine: rendered.engine,
-      ...(rendered.checkSheet && { checkSheet: rendered.checkSheet }),
+      ...(rendered.checkSheet && { checkSheet: rendered.checkSheet, checkSheetFrames: rendered.checkSheetFrames }),
+      ...(rendered.diagnostics && { diagnostics: rendered.diagnostics }),
       ...(rendered.blockedRequests?.length && { blockedRequests: rendered.blockedRequests })
     };
   }
@@ -241,7 +314,8 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       duration: asset.duration,
       totalDuration: seconds(s.plan),
       engine: rendered.engine,
-      ...(rendered.checkSheet && { checkSheet: rendered.checkSheet }),
+      ...(rendered.checkSheet && { checkSheet: rendered.checkSheet, checkSheetFrames: rendered.checkSheetFrames }),
+      ...(rendered.diagnostics && { diagnostics: rendered.diagnostics }),
       ...(rendered.blockedRequests?.length && { blockedRequests: rendered.blockedRequests })
     };
   } finally {

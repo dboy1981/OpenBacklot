@@ -565,6 +565,7 @@ export function compactMcpBody(toolName, args = {}, body) {
           state: s.state,
           orders: s.orders,
           ...(s.budget && s.budget.remaining <= 2 ? { remaining: s.budget.remaining } : {}),
+          ...(s.route ? { route: s.route } : {}),
           ...(s.video ? { video: s.video } : {}),
           ...(s.pendingImages ? { pendingImages: s.pendingImages } : {})
         });

@@ -166,6 +166,8 @@ export function nextPlanCall({ plan, next, status, runner }, projectId) {
     return call(next.instruction + stay, 'attach_media', { ...next.args, projectId, planId: plan.id });
   if (plan.spec?.motionComic && next.action === 'local_motion')
     return call(next.instruction + stay, 'attach_media', { ...next.args, projectId });
+  if (next.action === 'web_motion' && next.tool === 'attach_media' && next.args)
+    return call(next.instruction + stay, 'attach_media', { ...next.args, projectId });
   if ((plan.spec?.directorPilot || plan.spec?.motionComic) && ['animatic', 'compose'].includes(next.action))
     return call(next.instruction + stay, 'compose_episode', { projectId, episode, planId: plan.id, wait: 120,
       ...(next.action === 'animatic' ? { mode: 'preview', animatic: true } : { mode: 'final' }) });

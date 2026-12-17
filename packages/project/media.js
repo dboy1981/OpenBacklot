@@ -40,7 +40,7 @@ export const REFERENCE_ONLY = '这条已登记为仅供分析的参考片，不�
 
 // Slots: shot/E001/<shotId>/<first_frame|video|voice>, asset/<name>/<portrait|sheet|voice_sample>
 // sheet: a character's multi-view (front, three-quarter, side, back, full body), drawn from the accepted portrait.
-export const SHOT_SLOTS = { first_frame: 'image', last_frame: 'image', video: 'video', voice: 'audio', previz_still: 'image', previz_video: 'video' };
+export const SHOT_SLOTS = { first_frame: 'image', last_frame: 'image', video: 'video', voice: 'audio', previz_still: 'image', previz_video: 'video', motion_overlay: 'video' };
 export const ASSET_SLOTS = { portrait: 'image', sheet: 'image', voice_sample: 'audio' };
 // episode/E001/<preview|trial|final>: rendered cuts of a whole episode.
 export const EPISODE_SLOTS = { preview: 'video', trial: 'video', final: 'video' };
@@ -102,6 +102,7 @@ function mediaFile(slot, number, ext, title = '作品') {
     const dir = shotFolder(s.episode, s.shotId);
     if (s.use.startsWith('previz_')) return `${dir}/白模/${s.use === 'previz_still' ? '构图' : '预演'}-v${pad(number)}.${ext}`;
     if (s.use === 'video') return `${dir}/原片/take-${pad(number)}.${ext}`;
+    if (s.use === 'motion_overlay') return `${dir}/动效层/overlay-v${pad(number)}.${ext}`;
     if (s.use === 'first_frame') return `${dir}/首帧/frame-${pad(number)}.${ext}`;
     if (s.use === 'last_frame') return `${dir}/尾帧/last-frame-${pad(number)}.${ext}`;
     return `${dir}/配音/对白-v${pad(number)}.${ext}`;

@@ -31,6 +31,6 @@
 - 跨版本救镜、初剪盲看和匿名 A/B 见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/finishing.md"})`。看片先记录观感，后对照分镜。试剪仅新增候选。查成片用 compose_episode(action=status)，完整时间轴与质检加 includeDetails=true。
 - 数字人主播建档、授权与口型同步用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/avatar.md"})`。
 - 口播精剪、删停顿、配图、荧光逐词字幕与要点弹卡用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/oral.md"})`。
-- 逐帧代码动效镜头可直接在短剧单镜调 `attach_media(use="video", webMotion={...})`；纯剪荧光字幕、透明叠层与参考片节奏蓝图（Blueprint.md）由 `workflow/references/edit.md` 索引进入。
+- 代码动效：分镜标 `code_template="motion"` 由制作单免费分派；单镜可用 `attach_media(use="video"|"motion_overlay", webMotion={...})`，`get_media(includeMotionSource=true)` 读源码。纯剪字幕、叠层与蓝图见 `workflow/references/edit.md`。
 - 按分镜配乐、试听与换曲用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/score.md"})`。
 - 分析歌曲与拍 MV用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/music-video.md"})`。
