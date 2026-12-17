@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.76",
-  "releaseNotes": "控制台和视频 Studio 新增简体中文、繁體中文、英语、日语和韩语界面，自动跟随浏览器并记住选择。优化剪辑快捷操作与窄屏布局，更新英文使用指南和截图。",
+  "version": "0.40.77",
+  "releaseNotes": "新增工作台 30 天免重复验证会话、本机直开与手机扫码登录；完整支持 Web Motion 逐帧代码动效与镜头叠层；完善控制台多语言与 Agent 接入指南；拆分本集/全剧 Token 预警、自动检出未入账子 Agent 用量并瘦身设定库与历史修订载荷。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
