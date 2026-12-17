@@ -382,9 +382,28 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
     }
     if (mode === 'digest') {
       const accRow = view.accepted ? project.read(view.accepted) : null;
+      let digestSummary = {};
+      if (accRow) {
+        const dec = decode(kind, accRow.bytes);
+        if (kind === 'assets' && Array.isArray(dec?.value)) {
+          digestSummary = {
+            assetIndex: dec.value.map(a => ({
+              type: a.type,
+              name: a.name,
+              ...(a.look_from ? { hasLook: true } : {})
+            }))
+          };
+        } else if (kind === 'outline' && Array.isArray(dec?.value?.episodes)) {
+          digestSummary = {
+            episodes: dec.value.episodes.map((e, i) => ({ no: e.no ?? i + 1, title: e.title }))
+          };
+        } else if (kind === 'storyboard' && Array.isArray(dec?.value?.shots)) {
+          digestSummary = { shotCount: dec.value.shots.length };
+        }
+      }
       return {
         projectId: project.manifest.projectId, kind, label: KIND_LABEL[kind], episode, target,
-        accepted: accRow ? { id: accRow.id, digest: accRow.digest, locked: true } : null,
+        accepted: accRow ? { id: accRow.id, digest: accRow.digest, locked: true, ...digestSummary } : null,
         revisions: view.revisions.map(summary)
       };
     }

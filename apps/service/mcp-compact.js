@@ -246,6 +246,19 @@ export function compactMcpBody(toolName, args = {}, body) {
   if (toolName === 'get_content' || toolName === 'inspect_stage') {
     const out = { ...body };
     if (out.checks && !Array.isArray(out.checks)) out.checks = slimChecks(out.checks);
+    if (toolName === 'get_content' && args.includeAllRevisions !== true && Array.isArray(out.revisions) && out.revisions.length > 4) {
+      const keep = new Set();
+      for (const r of out.revisions) {
+        if (r.state === 'accepted' || r.state === 'candidate') keep.add(r.id);
+      }
+      const tailNonActive = out.revisions.filter(r => !keep.has(r.id)).slice(-2);
+      for (const r of tailNonActive) keep.add(r.id);
+      const slimmed = out.revisions.filter(r => keep.has(r.id));
+      if (slimmed.length < out.revisions.length) {
+        out.revisionsTruncated = out.revisions.length;
+        out.revisions = slimmed;
+      }
+    }
     if (out.accepted?.value?.shots) {
       out.accepted = { ...out.accepted, value: { ...out.accepted.value, shots: out.accepted.value.shots.map(pruneEmpty) } };
     }
@@ -283,7 +296,7 @@ export function compactMcpBody(toolName, args = {}, body) {
         storyContext: body.storyContext,
         shotSlice: body.shotSlice,
         guidance: body.guidance,
-        ...(body.manualRef && { staticHint: `静态规范见手册 ${body.manualRef}（staticGuideHash=${body.staticGuideHash || ''}）；需内联全量传 includeStatic=true。` })
+        ...(body.manualRef && { staticHint: `静态规范见手册 ${body.manualRef}（staticGuideHash=${body.staticGuideHash || ''}）；仅在首次接触该工种、校验报错或 hash 变化时按需查单节，勿在主会话全量通读多份手册；确需内联全量传 includeStatic=true。` })
       });
     }
     const out = { ...body };

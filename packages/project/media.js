@@ -438,15 +438,39 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
   // Episode-only turns may include writing and editing. Never add them to
   // per-order receipts, or allocate project-wide and mixed turns by guesswork.
   function episodeUsage(episode) {
-    const scope = 'shot/E' + pad(episode) + '/%/video';
-    const turns = db.prepare(`SELECT COUNT(*) AS turns, COUNT(COALESCE(input,output,cache_read,cache_write)) AS reported,
-      SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead, SUM(cache_write) AS cacheWrite
-      FROM cindy_turn_usage WHERE episode=?`).get(episode);
+    const epPrefix = 'shot/E' + pad(episode) + '/%';
+    const rawTurns = db.prepare(`SELECT COUNT(*) AS turns, COUNT(COALESCE(u.input,u.output,u.cache_read,u.cache_write)) AS reported,
+      SUM(u.input) AS input, SUM(u.output) AS output, SUM(u.cache_read) AS cacheRead, SUM(u.cache_write) AS cacheWrite,
+      MAX(u.cache_read) AS maxSingleTurnCacheRead,
+      COALESCE(SUM(c.generations), 0) AS linkedGenerations,
+      COALESCE(SUM(c.reviews), 0) AS linkedReviews
+      FROM cindy_turn_usage u LEFT JOIN cindy_turn_context c ON c.turn_id=u.id
+      WHERE u.episode=?`).get(episode);
+    const turns = {
+      turns: rawTurns.turns,
+      reported: rawTurns.reported,
+      input: rawTurns.input,
+      output: rawTurns.output,
+      cacheRead: rawTurns.cacheRead,
+      cacheWrite: rawTurns.cacheWrite,
+      maxSingleTurnCacheRead: rawTurns.maxSingleTurnCacheRead ?? 0,
+      tokens: rawTurns.reported
+        ? (rawTurns.input ?? 0) + (rawTurns.output ?? 0) + (rawTurns.cacheRead ?? 0) + (rawTurns.cacheWrite ?? 0)
+        : null,
+      linkedGenerations: rawTurns.linkedGenerations ?? 0,
+      linkedReviews: rawTurns.linkedReviews ?? 0
+    };
+    const episodeOps = {
+      generations: db.prepare(`SELECT COUNT(*) AS cnt FROM generations
+        WHERE slot LIKE ? AND (state NOT IN ('reserved', 'released') OR token_receipts IS NOT NULL)`).get(epPrefix)?.cnt ?? 0,
+      reviews: db.prepare(`SELECT COUNT(*) AS cnt FROM media_reviews r JOIN media m ON m.id=r.media
+        WHERE m.slot LIKE ?`).get(epPrefix)?.cnt ?? 0
+    };
     const review = db.prepare(`SELECT COUNT(DISTINCT u.review_id) AS reported, SUM(u.total_tokens) AS tokens
       FROM review_token_receipts u JOIN media_reviews r ON u.review_id=r.id
-      JOIN media m ON m.id=r.media WHERE m.slot LIKE ?`).get(scope);
+      JOIN media m ON m.id=r.media WHERE m.slot LIKE ?`).get(epPrefix);
     const receipts = {agent:{reported:0,tokens:null},media:{reported:0,tokens:null},review};
-    for (const row of db.prepare('SELECT token_receipts FROM generations WHERE slot LIKE ? AND token_receipts IS NOT NULL').iterate(scope)) {
+    for (const row of db.prepare('SELECT token_receipts FROM generations WHERE slot LIKE ? AND token_receipts IS NOT NULL').iterate(epPrefix)) {
       for (const [kind,count] of Object.entries(usageOf(row))) {
         if (count == null) continue;
         receipts[kind].reported++;
@@ -472,7 +496,7 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
       byStage,
       maxSingleTurnCacheRead
     } : null;
-    return { turns, receipts, ...(projectTurns ? { projectTurns } : {}) };
+    return { turns, episodeOps, receipts, ...(projectTurns ? { projectTurns } : {}) };
   }
 
   function turnUsage() {

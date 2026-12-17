@@ -82,9 +82,12 @@ function getSessionHealth(id) {
   }
   return h;
 }
+function isWorkerSessionContext(sessionContext) {
+  return Boolean(sessionContext?.is_subagent || ['orca_worker', 'plugin_task', 'subagent'].includes(sessionContext?.task_kind));
+}
 function checkContextBudgetAlert(tool, sessionContext) {
   const id = sessionContext?.session_id;
-  if (!id || ['orca_worker', 'plugin_task'].includes(sessionContext?.task_kind)) return null;
+  if (!id || isWorkerSessionContext(sessionContext)) return null;
   const h = getSessionHealth(id);
   if (HEAVY_SHOT_TOOLS.has(tool)) h.shotCalls++;
   if (!ALERT_TARGET_TOOLS.has(tool)) return null;
@@ -154,7 +157,7 @@ function noteUsageCall(msg, args, body, context) {
   const projectId = args.projectId || (msg.tool === 'manage_project' && ['open', 'create'].includes(args.action) && body?.projectId);
   if (!id || !projectId || context.workdir_is_read_only || !msg.callId) return;
   const turn = usageTurns.get(id) || takeDispatch(id) || {
-    projectId, key: 'call-' + msg.callId, role: ['orca_worker', 'plugin_task'].includes(context.task_kind) ? 'worker' : 'chat',
+    projectId, key: 'call-' + msg.callId, role: isWorkerSessionContext(context) ? 'worker' : 'chat',
     targets: [], at: Date.now()
   };
   if (turn.projectId !== projectId) turn.mixed = true;

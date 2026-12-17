@@ -81,28 +81,64 @@ export function episodeAudit(project, episode, board) {
   const usage = project.media.episodeUsage(episode);
   const finalRenders = project.media.listRenders(episode).filter(r => r.mode === 'final').length;
   const tokenAlerts = [];
-  const maxCacheRead = usage.projectTurns?.maxSingleTurnCacheRead ?? 0;
-  if (maxCacheRead >= 3_000_000) {
+  const epMaxCacheRead = usage.turns?.maxSingleTurnCacheRead ?? 0;
+  const epTotalTokens = usage.turns?.tokens ?? 0;
+  const projMaxCacheRead = usage.projectTurns?.maxSingleTurnCacheRead ?? 0;
+  if (epMaxCacheRead >= 3_000_000) {
     tokenAlerts.push({
       code: 'HIGH_SINGLE_TURN_CACHE_READ',
       severity: 'warn',
-      observed: maxCacheRead,
-      message: `单轮缓存读取达 ${maxCacheRead.toLocaleString('en-US')} tokens，存在主会话上下文膨胀或高频原地轮询；建议将拍摄与审片委派给独立短上下文子 Agent，并将异步轮询下沉至工具层。`
+      scope: 'episode',
+      observed: epMaxCacheRead,
+      projectPeak: projMaxCacheRead,
+      message: `第 ${episode} 集单轮缓存读取达 ${epMaxCacheRead.toLocaleString('en-US')} tokens，存在主会话上下文膨胀或高频原地轮询；建议将拍摄与审片委派给独立短上下文子 Agent，开场按需读取摘要而非全量手册，并将异步轮询下沉至工具层。`
+    });
+  } else if (projMaxCacheRead >= 3_000_000) {
+    tokenAlerts.push({
+      code: 'HISTORICAL_SINGLE_TURN_CACHE_READ',
+      severity: 'info',
+      scope: 'project',
+      observed: projMaxCacheRead,
+      episodeObserved: epMaxCacheRead,
+      message: `全剧历史单轮缓存读取峰值达 ${projMaxCacheRead.toLocaleString('en-US')} tokens（第 ${episode} 集当前峰值 ${epMaxCacheRead.toLocaleString('en-US')} tokens，未触及本集告警线）。`
     });
   }
   const projTotalTokens = usage.projectTurns?.total?.tokens ?? 0;
   if (projTotalTokens >= 15_000_000) {
+    const epNote = usage.turns?.reported
+      ? `（其中第 ${episode} 集主会话记录 ${epTotalTokens.toLocaleString('en-US')} tokens）`
+      : '';
     tokenAlerts.push({
       code: 'HIGH_PROJECT_TOKENS',
       severity: 'warn',
+      scope: 'project',
       observed: projTotalTokens,
-      message: `本作已记录累计 ${projTotalTokens.toLocaleString('en-US')} tokens；建议优先使用单张 contactSheet 接触表、内置本机转写与精简 JSON 回执控本。`
+      episodeObserved: usage.turns?.reported ? epTotalTokens : null,
+      message: `全剧已记录累计 ${projTotalTokens.toLocaleString('en-US')} tokens${epNote}；建议优先使用单张 contactSheet 接触表、内置本机转写、按需读取摘要与精简 JSON 回执控本。`
+    });
+  }
+  const epGenOps = usage.episodeOps?.generations ?? 0;
+  const epRevOps = usage.episodeOps?.reviews ?? 0;
+  const unattributedGenerations = Math.max(0, epGenOps - (usage.turns?.linkedGenerations ?? 0));
+  const unattributedReviews = Math.max(0, epRevOps - (usage.turns?.linkedReviews ?? 0));
+  const totalReceiptsReported = (usage.receipts?.agent?.reported ?? 0) +
+    (usage.receipts?.media?.reported ?? 0) +
+    (usage.receipts?.review?.reported ?? 0);
+  if ((epGenOps + epRevOps) >= 4 && totalReceiptsReported === 0 && (unattributedGenerations + unattributedReviews) >= 3) {
+    tokenAlerts.push({
+      code: 'UNREPORTED_SUBAGENT_USAGE',
+      severity: 'info',
+      scope: 'episode',
+      unattributedGenerations,
+      unattributedReviews,
+      message: `第 ${episode} 集有 ${unattributedGenerations} 次生成与 ${unattributedReviews} 次审片发生在未回传 tokenReceipt 的独立子 Agent 或外部会话中，主会话 turns 口径可能低估总消耗；若执行端可取得实际用量，请随 attach_media / record_generation / record_review 传入 tokenReceipt。`
     });
   }
   if (finalRenders >= 3) {
     tokenAlerts.push({
       code: 'REPEATED_FINAL_RENDERS',
       severity: 'info',
+      scope: 'episode',
       observed: finalRenders,
       message: `第 ${episode} 集已渲染 ${finalRenders} 版成片；建议首版即启用默认渠道模板（含 loudnorm、硬字幕、底噪与 AI 元数据），减少反复重渲与重复验片。`
     });
