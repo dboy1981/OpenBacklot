@@ -139,6 +139,6 @@ The kickoff page, project settings, and chat kickoff card share three presets:
 
 - **FFmpeg missing / cannot render**: Install `ffmpeg` and `ffprobe` on your PATH (e.g., `brew install ffmpeg` on macOS) and refresh step 1 of Kickoff.
 - **Cloud generation blocked by privacy policy**: Enable the provider under project settings → material permissions, or confirm one-time image permission in chat for a single shot.
-- **Cannot open workbench link on phone**: Ensure phone and host share the same Wi-Fi, enable **Phone LAN workbench access** in Cindy plugin settings, and ask the agent to call `open_workbench` for a fresh 5-minute link.
+- **Cannot open workbench link on phone**: Ensure phone and host share the same Wi-Fi, enable **Phone LAN workbench access** in Cindy plugin settings, and click **Scan on phone** for a fresh QR code (or ask the agent to call `open_workbench`). Signing in once keeps the device signed in for 30 days, and you can sign out all devices anytime in plugin settings.
 - **Generation stuck in "unknown" / chat interrupted**: Do **not** resubmit manually—ask the agent to check in-flight jobs or view **制作单**; OpenBacklot reconciles by the original `jobId`.
 - **How to back up a project**: Copy the entire project folder **including the hidden `.openbacklot` subfolder** to preserve all versions, tasks, and review history.

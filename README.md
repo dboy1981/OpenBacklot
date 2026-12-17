@@ -32,7 +32,7 @@ Choose a client on the computer where you keep your footage. Clients connected t
 | --- | --- |
 | [Cindy Desktop](plugins/cindy/GUIDE.md) | Import the [`.cindy` file](https://github.com/dboy1981/OpenBacklot/releases/latest) under **Plugins** and enable OpenBacklot. Cindy supports review cards and background jobs. |
 | [DeepSeek Harness](plugins/deepseek/README.md) | Extract the [plugin ZIP](https://github.com/dboy1981/OpenBacklot/releases/latest) to a permanent folder. Under **Plugins → Add plugin → Install third-party plugin**, select the `dsh-plugin-openbacklot` folder containing `package.json`. Enable it and open a standard chat. |
-| Other MCP clients | [Connect your agent](#connect-an-agent) over stdio or [run the workbench](#run-from-source) on its own. |
+| Other MCP clients (Claude Code, Codex, Cursor, …) | Install the setup skill with `npx skills add dboy1981/OpenBacklot --skill openbacklot` and ask your agent to set up OpenBacklot, or [connect manually over stdio](#connect-an-agent). |
 
 Try this in chat. Your agent can write the script and storyboard before you set up any image or video models.
 
@@ -148,17 +148,37 @@ Open the one-time URL printed in the terminal. The command starts a local servic
 
 ### Connect an agent
 
-Use the built-in setup tool to connect a client over stdio using the Model Context Protocol (MCP). To preview the configuration for Claude Code, run
+Connect Claude Code, Codex, Cursor, OpenCode, OpenClaw, Hermes, Antigravity, or any stdio Model Context Protocol (MCP) client to your local OpenBacklot workspace.
+
+#### Install in your agent (recommended)
+
+Install the [setup skill](skills/openbacklot/SKILL.md) with the Skills CLI:
 
 ```sh
+npx skills add dboy1981/OpenBacklot --skill openbacklot
+```
+
+Then ask your agent in chat:
+
+> Install and connect OpenBacklot for me.
+
+Your agent checks Node.js 22.13+, clones this repository into a permanent folder (zero npm dependencies), runs `host setup` for your client, and verifies the environment with `host doctor`. Restart or open a new agent session afterward so the `openbacklot` MCP tools load.
+
+#### Manual setup from source
+
+If you prefer running the commands yourself, clone the repository to a permanent folder (the MCP config points directly to `bin/openbacklot.js`):
+
+```sh
+git clone --depth 1 https://github.com/dboy1981/OpenBacklot.git ~/.local/share/openbacklot
+cd ~/.local/share/openbacklot
 node bin/openbacklot.js host setup claude-code --dry-run
 ```
 
-Setup issues a local credential and updates the MCP configuration. OpenBacklot works without installed skills. Older copies in external clients remain untouched, including any personal edits. The legacy flags `--skill-dir` and `--no-skill` have no effect.
+Setup issues a local credential and updates the MCP configuration (backing up the existing config to `.bak`). OpenBacklot works without runtime workflow skills—the repository skill above is only an optional installer/onboarding helper. Older skill copies in external clients remain untouched, including any personal edits, and the legacy flags `--skill-dir` and `--no-skill` have no effect.
 
 Use `get_plan(resume=true)` to recover an existing project. Generation receipts identify active orders and applicable preferences. Blind inspections return a checklist and a review template. The agent chooses how to divide the work and handle revisions within the granted permissions.
 
-Run setup and check the connection.
+Apply setup, check the connection, and then restart your agent client:
 
 ```sh
 node bin/openbacklot.js host setup claude-code

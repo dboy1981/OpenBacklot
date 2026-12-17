@@ -266,4 +266,28 @@ test('Cindy 插件 LAN 模式：支持 settings 开关热切换回环/局域网�
 
   const savedOn = (await call('_settings_save', { capability: 'lanAccess', value: true })).structuredContent;
   assert.equal(savedOn.lanAccess, true);
+  assert.equal(savedOn.sessionTtlDays, 30);
+  assert.equal(savedOn.activeSessions, 0);
+
+  // Mint phone QR ticket and exchange it -> activeSessions becomes 1
+  const ticketRes = (await call('_workbench_ticket', {})).structuredContent;
+  assert.equal(ticketRes.ok, true);
+  assert.equal(ticketRes.sessionTtlDays, 30);
+  assert.match(ticketRes.url, /^http:\/\/127\.0\.0\.1:\d+\/\?ticket=/);
+  assert.ok(ticketRes.qr && ticketRes.qr.size >= 21 && ticketRes.qr.rows.length === ticketRes.qr.size);
+
+  const exchange = await fetch(ticketRes.url, { redirect: 'manual' });
+  assert.equal(exchange.status, 303);
+  const userCookie = exchange.headers.get('set-cookie').split(';')[0];
+
+  const loadedAfterLogin = (await call('_settings_load', {})).structuredContent;
+  assert.equal(loadedAfterLogin.activeSessions, 1);
+
+  // Revoke all sessions -> activeSessions returns to 0 and browser cookie is rejected, while worker recovers
+  const revoked = (await call('_sessions_revoke', {})).structuredContent;
+  assert.equal(revoked.revoked, 1);
+  assert.equal(revoked.activeSessions, 0);
+  const serviceOrigin = new URL(ticketRes.url).origin;
+  assert.equal((await fetch(serviceOrigin + '/api/whoami', { headers: { cookie: userCookie } })).status, 401);
+  assert.equal((await call('_settings_load', {})).structuredContent.activeSessions, 0);
 });

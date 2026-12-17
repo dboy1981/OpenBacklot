@@ -1,3 +1,4 @@
+import { planTitle } from './production-labels.js';
 import { msg, locale } from './i18n.js';
 import { h, api, act, formDialog, PLAN_STATE } from './dom.js';
 
@@ -176,7 +177,7 @@ export async function openProductionReport(projectId) {
       const r = entry.row, g = r.generations, s = r.selfReported;
       const state = PLAN_STATE[r.state]?.[0] ?? r.state;
       const final = r.final ? msg('最终版 v') + r.final.version + ' · ' + show(r.final.seconds) + msg(' 秒 · 技术质检') + qc[r.final.qc] + msg(' · 独立盲评') + ({pass:msg('达标'),fail:msg('未达标')}[r.blindReview] ?? msg('未评')) : msg('未找到本单绑定的最终版');
-      return h('details',{class:'card'},h('summary',{text:entry.title + ' · ' + state}),
+      return h('details',{class:'card'},h('summary',{text:planTitle(entry.title) + ' · ' + state}),
         h('p',{text: final + msg('；已记录降级镜头 ') + r.degradedShots + msg(' 个。')}),
         h('p',{text:msg('生成记录 ') + g.records + msg(' 条，有订单号 ') + g.withOrderId + msg(' 单；成功 ') + g.succeeded + msg(' 条，失败 ') + g.failed + msg(' 条，结果未知 ') + g.unknown + msg(' 条。')}),
         h('p',{text:msg('从启动到结束或本次查看 ') + show(r.elapsedSeconds) + msg(' 秒；首个绑定的可播放版本 ') + show(r.firstPlayableSeconds) + msg(' 秒；本次开拍页停留 ') + show(r.kickoffPageSeconds) + msg(' 秒。')}),

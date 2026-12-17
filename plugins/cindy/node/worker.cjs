@@ -3,6 +3,7 @@
 // then forwards MCP calls to it with this plugin's own revocable host credential.
 // stdout carries only JSON-RPC lines; diagnostics go to stderr.
 'use strict';
+const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -51,10 +52,10 @@ async function boot() {
   catch {
     throw new WorkerError('NODE_SQLITE_UNAVAILABLE', `Cindy 随包的 Node ${process.version} 不提供 node:sqlite，OpenBacklot 需要 Node 22.13 或更高版本`);
   }
-  const [{ openWorkspace }, launcher, server, oral] = await Promise.all([
-    load('apps/service/workspace.js'), load('apps/service/launcher.js'), load('apps/service/server.js'), load('packages/media/oral-asr.js')
+  const [{ openWorkspace }, launcher, server, oral, qr] = await Promise.all([
+    load('apps/service/workspace.js'), load('apps/service/launcher.js'), load('apps/service/server.js'), load('packages/media/oral-asr.js'), load('apps/service/qr.js')
   ]);
-  modules = { workspace: openWorkspace(), launcher, server, oral };
+  modules = { workspace: openWorkspace(), launcher, server, oral, qr };
   return modules;
 }
 
@@ -149,17 +150,54 @@ async function introduce() {
 // Settings changes come from the user in Cindy's plugin settings page, not from the Agent.
 // The worker acts as the local launcher: it trades a one-time ticket for a user session.
 let session = null;
-async function userSession(target) {
-  if (session) return session;
+function adminKeyOf() {
   const info = owned ? { adminKey: owned.adminKey } : modules.launcher.readServiceFile(modules.workspace);
   if (!info?.adminKey) throw new WorkerError('SERVICE_REJECTED', '找不到本机服务的启动凭据');
-  const minted = await fetch(target.url + '/api/tickets', { method: 'POST', headers: { authorization: 'Bearer ' + info.adminKey }, body: '{}' });
-  if (!minted.ok) throw new WorkerError('SERVICE_REJECTED', '本机服务拒绝签发会话');
-  const { url } = await minted.json();
+  return info.adminKey;
+}
+
+async function adminCall(target, route, body) {
+  const key = adminKeyOf();
+  const res = await fetch(target.url + route, {
+    method: body !== undefined ? 'POST' : 'GET',
+    headers: {
+      authorization: 'Bearer ' + key,
+      ...(body !== undefined ? { 'content-type': 'application/json' } : {})
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) throw new WorkerError(data?.error?.code ?? 'SERVICE_REJECTED', data?.error?.message ?? 'HTTP ' + res.status);
+  return data;
+}
+
+function openLocalBrowser(rawUrl) {
+  const parsed = new URL(rawUrl);
+  if (!['http:', 'https:'].includes(parsed.protocol) || !['127.0.0.1', 'localhost'].includes(parsed.hostname)) {
+    throw new WorkerError('INVALID', '仅允许打开本机控制台地址');
+  }
+  if (process.env.OPENBACKLOT_NO_BROWSER === '1') return false;
+  if (process.platform === 'darwin') execFile('open', [parsed.href], () => {});
+  else if (process.platform === 'win32') execFile('rundll32.exe', ['url.dll,FileProtocolHandler', parsed.href], () => {});
+  else execFile('xdg-open', [parsed.href], () => {});
+  return true;
+}
+
+async function userSession(target) {
+  if (session) return session;
+  const { url } = await adminCall(target, '/api/tickets', { internal: true });
   const res = await fetch(url, { redirect: 'manual' });
   session = (res.headers.get('set-cookie') ?? '').split(';')[0];
   if (!session) throw new WorkerError('SERVICE_REJECTED', '未取得本机会话');
   return session;
+}
+
+async function readSessionsSummary(target) {
+  try {
+    return await adminCall(target, '/api/sessions');
+  } catch {
+    return { activeCount: modules.workspace.sessionCount(), ttlDays: 30 };
+  }
 }
 
 async function asUser(route, body) {
@@ -216,13 +254,49 @@ const internal = {
     const query = args.projectId ? '?projectId=' + encodeURIComponent(args.projectId) : '';
     const routing = await asUser('/api/routing' + query);
     const liveInfo = owned ? null : modules.launcher.readServiceFile(modules.workspace);
+    const sessions = await readSessionsSummary(link);
     return {
       ...routing,
       service: link.url,
       lanAccess: resolveLanEnabled(modules.workspace),
       remoteService: owned?.getRemoteUrl?.() ?? owned?.remoteUrl ?? liveInfo?.remoteUrl ?? null,
-      runsService: Boolean(owned)
+      runsService: Boolean(owned),
+      activeSessions: sessions.activeCount,
+      sessionTtlDays: sessions.ttlDays
     };
+  },
+  async _workbench_open() {
+    const target = await ensure();
+    const ticket = await adminCall(target, '/api/tickets', { localOnly: true });
+    const launched = openLocalBrowser(ticket.url);
+    return {
+      ok: true,
+      launched,
+      url: ticket.url,
+      expiresInSeconds: ticket.expiresInSeconds,
+      sessionTtlDays: ticket.sessionTtlDays ?? 30
+    };
+  },
+  async _workbench_ticket(args = {}) {
+    const target = await ensure();
+    const ticket = await adminCall(target, '/api/tickets', args.localOnly ? { localOnly: true } : {});
+    const qrTarget = ticket.remoteUrl || ticket.url;
+    const qr = modules.qr.encodeQr(qrTarget);
+    return {
+      ok: true,
+      url: ticket.url,
+      ...(ticket.remoteUrl ? { remoteUrl: ticket.remoteUrl } : {}),
+      expiresInSeconds: ticket.expiresInSeconds,
+      sessionTtlDays: ticket.sessionTtlDays ?? 30,
+      qr: { size: qr.size, rows: qr.rows }
+    };
+  },
+  async _sessions_revoke(args = {}) {
+    const target = await ensure();
+    const res = await adminCall(target, '/api/sessions/revoke', {});
+    session = null;
+    const loaded = await internal._settings_load(args);
+    return { ...loaded, revoked: res.revoked ?? 0 };
   },
   async _settings_save(args) {
     if (args.capability === 'lanAccess') {
@@ -253,12 +327,15 @@ const internal = {
     }
     const saved = await asUser('/api/routing', { scope: 'workspace', capability: args.capability, value: args.value ?? null });
     const liveInfo = owned ? null : modules.launcher.readServiceFile(modules.workspace);
+    const sessions = await readSessionsSummary(link);
     return {
       ...saved,
       service: link.url,
       lanAccess: resolveLanEnabled(modules.workspace),
       remoteService: owned?.getRemoteUrl?.() ?? owned?.remoteUrl ?? liveInfo?.remoteUrl ?? null,
-      runsService: Boolean(owned)
+      runsService: Boolean(owned),
+      activeSessions: sessions.activeCount,
+      sessionTtlDays: sessions.ttlDays
     };
   },
   // The plugin runtime and its settings page both report Cindy's media catalog.

@@ -1,3 +1,4 @@
+import { routeChain, routeProblem } from './service-labels.js';
 import { msg } from './i18n.js';
 // Single-page project kickoff wizard: story/script intake, routing/grants, preset, and start.
 const EP_HEADING_RE = /(?:^|\n)[ \t]*(?:#{1,3}[ \t]*)?(?:第[一二三四五六七八九十百零\d]+[集话回幕]|EP\s*\d+|Episode\s*\d+)[^\n]*/i;
@@ -176,7 +177,7 @@ export async function kickoffWizard(project, { h, api, fileBase64, toast, showEr
       h('div', { class: 'row' },
         ...['image', 'video', 'voice', 'review'].map(cap => {
           const r = eff[cap];
-          return h('span', { class: 'badge ' + (r?.ok ? 'ok' : 'warn'), text: `${r?.label ?? cap}：${r?.chain || r?.reason || msg('未配置')}` });
+          return h('span', { class: 'badge ' + (r?.ok ? 'ok' : 'warn'), text: msg`${msg(r?.label ?? cap)}：${routeChain(r) || routeProblem(r) || msg('未配置')}` });
         })),
       h('div', { class: 'row kickoff-options' },
         h('label', { class: 'field' },

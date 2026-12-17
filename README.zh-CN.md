@@ -32,7 +32,7 @@
 | --- | --- |
 | [Cindy 桌面端](plugins/cindy/GUIDE.zh-CN.md) | 在「插件」页导入 [`.cindy` 文件](https://github.com/dboy1981/OpenBacklot/releases/latest)，启用开放片场，即可使用聊天审核卡和后台派单。 |
 | [DeepSeek Harness](plugins/deepseek/README.md) | 将[插件 ZIP](https://github.com/dboy1981/OpenBacklot/releases/latest) 解压到长期保留的位置。在「插件 → 添加插件 → 安装第三方插件」中选择含有 `package.json` 的 `dsh-plugin-openbacklot` 目录，启用后打开标准会话。 |
-| 其他 MCP 客户端 | 通过 stdio [接入 Agent](#接入其他-agent)，也可单独[启动浏览器工作台](#从源码运行)。 |
+| 其他 MCP 客户端（Claude Code、Codex、Cursor 等） | 运行 `npx skills add dboy1981/OpenBacklot --skill openbacklot` 装入安装引导 Skill，让 Agent 自动安装并接入，或手动[通过 stdio 接入](#接入其他-agent)。 |
 
 打开聊天，复制下面这句话就能开始。**写剧本和分镜只需要当前 Agent，可以等试拍时再配图片和视频模型。**
 
@@ -268,17 +268,37 @@ node bin/openbacklot.js web
 
 ## 接入其他 Agent
 
-以 Claude Code 为例，先预览配置变更。
+可将 Claude Code、Codex、Cursor、OpenCode、OpenClaw、Hermes、Antigravity 或任意支持 stdio 的 MCP 客户端接入本机 OpenBacklot 工作区。
+
+### 通过 Skills CLI 自动接入（推荐）
+
+先用 Skills CLI 安装仓库自带的[接入引导 Skill](skills/openbacklot/SKILL.md)：
 
 ```sh
+npx skills add dboy1981/OpenBacklot --skill openbacklot
+```
+
+然后直接在 Claude Code、Codex 等客户端里发一句：
+
+> 帮我安装并接入 OpenBacklot。
+
+Agent 会自动检查 Node.js 22.13+、将仓库克隆到长期保留目录（零第三方 npm 依赖，无需 `npm install`）、为当前客户端写入 MCP 配置并运行 `host doctor` 自检。完成后**重启或新开一个 Agent 会话**，即可直接使用 `openbacklot` MCP 工具。
+
+### 手动从源码接入
+
+如果希望手动执行命令，先将仓库克隆到一个长期保留的目录（MCP 配置会记录 `bin/openbacklot.js` 的绝对路径，请勿放在临时目录），再以 Claude Code 为例预览配置变更：
+
+```sh
+git clone --depth 1 https://github.com/dboy1981/OpenBacklot.git ~/.local/share/openbacklot
+cd ~/.local/share/openbacklot
 node bin/openbacklot.js host setup claude-code --dry-run
 ```
 
-OB 无需安装 Skill。接入时只签发本机凭据并更新 MCP 配置，保留外部客户端里已有的技能和个人修改。旧参数 `--skill-dir` 和 `--no-skill` 仍可传入，均不再生效。
+OB 运行时无需安装业务 Skill——上面的 `skills/openbacklot` 仅用于帮 Agent 完成首次安装与 MCP 接入。`host setup` 只签发本机凭据并更新 MCP 配置（自动备份原配置为 `.bak`），保留外部客户端里已有的技能和个人修改。旧参数 `--skill-dir` 和 `--no-skill` 仍可传入，均不再生效。
 
 已有作品可用 `get_plan(resume=true)` 续作。生成回执提供在途订单与适用偏好，盲审回执提供检查项和登记模板。Agent 在授权范围内自行决定分工和返修方式。
 
-下面两条命令分别配置客户端、检查接入状态与媒体工具。
+下面两条命令分别写入客户端配置、检查接入状态与媒体工具；完成后重启对应 Agent 客户端生效：
 
 ```sh
 node bin/openbacklot.js host setup claude-code

@@ -164,7 +164,7 @@ export function openWorkspace(home = workspaceHome()) {
         const next = {
           ...prev,
           lastActiveAt: patch.lastActiveAt ?? new Date().toISOString(),
-          ...(Object.hasOwn(patch, 'checkpointSummary') ? { checkpointSummary: patch.checkpointSummary } : {}),
+          ...(Object.hasOwn(patch, 'checkpointSummary') ? { checkpointSummary: patch.checkpointSummary, checkpointSource: patch.checkpointSource } : {}),
           ...(Object.hasOwn(patch, 'activePlan') ? { activePlan: patch.activePlan } : {})
         };
         data.projects = [next, ...data.projects.filter((_, i) => i !== idx)];
@@ -227,7 +227,13 @@ export function openWorkspace(home = workspaceHome()) {
       try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
       list = list.filter(s => s.expires > Date.now());
       const scope = meta?.scope === 'review_only' ? 'review_only' : 'full';
-      list.push({ hash: digest(token).toString('hex'), expires: Date.now() + ttlMs, ...(scope !== 'full' ? { scope } : {}) });
+      const internal = meta?.internal === true;
+      list.push({
+        hash: digest(token).toString('hex'),
+        expires: Date.now() + ttlMs,
+        ...(scope !== 'full' ? { scope } : {}),
+        ...(internal ? { internal: true } : {})
+      });
       const tmp = file + '.' + randomUUID() + '.tmp';
       fs.writeFileSync(tmp, JSON.stringify(list) + '\n', { mode: 0o600 });
       fs.renameSync(tmp, file);
@@ -242,7 +248,22 @@ export function openWorkspace(home = workspaceHome()) {
         const stored = Buffer.from(s.hash, 'hex');
         return stored.length === presented.length && timingSafeEqual(stored, presented);
       })());
-      return hit ? { scope: hit.scope ?? 'full' } : null;
+      return hit ? { scope: hit.scope ?? 'full', ...(hit.internal ? { internal: true } : {}) } : null;
+    },
+    sessionCount() {
+      let list = [];
+      try { list = JSON.parse(fs.readFileSync(path.join(home, 'sessions.json'), 'utf8')); } catch { return 0; }
+      return list.filter(s => s.expires > Date.now() && !s.internal).length;
+    },
+    clearSessions() {
+      const file = path.join(home, 'sessions.json');
+      let list = [];
+      try { list = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+      const revoked = list.filter(s => s.expires > Date.now() && !s.internal).length;
+      const tmp = file + '.' + randomUUID() + '.tmp';
+      fs.writeFileSync(tmp, '[]\n', { mode: 0o600 });
+      fs.renameSync(tmp, file);
+      return { revoked };
     },
     verifySession(token) {
       return Boolean(this.sessionInfo(token));

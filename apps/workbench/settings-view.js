@@ -1,4 +1,5 @@
-import { msg } from './i18n.js';
+import { connectionStatus, routeChain, routeProblem, routeGuidance } from './service-labels.js';
+import { msg, locale } from './i18n.js';
 // Settings, creative preferences, feedback suggestions, routing, and project location views.
 import { S, h, icon, api, opId, toast, act, showError, formDialog, confirmDialog, heading, scopeLabel, go } from './dom.js';
 
@@ -607,13 +608,13 @@ export function routeOptions(capability, data) {
   if (capability === 'agent') return data.hosts.map(x => ({ key: 'agent:' + x.name, label: x.name + (data.hostsOnline.includes(x.name) ? msg('（在线）') : ''), value: { host: x.name } }));
   const out = [];
   for (const [host, caps] of Object.entries(data.catalogs)) for (const m of caps[capability]?.models ?? [])
-    out.push({ key: `model:${host}|${m.providerId}|${m.id}`, label: `${host} · ${m.name}（${LOCATION[m.location]}）`, value: { method: 'host-model', host, modelId: m.id, providerId: m.providerId } });
+    out.push({ key: `model:${host}|${m.providerId}|${m.id}`, label: msg`${host} · ${m.name}（${LOCATION[m.location]}）`, value: { method: 'host-model', host, modelId: m.id, providerId: m.providerId } });
   if (FALLBACK_STEPS.includes(capability)) {
     const server = data.fallback.value?.server ?? 'mivo-tool';
     out.push({ key: 'mcp:' + server, label: msg`Agent 的 MCP：${server}（云端生成）`, value: { method: 'agent-mcp', server } });
   }
   if (capability === 'voice') for (const { engine, label } of data.localEngines?.voice ?? []) {
-    out.push({ key: 'local:' + engine, label, value: { method: 'local-engine', engine } });
+    out.push({ key: 'local:' + engine, label: msg(label), value: { method: 'local-engine', engine } });
   }
   if (capability === 'review') {
     out.push({ key: 'agent-auto', label: msg('宿主 Agent 平台自主选模（推荐 · 按模态与镜头风险三级调度，零密钥配置）'), value: { method: 'agent-auto' } });
@@ -646,7 +647,8 @@ function routingTable(data, scope, onUpdate) {
   const rows = Object.entries(data.effective).filter(([capability]) => capability !== 'agent' || showAgent).map(([capability, eff]) => {
     const own = scope === 'project' ? data.project?.[capability]?.value : data.workspace[capability]?.value;
     const options = routeOptions(capability, data);
-    const select = h('select', { 'aria-label': eff.label });
+    const label = msg(eff.label);
+    const select = h('select', { 'aria-label': label });
     const fb = data.fallback.value && FALLBACK_STEPS.includes(capability) ? msg`（回退到 ${data.fallback.value.server}）` : '';
     select.append(h('option', { value: '', text: scope === 'project' ? msg('跟随工作区默认') : capability === 'agent' ? msg('不指定（任一在线宿主可领取）') : msg('未配置') + fb }));
     for (const o of options) select.append(h('option', { value: o.key, text: o.label }));
@@ -715,7 +717,7 @@ function routingTable(data, scope, onUpdate) {
         audioBox && base.nativeAudio && msg('原生同期声')].filter(Boolean).join(' · ');
       mcpFine = h('details', { id: 'route-model-' + capability, 'data-keep': 'route-model-' + capability },
         h('summary', {}, icon('chevron'), msg('模型参数'), h('span', { class: 'muted', text: summary })),
-        h('div', { class: 'stack small mcp-options', role: 'group', 'aria-label': msg`${eff.label}参数` },
+        h('div', { class: 'stack small mcp-options', role: 'group', 'aria-label': msg`${label}参数` },
           submodelCtl,
           tierSel || durSel || audioBox ? h('div', { class: 'row mcp-video' }, tierSel, durSel, audioBox) : null));
     }
@@ -738,13 +740,13 @@ function routingTable(data, scope, onUpdate) {
     // Service nextStep may be a tool call for the agent. Give the user the matching action here.
     const guidance = eff.code === 'PRIVACY_BLOCKED' && !eff.localOnly && grant
       ? msg('确认材料去向后，可在下方授权。')
-      : eff.code === 'ROUTE_MISSING' ? msg('请在此选择工具或模型。') : eff.nextStep;
+      : eff.code === 'ROUTE_MISSING' ? msg('请在此选择工具或模型。') : routeGuidance(eff);
     const detail = eff.ok
-      ? [eff.chain, eff.needsGrant ? msg('外发材料前需获得项目授权') : ''].filter(Boolean).join(' · ')
-      : [eff.reason, guidance].filter(Boolean).join('。');
+      ? [routeChain(eff), eff.needsGrant ? msg('外发材料前需获得项目授权') : ''].filter(Boolean).join(' · ')
+      : [routeProblem(eff), guidance].filter(Boolean).join(' ');
     const glyph = { image: 'assets', video: 'studio', agent: 'agents', review: 'eye', voice: 'volume' }[capability] ?? 'models';
-    return h('section', { class: 'route-line', 'aria-label': eff.label },
-      h('div', { class: 'route-kind' }, icon(glyph), h('h3', { text: eff.label })),
+    return h('section', { class: 'route-line', 'aria-label': label },
+      h('div', { class: 'route-kind' }, icon(glyph), h('h3', { text: label })),
       h('div', { class: 'route-pick' }, select, status),
       h('div', { class: 'route-detail' },
         eff.source ? h('span', { class: 'route-source', text: SOURCE_LABEL[eff.source] ?? eff.source }) : null,
@@ -774,6 +776,37 @@ function routingTable(data, scope, onUpdate) {
   return container;
 }
 
+// Only localize service-generated text. Keep file paths, terminal commands
+// and process output out of the translation lookup.
+export function toolRepairMessage(text) {
+  if (!text || locale === 'zh-CN') return text ?? '';
+  const failures = text.split(/；(?=ff(?:mpeg|probe) 校验失败：)/);
+  if (failures.length > 1) return failures.map(toolRepairMessage).join(' · ');
+  let m = text.match(/^例如 (.+)$/s);
+  if (m) return msg`例如 ${m[1]}`;
+  m = text.match(/^已验证并保存 (ffmpeg|ffprobe) 路径$/);
+  if (m) return msg`已验证并保存 ${m[1]} 路径`;
+  m = text.match(/^当前 (Linux|Windows|macOS) 环境未检测到可直接调用的包管理器，请手动执行「(.+)」安装或填写 FFmpeg 路径$/);
+  if (m) return msg`当前 ${m[1]} 环境未检测到可直接调用的包管理器，请手动执行「${m[2]}」安装或填写 FFmpeg 路径`;
+  m = text.match(/^([\w.-]+) 安装需要管理员权限，请(?:在终端|以管理员身份)执行「(.+)」或改用便携版自动安装$/);
+  if (m) return msg`${m[1]} 安装需要管理员权限，请以管理员身份执行「${m[2]}」或改用便携版自动安装`;
+  m = text.match(/^找不到文件：(.+)$/s);
+  if (m) return msg`找不到文件：${m[1]}`;
+  m = text.match(/^指定路径不是可执行文件：(.+)$/s);
+  if (m) return msg`指定路径不是可执行文件：${m[1]}`;
+  m = text.match(/^(?:目录中)?缺少 (ffmpeg|ffprobe)\.exe，请指定(?:同时)?包含两个工具的 bin 目录。$/);
+  if (m) return msg`目录中缺少 ${m[1]}.exe，请指定包含两个工具的 bin 目录。`;
+  m = text.match(/^(ffmpeg|ffprobe) (?:校验失败|校验未通过，无法运行该可执行文件)：(.+)$/s);
+  if (m) return msg`${m[1]} 校验失败：${m[2] === '版本信息不匹配' ? msg(m[2]) : m[2]}`;
+  m = text.match(/^当前平台 ([\w-]+\/[\w-]+) 暂不支持免包管理器便携版自动下载$/);
+  if (m) return msg`当前平台 ${m[1]} 暂不支持免包管理器便携版自动下载`;
+  m = text.match(/^通过 ([\w.-]+) 安装 FFmpeg 失败：(.+)$/s);
+  if (m) return msg`通过 ${m[1]} 安装 FFmpeg 失败：${m[2]}`;
+  m = text.match(/^下载 FFmpeg 便携包失败：(.+)$/s);
+  if (m) return msg`下载 FFmpeg 便携包失败：${['网络不可达', '下载内容为空或损坏'].includes(m[1]) ? msg(m[1]) : m[1]}`;
+  return msg(text);
+}
+
 function localToolsRepairCard(initialRepair) {
   const card = h('section', { class: 'card stack', id: 'sec-local-tools' });
   let busy = false;
@@ -790,7 +823,7 @@ function localToolsRepairCard(initialRepair) {
       'aria-label': msg('FFmpeg 可执行文件或 bin 目录'),
       autocapitalize: 'none', spellcheck: 'false',
       value: repair?.savedPaths?.ffmpeg || t.ffmpeg || '',
-      placeholder: repair?.pathExample || msg('填写本机 ffmpeg 可执行文件完整路径')
+      placeholder: toolRepairMessage(repair?.pathExample) || msg('填写本机 ffmpeg 可执行文件完整路径')
     });
 
     const runAction = async payload => {
@@ -802,9 +835,11 @@ function localToolsRepairCard(initialRepair) {
         const res = await api('/tools/repair', { method: 'POST', body: payload });
         repair = res;
         if ((res.manualRequired || !res.ffmpegReady) && res.message) manualNote = res.message;
-        else toast(res.message || msg('工具检查完成'));
+        else toast(toolRepairMessage(res.message) || msg('工具检查完成'));
       } catch (error) {
-        showError(error);
+        const original = error.body?.error?.message;
+        const message = toolRepairMessage(original);
+        showError(message && message !== original ? { message, body: error.body } : error);
       } finally {
         busy = false;
         renderInner();
@@ -825,7 +860,7 @@ function localToolsRepairCard(initialRepair) {
         type: 'button',
         class: 'small primary',
         disabled: busy,
-        text: busy ? msg('正在安装 FFmpeg…') : msg`安装 FFmpeg（${repair.autoInstallLabel || repair.preferredMethod}）`,
+        text: busy ? msg('正在安装 FFmpeg…') : msg`安装 FFmpeg（${msg(repair.autoInstallLabel || repair.preferredMethod || 'FFmpeg')}）`,
         onclick: () => runAction({ action: 'install', tool: 'ffmpeg', method: 'auto' })
       }));
     }
@@ -866,7 +901,7 @@ function localToolsRepairCard(initialRepair) {
         h('dt', { text: 'FFmpeg' }), h('dd', { text: t.ffmpeg || msg('未找到') }),
         h('dt', { text: 'ffprobe' }), h('dd', { text: t.ffprobe || msg('未找到') }),
         h('dt', { text: msg('语音合成') }), h('dd', { text: t.say ? 'macOS say' : t.windowsSapi ? 'Windows SAPI' : t.edgeTts ? 'edge-tts' : msg('未检测到，可用模型原声') })),
-      manualNote ? h('p', { class: 'why waiting_grant small', text: manualNote }) : null,
+      manualNote ? h('p', { class: 'why waiting_grant small', text: toolRepairMessage(manualNote) }) : null,
       advancedBox
     ].filter(Boolean));
   };
@@ -925,7 +960,7 @@ function recommendTools(data, onData) {
       btn.disabled = true;
       try {
         const res = await api('/routing/recommend', { method: 'POST', body: { enableAutoGrant: false } });
-        toast(res.applied?.length ? msg`已自动配置：${res.applied.map(c => res.effective[c].label).join('、')}` : msg('没有其他可自动配置的工具'));
+        toast(res.applied?.length ? msg`已自动配置：${res.applied.map(c => msg(res.effective[c].label)).join('、')}` : msg('没有其他可自动配置的工具'));
         onData(res);
       } catch (error) {
         showError(error);
@@ -967,7 +1002,7 @@ function hostConnections(data) {
             h('span', { class: 'badge ' + (online ? 'ok' : ''), text: online ? msg('在线') : msg('离线') })),
           h('dl', { class: 'machine-facts' },
             h('dt', { text: msg('客户端') }), h('dd', { text: host.client ? [host.client.title ?? host.client.name, host.client.version].filter(Boolean).join(' ') : '—' }),
-            h('dt', { text: msg('握手状态') }), h('dd', { text: host.advice || msg('待验证') }),
+            h('dt', { text: msg('握手状态') }), h('dd', { text: connectionStatus(host) }),
             h('dt', { text: msg('执行能力') }), h('dd', { text: host.report ? [
               host.report.executionLocation === 'local' ? msg('本机执行') : msg('云端'),
               supported?.sessionClaim ? msg('支持会话内领取') : msg('会话内领取待验证'),
