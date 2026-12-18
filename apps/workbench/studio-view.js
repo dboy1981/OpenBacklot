@@ -11,8 +11,10 @@ const setChildren = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).f
 
 let searchText = '';
 const groupOpen = {
-  drama: preferences.getItem('openbacklot.studioGroup.drama') !== '0',
-  edit: preferences.getItem('openbacklot.studioGroup.edit') !== '0'
+  mv: preferences.getItem('openbacklot.studioGroup.mv') !== '0',
+  ad: preferences.getItem('openbacklot.studioGroup.ad') !== '0',
+  edit: preferences.getItem('openbacklot.studioGroup.edit') !== '0',
+  drama: preferences.getItem('openbacklot.studioGroup.drama') !== '0'
 };
 
 function toggleThemeButton() {
@@ -46,8 +48,10 @@ function toggleThemeButton() {
 export async function studioView(r) {
   const all = await api('/projects');
   S.projects = all;
+  const mvProjects = all.filter(p => p.mode === 'edit' && p.specialty === 'mv');
+  const adProjects = all.filter(p => p.mode === 'edit' && p.specialty === 'ad');
+  const editProjects = all.filter(p => p.mode === 'edit' && !p.specialty);
   const dramaProjects = all.filter(p => p.mode !== 'edit');
-  const editProjects = all.filter(p => p.mode === 'edit');
 
   // Resolve target project (either drama episode or standalone edit project)
   let target = null;
@@ -69,13 +73,19 @@ export async function studioView(r) {
     }
   }
 
-  const createStudioProject = async () => {
-    const form = await formDialog(msg('新建自由剪辑工程'), [
-      { name: 'title', label: msg('工程名称'), placeholder: msg('例如 宣传片精剪 / 旅行短片'), required: true }
+  const createStudioProject = async (defaultKind = 'mv') => {
+    const form = await formDialog(msg('新建专项剪辑工程（MV / 买量 / 自由剪辑）'), [
+      { name: 'kind', label: msg('工程分类'), type: 'select', value: typeof defaultKind === 'string' ? defaultKind : 'mv', options: [
+        ['mv', msg('🎵 音乐 MV 专项（歌曲结构卡点 + 流派特效）')],
+        ['ad', msg('🔥 买量广告工坊（前 3 秒钩子 + 渠道体检 + A/B 裂变）')],
+        ['edit', msg('✂️ 自由剪辑工程（通用多轨剪辑 + 开放资源库）')]
+      ] },
+      { name: 'title', label: msg('工程名称'), placeholder: msg('例如：霓虹电音 MV / 游戏买量 15s 测试'), required: true }
     ], msg('创建并进入 Studio'));
     if (!form?.title?.trim()) return;
     try {
-      const created = await api('/projects/create', { method: 'POST', body: { mode: 'edit', title: form.title.trim() } });
+      const body = { mode: 'edit', title: form.title.trim(), ...(form.kind && form.kind !== 'edit' ? { specialty: form.kind } : {}) };
+      const created = await api('/projects/create', { method: 'POST', body });
       go('#/studio/edit/' + encodeURIComponent(created.projectId));
     } catch (e) { showError(e); }
   };
@@ -91,14 +101,14 @@ export async function studioView(r) {
   }, icon(glyph));
   const rail = h('nav', { class: 'vs-rail', 'aria-label': msg('视频 Studio 模块导航') },
     h('div', { class: 'vs-rail-top' },
-      h('a', { class: 'vs-rail-brand', href: '#/', title: msg('返回剧集作品'), 'aria-label': msg('返回剧集作品') },
+      h('a', { class: 'vs-rail-brand', href: '#/', title: msg('返回作品总览'), 'aria-label': msg('返回作品总览') },
         h('img', { src: '/favicon.svg', alt: '', width: 28, height: 28 })),
       h('button', {
         type: 'button', class: 'vs-rail-btn vs-show-projects', title: msg('切换工程'),
         'aria-haspopup': 'dialog', 'aria-controls': 'vs-projects', onclick: openProjects
       }, icon('folder'), h('span', { text: msg('工程') })),
-      h('button', { type: 'button', class: 'vs-rail-btn', title: msg('新建自由剪辑工程'),
-        'aria-label': msg('新建自由剪辑工程'), onclick: createStudioProject }, icon('plus')),
+      h('button', { type: 'button', class: 'vs-rail-btn', title: msg('新建 MV / 买量 / 剪辑'),
+        'aria-label': msg('新建 MV / 买量 / 剪辑'), onclick: () => createStudioProject('mv') }, icon('plus')),
       railLink('#/library', 'assets', msg('全局资源库'))
     ),
     h('div', { class: 'vs-rail-bottom' },
@@ -130,9 +140,10 @@ export async function studioView(r) {
       p.available ? h('button', { text: msg('迁移位置'), onclick: () => moveDialog(p) }) : null,
       h('button', { class: 'danger', text: p.available ? msg('删除工程') : msg('从列表移除'), onclick: () => deleteDialog(p) })
     ], msg('工程操作'));
+    const rowIcon = kind === 'mv' ? 'music' : kind === 'ad' ? 'spark' : kind === 'drama' ? 'studio' : 'scissors';
     return h('div', { class: 'vs-proj-item' + (isCurrent ? ' is-active' : '') + (!p.available ? ' is-offline' : '') },
       h('a', { class: 'vs-proj-link', href, title: p.title, 'aria-current': isCurrent ? 'page' : null },
-        icon(kind === 'drama' ? 'studio' : 'scissors'),
+        icon(rowIcon),
         h('span', { class: 'vs-proj-name', text: p.title }),
         !p.available ? h('small', { class: 'muted', text: msg('目录离线') }) : null
       ),
@@ -159,11 +170,15 @@ export async function studioView(r) {
 
   const renderList = () => {
     const q = searchText.trim().toLocaleLowerCase();
-    const matchedDrama = dramaProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
+    const matchedMv = mvProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
+    const matchedAd = adProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
     const matchedEdit = editProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
+    const matchedDrama = dramaProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
     const nodes = [];
-    if (matchedDrama.length) nodes.push(renderGroup('drama', msg('短剧作品'), matchedDrama));
+    if (matchedMv.length) nodes.push(renderGroup('mv', msg('音乐 MV'), matchedMv));
+    if (matchedAd.length) nodes.push(renderGroup('ad', msg('买量广告'), matchedAd));
     if (matchedEdit.length) nodes.push(renderGroup('edit', msg('自由剪辑'), matchedEdit));
+    if (matchedDrama.length) nodes.push(renderGroup('drama', msg('短剧作品'), matchedDrama));
     if (!nodes.length) {
       nodes.push(h('div', { class: 'vs-pane-empty muted small', text: all.length ? msg('没有匹配的工程') : msg('暂无可编辑工程') }));
     }
@@ -179,8 +194,8 @@ export async function studioView(r) {
     h('div', { class: 'vs-drawer-search' }, icon('search'), searchInput),
     listEl,
     h('div', { class: 'vs-drawer-foot' },
-      h('button', { type: 'button', class: 'primary', onclick: createStudioProject }, icon('plus'), msg('新建自由剪辑工程')),
-      h('a', { class: 'vs-back-drama', href: '#/' }, icon('back'), msg('返回剧集管理')))
+      h('button', { type: 'button', class: 'primary', onclick: () => createStudioProject('mv') }, icon('plus'), msg('新建 MV / 买量 / 剪辑')),
+      h('a', { class: 'vs-back-drama', href: '#/' }, icon('back'), msg('返回作品总览')))
   );
   drawer.addEventListener('click', e => {
     if (e.target.closest('a[href]')) drawer.close();
@@ -205,18 +220,18 @@ export async function studioView(r) {
       h('h1', { text: msg`工程「${target.title}」目录离线` }),
       h('p', { class: 'muted', text: msg('找不到原文件夹 · ') + target.path }),
       h('div', { class: 'vs-empty-actions' },
-        h('button', { type: 'button', class: 'primary', text: msg('新建自由剪辑工程'), onclick: createStudioProject }),
-        h('a', { class: 'btn', href: '#/', text: msg('返回剧集管理') })
+        h('button', { type: 'button', class: 'primary', text: msg('新建 MV / 买量 / 剪辑'), onclick: () => createStudioProject('mv') }),
+        h('a', { class: 'btn', href: '#/', text: msg('返回作品总览') })
       )
     ));
   } else {
     setChildren(mainSlot, h('div', { class: 'vs-welcome' },
       icon('studio'),
       h('h1', { text: 'OpenBacklot Video Studio' }),
-      h('p', { class: 'muted', text: msg('新建剪辑工程，或从工程列表打开一部短剧。') }),
+      h('p', { class: 'muted', text: msg('新建音乐 MV、买量广告或自由剪辑工程，或从工程列表打开一部短剧。') }),
       h('div', { class: 'vs-empty-actions' },
-        h('button', { type: 'button', class: 'primary', onclick: createStudioProject }, icon('plus'), msg('新建自由剪辑工程')),
-        all.length ? h('button', { type: 'button', text: msg('打开工程'), onclick: openProjects }) : h('a', { class: 'btn', href: '#/', text: msg('前往剧集管理') })
+        h('button', { type: 'button', class: 'primary', onclick: () => createStudioProject('mv') }, icon('plus'), msg('新建 MV / 买量 / 剪辑')),
+        all.length ? h('button', { type: 'button', text: msg('打开工程'), onclick: openProjects }) : h('a', { class: 'btn', href: '#/', text: msg('前往作品总览') })
       )
     ));
   }

@@ -150,6 +150,12 @@
           "mode": {
             "type": "string"
           },
+          "specialty": {
+            "enum": [
+              "mv",
+              "ad"
+            ]
+          },
           "episode": {
             "type": "integer"
           },

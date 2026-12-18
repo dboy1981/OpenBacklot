@@ -276,12 +276,15 @@ function immutableFile(root, relative, bytes) {
   }
 }
 
-export function createProject(directory, title = path.basename(path.resolve(directory)), mode) {
+export const PROJECT_SPECIALTIES = Object.freeze(['mv', 'ad']);
+
+export function createProject(directory, title = path.basename(path.resolve(directory)), mode, specialty) {
   if (typeof title !== 'string' || !title.trim()) throw Error('作品名称不能为空');
   const root = path.resolve(directory);
   // Claim a fresh directory first. Never initialize over another creator's files.
   fs.mkdirSync(root);
-  const manifest = { formatVersion: 1, projectId: randomUUID(), title, ...(mode==='edit' && {mode}) };
+  const normSpec = mode === 'edit' && PROJECT_SPECIALTIES.includes(specialty) ? specialty : null;
+  const manifest = { formatVersion: 1, projectId: randomUUID(), title, ...(mode==='edit' && {mode}), ...(normSpec && {specialty: normSpec}) };
   try {
     for (const sub of folders) fs.mkdirSync(path.join(root, sub), { recursive: true });
     const db = new DatabaseSync(path.join(root, databaseName));

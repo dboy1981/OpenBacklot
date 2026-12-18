@@ -80,6 +80,7 @@ export function createProjectStore({
       return workspace.projects()
         .map(p => ({
           projectId: p.id, title: p.title, path: p.path, opened: p.opened, ...(p.mode==='edit' && {mode:p.mode}),
+          ...(p.mode==='edit' && ['mv','ad'].includes(p.specialty) && {specialty:p.specialty}),
           lastActiveAt: p.lastActiveAt ?? p.opened ?? null,
           ...(p.checkpointSummary ? { checkpointSummary: p.checkpointSummary } : {}),
           ...(p.checkpointSource ? { checkpointSource: p.checkpointSource } : {}),
@@ -102,7 +103,10 @@ export function createProjectStore({
       }
       need(fs.existsSync(path.dirname(dir)), '父目录不存在：' + path.dirname(dir));
       if (fs.existsSync(dir)) throw new ProjectError('CONFLICT', '这个文件夹已存在，请换一个新文件夹名：' + dir, { path: dir });
-      createProject(dir, title, input.mode);
+      const specialty = input.specialty == null || input.specialty === '' ? undefined : String(input.specialty);
+      need(specialty === undefined || ['mv', 'ad'].includes(specialty), 'specialty 须为 mv 或 ad');
+      const mode = specialty ? 'edit' : input.mode;
+      createProject(dir, title, mode, specialty);
       return { ...register(openProject(dir, { now })), location: chosen ? 'chosen' : 'default', projectsRoot: workspace.projectsRoot() };
     },
     listPreferences(input, caller) {

@@ -229,3 +229,74 @@ test('端到端集成：音乐 MV 工坊 & 买量广告工坊（分析/体检/�
   assert.equal(adBrief.job.state, 'done', JSON.stringify(adBrief.job));
   assert.equal(adBrief.job.results.length, 2, '买量广告裂变渲染应产出 2 个 A/B 候选 MP4');
 });
+
+test('MV 与买量广告专项工程独立分类：创建、持久化、列表透传与打开详情分离', async (t) => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ob-specialty-cat-')));
+  const svc = await startService({ home: path.join(dir, 'home'), port: 0 });
+  t.after(async () => {
+    await svc.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const cookie = (await fetch(svc.mintTicket().url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+  const api = async (urlPath, body) => {
+    const res = await fetch(`${svc.url}${urlPath}`, {
+      method: body ? 'POST' : 'GET',
+      headers: {
+        cookie,
+        origin: svc.url,
+        ...(body ? { 'content-type': 'application/json' } : {})
+      },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const json = await res.json();
+    return { status: res.status, json };
+  };
+
+  const token = svc.workspace.addHost('codex');
+  const callTool = async (name, args) => {
+    const res = await fetch(`${svc.url}/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+    });
+    const body = await res.json();
+    assert.equal(body.error, undefined, JSON.stringify(body.error));
+    return JSON.parse(body.result.content[0].text);
+  };
+
+  const mvCreated = await api('/api/projects/create', { title: '霓虹电音 MV', specialty: 'mv' });
+  assert.equal(mvCreated.status, 200);
+  assert.equal(mvCreated.json.mode, 'edit');
+  assert.equal(mvCreated.json.specialty, 'mv');
+
+  const adCreated = await callTool('manage_project', { action: 'create', title: '卡牌买量 15s', mode: 'edit', specialty: 'ad' });
+  assert.equal(adCreated.mode, 'edit');
+  assert.equal(adCreated.specialty, 'ad');
+
+  const editCreated = await api('/api/projects/create', { title: '普通剪辑工程', mode: 'edit' });
+  assert.equal(editCreated.status, 200);
+  assert.equal(editCreated.json.mode, 'edit');
+  assert.equal(editCreated.json.specialty, undefined);
+
+  const dramaCreated = await api('/api/projects/create', { title: '测试短剧' });
+  assert.equal(dramaCreated.status, 200);
+  assert.notEqual(dramaCreated.json.mode, 'edit');
+  assert.equal(dramaCreated.json.specialty, undefined);
+
+  const invalid = await api('/api/projects/create', { title: '非法分类', specialty: 'unknown' });
+  assert.equal(invalid.status, 400);
+
+  const listed = await api('/api/projects');
+  assert.equal(listed.status, 200);
+  const byId = new Map(listed.json.map(p => [p.projectId, p]));
+  assert.equal(byId.get(mvCreated.json.projectId)?.specialty, 'mv');
+  assert.equal(byId.get(adCreated.projectId)?.specialty, 'ad');
+  assert.equal(byId.get(editCreated.json.projectId)?.specialty ?? null, null);
+  assert.notEqual(byId.get(dramaCreated.json.projectId)?.mode, 'edit');
+  assert.equal(byId.get(dramaCreated.json.projectId)?.specialty ?? null, null);
+
+  const mvDetail = await api(`/api/projects/${encodeURIComponent(mvCreated.json.projectId)}`);
+  assert.equal(mvDetail.status, 200);
+  assert.equal(mvDetail.json.specialty, 'mv');
+});

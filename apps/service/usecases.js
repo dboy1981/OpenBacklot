@@ -1024,7 +1024,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       return resultBatchCard({ projectId: input.projectId, items: checked.map(c => ({ type: c.type, versionId: c.versionId })) });
     },
     listProjects: () => store.listProjects(),
-    createProject: (input, caller) => (input.mode!=='edit' && typeof input?.prompt === 'string' && input.prompt.trim() ? quickCreateProject(input, caller) : store.createProject(input)),
+    createProject: (input, caller) => (input.mode!=='edit' && !input.specialty && typeof input?.prompt === 'string' && input.prompt.trim() ? quickCreateProject(input, caller) : store.createProject(input)),
     quickCreateProject,
     listTemplates: () => ({ templates: listTemplates(workspace.home) }),
     templateMediaFile: ({ templateId, fileKey }) => templateMediaFile(templateId, fileKey, workspace.home),

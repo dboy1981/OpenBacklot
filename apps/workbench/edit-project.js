@@ -201,10 +201,11 @@ export async function editProject(project) {
   let state = await api(route);
   let selected = state.outputs.findLast(o => !o.variant && o.revision === state.revision)?.id ?? null;
   let previewMode = selected ? 'item' : 'timeline';
-  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, specialUi = {}, libraryUi = {};
+  const specialty = project.specialty === 'mv' || project.specialty === 'ad' ? project.specialty : null;
+  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, specialUi = { mode: specialty === 'ad' ? 'ad' : 'mv' }, libraryUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
-  let leftTab = 'assets', rightTab = 'clip';
+  let leftTab = specialty ? 'special' : 'assets', rightTab = 'clip';
   const panes = studioPanes(root, msg('素材栏'));
   let locked = false, timer, rafId = 0, lastTick = 0;
   let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
@@ -328,10 +329,16 @@ export async function editProject(project) {
       text: msg`来自《${state.sourceDrama.title}》第 ${state.sourceDrama.episode} 集 ↗`
     }) : null;
 
+    const specialtyBadge = specialty ? h('span', {
+      class: 'vs-source-pill',
+      text: specialty === 'mv' ? msg('🎵 音乐 MV') : msg('🔥 买量广告')
+    }) : null;
+
     const header = h('header', { class: 'vs-header' },
       h('div', { class: 'vs-header-left' },
         panes.button('left'),
         h('span', { class: 'vs-autosave' }, h('i', { class: 'vs-dot' }), msg`已保存 · V${revision}`),
+        specialtyBadge,
         sourceBadge
       ),
       h('div', { class: 'vs-header-center' },
@@ -814,7 +821,7 @@ export async function editProject(project) {
     const leftTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
       [
         ['assets', msg`素材 ${assets.length}`],
-        ['special', msg('专项')],
+        ['special', specialty === 'mv' ? msg('MV 专项') : specialty === 'ad' ? msg('买量专项') : msg('专项')],
         ['compositions', msg`动效`],
         ['captions', msg('文稿')],
         ['ai', msg('智能')]
