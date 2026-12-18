@@ -36,6 +36,7 @@ import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
 import {referenceOperation} from './reference-film.js';
 import {blueprintOperation} from './blueprint-studio.js';
 import {MUSIC_FITS,planMusicFit,renderMusicBed} from '../../packages/media/music-fit.js';
+import {STINGER_KINDS,BGM_TONE_KEYS,resolveProjectSampleDir} from '../../packages/media/sound-bank.js';
 import {renderWebMotion,WEB_MOTION_TEMPLATES,WEB_MOTION_THEMES} from '../../packages/media/web-motion.js';
 import {normalizeCaptionStyle,normalizeCallouts,estimateWordsFromCues,markEmphasisWords} from '../../packages/media/caption-motion.js';
 import {applyCaptionOverlayToVideo} from '../../packages/media/overlay-render.js';
@@ -96,10 +97,28 @@ function validate(plan,assets){
   need(!music||assets.some(a=>a.id===music&&a.kind==='audio'),'音乐素材无效');
   need(!subtitle||assets.some(a=>a.id===subtitle&&a.kind==='subtitle'),'字幕素材无效');
   need(number(volume,0,1)&&['auto','16:9','9:16','1:1'].includes(ratio),'音量或画幅无效');
-  // 入点和适配方式只属于当前这首音乐；换曲或停用后回到从头播放。
+  // 入点、适配、变速和音色只属于当前这首音乐；换曲或停用后回到默认。
   const musicStart=music?plan.musicStart??0:0,musicFit=music?plan.musicFit??'loop':'loop';
+  const musicSpeed=music?plan.musicSpeed??1:1,musicTone=music?plan.musicTone??'none':'none';
   need(number(musicStart,0,Math.max(0,assets.find(a=>a.id===music)?.duration-1||0))&&MUSIC_FITS.includes(musicFit),
     '配乐入点须早于音乐结束前 1 秒，适配方式为 loop、bars 或 ending');
+  need(number(musicSpeed,.75,1.25)&&BGM_TONE_KEYS.includes(musicTone),
+    '配乐速度须为 0.75–1.25，音色为 none、bass_boost、club_punch 或 warm_lofi');
+  let sfxCues=[];
+  if(plan.sfxCues!==undefined&&plan.sfxCues!==null){
+    need(Array.isArray(plan.sfxCues)&&plan.sfxCues.length<=60,'音效打点须为数组，最多 60 条');
+    sfxCues=plan.sfxCues.map((q,i)=>{
+      need(q&&typeof q==='object'&&!Array.isArray(q)&&Object.keys(q).every(k=>['kind','at','duration','volume'].includes(k)),
+        '第 '+(i+1)+' 条音效打点字段无效');
+      need(STINGER_KINDS.includes(q.kind)&&number(q.at,0,86400),
+        '第 '+(i+1)+' 条音效须指定类型（'+STINGER_KINDS.join('/')+'）和有效秒数');
+      const dur=q.duration===undefined?undefined:round(q.duration);
+      const vol=q.volume===undefined?undefined:round(q.volume);
+      need(dur===undefined||number(dur,.15,6),'第 '+(i+1)+' 条音效时长须为 0.15–6 秒');
+      need(vol===undefined||number(vol,.05,1),'第 '+(i+1)+' 条音效音量须为 0.05–1');
+      return {kind:q.kind,at:round(q.at),...(dur!==undefined&&{duration:dur}),...(vol!==undefined&&{volume:vol})};
+    });
+  }
   need(plan.burnCaptions===undefined||typeof plan.burnCaptions==='boolean','字幕烧录选项无效');
   const subtitleMode=subtitle?(plan.subtitleMode??'fixed'):'fixed';
   const grade=plan.grade??'none';
@@ -112,7 +131,8 @@ function validate(plan,assets){
     callouts=plan.callouts?normalizeCallouts(plan.callouts):[];
     motionOverlays=plan.motionOverlays?normalizeMotionOverlays(plan.motionOverlays):[];
   }catch(e){throw new ProjectError('INVALID',e.message)}
-  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays})};
+  const speedSaved=Math.abs(musicSpeed-1)>=.001?round(musicSpeed):0;
+  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),...(speedSaved&&{musicSpeed:speedSaved}),...(musicTone!=='none'&&{musicTone}),...(sfxCues.length&&{sfxCues}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays})};
 }
 const seconds=plan=>round(plan.clips.reduce((n,c)=>n+(c.end-c.start)/c.speed,0));
 function commit(p,s,plan,travel=false){
@@ -297,24 +317,32 @@ async function render(p,s,mode,job,variant=null){
     else if(!useMotionCaption)need(w||plan.burnCaptions===false||!plan.subtitle||plan.subtitleMode==='follow','字幕均超出成片时长');
     // 入点或适配方式不是默认值时，先在本机排出一条与整片等长的配乐，再照常混音。
     let bgm=plan.music&&plan.volume?file(plan.music):null,fitted;
+    let postBgmSpeed=full.musicSpeed??1,postBgmTone=full.musicTone??'none';
     if(bgm&&(full.musicStart||full.musicFit)){
       job.step='适配配乐';
       const track=asset(full.music);
       const measure=await musicMeasure(p,track,bgm,signal);
-      fitted=planMusicFit({measure,target:seconds(full),start:full.musicStart??0,fit:full.musicFit??'loop'});
+      fitted=planMusicFit({measure,target:seconds(full)*postBgmSpeed,start:full.musicStart??0,fit:full.musicFit??'loop'});
       if(fitted.segments){
         const bed=path.join(dir,'bed.wav');
-        await renderMusicBed(bgm,fitted,bed,{duration:track.duration,target:seconds(full),signal});
+        await renderMusicBed(bgm,fitted,bed,{duration:track.duration,target:seconds(full),speed:postBgmSpeed,tone:postBgmTone,signal});
         bgm=bed;
+        postBgmSpeed=1;
+        postBgmTone='none';
       }
     }
+    const activeSfxCues=(full.sfxCues??[])
+      .map(q=>!w?q:{...q,at:round(q.at-w.start)})
+      .filter(q=>q.at>=0&&q.at<totalDur);
     const activeMotionOverlays=(full.motionOverlays??[])
       .map(o=>!w?o:{...o,start:round(Math.max(o.start,w.start)-w.start),end:round(Math.min(o.end,w.end)-w.start)})
       .filter(o=>o.end>0&&o.start<totalDur&&o.end>o.start);
     const hasPostLayers=useMotionCaption||activeCallouts.length>0||activeMotionOverlays.length>0;
     const postOut=hasPostLayers?path.join(dir,'post.mp4'):result;
     await postProcessEpisode({input:joined,output:postOut,format,duration:totalDur,signal,
-      bgm,bgmVolume:plan.volume,burnSrt,...(fitted?.segments&&fitted.cleanStart&&{bgmFadeIn:.03}),
+      bgm,bgmVolume:plan.volume,bgmSpeed:postBgmSpeed,bgmTone:postBgmTone,
+      sfxCues:activeSfxCues,sampleDir:resolveProjectSampleDir(p.root),
+      burnSrt,...(fitted?.segments&&fitted.cleanStart&&{bgmFadeIn:.03}),
       colorGradePreset:plan.grade??'none',bgmSidechain:ducking==='auto',bgmSpeech:ranges,bgmWindow:w&&{offset:w.start,duration:seconds(full)}});
     let currentVideo=postOut;
     if(activeMotionOverlays.length){
@@ -339,8 +367,8 @@ async function render(p,s,mode,job,variant=null){
     const info=await probe(result,{signal});
     need(info.video&&info.audio&&info.duration>0,'输出音视频校验失败');
     const output={id:job.id,kind:'output',ext:'.mp4',mode,revision:s.revision,duration:info.duration,
-      subtitleCount:cues.length,...(plan.music&&{ducking:plan.volume?ducking:'muted'}),
-      ...(fitted&&{music:{fit:fitted.fit,start:fitted.start,joins:fitted.joins,...(fitted.notes.length&&{notes:fitted.notes})}}),
+      subtitleCount:cues.length,...(activeSfxCues.length&&{sfxCount:activeSfxCues.length}),...(plan.music&&{ducking:plan.volume?ducking:'muted'}),
+      ...((fitted||full.musicSpeed||full.musicTone)&&{music:{...(fitted?{fit:fitted.fit,start:fitted.start,joins:fitted.joins,...(fitted.notes.length&&{notes:fitted.notes})}:{}),...(full.musicSpeed&&{speed:full.musicSpeed}),...(full.musicTone&&{tone:full.musicTone})}}),
       ...(variant&&{variant:{...(variant.repair&&{repair:variant.repair}),targets:variant.targets,lines:variant.lines,pictures:variant.pictures,...(variant.match&&{match:variant.match}),...(variant.assembly&&{assembly:variant.assembly}),...(variant.polish&&{polish:variant.polish}),...(variant.recut&&{recut:variant.recut}),...(variant.story&&{story:variant.story}),...(variant.intent&&{intent:variant.intent})}}),width:info.video.width,height:info.video.height,file:path.relative(p.root,target)};
     signal.throwIfAborted();
     fs.renameSync(result,target);
@@ -920,6 +948,8 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           if(plan.music!==s.plan.music){
             if(!('musicStart' in spec.plan))delete plan.musicStart;
             if(!('musicFit' in spec.plan))delete plan.musicFit;
+            if(!('musicSpeed' in spec.plan))delete plan.musicSpeed;
+            if(!('musicTone' in spec.plan))delete plan.musicTone;
           }
           if(plan.subtitle!==s.plan.subtitle){
             plan.subtitleMode=spec.plan.subtitleMode??'follow';

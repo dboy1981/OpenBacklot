@@ -6,4 +6,5 @@
 2. `{"mode":"generate","style":"auto"}` 生成试听。可选 `funk`、`lofi`、`suspense`、`cinematic` 或 `electronic`，也可指定 `bpm`（50–200）、`duration`（1–600 秒）、`seed`（1–2147483647）。同一生成请求重送沿用外层 `operationId`，换一版用新值。把返回的 `item.file` 作为音频供试听。新曲保存在本集目录 `00-音乐/本地配乐/E###/`，试听不改变合成设置。
 3. 用户要实际配入本集时，用 `{"mode":"select","id":"新版本的 id","expectedSelectedId":null,"volume":0.8}`。把 `expectedSelectedId` 换成上次读到的选曲 ID，未选时传 null。设 `id=null` 可取消，设同一 ID 可调音量（0.02–1）。收到冲突时先重新读取。
 4. 预览、试剪和正式合成会使用本集选择。时间轴多轨配乐优先，其次为本次显式 bgm、本集已选版本、项目默认曲。若 `trackConflict` 为真，先说明时间轴音乐优先，保留原轨。若 `stale` 为真，提示分镜或剪辑时序已变，旧选曲依然保留。合成短于音乐时截取，长于音乐时循环。
-5. 工作台「成片 → 本地配乐」也可试听、换版、下载 WAV、应用或取消。已有视频不会被覆盖，按用户要求再次合成即可。
+5. 工作台「成片 → 本地配乐」也可试听、换版、下载 WAV 或 MP3（接口返回 `mp3Url`，即 `url?format=mp3`，本机按需转码缓存）、应用或取消。已有视频不会被覆盖，按用户要求再次合成即可。
+6. 如需自定义鼓组或转场音色，可在作品目录放置无版权（CC0）WAV 单音至 `00-音乐/采样包/`（文件名对应 `kick.wav`、`snare.wav`、`hat.wav`、`open.wav`、`boom.wav`、`riser.wav`、`whoosh.wav`、`hit.wav`、`pop.wav`、`drop.wav`），本机配乐与转场音效会自动加载替换。

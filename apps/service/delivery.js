@@ -16,6 +16,7 @@ import { ProjectError, shotSlot, assetSlot, episodeSlot, parseSlot, contentTarge
 import { directorTreatmentBrief } from '../../packages/production/guides.js';
 import { measure, measureImage, measureAestheticTelemetry, detectTemporalArtifacts, measureRgbSeam, compareFramePair, frameAt, lastVideoFrame, probe, sayToFile, sayVoices, synthesizeLocalVoice, versions, freeBytes as diskFree, locate, run as runMediaTool, MediaError } from '../../packages/media/tools.js';
 import { FORMATS, COLOR_GRADES, ROOM_TONE_PRESETS, SCENE_TRANSITIONS, formatFor, renderShot, joinShots, composeEpisodeMaster, remuxSubtitles, postProcessEpisode, buildSrt, buildJlCutPlan, inferAutoFoleyPsychoCues, shotLimit, usableSpan, usableSegments, encoderName } from '../../packages/media/compose.js';
+import { resolveProjectSampleDir } from '../../packages/media/sound-bank.js';
 import { VOICE_AUDITION_PRESETS, compileVoiceDirection, applyVoiceAdjustments, voiceAudioFilters, evaluatePostLipSyncNeed } from '../../packages/production/voice.js';
 import { renderSlateCardImage, synthesizeScratchVoice } from '../../packages/media/animatic.js';
 import { extractFilmstrip, buildFramesContactSheet, computeAutoTrim, measureShotColorProfile, computeColorMatch } from '../../packages/media/post-repair.js';
@@ -1009,6 +1010,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         roomTone: manifest.roomTone ?? null,
         sfxTracks: allSfxTracks,
         psychoCues: mergedPsychoCues,
+        sampleDir: resolveProjectSampleDir(project.root),
         autoMix: manifest.autoMix === true,
         bgm: manifest.bgm?.file ?? null,
         localScore: manifest.bgm?.localScore === true,
