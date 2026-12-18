@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { findChrome, pageSession } from '../packages/media/headless-page.js';
+import { findChrome, pageSession, removeDirWithRetry } from '../packages/media/headless-page.js';
 
 const source = name => readFileSync(join('apps/workbench', name), 'utf8');
 
@@ -18,7 +18,7 @@ function moduleUrl(name) {
 test('Studio 窄栏文稿可横向阅读，跨搜索勾选后按原句编号确认剪辑', async t => {
   if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
   const dir = mkdtempSync(join(tmpdir(), 'ob-studio-script-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const page = await pageSession(dir, { width: 1440, height: 780 });
   try {
     await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}</style>
@@ -68,7 +68,7 @@ test('Studio 窄栏文稿可横向阅读，跨搜索勾选后按原句编号确�
 test('Studio 动效窗在小屏可直接提交空副标题，保留草稿，按选择插入或只存素材', async t => {
   if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
   const dir = mkdtempSync(join(tmpdir(), 'ob-studio-composer-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   for (const [width, height] of [[320, 510], [500, 750], [1024, 440]]) {
     const page = await pageSession(dir, { width, height });
     try {
@@ -121,5 +121,38 @@ test('Studio 动效窗在小屏可直接提交空副标题，保留草稿，按�
     } finally {
       await page.close();
     }
+    assert.equal(existsSync(join(dir, 'page')), false);
   }
+});
+
+test('headless Chrome 清理重试瞬态 ENOTEMPTY，关闭会话时自动清除独立 profile 目录', async () => {
+  let attempts = 0;
+  const ok = await removeDirWithRetry('/tmp/fake-ob-profile', {
+    retries: 4,
+    delayMs: 1,
+    rm: async () => {
+      attempts++;
+      if (attempts < 3) {
+        const err = new Error('directory not empty');
+        err.code = attempts === 1 ? 'ENOTEMPTY' : 'EBUSY';
+        throw err;
+      }
+    }
+  });
+  assert.equal(ok, true);
+  assert.equal(attempts, 3);
+
+  let nonRetryAttempts = 0;
+  const failed = await removeDirWithRetry('/tmp/fake-ob-profile', {
+    retries: 4,
+    delayMs: 1,
+    rm: async () => {
+      nonRetryAttempts++;
+      const err = new Error('access denied');
+      err.code = 'EACCES';
+      throw err;
+    }
+  });
+  assert.equal(failed, false);
+  assert.equal(nonRetryAttempts, 1);
 });

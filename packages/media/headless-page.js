@@ -20,18 +20,36 @@ export function findChrome() {
   return null;
 }
 
-function createPipeSession({ chrome, args, signal, onEvent }) {
+const RETRYABLE_RM_CODES = new Set(['ENOTEMPTY', 'EBUSY', 'EPERM', 'EMFILE', 'ENFILE']);
+
+export async function removeDirWithRetry(target, { retries = 12, delayMs = 80, rm = fs.promises.rm } = {}) {
+  if (!target) return true;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return true;
+    } catch (err) {
+      if (!RETRYABLE_RM_CODES.has(err?.code) || attempt === retries) return false;
+      await new Promise(resolve => setTimeout(resolve, delayMs * (attempt + 1)));
+    }
+  }
+  return false;
+}
+
+function createPipeSession({ chrome, args, signal, onEvent, userDataDir }) {
   const child = spawn(chrome, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], signal });
   const pending = new Map();
-  let buffer = '', seq = 0, sessionId = null, closed = null;
+  let buffer = '', seq = 0, sessionId = null, closed = null, closing = null;
   const fail = e => {
     if (closed) return;
     closed = e;
     for (const v of pending.values()) v.reject(e);
     pending.clear();
   };
-  const exit = new Promise(resolve => child.once('close', () => { fail(Error('本机画布已关闭')); resolve(); }));
-  child.on('error', fail);
+  let resolveExit;
+  const exit = new Promise(resolve => { resolveExit = resolve; });
+  child.once('close', () => { fail(Error('本机画布已关闭')); resolveExit(); });
+  child.on('error', err => { fail(err); if (!child.pid) resolveExit(); });
   child.stdio[3].on('error', fail);
   child.stdio[4].on('error', fail).setEncoding('utf8').on('data', chunk => {
     const parts = (buffer + chunk).split('\0');
@@ -76,11 +94,35 @@ function createPipeSession({ chrome, args, signal, onEvent }) {
     });
   }
 
-  async function close() {
-    if (child.exitCode !== null || child.signalCode) return exit;
-    child.kill();
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 2000);
-    try { await exit; } finally { clearTimeout(timer); }
+  async function doClose() {
+    if (child.pid && child.exitCode === null && !child.signalCode) {
+      const canGraceful = !closed;
+      if (canGraceful) {
+        send('Browser.close', {}, { useSession: false, timeoutMs: 1500 }).catch(() => {});
+      }
+      let killTimer;
+      const termTimer = setTimeout(() => {
+        if (child.exitCode === null && !child.signalCode) {
+          try { child.kill('SIGTERM'); } catch {}
+          killTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 2000);
+        }
+      }, canGraceful ? 1500 : 0);
+      try {
+        await exit;
+      } finally {
+        clearTimeout(termTimer);
+        clearTimeout(killTimer);
+      }
+    } else {
+      await exit;
+    }
+    if (userDataDir) {
+      await removeDirWithRetry(userDataDir);
+    }
+  }
+
+  function close() {
+    return (closing ??= doClose());
   }
 
   return {
@@ -95,14 +137,16 @@ function createPipeSession({ chrome, args, signal, onEvent }) {
 export async function canvasSession(dir, signal, chrome = findChrome()) {
   signal?.throwIfAborted();
   if (!chrome) throw Error('文字渲染需要本机 Chrome 或 Chromium');
+  const userDataDir = path.join(dir, 'canvas');
   const pipe = createPipeSession({
     chrome,
     args: [
       '--headless=new', '--disable-gpu', '--disable-extensions', '--disable-background-networking',
-      '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + path.join(dir, 'canvas'),
-      '--remote-debugging-pipe', 'about:blank'
+      '--disable-crash-reporter', '--no-first-run', '--no-default-browser-check',
+      '--user-data-dir=' + userDataDir, '--remote-debugging-pipe', 'about:blank'
     ],
-    signal
+    signal,
+    userDataDir
   });
   try {
     const { targetId } = await pipe.send('Target.createTarget', { url: 'about:blank' }, { useSession: false });
@@ -131,19 +175,21 @@ export async function pageSession(dir, { width, height, transparent = false, sig
     let runtimeErrors = [];
     let consoleWarnings = [];
     let pipeRef = null;
+    const userDataDir = path.join(dir, noSandbox ? 'page-ns' : 'page');
     const args = [
       '--headless=new', '--disable-gpu', ...(noSandbox ? ['--no-sandbox'] : []), '--disable-extensions',
-      '--disable-background-networking', '--disable-sync', '--disable-translate',
+      '--disable-background-networking', '--disable-sync', '--disable-translate', '--disable-crash-reporter',
       '--hide-scrollbars', '--mute-audio',
       '--proxy-server=http://127.0.0.1:0',
       '--no-first-run', '--no-default-browser-check',
-      '--user-data-dir=' + path.join(dir, noSandbox ? 'page-ns' : 'page'),
+      '--user-data-dir=' + userDataDir,
       '--remote-debugging-pipe', 'about:blank'
     ];
     const pipe = createPipeSession({
       chrome,
       args,
       signal,
+      userDataDir,
       onEvent(method, params) {
         if (method === 'Fetch.requestPaused' && pipeRef) {
           const url = String(params?.request?.url ?? '');

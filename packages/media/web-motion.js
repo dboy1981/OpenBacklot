@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { findChrome, pageSession } from './headless-page.js';
+import { findChrome, pageSession, removeDirWithRetry } from './headless-page.js';
 import { formatFor } from './compose.js';
 import { locate, run, MediaError } from './tools.js';
 import {
@@ -378,7 +378,7 @@ async function renderViaChromeFrames({
   } finally {
     if (session) await session.close().catch(() => {});
     fs.rmSync(part, { force: true });
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await removeDirWithRetry(tmpDir);
   }
 }
 
