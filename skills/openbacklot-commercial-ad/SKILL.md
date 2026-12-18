@@ -1,0 +1,20 @@
+---
+name: openbacklot-commercial-ad
+description: Produce 15-second commercial promos, UGC testimonials, and brand motion spots in OpenBacklot using pain-point hooks, product hero shots, kinetic captions, and local narration/music ducking.
+license: MIT
+---
+
+# OpenBacklot 15s Commercial & Promo Production Skill
+
+Use this skill for 15–30s product ads, UGC testimonials, and brand launch reels (`specialty="ad"` or `mode="edit"`).
+
+## 1. 4-Beat Commercial Structure (15s)
+- **0–3s Hook**: Pain point question, visual contrast, or instant product close-up with bold kinetic title.
+- **3–8s Proof / Demo**: Show tangible mechanism, before/after, or clear usage shot (2–3 tight cuts, 1.5–2.5s each).
+- **8–12s Value / Social Proof**: Key metric overlay (`webMotion` kinetic card) + crisp voiceover/presenter beat.
+- **12–15s Call-to-Action**: Brand end-slate, clear offer badge, clean audio button.
+
+## 2. OpenBacklot Execution
+1. Create project with `manage_project(action="create", specialty="ad", template="ecommerce")` or remix a commercial template.
+2. For supplied footage, use `compose_episode` with `promo`, `narration`, `score`, `motion` (1080p code motion overlays), and automatic music ducking.
+3. Keep product visuals grounded in real user-supplied product assets; never hallucinate product logos or unverified claims.

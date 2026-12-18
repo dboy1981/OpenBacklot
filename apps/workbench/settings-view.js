@@ -1,9 +1,10 @@
 import { connectionStatus, routeChain, routeProblem, routeGuidance } from './service-labels.js';
 import { msg, locale } from './i18n.js';
 // Settings, creative preferences, feedback suggestions, routing, and project location views.
-import { S, h, icon, api, opId, toast, act, showError, formDialog, confirmDialog, heading, scopeLabel, go } from './dom.js';
+import { S, h, icon, api, opId, toast, act, showError, formDialog, confirmDialog, heading, scopeLabel, go, copyText } from './dom.js';
 
 import {engineCard} from './engine-setup.js';
+import { creativePresetDrawer } from './preset-drawer.js';
 
 // Keep current fields mounted when switching sections. Quiet page refreshes and
 // links to authorization / local tools both use the same fragment parameter.
@@ -731,6 +732,7 @@ function projectLocationCard() {
     h('p', { class: 'small' }, msg('当前位置：'), h('code', { text: p.path }), ' ',
       h('button', { class: 'link small', text: msg('在文件夹中显示'), onclick: () => api(`/projects/${p.projectId}/reveal`, { method: 'POST', body: {} }).catch(showError) })),
     h('div', { class: 'row' },
+      h('a', { class: 'btn', href: `/api/projects/${encodeURIComponent(p.projectId)}/share-bundle`, download: '', text: msg('导出脱敏分享包 (.ob.zip)') }),
       h('button', { text: msg('迁移作品'), onclick: () => moveDialog(p) }),
       h('button', { class: 'danger', text: msg('删除作品'), onclick: () => deleteDialog(p) })));
 }
@@ -1223,14 +1225,26 @@ export async function projectSettingsTab() {
   return h('div', { class: 'manage-settings stack' }, heading(msg('项目设置')), toolsAlert,
     settingsSections(msg('项目设置'), [
       ['shots', msg('镜头策略'), 'sliders', shotOptionsCard(data.projectId, data.shotOptions, data.automationOptions, data.autonomy, data.policies)],
-      ['preferences', msg('创作偏好'), 'director', prefs],
+      ['preferences', msg('创作偏好'), 'director', [prefs, creativePresetDrawer({ projectId: pid, onApplied: () => S.render?.({ quiet: true }) })]],
       ['models', msg('模型与外发授权'), 'lock', models],
       ['location', msg('作品位置与存储'), 'folder', [projectLocationCard(), projectStorageCard(pid)]]
     ]));
 }
 
-function hostConnections(data) {
-  return h('div', { class: 'manage-settings stack' }, heading(msg('宿主与连接')),
+function hostConnections(data, hub) {
+  const platformCards = (hub?.platforms ?? []).map(p => h('article', { class: 'host-connection stack' },
+    h('div', { class: 'row between' },
+      h('div', { class: 'row' }, h('strong', { text: p.title }),
+        p.configured ? h('span', { class: 'badge ok', text: msg('已配置') })
+          : (p.detected ? h('span', { class: 'badge info', text: msg('已检测到本机配置') }) : h('span', { class: 'badge', text: msg('未配置') }))),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'small', text: msg('复制命令'), onclick: () => { copyText(p.setupCommand); toast(msg('已复制接入命令')); } }),
+        h('button', { type: 'button', class: 'small', text: msg('复制配置'), onclick: () => { copyText(p.snippet); toast(msg('已复制 MCP 配置模板')); } }))),
+    h('code', { class: 'small', text: p.setupCommand })));
+  const skillCards = (hub?.skills ?? []).map(sk => h('li', { class: 'row between' },
+    h('span', {}, h('code', { text: sk.uri }), ' · ', sk.name),
+    h('button', { type: 'button', class: 'link small', text: msg('复制 URI'), onclick: () => { copyText(sk.uri); toast(msg('已复制资源 URI')); } })));
+  return h('div', { class: 'manage-settings stack' }, heading(msg('宿主与 Agent 接入中心')),
     h('div', { class: 'host-list' },
       data.hosts.length ? data.hosts.map(host => {
         const online = data.online.includes(host.name);
@@ -1247,13 +1261,23 @@ function hostConnections(data) {
               supported?.autoClaim ? msg('支持自动接单') : msg('自动接单待验证')
             ].join(' · ') : msg('待验证') })));
       }) : h('div', { class: 'empty', text: msg('还没有连接到本机的宿主。') })),
+    hub ? h('section', { class: 'card flat stack', 'data-ob-guide': 'host-hub' },
+      h('div', { class: 'row between' },
+        h('h2', { text: msg('通用 MCP 宿主一键接入') }),
+        h('span', { class: 'badge ' + (hub.ok ? 'ok' : 'warn'), text: hub.ok ? msg('运行环境就绪') : msg('需检查运行环境') })),
+      h('p', { class: 'muted small', text: msg('复制下方终端命令自动签发独立凭据并写入配置；网页不显示明文令牌。') }),
+      h('div', { class: 'host-list' }, platformCards),
+      skillCards.length ? h('details', {},
+        h('summary', { text: msg`内置 MCP Resources 与垂类制作 Skill（${skillCards.length} 项）` }),
+        h('ul', { class: 'stack small' }, skillCards)) : null) : null,
     h('p', { class: 'muted small' }, msg('每个宿主使用独立凭据。要撤销连接，请在本机终端执行 '), h('code', { text: msg('openbacklot host revoke <名称>') })));
 }
 
 export async function settingsView(r, frame) {
   let body;
   if (r.page === 'hosts') {
-    body = hostConnections(await api('/hosts'));
+    const [hosts, hub] = await Promise.all([api('/hosts'), api('/hosts/hub').catch(() => null)]);
+    body = hostConnections(hosts, hub);
   } else {
     const [routing, status] = await Promise.all([api('/routing'), api('/tools').catch(() => null)]);
     const tools = status?.repair ?? routing.tools;

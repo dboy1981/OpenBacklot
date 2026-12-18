@@ -118,7 +118,16 @@
               "set_checkpoint",
               "move",
               "delete",
-              "analyze_song"
+              "analyze_song",
+              "remix_template",
+              "export_bundle",
+              "import_bundle",
+              "presets",
+              "adapt_analyze",
+              "adapt_list",
+              "adapt_draft",
+              "adapt_compile",
+              "cost_summary"
             ]
           },
           "projectId": {
@@ -486,6 +495,7 @@
             "enum": [
               "patch",
               "batch_patch",
+              "batch",
               "prompt",
               "expression",
               "create",

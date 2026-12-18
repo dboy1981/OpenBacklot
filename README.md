@@ -200,6 +200,13 @@ Replace `claude-code` with `codex`, `cursor`, `opencode`, `openclaw`, `hermes`, 
 
 For other stdio clients, run `node bin/openbacklot.js host add my-agent`. The terminal shows the credential once. Save it in the client’s local configuration using the printed instructions.
 
+### MCP Resources, Remixable Templates, Adaptation & Localization
+
+- **MCP Resources & Vertical Skills**: Exposes `openbacklot://skills/*` (`short-drama`, `motion-comic`, `adaptation`, `preflight-audit`, `commercial-ad`) and live read-only snapshots at `openbacklot://project/{projectId}/snapshot`, plus atomic mixed storyboard updates via `edit_storyboard(action="batch")` and a sanitized Host Hub panel in the workbench.
+- **Parameterized Remix, `.ob.zip` Share Bundles & 6-Dimension Presets**: Swap cast, scenes, and art style while keeping shot pacing intact; export/import sanitized `.ob.zip` project bundles (stripping tokens, local paths, conversations, and rejected takes with Zip Slip protection); apply 6-dimension creative presets directly to project preferences.
+- **1-to-N Reference Adaptation**: SSRF-guarded reference ingestion with same-source `.adaptations/` caching, dramatic causality breakdown, multi-branch adaptation drafts, and one-click compilation into fresh projects without importing reference footage.
+- **Lineage Graph, 3-Tier Cost Ledger, Localization & Zero-GPU Blockout**: Zero-dependency SVG asset-to-shot lineage graph with `@` mentions, economy/balanced/flagship episode cost estimates, multi-language SRT & lip-sync dubbing manifests in isolated delivery folders, zero-GPU declarative 3D white-box SVG projections, and a read-only Guide Mode overlay.
+
 ## Media tools and project files
 
 - **Rendering** requires FFmpeg and ffprobe. Check for both with `node bin/openbacklot.js host doctor`. If FFmpeg lacks its subtitles filter, OB renders the entire SRT track in a single isolated Chrome or Chromium session and reuses repeated captions. Lyric effects can also use this browser.

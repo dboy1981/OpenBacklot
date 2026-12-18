@@ -1,6 +1,7 @@
 import { receiptGuidance, errorGuidance } from './tool-guidance.js';
 import { handInReview, reviewTool } from './result-cards.js';
 import { compactMcpBody } from './mcp-compact.js';
+import { listMcpResources, listMcpResourceTemplates, readMcpResource } from './mcp-resources.js';
 import { APP_VERSION } from '../../packages/project/version.js';
 // MCP tools for hosts. Approval requires an explicit user decision via approve_version.
 export const protocolVersion = '2025-06-18';
@@ -47,7 +48,7 @@ export const tools = [
     name: 'manage_project', useCase: 'manageProject',
     description: 'Projects & settings. create(title,mode=edit) for standalone cuts. create(prompt,mode=trial) for single-shot drafts. Read routing before set_routing. repair_tools: inspect/rescan, or set_path(customPath)/install(method=auto) with userConfirmation + operationId.',
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song'] },
+      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song', 'remix_template', 'export_bundle', 'import_bundle', 'presets', 'adapt_analyze', 'adapt_list', 'adapt_draft', 'adapt_compile', 'cost_summary'] },
       projectId,
       path: id,
       title: id,
@@ -143,7 +144,7 @@ export const tools = [
     name: 'edit_storyboard', useCase: 'editStoryboard',
     description: 'Edit storyboard by shot or batch.' + WRITE_NOTE,
     inputSchema: write({
-      action: { type: 'string', enum: ['patch', 'batch_patch', 'prompt', 'expression', 'create', 'delete', 'reorder'] },
+      action: { type: 'string', enum: ['patch', 'batch_patch', 'batch', 'prompt', 'expression', 'create', 'delete', 'reorder'] },
       episode,
       seq: { type: 'integer', minimum: 1 },
       patch: { type: 'object' },
@@ -476,9 +477,9 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
     case 'initialize':
       return reply({
         protocolVersion: message.params?.protocolVersion === '2025-03-26' ? '2025-03-26' : protocolVersion,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
         serverInfo: { name: 'openbacklot', version: APP_VERSION },
-        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Present choices, concise review summaries, and one-time workbench links in chat; direct interactive review and timeline editing to open_workbench. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate.' +
+        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Present choices, concise review summaries, and one-time workbench links in chat; direct interactive review and timeline editing to open_workbench. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate. Read openbacklot://skills/* and openbacklot://project/{id}/snapshot via MCP resources for vertical SOPs and live project state.' +
           (caller?.actor === 'agent:cindy'
             ? ' Grant handoffPreflight files via ghost_call(grant_only) before starting.'
             : ' Use runner="chat" for in-session work. Do not assume other hosts’ media tools are available.')
@@ -490,6 +491,19 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
       return reply({});
     case 'tools/list':
       return reply({ tools: tools.map(({ useCase, fixed, ...tool }) => tool) });
+    case 'resources/list':
+      return reply({ resources: await listMcpResources({ useCases, caller }) });
+    case 'resources/templates/list':
+      return reply({ resourceTemplates: listMcpResourceTemplates() });
+    case 'resources/read': {
+      try {
+        const uri = message.params?.uri;
+        return reply(await readMcpResource(uri, { useCases, caller }));
+      } catch (error) {
+        const code = error.code === 'NOT_FOUND' ? -32002 : -32602;
+        return rpcError(message.id, code, error.message);
+      }
+    }
     case 'tools/call': {
       const tool = byName.get(message.params?.name);
       if (!tool) return rpcError(message.id, -32602, '未知工具：' + message.params?.name);

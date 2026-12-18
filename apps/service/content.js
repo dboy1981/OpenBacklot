@@ -787,6 +787,60 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
       const i = findShot(shots, input.seq); shots[i] = { ...shots[i], ...cleanPatch(input.patch) }; return shots;
     }),
     batchPatchShots: (input, caller) => editStoryboard(input, caller, shots => applyStoryboardPatches(shots, input.patches)),
+    batchStoryboardOps: (input, caller) => editStoryboard(input, caller, shots => {
+      const ops = Array.isArray(input.patches) && input.patches.length ? input.patches : null;
+      need(ops, 'batch 操作须通过 patches 传入非空操作数组');
+      let next = shots;
+      for (const item of ops) {
+        need(item && typeof item === 'object' && !Array.isArray(item), '每项批量操作须为对象');
+        const op = item.op ?? (item.order ? 'reorder' : (item.shots || item.shot ? 'create' : 'patch'));
+        if (op === 'patch') {
+          const seq = Number(item.seq);
+          need(Number.isSafeInteger(seq) && seq >= 1, 'patch 须指定正整数 seq');
+          const rawPatch = item.patch && typeof item.patch === 'object' && !Array.isArray(item.patch)
+            ? item.patch
+            : Object.fromEntries(Object.entries(item).filter(([k]) => k !== 'op' && k !== 'seq'));
+          const i = findShot(next, seq);
+          next[i] = { ...next[i], ...cleanPatch(rawPatch) };
+        } else if (op === 'create') {
+          const list = Array.isArray(item.shots) ? item.shots : (item.shot ? [item.shot] : null);
+          need(Array.isArray(list) && list.length, 'create 须提供 shot 或 shots');
+          const after = item.after == null ? next.length : findShot(next, item.after) + 1;
+          const added = list.map(s => cleanPatch(Object.fromEntries(Object.entries(s).filter(([k]) => k !== 'seq'))));
+          next = renumber([...next.slice(0, after), ...added, ...next.slice(after)]);
+        } else if (op === 'delete') {
+          const seqs = Array.isArray(item.seqs) ? item.seqs : [item.seq];
+          need(seqs.length > 0, 'delete 须提供 seq 或 seqs');
+          const remove = new Set(seqs.map(s => Number(s)));
+          for (const s of remove) findShot(next, s);
+          next = renumber(next.filter(s => !remove.has(s.seq)));
+        } else if (op === 'reorder') {
+          need(Array.isArray(item.order) && item.order.length === next.length && new Set(item.order).size === next.length, 'reorder 须列出全部镜号且不重复');
+          next = renumber(item.order.map(seq => next[findShot(next, seq)]));
+        } else if (op === 'prompt') {
+          const prompts = Array.isArray(item.prompts) ? item.prompts : [Object.fromEntries(Object.entries(item).filter(([k]) => k !== 'op'))];
+          const v = validate('shot_prompt', { prompts });
+          if (!v.ok) throw new ProjectError('INVALID', '提示词结构不符', { errors: v.errors });
+          for (const p of v.value.prompts) {
+            const i = findShot(next, p.seq);
+            const { seq, ...fields } = p;
+            next[i] = { ...next[i], ...fields };
+          }
+        } else if (op === 'expression') {
+          const exprs = Array.isArray(item.shots) ? item.shots : [Object.fromEntries(Object.entries(item).filter(([k]) => k !== 'op'))];
+          const v = validate('shot_expression', { shots: exprs });
+          if (!v.ok) throw new ProjectError('INVALID', '表现力四栏结构不符', { errors: v.errors });
+          for (const e of v.value.shots) {
+            const i = findShot(next, e.seq);
+            const { seq, shotId, ...fields } = e;
+            next[i] = { ...next[i], ...fields };
+          }
+        } else {
+          throw new ProjectError('INVALID', '不支持的批量分镜操作：' + op);
+        }
+      }
+      return next;
+    }),
     createShots: (input, caller) => editStoryboard(input, caller, shots => {
       need(Array.isArray(input.shots) && input.shots.length, 'shots 须为非空数组');
       const after = input.after == null ? shots.length : findShot(shots, input.after) + 1;

@@ -367,6 +367,124 @@ export const TEMPLATES = [
         }
       ]
     }
+  },
+  {
+    id: 'reverse-hook-916',
+    title: '三秒反转·错发录音',
+    genre: '9:16 竖屏反转短剧',
+    durationText: '约 15 秒 · 3 秒黄金钩子',
+    logline: '会议室开会前 3 秒，女助理误把总裁的语音条投屏外放，却意外揭穿了对家总监的泄密局。',
+    tags: ['9:16竖屏', '3秒钩子', '职场反转', '一键Remix'],
+    preset: 'managed_fast',
+    preferences: [
+      { stage: 'storyboard', rule: '第 1 镜必须在 3 秒内抛出危机动作或异常声效，反转特写前留 0.5 秒呼吸停顿。', condition: '' }
+    ],
+    originalName: '三秒反转-第1集原稿.txt',
+    originalText: '第1集：误放的语音\n【场景1】玻璃会议室\n△投影幕布亮起，女助理林栀手滑点开语音条，全屋瞬间安静。\n对家总监周明冷笑：这下不用开会了吧？\n△语音后半句突然传出周明自己昨晚的密谋录音，林栀缓缓抬眼微笑。',
+    outline: {
+      logline: '女助理在高层会议上“手滑”外放语音条，三秒内完成绝地反转。',
+      hook: '开会前 3 秒误把语音投屏外放，却当众揭穿对手总监的泄密录音。',
+      selling_points: ['3秒黄金钩子', '强情绪反差打脸', '9:16 竖屏高频短剧节奏'],
+      characters: [
+        { name: '林栀', role: '女主', description: '女，26 岁，冷静女助理，表面慌张实则布局反杀' },
+        { name: '周明', role: '反派', description: '男，35 岁，得意忘形的对手总监' }
+      ],
+      episodes: [{ no: 1, title: '误放的语音', summary: '三秒危机钩子与反杀反转。', cliffhanger: '音箱后半句爆出周明密谋录音，林栀微笑合上电脑。' }]
+    },
+    assets: [
+      { type: 'style', name: '整体画风', description: '竖屏 9:16 现代都市职场写实：冷银玻璃会议室与浅暖桌面反光，节奏利落，焦点锐利。' },
+      { type: 'character', name: '林栀', appearance: '女，26 岁，黑长直低马尾，穿剪裁利落的浅灰西装外套，眼神沉静。', costume: '浅灰西装外套，白衬衫', personality: '外柔内刚、临危不乱', voice: '女声，冷静清晰', catchphrase: '' },
+      { type: 'character', name: '周明', appearance: '男，35 岁，背头金丝眼镜，深蓝西装，嘴角带轻蔑冷笑。', costume: '深蓝西装，金丝眼镜', personality: '傲慢急躁', voice: '男声，略带讥讽', catchphrase: '' },
+      { type: 'scene', name: '玻璃会议室', description: '高层写字楼玻璃会议室，长条深胡桃木会议桌与巨大白色投影幕布。' }
+    ],
+    episode: {
+      title: '误放的语音',
+      summary: '会议开场三秒误放录音引发反转。',
+      script: '△会议室瞬间安静，林栀指尖僵在电脑触控板上，音箱传出语音提示音。\n周明：当众放私人语音，这会议不用开了吧？\n△音箱下一秒爆出周明昨晚泄密的清晰录音，周明笑容凝固，林栀平静抬眼。'
+    },
+    storyboard: {
+      shots: [
+        { seq: 1, duration: 3, scene: '玻璃会议室', characters: ['林栀'], prop_refs: [], framing: '特写', camera: '微推', action: '林栀指尖按下触控板，音箱突然响起语音提示音，她眼神微滞。', source_excerpt: '林栀指尖僵在电脑触控板上', story_evidence: '误触播放语音瞬间', light: '屏幕冷光照亮指尖与半张脸', camera_reason: '3 秒强钩子直入危机', business: '右手悬在触控板上', emotion: '平静→警觉', speaker: '', line: '', speech_mode: 'auto', image_prompt: '特写，高层玻璃会议室，林栀穿着浅灰西装，手指停在笔记本触控板上，屏幕冷光照亮她的侧脸。', first_frame_source: 'independent', first_frame_reason: '开场首镜', code_template: '', reuse_of: 0, video_prompt: '' },
+        { seq: 2, duration: 4, scene: '玻璃会议室', characters: ['周明'], prop_refs: [], framing: '近景', camera: '固定', action: '周明身体前倾，摘下眼镜冷笑发难。', source_excerpt: '周明：当众放私人语音，这会议不用开了吧？', story_evidence: '周明得意施压', light: '顶灯照亮眼镜反光', camera_reason: '正打建立反派压迫感', business: '右手轻叩会议桌', emotion: '得意→讥讽', speaker: '周明', line: '当众放私人语音，这会议不用开了吧？', speech_mode: 'onscreen', image_prompt: '近景，玻璃会议室长桌对面，穿深蓝西装的周明摘下金丝眼镜冷笑开口，神情轻蔑。', first_frame_source: 'independent', first_frame_reason: '反派正打', code_template: '', reuse_of: 0, video_prompt: '' },
+        { seq: 3, duration: 5, scene: '玻璃会议室', characters: ['林栀', '周明'], prop_refs: [], framing: '中近景', camera: '慢推', action: '音箱继续播完后半段录音，周明笑容瞬间凝固，林栀缓缓抬眼平静微笑。', source_excerpt: '周明笑容凝固，林栀平静抬眼', story_evidence: '录音反转与双方表情反差', light: '冷暖侧光突出林栀从容神态', camera_reason: '慢推放大反转爽感', business: '林栀合上笔记本屏幕', emotion: '从容反杀', speaker: '', line: '', speech_mode: 'auto', image_prompt: '中近景，玻璃会议室，前景林栀淡定合上笔记本微微抬眼微笑，背景虚化的周明脸色骤变僵住。', first_frame_source: 'independent', first_frame_reason: '高潮反转收束', code_template: '', reuse_of: 0, video_prompt: '' }
+      ]
+    }
+  },
+  {
+    id: 'cyber-comic-ep',
+    title: '青铜霓虹·漫剧序章',
+    genre: '国风赛博漫剧',
+    durationText: '约 14 秒 · 漫剧原画预演',
+    logline: '赛博长安雨夜，机关师少女在浮空朱红牌楼下唤醒青铜灵鹤，空镜可零成本本机运镜。',
+    tags: ['漫剧', '国风赛博', '2.5D省费', '一键Remix'],
+    preset: 'managed_fast',
+    specialty: 'comic',
+    preferences: [
+      { stage: 'all', rule: '先确认整集原画与配音节奏，空镜优先使用本机 2.5D 运镜，仅核心动作镜下视频单。', condition: '' }
+    ],
+    originalName: '青铜霓虹-第1集原稿.txt',
+    originalText: '第1集：灵鹤初醒\n【场景1】浮空朱红牌楼\n△全息符文在雨幕中飘落，少女阿璃托起青铜灵鹤，鹤眼骤然亮起青光。\n阿璃：沉睡三百年，该醒了。',
+    outline: {
+      logline: '国风赛博漫剧开篇，少女于雨夜牌楼唤醒青铜灵鹤。',
+      hook: '浮空朱红牌楼雨夜全息闪烁，沉睡三百年的青铜灵鹤在掌心点亮。',
+      selling_points: ['国风赛博美学', '漫剧原画预演省费流', '空镜 2.5D 本机运镜'],
+      characters: [{ name: '阿璃', role: '女主', description: '女，18 岁，玄青朱砂机能短袍机关师少女' }],
+      episodes: [{ no: 1, title: '灵鹤初醒', summary: '建立赛博长安世界观与灵鹤苏醒钩子。', cliffhanger: '青铜灵鹤亮起青色光脉振翅欲飞。' }]
+    },
+    assets: [
+      { type: 'style', name: '整体画风', description: '国风赛博高精度厚涂漫剧原画，线条利落，朱红灯笼与青蓝全息投影强烈对比。' },
+      { type: 'character', name: '阿璃', appearance: '女，18 岁，高束双环髻配银质机关簪，穿玄青绣朱砂暗纹机能短袍，手持青铜折鹤。', costume: '玄青朱砂机能古风短袍', personality: '飒爽敏锐', voice: '女声，清亮果断', catchphrase: '' },
+      { type: 'scene', name: '浮空朱红牌楼', description: '暴雨夜的赛博长安古街，悬浮朱红牌楼挂满青蓝全息灯牌与发光篆文。' }
+    ],
+    episode: {
+      title: '灵鹤初醒',
+      summary: '雨夜牌楼下唤醒青铜灵鹤。',
+      script: '△空镜：浮空朱红牌楼矗立在暴雨霓虹中，全息符文缓缓旋转。\n△近景：阿璃双手托起青铜灵鹤，青色光脉沿羽翼点亮。\n阿璃：沉睡三百年，该醒了。'
+    },
+    storyboard: {
+      shots: [
+        { seq: 1, duration: 4, scene: '浮空朱红牌楼', characters: [], prop_refs: [], framing: '大远景', camera: '缓升', action: '赛博长安雨夜空镜，浮空朱红牌楼与全息灯牌在细雨中闪烁。', source_excerpt: '浮空朱红牌楼矗立在暴雨霓虹中', story_evidence: '建立国风赛博世界观', light: '朱红灯笼与青蓝全息逆光', camera_reason: '空镜建立空间，适合本机 2.5D 运镜', business: '', emotion: '神秘→期待', speaker: '', line: '', speech_mode: 'auto', image_prompt: '国风赛博漫剧大远景，暴雨夜悬浮朱红牌楼与青蓝全息符文，高精厚涂线稿质感。', first_frame_source: 'independent', first_frame_reason: '空镜开场', code_template: 'still', reuse_of: 0, video_prompt: '' },
+        { seq: 2, duration: 5, scene: '浮空朱红牌楼', characters: ['阿璃'], prop_refs: [], framing: '近景', camera: '慢推', action: '阿璃低头轻念，掌中青铜灵鹤骤然亮起青色光脉并展翅微颤。', source_excerpt: '阿璃：沉睡三百年，该醒了。', story_evidence: '青铜灵鹤点亮苏醒', light: '青铜灵鹤自发光照亮阿璃眉眼', camera_reason: '近景聚焦角色与奇观道具', business: '双手托举青铜灵鹤', emotion: '专注→笃定', speaker: '阿璃', line: '沉睡三百年，该醒了。', speech_mode: 'onscreen', image_prompt: '国风赛博漫剧近景，玄青短袍少女阿璃雨夜托举发光青铜灵鹤，青光照亮精致眉眼。', first_frame_source: 'independent', first_frame_reason: '主角核心动作镜', code_template: '', reuse_of: 0, video_prompt: '' }
+      ]
+    }
+  },
+  {
+    id: 'ugc-15s-ad',
+    title: '15秒痛点反转广告',
+    genre: '商业推广 / 口播短片',
+    durationText: '约 15 秒 · 4 拍带货结构',
+    logline: '前 3 秒抛出痛点对比，中段实景演示核心卖点，结尾叠加 1080p 代码动效卡片收口。',
+    tags: ['商业广告', '15秒买量', '代码动效', '一键Remix'],
+    preset: 'managed_fast',
+    specialty: 'ad',
+    preferences: [
+      { stage: 'all', rule: '画面留出安全字幕区与卖点卡片位置，旁白语速紧凑，结尾 3 秒明确收口。', condition: '' }
+    ],
+    originalName: '15秒痛点广告-第1集原稿.txt',
+    originalText: '第1集：三秒换新体验\n【场景1】极简桌面棚拍\n△痛点对比：凌乱桌面与一键收纳后的极简桌面同框反差。\n主理人：还在为杂乱桌面浪费时间？三秒搞定。',
+    outline: {
+      logline: '15 秒结构化商业短片样板：痛点钩子 → 卖点演示 → 动效收口。',
+      hook: '凌乱桌面三秒归位，直击高频使用痛点。',
+      selling_points: ['15 秒四拍买量结构', '口播+微距实测', '1080p 代码动效收口'],
+      characters: [{ name: '主理人', role: '主角', description: '女，28 岁，真实利落的体验推荐官' }],
+      episodes: [{ no: 1, title: '三秒换新体验', summary: '痛点引入、卖点实测与收口卡片。', cliffhanger: '磁吸归位微距特写定格卖点。' }]
+    },
+    assets: [
+      { type: 'style', name: '整体画风', description: '明亮干净的商业棚拍写实风格，柔和轮廓光，背景留白充足便于叠加卖点标题。' },
+      { type: 'character', name: '主理人', appearance: '女，28 岁，干练齐肩发，穿素色亚麻衬衫，笑容自然亲切。', costume: '素白亚麻衬衫', personality: '真诚干练', voice: '女声，节奏明快有说服力', catchphrase: '' },
+      { type: 'scene', name: '极简桌面棚拍', description: '浅橡木极简工作台，柔光箱打亮产品轮廓，背景纯色留白。' }
+    ],
+    episode: {
+      title: '三秒换新体验',
+      summary: '15 秒标准带货四拍节奏。',
+      script: '△主理人举起产品对镜头利落提问。\n主理人：还在为杂乱桌面每天找线半小时？\n△微距特写展示磁吸卡扣一秒归位，右侧留白呈现核心卖点。'
+    },
+    storyboard: {
+      shots: [
+        { seq: 1, duration: 4, scene: '极简桌面棚拍', characters: ['主理人'], prop_refs: [], framing: '近景', camera: '固定', action: '主理人手持产品自然看向镜头抛出痛点问题。', source_excerpt: '主理人：还在为杂乱桌面每天找线半小时？', story_evidence: '痛点直击开场', light: '柔和棚拍正面柔光', camera_reason: '口播近景建立信任感', business: '单手轻举产品展示', emotion: '共情提问', speaker: '主理人', line: '还在为杂乱桌面每天找线半小时？', speech_mode: 'onscreen', image_prompt: '商业广告近景，浅橡木工作台前，穿白衬衫的主理人自然微笑举起极简产品看向镜头，背景柔和留白。', first_frame_source: 'independent', first_frame_reason: '广告钩子首镜', code_template: '', reuse_of: 0, video_prompt: '' },
+        { seq: 2, duration: 5, scene: '极简桌面棚拍', characters: [], prop_refs: [], framing: '特写', camera: '缓推', action: '产品磁吸归位微距特写，动作利落干净。', source_excerpt: '微距特写展示磁吸卡扣一秒归位', story_evidence: '核心卖点可视化证明', light: '锐利轮廓高光突出金属与哑光质感', camera_reason: '微距缓推强化产品质感', business: '', emotion: '爽快利落', speaker: '', line: '', speech_mode: 'auto', image_prompt: '商业棚拍微距特写，浅橡木桌面上极简磁吸收纳器金属边缘泛柔光，画面干净极简。', first_frame_source: 'independent', first_frame_reason: '产品卖点特写', code_template: '', reuse_of: 0, video_prompt: '' }
+      ]
+    }
   }
 ];
 
@@ -464,10 +582,12 @@ function summarizeTemplate(t) {
     logline: t.logline ?? t.outline?.logline ?? '',
     tags: t.tags ?? [],
     preset: t.preset ?? 'managed_fast',
+    specialty: t.specialty ?? null,
     preferences: t.preferences ?? [],
     custom: Boolean(t.custom),
     hasMedia: mediaKeys.length > 0,
     mediaCount: mediaKeys.length,
+    remixSlots: extractRemixSlots(t),
     preview: {
       characters: t.outline?.characters ?? [],
       episodes: t.outline?.episodes ?? [],
@@ -726,4 +846,156 @@ export function cloneTemplateMediaToProject({ tmpl, project, content, actor }) {
     copied++;
   }
   return copied;
+}
+
+export function extractRemixSlots(t) {
+  const ep1 = t.episodes?.[1] ?? t.episodes?.['1'] ?? { storyboard: t.storyboard };
+  const shots = ep1?.storyboard?.shots ?? t.storyboard?.shots ?? [];
+  const assets = t.assets ?? [];
+  return {
+    castSlots: assets.filter(a => a.type === 'character').map(a => ({
+      name: a.name,
+      appearance: a.appearance ?? a.description ?? '',
+      costume: a.costume ?? '',
+      voice: a.voice ?? ''
+    })),
+    sceneSlots: assets.filter(a => a.type === 'scene').map(a => ({
+      name: a.name,
+      description: a.description ?? ''
+    })),
+    styleCard: assets.find(a => a.type === 'style')?.description ?? '',
+    beatSkeleton: shots.map((s, i) => ({
+      seq: s.seq ?? i + 1,
+      duration: s.duration,
+      framing: s.framing,
+      camera: s.camera,
+      hasDialogue: Boolean(s.line),
+      code_template: s.code_template ?? ''
+    }))
+  };
+}
+
+function replaceNames(str, pairs) {
+  if (typeof str !== 'string' || !str) return str;
+  let out = str;
+  for (const [from, to] of pairs) {
+    if (from && to && from !== to) out = out.split(from).join(to);
+  }
+  return out;
+}
+
+/**
+ * Produce a remixed copy of a template keeping its shot pacing & beatSkeleton intact
+ * while swapping cast names/appearances, scene names, title, logline, and art style.
+ */
+export function buildRemixTemplate(tmpl, {
+  title = null,
+  logline = null,
+  styleOverride = null,
+  castOverrides = {},
+  sceneOverrides = {}
+} = {}) {
+  const copy = structuredClone(tmpl);
+  const namePairs = [];
+
+  for (const [oldName, spec] of Object.entries(castOverrides ?? {})) {
+    const newName = typeof spec === 'string' ? spec.trim() : (spec?.name?.trim() || oldName);
+    if (oldName && newName && oldName !== newName) namePairs.push([oldName, newName]);
+  }
+  for (const [oldScene, spec] of Object.entries(sceneOverrides ?? {})) {
+    const newScene = typeof spec === 'string' ? spec.trim() : (spec?.name?.trim() || oldScene);
+    if (oldScene && newScene && oldScene !== newScene) namePairs.push([oldScene, newScene]);
+  }
+
+  if (title && String(title).trim()) copy.title = String(title).trim();
+  if (logline && String(logline).trim()) {
+    copy.logline = String(logline).trim();
+    if (copy.outline) copy.outline.logline = copy.logline;
+  } else if (copy.logline) {
+    copy.logline = replaceNames(copy.logline, namePairs);
+    if (copy.outline?.logline) copy.outline.logline = replaceNames(copy.outline.logline, namePairs);
+  }
+
+  if (Array.isArray(copy.assets)) {
+    copy.assets = copy.assets.map(a => {
+      if (a.type === 'style' && styleOverride && String(styleOverride).trim()) {
+        return { ...a, description: String(styleOverride).trim() };
+      }
+      if (a.type === 'character' && castOverrides?.[a.name]) {
+        const ov = castOverrides[a.name];
+        const nextName = typeof ov === 'string' ? ov.trim() : (ov.name?.trim() || a.name);
+        return {
+          ...a,
+          name: nextName,
+          ...(typeof ov === 'object' && ov.appearance ? { appearance: ov.appearance } : {}),
+          ...(typeof ov === 'object' && ov.costume ? { costume: ov.costume } : {}),
+          ...(typeof ov === 'object' && ov.voice ? { voice: ov.voice } : {})
+        };
+      }
+      if (a.type === 'scene' && sceneOverrides?.[a.name]) {
+        const ov = sceneOverrides[a.name];
+        const nextName = typeof ov === 'string' ? ov.trim() : (ov.name?.trim() || a.name);
+        return {
+          ...a,
+          name: nextName,
+          ...(typeof ov === 'object' && ov.description ? { description: ov.description } : {})
+        };
+      }
+      return {
+        ...a,
+        name: replaceNames(a.name, namePairs),
+        ...(a.description ? { description: replaceNames(a.description, namePairs) } : {})
+      };
+    });
+  }
+
+  if (copy.outline?.characters) {
+    copy.outline.characters = copy.outline.characters.map(c => ({
+      ...c,
+      name: replaceNames(c.name, namePairs),
+      role: replaceNames(c.role, namePairs)
+    }));
+  }
+  if (copy.originalText) copy.originalText = replaceNames(copy.originalText, namePairs);
+  if (copy.episode) {
+    copy.episode = {
+      ...copy.episode,
+      title: replaceNames(copy.episode.title, namePairs),
+      summary: replaceNames(copy.episode.summary, namePairs),
+      script: replaceNames(copy.episode.script, namePairs)
+    };
+  }
+
+  const remapBoard = board => {
+    if (!board?.shots) return board;
+    return {
+      ...board,
+      shots: board.shots.map(s => ({
+        ...s,
+        scene: replaceNames(s.scene, namePairs),
+        characters: Array.isArray(s.characters) ? s.characters.map(c => replaceNames(c, namePairs)) : [],
+        speaker: replaceNames(s.speaker, namePairs),
+        line: replaceNames(s.line, namePairs),
+        action: replaceNames(s.action, namePairs),
+        source_excerpt: replaceNames(s.source_excerpt, namePairs),
+        story_evidence: replaceNames(s.story_evidence, namePairs),
+        image_prompt: styleOverride
+          ? `${replaceNames(s.image_prompt, namePairs)}（画风参考：${String(styleOverride).trim().slice(0, 80)}）`
+          : replaceNames(s.image_prompt, namePairs)
+      }))
+    };
+  };
+
+  if (copy.storyboard) copy.storyboard = remapBoard(copy.storyboard);
+  if (copy.episodes && typeof copy.episodes === 'object') {
+    for (const epKey of Object.keys(copy.episodes)) {
+      if (copy.episodes[epKey]?.storyboard) {
+        copy.episodes[epKey].storyboard = remapBoard(copy.episodes[epKey].storyboard);
+      }
+      if (copy.episodes[epKey]?.episode?.script) {
+        copy.episodes[epKey].episode.script = replaceNames(copy.episodes[epKey].episode.script, namePairs);
+      }
+    }
+  }
+  return copy;
 }

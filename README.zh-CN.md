@@ -321,6 +321,13 @@ node bin/openbacklot.js host doctor
 
 接入其他支持 stdio MCP 的客户端时，运行 `node bin/openbacklot.js host add my-agent`，按终端提示填写客户端配置。每个客户端使用独立的名称和凭据。凭据只显示一次，请保存在本机。停用时运行 `node bin/openbacklot.js host revoke my-agent`。
 
+### MCP Resources、模板 Remix、拉片改编与多语本地化
+
+- **MCP Resources 与垂类 Skill**：MCP 服务暴露 `openbacklot://skills/*`（短剧、漫剧、拉片改编、发片前巡检、15 秒商业广告）及只读作品快照 `openbacklot://project/{projectId}/snapshot`，支持 `edit_storyboard(action="batch")` 单次原子混合修订多镜；工作台「宿主与 Agent 接入中心」可一键复制各平台接入命令与配置模板。
+- **参数化模板 Remix、`.ob.zip` 脱敏分享包与 6 维预设**：支持保留镜头节奏骨架一键换角/换场景/换画风，导出自动剔除凭据、本机路径与废弃候选的 `.ob.zip` 分享包，并在工作台提供 6 维创作预设卡一键写入偏好。
+- **参考片 1 对 N 拉片改编**：支持带 SSRF 防护的参考片采集与同源 `.adaptations/` 缓存复用，提炼戏剧因果链并派生多个改编分支编译为新作品（参考原片不进素材库）。
+- **资产血缘图、三档成本账本与多语本地化**：提供零依赖原生 SVG 资产-镜头依赖图与 `@` 引用解析、经济/均衡/旗舰三档单集费用估算、一主分镜派生多语种 SRT 与口型同步配音清单，以及零 GPU 声明式 3D 白模投影与只读交互式「导览模式」。
+
 ## 构建与测试
 
 准备好 Node.js 22.13 或更高版本和 `zip`，运行 `npm run build:deepseek` 即可生成 `dist/dsh-plugin-openbacklot-<版本号>.zip`，内含本地服务和浏览器工作台。
