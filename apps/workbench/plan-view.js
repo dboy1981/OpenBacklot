@@ -17,7 +17,8 @@ async function newPlanDialog() {
   const form = await formDialog(msg('新建主管计划'), [
     { name: 'template', label: msg('计划类型'), type: 'select', options: [['prepare', msg('补齐文字素材（大纲、设定库、各集剧本与分镜，按依赖排序）')], ['episode', msg('重写一集剧本与分镜')], ['shots', msg('逐镜出片')], ['delivery', msg('整集托管出片')]] },
     { name: 'episode', label: msg('制作集数'), type: 'select', options: eps.map(n => [String(n), msg`第 ${n} 集`]) },
-    { name: 'sampleSeq', label: msg('整集托管先试拍第几镜（可留空，建议选独立起幅的镜头）'), type: 'number' },
+    { name: 'sampleMode', label: msg('整集托管试拍方式'), type: 'select', options: [['default', msg('沿用项目设置')], ['smart', msg('智能选高风险代表镜试拍（推荐）')], ['first', msg('先试拍第 1 镜')], ['none', msg('不试拍，直接全集')]], value: 'default' },
+    { name: 'sampleSeq', label: msg('或手动指定试拍镜号（填写后优先，建议选独立起幅镜头）'), type: 'number' },
     { name: 'voiceMode', label: msg('整集托管的对白音轨'), type: 'select', options: [['original', msg('沿用配音或镜头原声')], ['local', msg('缺配音时用本机系统语音')]] },
     { name: 'fromSeq', label: msg('逐镜出片：从第几镜'), type: 'number', value: '1' },
     { name: 'throughSeq', label: msg('到第几镜（留空为最后一镜）'), type: 'number' },
@@ -28,6 +29,7 @@ async function newPlanDialog() {
   if (form.template === 'delivery') {
     body.voiceMode = form.voiceMode;
     if (form.sampleSeq) body.sampleSeq = Number(form.sampleSeq);
+    else if (form.sampleMode && form.sampleMode !== 'default') body.sampleMode = form.sampleMode;
   }
   if (form.template === 'shots') { body.fromSeq = Number(form.fromSeq) || 1; if (form.throughSeq) body.throughSeq = Number(form.throughSeq); }
   try { await api(`/projects/${S.project.projectId}/plans`, { method: 'POST', body }); toast(msg('已存为草稿')); S.render?.({ quiet: true }); }
@@ -53,7 +55,7 @@ async function planLimitsDialog(p, action) {
     fields.push({
       type: 'static',
       text: p.plan.template === 'delivery'
-        ? msg`${p.plan.spec.scriptRevision ? msg('依据本集定稿剧本编写分镜，规则检查通过后直接用于本单。') : msg('托管覆盖本集 ') + p.steps.length + msg(' 镜。')}${p.plan.spec.sampleSeq ? msg('先试拍第 ') + p.plan.spec.sampleSeq + msg(' 镜，由你看片确认后继续。') : ''}优先使用已采纳素材，审片通过的候选可直接用于本次剪辑。对白${p.plan.spec.voiceMode === 'local' ? msg('缺配音时用本机系统语音合成') : msg('沿用已有配音或原声')}。审片沿用配置；未配置时授权当前 Agent 在本机核验画面与声音，证据不足会暂停。成片复核后交付。`
+        ? msg`${p.plan.spec.scriptRevision ? msg('依据本集定稿剧本编写分镜，规则检查通过后直接用于本单。') : msg('托管覆盖本集 ') + p.steps.length + msg(' 镜。')}${p.plan.spec.sampleSeq ? msg('先试拍第 ') + p.plan.spec.sampleSeq + msg(' 镜') + (p.plan.spec.sampleReason ? msg`（智能选镜：${p.plan.spec.sampleReason}）` : '') + msg('，由你看片确认后继续。') : (p.plan.spec.sampleMode === 'smart' ? msg('分镜定稿后将自动挑出高风险代表镜试拍，由你看片确认后继续。') : '')}优先使用已采纳素材，审片通过的候选可直接用于本次剪辑。对白${p.plan.spec.voiceMode === 'local' ? msg('缺配音时用本机系统语音合成') : msg('沿用已有配音或原声')}。审片沿用配置；未配置时授权当前 Agent 在本机核验画面与声音，证据不足会暂停。成片复核后交付。`
         : msg('「在对话里连续制作」不另开任务；「后台挂机」会在 Cindy 创建一个可见任务。退回后带意见续写，候选交回后等你审核。')
     });
   }

@@ -460,6 +460,9 @@ export async function startService({
       if (req.method === 'GET') return send(res, 200, useCases.getWorkspace());
       if (req.method === 'POST') return send(res, 200, useCases.setProjectsRoot(await readJson(req), who));
     }
+    if (pathname === '/api/workspace/storage' && req.method === 'GET') {
+      return send(res, 200, useCases.inspectWorkspaceStorage());
+    }
     if (pathname === '/api/kickoff/preflight' && req.method === 'GET') return send(res, 200, useCases.kickoffPreflight());
     if (pathname === '/api/templates' && req.method === 'GET') return send(res, 200, useCases.listTemplates());
     if (req.method === 'GET' && pathname === '/api/tasks') return send(res, 200, useCases.listTasks({ status: url.searchParams.get('status') ?? 'all' }, who));
@@ -630,6 +633,8 @@ export async function startService({
       if (parts.length === 2 && req.method === 'GET') return call('getProject', { projectId });
       if (parts.length === 3 && parts[2] === 'move' && req.method === 'POST') return call('moveProject', { ...body, projectId });
       if (parts.length === 3 && parts[2] === 'delete' && req.method === 'POST') return call('deleteProject', { ...body, projectId });
+      if (parts.length === 3 && parts[2] === 'storage' && req.method === 'GET') return call('inspectProjectStorage', { projectId });
+      if (parts.length === 4 && parts[2] === 'storage' && parts[3] === 'gc' && req.method === 'POST') return call('cleanProjectStorage', { ...body, projectId });
       if (parts.length === 3 && parts[2] === 'pending' && req.method === 'GET') return call('listPending', { projectId });
       if (parts.length === 3 && parts[2] === 'events' && req.method === 'GET') {
         if ((req.headers.accept ?? '').includes('text/event-stream')) return streamEvents(req, res, url, who);

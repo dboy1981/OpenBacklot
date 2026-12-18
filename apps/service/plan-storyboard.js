@@ -76,7 +76,8 @@ function isValidDeliveryBoard(content, project, plan, revisionId, assetsRevision
   const rev = content.getRevisionContent(project, revisionId, assets);
   if (rev.kind !== 'storyboard' || rev.episode !== plan.spec.episode || !['candidate', 'accepted'].includes(rev.state)) return false;
   const shots = rev.value?.shots;
-  if (!Array.isArray(shots) || !shots.length || (plan.spec.sampleSeq && plan.spec.sampleSeq > shots.length)) return false;
+  const fixedSample = plan.spec.sampleMode !== 'smart' || Boolean(plan.spec.sampleConfirmed);
+  if (!Array.isArray(shots) || !shots.length || (fixedSample && plan.spec.sampleSeq && plan.spec.sampleSeq > shots.length)) return false;
   if (rev.checks.errors.some(e => e.code === 'INSPECTION_FAILED') ||
       rev.checks.warnings.some(w => w.message.startsWith('规则检查未完成'))) return false;
   if (rev.state === 'accepted' || !rev.checks.errors.length) return true;

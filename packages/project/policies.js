@@ -77,7 +77,7 @@ export const DEFAULT_POLICIES = {
     maxInitialCustom: 8, // 1..1000
     maxRetakesMode: 'default', // 'default' | 'none' | 'quarter' | 'half' | 'full' | 'custom'
     maxRetakesCustom: 0, // 0..1000
-    sampleMode: 'none', // 'none' | 'first' | 'custom'
+    sampleMode: 'none', // 'none' | 'first' | 'smart' | 'custom'
     sampleSeqCustom: 1, // 1..999
     defaultMaxCalls: 6, // 1..200
     episodeMaxCalls: 60, // 5..1000 per-episode media call ceiling in autonomous mode
@@ -459,7 +459,7 @@ export function validatePolicyPatch(key, patch, current, invalid) {
       if (patch.maxInitialCustom !== undefined) next.maxInitialCustom = intIn(patch.maxInitialCustom, 1, 1000, '自定义首拍额度', invalid);
       if (patch.maxRetakesMode !== undefined) next.maxRetakesMode = pickEnum(patch.maxRetakesMode, ['default', 'none', 'quarter', 'half', 'full', 'custom'], '默认重拍额度策略', invalid);
       if (patch.maxRetakesCustom !== undefined) next.maxRetakesCustom = intIn(patch.maxRetakesCustom, 0, 1000, '自定义重拍额度', invalid);
-      if (patch.sampleMode !== undefined) next.sampleMode = pickEnum(patch.sampleMode, ['none', 'first', 'custom'], '开拍前试拍策略', invalid);
+      if (patch.sampleMode !== undefined) next.sampleMode = pickEnum(patch.sampleMode, ['none', 'first', 'smart', 'custom'], '开拍前试拍策略', invalid);
       if (patch.sampleSeqCustom !== undefined) next.sampleSeqCustom = intIn(patch.sampleSeqCustom, 1, 999, '自定义试拍镜号', invalid);
       if (patch.defaultMaxCalls !== undefined) next.defaultMaxCalls = intIn(patch.defaultMaxCalls, 1, 200, '默认任务上限', invalid);
       if (patch.episodeMaxCalls !== undefined) next.episodeMaxCalls = intIn(patch.episodeMaxCalls, 5, 1000, '单集最高调用预算', invalid);

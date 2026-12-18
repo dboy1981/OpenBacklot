@@ -138,6 +138,54 @@ export function openWorkspace(home = workspaceHome()) {
     trustStatus() {
       return agreement({ log: this.trustLog() });
     },
+    modelOutcomes() {
+      const rows = load().modelOutcomes;
+      return Array.isArray(rows) ? rows.slice(-500) : [];
+    },
+    recordModelOutcome(entry) {
+      const VALID_RISKS = new Set(['physics_action', 'multi_dialogue', 'multi_shot_batch', 'dialogue_closeup', 'multi_ref_consistency', 'general']);
+      if (!entry || typeof entry.key !== 'string' || !entry.key.trim()
+        || typeof entry.family !== 'string' || !entry.family.trim()
+        || !VALID_RISKS.has(entry.shotRisk)
+        || typeof entry.passed !== 'boolean') return null;
+      return update(data => {
+        const prev = Array.isArray(data.modelOutcomes) ? data.modelOutcomes : [];
+        const row = {
+          key: entry.key.trim().slice(0, 180),
+          projectId: typeof entry.projectId === 'string' ? entry.projectId.slice(0, 80) : null,
+          family: entry.family.trim().slice(0, 40),
+          shotRisk: entry.shotRisk,
+          passed: entry.passed,
+          at: entry.at ?? new Date().toISOString()
+        };
+        data.modelOutcomes = [...prev.filter(r => r.key !== row.key), row].slice(-500);
+        return row;
+      });
+    },
+    modelOutcomeStats({ excludeProjectId = null } = {}) {
+      const rows = this.modelOutcomes();
+      const map = new Map();
+      for (const r of rows) {
+        if (excludeProjectId && r.projectId === excludeProjectId) continue;
+        const k = `${r.family}\0${r.shotRisk}`;
+        let cur = map.get(k);
+        if (!cur) {
+          cur = { family: r.family, shotRisk: r.shotRisk, passed: 0, total: 0, projects: new Set() };
+          map.set(k, cur);
+        }
+        cur.total += 1;
+        if (r.passed) cur.passed += 1;
+        if (r.projectId) cur.projects.add(r.projectId);
+      }
+      return [...map.values()].map(c => ({
+        family: c.family,
+        shotRisk: c.shotRisk,
+        passed: c.passed,
+        total: c.total,
+        passRate: c.total > 0 ? Math.round((c.passed / c.total) * 1000) / 1000 : null,
+        projectCount: c.projects.size
+      }));
+    },
     saveRunner(record) {
       update(data => {
         const rows = data.planRunners ?? [];

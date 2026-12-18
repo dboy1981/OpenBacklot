@@ -63,6 +63,7 @@ export function recommendFailureStrategy({
   requirements = null,
   scopeNote = null,
   outcomeStats = [],
+  workspaceOutcomeStats = [],
   policy = {},
   hasUsablePartial = false
 } = {}) {
@@ -80,6 +81,7 @@ export function recommendFailureStrategy({
     requirements,
     scopeNote,
     outcomeStats,
+    workspaceOutcomeStats,
     currentFamily: usedFamily,
     excludeFamilies: excludeCurrent
   });
