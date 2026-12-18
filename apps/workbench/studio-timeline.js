@@ -415,6 +415,7 @@ export function createStudioTimeline({
   onPasteAttrs,
   hasCopiedAttrs,
   onToggleTrackLock,
+  onNarration,
   onDropFiles,
   trackPrefs
 }) {
@@ -437,8 +438,10 @@ export function createStudioTimeline({
   const RULER_H = 26;
   const V_Y = 34, V_H = 52;
   const A_Y = 94, A_H = 38;
-  const T_Y = 140, T_H = 24;
-  const CANVAS_H = subAsset ? 172 : 142;
+  const narration = plan.narration;
+  const N_Y = 140, N_H = 24;
+  const T_Y = N_Y + (narration ? 30 : 0), T_H = 24;
+  const CANVAS_H = T_Y + (subAsset ? 32 : 2);
 
   const timecodeEl = h('span', { class: 'vs-tl-timecode mono', text: `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}` });
   const zoomInput = h('input', {
@@ -555,6 +558,11 @@ export function createStudioTimeline({
       h('span', { class: 'vs-tl-head-label' }, icon('music'), h('span', { text: musicAsset ? msg('A1 配乐') : msg('A1 音频') })),
       h('span', { class: 'vs-tl-head-meta', text: musicAsset ? `${Math.round((plan.volume ?? 0.18) * 100)}%` : msg('空') })
     ),
+    narration ? h('button', { type: 'button', class: 'vs-tl-head vs-tl-head-t vs-narration-head',
+      title: msg('管理旁白'), onclick: onNarration },
+      h('span', { class: 'vs-tl-head-label' }, studioIcon('mic'), h('span', { text: msg('A2 旁白') })),
+      h('span', { class: 'vs-tl-head-meta', text: narration.enabled === false ? msg('已停用') : Math.round((narration.volume ?? 1) * 100) + '%' })
+    ) : null,
     subAsset ? h('div', { class: 'vs-tl-head vs-tl-head-t' },
       h('span', { class: 'vs-tl-head-label' }, icon('captions'), h('span', { text: msg('T1 字幕') })),
       h('span', { class: 'vs-tl-head-meta', text: plan.subtitleMode === 'follow' ? msg('跟随') : msg('固定') })
@@ -681,6 +689,7 @@ export function createStudioTimeline({
     ctx.fillStyle = trackBg;
     roundRect(ctx, 6, V_Y, cssW - 12, V_H, 7); ctx.fill();
     roundRect(ctx, 6, A_Y, cssW - 12, A_H, 7); ctx.fill();
+    if (narration) { roundRect(ctx, 6, N_Y, cssW - 12, N_H, 6); ctx.fill(); }
     if (subAsset) { roundRect(ctx, 6, T_Y, cssW - 12, T_H, 6); ctx.fill(); }
 
     // V1 Clips
@@ -806,6 +815,27 @@ export function createStudioTimeline({
       ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
       ctx.textBaseline = 'middle';
       ctx.fillText(msg('暂无背景音乐（可在右侧「成片设置」选择或拖入音频）'), 20, A_Y + A_H / 2);
+    }
+
+    // A2 follows absolute output times, independently of clips and T1.
+    if (narration && layout.total > 0) {
+      ctx.save();
+      ctx.font = '11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+      ctx.textBaseline = 'middle';
+      for (const cue of narration.cues ?? []) {
+        const x = timeToX(cue.start, pxPerSec);
+        const end = timeToX(Math.min(layout.total, cue.end), pxPerSec);
+        if (end <= 0 || x >= cssW || end <= x) continue;
+        const width = Math.max(1, end - x - 1);
+        ctx.fillStyle = narration.enabled === false || narration.volume === 0 ? mutedCol : (dark ? '#824e31' : '#97481e');
+        roundRect(ctx, x, N_Y + 2, width, N_H - 4, 5);
+        ctx.fill();
+        if (width > 22) {
+          ctx.fillStyle = '#fff5eb';
+          ctx.fillText(cue.text, x + 6, N_Y + N_H / 2, width - 12);
+        }
+      }
+      ctx.restore();
     }
 
     // T1 Subtitle Track

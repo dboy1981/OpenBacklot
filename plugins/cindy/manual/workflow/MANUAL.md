@@ -19,12 +19,13 @@
 
 - 初检结果在 inspection（含 JPEG 接触表 `contactSheet.path`、内建 `transcript` 与 `audioSummary`，优先单次读取接触表）。单版盲审用 `inspect_review_media(evidence="blind")`，隐藏历史结论。主会话委派独立审片时勿再读帧图。文件路径属于运行 OB 的电脑。隔离观察须具备相应宿主能力和授权。整片匿名看片用 audience（已预打包匿名接触表与音频摘要）。
 - `record_review` 按 checklist 登记实见、实听的证据。仅抽帧无法核验声音，另行听音时可填 checks.sound.method="listening"。未核验项保留 unverified，补证用 followup 与 baseReviewId。机器阻断项的例外依据按编号写入 machineOverrides。视频可登记实际镜尾和可用片段 highlights。
-- 预览或成片用 `compose_episode`，进度和交付版本见 `action="status"`。质检、对照和接点联看用 qc、pair、seam。交互式剪辑、时间轴微调与批注直接调用 `open_workbench` 引导用户前往控制台。仅剪已有素材见 `workflow/references/edit.md`。
+- 预览或成片用 `compose_episode`，进度和版本见 `action="status"`。质检、对照和接点联看用 qc、pair、seam。交互剪辑、时间轴微调与批注用 `open_workbench` 打开控制台。纯剪辑见 `workflow/references/edit.md`。
 
 用量回执 `tokenReceipt` 仅记实测用量（`source`、`receiptId`、`totalTokens`）；子 Agent 交片或审片如可取用量应一并传入，迟到审片回执用 `reviewId` 补录。
 
 ## 专题
 
+- 旁白、配乐、长动效与封面见 `workflow/references/edit-promo.md`。
 - 漫剧整集制作单用 `production_plan(action="propose", template="delivery", motionComic=true)`。原画联看、配音测时与本机运镜见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/motion-comic.md"})`。
 - 视频可逐镜用导演自由模式。自动适配保留镜尾结果，直传用 director.prompt，按 requestKey 预留。登记 jobId 时把真实提交稿及公开参数写入 submission，未知留空。按 generationId 回查见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/director.md"})`。
 - 新作品单镜试拍用 `save_content(kind="trial")`，输入格式和送审见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/trial.md"})`。

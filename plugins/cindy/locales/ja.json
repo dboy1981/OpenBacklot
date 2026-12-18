@@ -1,7 +1,7 @@
 {
   "name": "OpenBacklot",
   "description": "ローカル短編ドラマスタジオ：ワークベンチで開始されたタスクの受注、絵コンテ候補の読み書き、ワンタイムリンクによるWebワークベンチでの確認と採用。作品は選択したローカルフォルダに保存されます。",
-  "whenToUse": "ユーザーがトーク動画の無音・言い直し編集、OpenBacklot、OB、短編ドラマスタジオ、スタジオタスクの受注、各話の絵コンテ作成・修正、候補の提出・再読込、ローカル作曲・試聴・BGM 選択、ワークベンチを開く操作、または画像・動画・音声に使うモデルの確認に言及したときに使用します。",
+  "whenToUse": "ユーザーが宣伝動画へのナレーション追加、トーク動画の無音・言い直し編集、OpenBacklot、OB、短編ドラマスタジオ、スタジオタスクの受注、各話の絵コンテ作成・修正、候補の提出・再読込、ローカル作曲・試聴・BGM 選択、ワークベンチを開く操作、または画像・動画・音声に使うモデルの確認に言及したときに使用します。",
   "tools": {
     "approve_version": {
       "description": "ユーザーが明示的に承認・却下した後にのみ採用/差し戻し/クリア（media のみ）を反映。expectedCurrent（未採用は null）と userConfirmation 原文を渡し、自己承認は不可。"
@@ -60,7 +60,7 @@
       "description": "秒数根拠と審査結果を記録。tokenReceipt は同時提出、または reviewId で追記。"
     },
     "compose_episode": {
-      "description": "匿名試写は action=viewer_cut。デジタル司会者は action=avatar。トーク動画は action=oral_cut（workflow 参照）。action=score でローカル作曲と選曲。FFmpeg でローカル合成（preview/trial/final）、音声ミックス・BGM・字幕・ラウドネス正規化に対応。"
+      "description": "編集は cutPlan.op=narration（音声解説）、score（作曲）、motion（1080p・静止画）。匿名試写は action=viewer_cut。デジタル司会者は action=avatar。トーク動画は action=oral_cut（workflow 参照）。action=score でローカル作曲と選曲。FFmpeg でローカル合成（preview/trial/final）、音声ミックス・BGM・字幕・ラウドネス正規化に対応。"
     },
     "production_plan": {
       "description": "制作計画の提案（propose）、状況確認（status）、bind_board、停止・再開、確認を実行。delivery の motionComic で撮影前に原画と台詞の尺を確認。"

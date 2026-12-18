@@ -5,7 +5,7 @@ export const jaLocale = {
   meta: {
     name: 'OpenBacklot',
     description: 'ローカル短編ドラマスタジオ：ワークベンチで開始されたタスクの受注、絵コンテ候補の読み書き、ワンタイムリンクによるWebワークベンチでの確認と採用。作品は選択したローカルフォルダに保存されます。',
-    whenToUse: 'ユーザーがトーク動画の無音・言い直し編集、OpenBacklot、OB、短編ドラマスタジオ、スタジオタスクの受注、各話の絵コンテ作成・修正、候補の提出・再読込、ローカル作曲・試聴・BGM 選択、ワークベンチを開く操作、または画像・動画・音声に使うモデルの確認に言及したときに使用します。'
+    whenToUse: 'ユーザーが宣伝動画へのナレーション追加、トーク動画の無音・言い直し編集、OpenBacklot、OB、短編ドラマスタジオ、スタジオタスクの受注、各話の絵コンテ作成・修正、候補の提出・再読込、ローカル作曲・試聴・BGM 選択、ワークベンチを開く操作、または画像・動画・音声に使うモデルの確認に言及したときに使用します。'
   },
   tools: {
     approve_version: 'ユーザーが明示的に承認・却下した後にのみ採用/差し戻し/クリア（media のみ）を反映。expectedCurrent（未採用は null）と userConfirmation 原文を渡し、自己承認は不可。',
@@ -32,7 +32,7 @@ export const jaLocale = {
     inspect_review_media: 'evidence=blind は評価基準と reviewTemplate、匿名試写は evidence=audience。record_review 前の FFmpeg 初検・抽出フレーム・5 項目評価基準を取得。',
     record_review: '秒数根拠と審査結果を記録。tokenReceipt は同時提出、または reviewId で追記。',
     synthesize_voice: 'macOS システム音声でカットの仮音声をローカル生成。',
-    compose_episode: '匿名試写は action=viewer_cut。デジタル司会者は action=avatar。トーク動画は action=oral_cut（workflow 参照）。action=score でローカル作曲と選曲。FFmpeg でローカル合成（preview/trial/final）、音声ミックス・BGM・字幕・ラウドネス正規化に対応。',
+    compose_episode: '編集は cutPlan.op=narration（音声解説）、score（作曲）、motion（1080p・静止画）。匿名試写は action=viewer_cut。デジタル司会者は action=avatar。トーク動画は action=oral_cut（workflow 参照）。action=score でローカル作曲と選曲。FFmpeg でローカル合成（preview/trial/final）、音声ミックス・BGM・字幕・ラウドネス正規化に対応。',
     get_delivery: '各話の納品版・レンダー状況を取得し、任意で fcpxml/otio/jianying へ書き出し。',
     production_plan: '制作計画の提案（propose）、状況確認（status）、bind_board、停止・再開、確認を実行。delivery の motionComic で撮影前に原画と台詞の尺を確認。',
     open_workbench: 'ブラウザで作品を開くワンタイム URL を生成（tab=kickoff|import 対応）。',
@@ -125,7 +125,7 @@ export const koLocale = {
   meta: {
     name: 'OpenBacklot',
     description: '로컬 숏드라마 스튜디오: 워크벤치에서 시작된 작업을 수주하고 스토리보드 후보를 읽고 제출하며, 일회성 링크로 웹 워크벤치에서 검수·채택합니다. 작품은 사용자가 지정한 로컬 폴더에 저장됩니다.',
-    whenToUse: '사용자가 말하기 영상의 무음 및 반복 편집, OpenBacklot, OB, 숏드라마 스튜디오, 스튜디오 작업 수주, 에피소드 스토리보드 작성·수정, 후보 제출·재조회, 로컬 작곡 및 배경 음악 미리 듣기와 선택, 워크벤치 열기, 또는 이미지·영상·음성에 사용할 모델 확인을 요청할 때 사용합니다.'
+    whenToUse: '사용자가 홍보 영상 내레이션 추가, 말하기 영상의 무음 및 반복 편집, OpenBacklot, OB, 숏드라마 스튜디오, 스튜디오 작업 수주, 에피소드 스토리보드 작성·수정, 후보 제출·재조회, 로컬 작곡 및 배경 음악 미리 듣기와 선택, 워크벤치 열기, 또는 이미지·영상·음성에 사용할 모델 확인을 요청할 때 사용합니다.'
   },
   tools: {
     approve_version: '사용자가 명시적으로 승인·반려한 뒤에만 채택/반려/초기화(media 전용)를 반영합니다. expectedCurrent(없으면 null)와 userConfirmation 원문을 전달하며 자체 승인은 불가합니다.',
@@ -152,7 +152,7 @@ export const koLocale = {
     inspect_review_media: 'evidence=blind는 검수 기준과 reviewTemplate을 반환합니다. 익명 시사는 evidence=audience. record_review 전 FFmpeg 사전 검사, 추출 프레임 및 5개 검수 기준을 반환합니다.',
     record_review: '초 단위 근거와 검수 결과를 기록합니다. tokenReceipt는 함께 제출하거나 reviewId로 추가합니다.',
     synthesize_voice: 'macOS 시스템 음성으로 컷 대사 후보 오디오를 로컬 생성합니다.',
-    compose_episode: '익명 시사는 action=viewer_cut. 디지털 진행자는 action=avatar. 말하기 영상 편집은 action=oral_cut (workflow 참고). action=score로 로컬 음악 생성 및 선택. FFmpeg 로컬 합성(preview/trial/final): 음성 믹싱, BGM, 자막, 라우드니스 정규화 지원.',
+    compose_episode: '편집은 cutPlan.op=narration(내레이션), score(작곡), motion(1080p 및 정지 화면). 익명 시사는 action=viewer_cut. 디지털 진행자는 action=avatar. 말하기 영상 편집은 action=oral_cut (workflow 참고). action=score로 로컬 음악 생성 및 선택. FFmpeg 로컬 합성(preview/trial/final): 음성 믹싱, BGM, 자막, 라우드니스 정규화 지원.',
     get_delivery: '회차 납품 버전·렌더 상태를 조회하고 선택 시 fcpxml/otio/jianying을 내보냅니다.',
     production_plan: '제작 계획 제안(propose), 상태(status), bind_board, 일시정지, 재개, 확인(confirm)을 수행합니다. delivery의 motionComic으로 촬영 전에 원화와 대사 길이를 확인합니다.',
     open_workbench: '브라우저에서 작품을 여는 일회성 URL을 생성합니다(tab=kickoff|import 지원).',

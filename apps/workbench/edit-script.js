@@ -6,6 +6,116 @@ const seconds=n=>Number(n.toFixed(3))+msg(' 秒');
 const button=(text,onclick,disabled=false,cls='')=>h('button',{type:'button',text,onclick,disabled,class:cls});
 let panelId=0;
 
+// The narration master is pinned to the finished cut, independently of the
+// transcript used for trimming. Only send IDs belonging to this project.
+export function narrationPanel({state,ui,url,change,render,pause}) {
+  const track=state.plan.narration, cues=track?.cues??[];
+  const subtitles=state.assets.filter(a=>a.kind==='subtitle');
+  const busy=state.job?.state==='running';
+  const available=state.plan.clips.length>0;
+  const overrun=track?.enabled!==false&&track?.volume>0&&cues.at(-1)?.end>state.duration+.002;
+  const panel=h('details',{class:'ed-script ed-narration',open:ui.open??Boolean(track)},
+    h('summary',{},msg('独立旁白'),track?h('span',{class:'script-count',text:track.enabled===false?msg('已停用'):msg`${cues.length} 句`}):null));
+  const form=h('fieldset',{class:'vs-insp-form',disabled:busy});
+  const field=(title,control)=>h('label',{class:'narration-field'},title,control);
+  const hint=text=>h('p',{class:'small muted',text});
+  const select=(items,value,update)=>{
+    const el=h('select',{onchange:()=>update(el.value)},items.map(([id,text])=>h('option',{value:id,text})));
+    el.value=value;
+    return el;
+  };
+  const pending=h('span',{class:'small muted',role:'status'});
+  const apply=async args=>{
+    if(form.disabled)return;
+    form.disabled=true;
+    if(args.action==='generate')pending.textContent=msg('正在本机生成旁白…');
+    try{await change(args)}
+    finally{form.disabled=busy;pending.textContent=''}
+  };
+  let player;
+  panel.ontoggle=()=>{ui.open=panel.open;if(!panel.open)player?.pause()};
+  const script=cues.map(c=>c.text).join('\n');
+  if(track){
+    const wav=state.assets.find(a=>a.kind==='audio'&&a.id===track.assetId);
+    const srt=subtitles.find(a=>a.id===track.subtitleId);
+    const download=(a,ext)=>a?h('a',{class:'btn small',href:url(a.id),download:'narration.'+ext,text:ext.toUpperCase()}):null;
+    const textDownload=button(msg('文案 TXT'),()=>{
+      const href=URL.createObjectURL(new Blob([script+'\n'],{type:'text/plain;charset=utf-8'}));
+      h('a',{href,download:'narration.txt'}).click();
+      setTimeout(()=>URL.revokeObjectURL(href),1000);
+    },!script,'small');
+    if(wav)player=h('audio',{controls:true,preload:'none',src:url(wav.id),onplay:pause,'aria-label':msg('单独试听旁白')});
+    panel.append(h('div',{class:'narration-listen'},
+      h('strong',{class:'small',text:[msg('单独试听旁白'),track.engine,track.voice].filter(Boolean).join(' · ')}),
+      player??hint(msg('旁白音频不可用，请重新生成。')),
+      h('div',{class:'ed-bar'},h('span',{class:'small muted',text:msg('下载')}),download(wav,'wav'),download(srt,'srt'),textDownload)));
+    const slider=(name,key,value,max,unit,scale=1)=>{
+      const caption=h('span',{text:name+' · '+Math.round(value*scale)+unit});
+      return field(caption,h('input',{type:'range',min:0,max,step:1,value:Math.round(value*scale),
+        oninput:e=>{caption.textContent=name+' · '+e.target.value+unit},
+        onchange:e=>apply({action:'set',[key]:Number(e.target.value)/scale})}));
+    };
+    form.append(
+      h('label',{class:'vs-check-row'},h('input',{type:'checkbox',checked:track.enabled!==false,
+        onchange:e=>apply({action:'set',enabled:e.target.checked})}),msg('混入试播和成片')),
+      slider(msg('旁白音量'),'volume',track.volume??1,200,'%',100),
+      slider(msg('旁白时降低背景音量'),'duckDb',track.duckDb??8,24,' dB'),
+      hint(msg('旁白按成片时间定位，剪辑后请用「试播」核对混音。')),
+      ...(overrun?[h('p',{role:'alert',class:'small',text:msg('旁白超出当前片长，请调整文案或重新分句。')})]:[]),
+      h('div',{class:'ed-bar'},
+        button(msg('试播'),()=>render('preview'),!available||overrun,'small'),
+        button(msg('导出成片'),()=>render('final'),!available||overrun,'small'),
+        button(msg('移除旁白'),async()=>{
+          if(await confirmDialog(msg('移除旁白'),msg('从本版时间线移除旁白，保留素材。'),msg('移除'),{danger:true}))await apply({action:'remove'});
+        },false,'small danger')));
+  }
+  const draft=ui.draft??={};
+  const input=h('textarea',{rows:4,value:draft.text??script,placeholder:msg('输入旁白文案'),oninput:e=>{draft.text=e.target.value}});
+  const textField=field(msg('旁白文案'),input);
+  const sources=[['text',msg('自动分句')],...subtitles.map(a=>[a.id,'SRT · '+a.name])];
+  if(cues.length&&!overrun)sources.unshift(['timed',msg('沿用旁白时间，每行一句')]);
+  const source=select(sources,sources.some(([id])=>id===draft.source)?draft.source:sources[0][0],id=>{
+    draft.source=id;
+    textField.hidden=!['text','timed'].includes(id);
+  });
+  textField.hidden=!['text','timed'].includes(source.value);
+  const priorEngine=track?.engine==='kokoro'?'kokoro':['macos-say','windows-sapi','system'].includes(track?.engine)?'system':'auto';
+  const engine=select([['auto',msg('自动选择')],['system',msg('系统语音')],['kokoro','Kokoro']],draft.engine??priorEngine,id=>{draft.engine=id});
+  const voice=h('input',{type:'text',maxlength:80,value:draft.voice??track?.voice??'',placeholder:msg('默认音色'),oninput:e=>{draft.voice=e.target.value}});
+  const generate=button(track?msg('重新生成并替换旁白'):msg('在本机生成旁白'),async()=>{
+    const args={action:'generate',engine:engine.value};
+    const name=voice.value.trim();
+    if(name){
+      if(!/^[\p{L}\p{N}_][\p{L}\p{N}\p{M} _.()-]{0,79}$/u.test(name))return toast(msg('请填写音色名称，不要输入文件路径。'));
+      args.voice=name;
+    }
+    if(source.value==='timed'){
+      const lines=input.value.trim().split(/\r?\n/).map(x=>x.trim());
+      if(lines.length!==cues.length||lines.some(x=>!x))return toast(msg`请填写 ${cues.length} 行旁白，或切换到自动分句。`);
+      args.cues=cues.map(({start,end},i)=>({start,end,text:lines[i]}));
+    }else if(source.value==='text'){
+      args.text=input.value.trim();
+      if(!args.text)return toast(msg('请输入旁白文案'));
+    }else{
+      const srt=subtitles.find(a=>a.id===source.value);
+      if(!srt)return;
+      args.subtitleId=srt.id;
+    }
+    if(track)Object.assign(args,{volume:track.volume,duckDb:track.duckDb,enabled:track.enabled});
+    await apply(args);
+  },!available,'small primary');
+  const editor=h('div',{class:'narration-editor'},field(msg('文案来源'),source),textField,
+    field(msg('本机语音引擎'),engine),field(msg('音色'),voice),generate,pending);
+  if(!available)form.append(hint(msg('请先将视频或图片加入时间线。')));
+  if(track){
+    const replace=h('details',{class:'ed-script',open:ui.replace},h('summary',{text:msg('更换旁白')}),editor);
+    replace.ontoggle=()=>{ui.replace=replace.open};
+    form.append(replace);
+  }else form.append(editor);
+  panel.append(form);
+  return panel;
+}
+
 function showPlayback(btn,playing){
   btn.setAttribute('aria-pressed',String(playing));
   btn.replaceChildren(icon(playing?'pause':'play'),playing?msg('停止'):msg('试听'));

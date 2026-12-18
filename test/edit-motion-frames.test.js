@@ -1,0 +1,179 @@
+import { sequenceDurations } from '../apps/service/edit-motion.js';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { startService } from '../apps/service/server.js';
+import { renderWebMotionFrame, findChrome } from '../packages/media/web-motion.js';
+import { run, probe, locate } from '../packages/media/tools.js';
+
+const chrome = findChrome();
+const ff = locate().ffmpeg && locate().ffprobe;
+const skip = !ff ? '需要 FFmpeg 和 ffprobe' : !chrome ? '需要 Chrome 或 Chromium' : false;
+
+async function setup(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ob-wm-frame-test-')));
+  const service = await startService({ home: path.join(dir, 'ws'), port: 0 });
+  t.after(async () => { await service.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const token = service.workspace.addHost('codex');
+  let id = 0;
+  const call = async (name, args) => {
+    const response = await fetch(service.url + '/mcp', {
+      method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } })
+    });
+    const body = await response.json();
+    assert.ok(body.result, JSON.stringify(body.error));
+    return JSON.parse(body.result.content[0].text);
+  };
+  const root = path.join(dir, '剪辑项目');
+  const { projectId } = await call('manage_project', { action: 'create', mode: 'edit', title: '动效实测', path: root });
+  const edit = (revision, spec) => call('compose_episode', { projectId, action: 'edit', episode: 1, revision, cutPlan: { op: 'motion', ...spec } });
+  return { edit, root, dir };
+}
+
+async function pixel(file, x = 30, y = 30, time = 0) {
+  const { stdout } = await run('ffmpeg', ['-nostdin', '-v', 'error', '-ss', String(time), '-i', file,
+    '-vf', `format=rgba,crop=1:1:${x}:${y}`, '-frames:v', '1', '-f', 'rawvideo', 'pipe:1']);
+  return Array.from(stdout);
+}
+
+test('纯剪动效帧无需创建片段，模板保持原有倒计时语义、画幅与预览尺寸', { skip: !ff && '需要 FFmpeg' }, async t => {
+  const { edit, root, dir } = await setup(t);
+  const spec = { engine: 'builtin', template: 'countdown', action: 'frame', aspectRatio: 'landscape', at: 1, startSeconds: 8 };
+  const full = await edit(0, spec);
+  assert.equal(full.revision, 0, JSON.stringify(full.error));
+  assert.equal(full.motion.frame.time, 1);
+  assert.equal(full.motion.frame.width, 1920);
+  assert.equal((await probe(full.motion.frame.path)).video.height, 1080);
+  assert.equal(path.dirname(full.motion.frame.path), path.join(root, '剪辑', '动效静帧'));
+  const hd = await edit(0, { ...spec, resolution: '720p' });
+  assert.equal((await probe(hd.motion.frame.path)).video.width, 1280);
+  const prev = await edit(0, { ...spec, mode: 'preview', resolution: '1080p' });
+  assert.equal((await probe(prev.motion.frame.path)).video.width, 640);
+  const state = await edit(0, { op: 'read' });
+  assert.equal(state.assets.length, 0);
+  assert.equal(state.plan.clips.length, 0);
+  assert.equal(state.revision, 0);
+  const old = await renderWebMotionFrame({ output: path.join(dir, 'still.png'), spec: { ...spec }, at: 1 });
+  assert.equal(old.width, 1280, '非纯剪入口沿用 720p 默认值');
+});
+
+test('custom_html 按完整时钟直接取静帧，异步图片、诊断与 alpha 进入 PNG，失败不留半成品', { skip }, async t => {
+  const { root, edit, dir } = await setup(t);
+  const img = path.join(dir, 'gold.png');
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=yellow:s=64x64', '-frames:v', '1', img]);
+  const imported = await edit(0, { op: 'import', sources: [img] });
+  const spec = {
+    template: 'custom_html', action: 'frame', placement: 'overlay', aspectRatio: 'landscape',
+    assets: { poster: imported.assets[0].id }, startSeconds: 30, at: 5.625,
+    html: `<style>body{margin:0}#wide{width:4000px;height:1px}</style><div id="wide"></div><script>
+      window.__obRender = async (t,meta) => {
+        if (t!==35.625 || meta.localTime!==5.625 || meta.startSeconds!==30 || performance.now()!==35625)
+          throw Error("clock mismatch");
+        if (getComputedStyle(document.documentElement).getPropertyValue('--ob-t') !== '35.625') throw Error('css clock');
+        console.warn('test diagnostic');
+        const im = new Image(); im.src = window.__obAssets.poster; await im.decode(); document.body.appendChild(im);
+      };
+    </script>`
+  };
+  const manifest = path.join(root, '剪辑', '时间线.json');
+  const before = fs.readFileSync(manifest, 'utf8');
+  const result = await edit(1, spec);
+  assert.ok(result.motion?.frame?.path, JSON.stringify(result.error));
+  const { frame, diagnostics } = result.motion;
+  assert.equal(frame.time, 35.625);
+  assert.equal(frame.width, 1920);
+  assert.equal(frame.transparent, true);
+  assert.ok(diagnostics.consoleWarnings.some(m => m.includes('test diagnostic')));
+  assert.ok(diagnostics.overflowFrames.some(f => f.overflowX));
+  assert.equal(diagnostics.staticWarning, undefined);
+  const [r, g, b, a] = await pixel(frame.path);
+  assert.ok(r > 220 && g > 220 && b < 20 && a === 255);
+  assert.equal((await pixel(frame.path, 100, 100))[3], 0);
+  const failed = await edit(1, { ...spec, html: '<script>window.__obRender = () => { throw Error("bad draw") }</script>' });
+  assert.match(failed.error.message, /35\.625.*bad draw/);
+  assert.deepEqual(fs.readdirSync(path.dirname(frame.path)), [path.basename(frame.path)]);
+  assert.equal(fs.readFileSync(manifest, 'utf8'), before);
+});
+
+test('分段复用 HTML，视频、帧缓存、回取静帧与透明层共用同一个全局时间', { skip }, async t => {
+  const { edit, root } = await setup(t);
+  const html = `<style>body{margin:0}</style><div style="width:100vw;height:50vh"></div><script>
+    window.__obFrameKey=t=>t<30?'a':t<30.5?'b':'c';
+    window.__obRender=(t,m)=>{
+      document.querySelector('div').style.background = t<30?'#ff0000':t<30.5?'#00ff00':'#0000ff';
+      if (Math.abs(t-m.localTime-m.startSeconds)>1e-6) throw Error('clock mismatch');
+    };
+  </script>`;
+  const add = await edit(0, { template: 'custom_html', action: 'add', html, duration: 1, fps: 12,
+    checkSheet: false, aspectRatio: 'landscape', startSeconds: 29 });
+  assert.equal(add.motion?.width, 1920, JSON.stringify(add.error));
+  assert.equal(add.motion.checkSheet, undefined);
+  const id = add.motion.assetId;
+  const video = aid => path.join(root, '剪辑', '素材', aid + '.mp4');
+  assert.equal((await probe(video(id))).video.height, 1080);
+  assert.ok((await pixel(video(id)))[0] > 220);
+  const next = await edit(1, { action: 'add', basedOnAssetId: id, startSeconds: 30, resolution: '720p' });
+  assert.equal(next.revision, 2, JSON.stringify(next.error));
+  const clip = video(next.motion.assetId);
+  assert.equal((await probe(clip)).video.width, 1280);
+  assert.ok((await pixel(clip, 30, 30, 0.05))[1] > 220);
+  assert.ok((await pixel(clip, 30, 30, 0.8))[2] > 220);
+  const frame = await edit(2, { action: 'frame', clip: 2, at: .75 });
+  assert.equal(frame.motion.frame.time, 30.75);
+  assert.ok((await pixel(frame.motion.frame.path))[2] > 220);
+  const overlay = await edit(2, { action: 'add', placement: 'overlay', basedOnAssetId: next.motion.assetId,
+    resolution: '1080p', start: 0.5, startSeconds: 30.5, checkSheet: false });
+  assert.equal(overlay.revision, 3, JSON.stringify(overlay.error));
+  assert.equal(overlay.motion.overlay.start, .5);
+  const mov = path.join(root, overlay.motion.overlay.file);
+  assert.equal((await probe(mov)).video.height, 1080);
+  assert.ok((await pixel(mov))[2] > 220);
+  assert.equal((await pixel(mov, 30, 800))[3], 0);
+  const manifest = fs.readFileSync(path.join(root, '剪辑', '时间线.json'), 'utf8');
+  assert.equal(manifest.split('window.__obFrameKey').length - 1, 1);
+});
+
+test('静帧拒绝越界路径、缺失素材、异常时间和未支持的清晰度', async t => {
+  const { edit, root, dir } = await setup(t);
+  const spec = { action: 'frame', template: 'custom_html', html: '<p>test</p>' };
+  for (const patch of [{ at: -1 }, { startSeconds: -1 }, { resolution: '4k' }, { assets: { a: '../x' } }, { basedOnAssetId: '../x' }]) {
+    assert.ok((await edit(0, { ...spec, ...patch })).error);
+  }
+  const outside = path.join(dir, 'external');
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(root, '剪辑', '动效静帧'), 'junction');
+  assert.equal((await edit(0, spec)).error.code, 'CONFLICT');
+  assert.deepEqual(fs.readdirSync(outside), []);
+});
+
+test('连续动效按剪辑点分段并共用整片时钟，中途出错不保留前半条时间线', {skip}, async t=>{
+  const {edit}=await setup(t);
+  const spec={action:'sequence',template:'custom_html',aspectRatio:'landscape',mode:'preview',duration:2,cuts:[1],
+    html:'<script>window.__obRender=t=>{document.body.style.background=t<1?"red":"green"}</script>'};
+  assert.deepEqual(sequenceDurations({...spec,duration:40,cuts:[]}),[{startSeconds:0,duration:20},{startSeconds:20,duration:20}]);
+  assert.throws(()=>sequenceDurations({...spec,cuts:[.5]}));
+  const run=async (html,revision=0)=>{
+    let r=await edit(revision,{...spec,html});
+    assert.ok(r.job,r.error?.message);
+    for(let i=0;i<6&&r.job.state==='running';i++)r=await edit(revision,{op:'read',jobId:r.job.id,waitMs:5000});
+    return r;
+  };
+  const bad=await run('<script>window.__obRender=t=>{if(t>=1)throw Error("second segment")}</script>');
+  assert.equal(bad.job.state,'failed');
+  assert.equal(bad.revision,0);
+  assert.equal(bad.assetCount,0);
+  const ok=await run(spec.html);
+  assert.equal(ok.job.state,'done',ok.job.error);
+  assert.equal(ok.revision,1);
+  assert.equal(ok.clipCount,2);
+  assert.equal(ok.assetCount,2);
+  const other=await run(spec.html.replace('green','blue'),1);
+  assert.equal(other.job.state,'done',other.job.error);
+  const cover=await edit(2,{action:'frame',clip:4,at:.5});
+  assert.ok((await pixel(cover.motion.frame.path))[2]>220,'同一片头的另一版应使用自己的动效源码');
+  assert.equal((await edit(2,{op:'undo'})).clipCount,2);
+  assert.equal((await edit(3,{op:'undo'})).clipCount,0);
+});

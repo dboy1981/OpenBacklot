@@ -7,9 +7,14 @@ export const SAMPLE_RATE = 48000;
 const TAU = Math.PI * 2;
 const { sin, cos, exp, tanh, min, max, abs, PI } = Math;
 const MAX_SAMPLE_BYTES = 4 * 1024 * 1024;
-const ALLOWED_SLOTS = new Set(['kick', 'snare', 'hat', 'open', 'wood', 'boom', 'riser', 'whoosh', 'hit', 'pop', 'drop']);
+const ALLOWED_SLOTS = new Set(['kick', 'snare', 'hat', 'open', 'wood', 'boom', 'riser', 'whoosh', 'hit', 'pop', 'drop', 'slate', 'bell', 'rain', 'keypress', 'punch']);
 
 export const STINGER_PRESETS = Object.freeze({
+  slate: Object.freeze({ label:'场记板', defaultDuration:.45, defaultVolume:.65 }),
+  bell: Object.freeze({ label:'电车铃', defaultDuration:1.55, defaultVolume:.36 }),
+  rain: Object.freeze({ label:'雨声', defaultDuration:4, defaultVolume:.32 }),
+  keypress: Object.freeze({ label:'键击', defaultDuration:.2, defaultVolume:.48 }),
+  punch: Object.freeze({ label:'打票', defaultDuration:.36, defaultVolume:.6 }),
   boom: Object.freeze({ label: '低频重击 Boom', defaultDuration: 1.4, defaultVolume: 0.55 }),
   riser: Object.freeze({ label: '上升扫频 Riser', defaultDuration: 1.5, defaultVolume: 0.48 }),
   whoosh: Object.freeze({ label: '转场破空 Whoosh', defaultDuration: 0.65, defaultVolume: 0.5 }),
@@ -324,7 +329,27 @@ export function synthesizeStingerStereo(kind, { duration, seed = 1337, samplePac
       const nR = rndR() * 2 - 1;
       let l = 0, r = 0;
 
-      if (kind === 'boom') {
+      if (kind === 'slate' || kind === 'keypress' || kind === 'punch') {
+        // Two linked impacts, with a shorter, higher rebound for the keyboard.
+        const key = kind === 'keypress', metal = kind === 'punch';
+        const dt = t - (key ? .043 : metal ? .092 : .018);
+        const f = key ? 1100 : metal ? 1640 : 463;
+        const attack = exp(-t * (key ? 130 : 92));
+        const release = dt > 0 ? exp(-dt * (metal ? 69 : 120)) : 0;
+        const body = sin(TAU*f*t)*exp(-t*54) + .44*sin(TAU*f*2.68*t)*exp(-t*91);
+        const bounce = sin(TAU*f*1.38*dt)*release;
+        const wood = body*.48 + bounce*.30 + (nL+nR)*.28*(attack+.67*release);
+        l = tanh(wood+.37*nL*(attack+release));
+        r = tanh(wood+.37*nR*(attack+release));
+      } else if (kind === 'bell') {
+        const ring = (sin(TAU*832*t)+.68*sin(TAU*1264*t)+.31*sin(TAU*2280*t)*exp(-t*4))*exp(-t*3.6);
+        l = .44*ring+.12*sin(TAU*835*t)*exp(-t*4.2)+.22*nL*exp(-t*140);
+        r = .44*ring+.12*sin(TAU*829*t)*exp(-t*4.2)+.22*nR*exp(-t*140);
+      } else if (kind === 'rain') {
+        const env = min(1,t*6,(dur-t)*4);
+        l = env*(.22*svfL(nL,2400,1.2).low+.08*nL);
+        r = env*(.22*svfR(nR,2700,1.2).low+.08*nR);
+      } else if (kind === 'boom') {
         const phase = TAU * (34 * t + 1.9 * (1 - exp(-t * 22)) + 0.45 * (1 - exp(-t * 170)));
         const sub = sin(phase) * exp(-t * (2.2 / max(0.7, dur)));
         const body = 0.26 * sin(phase * 2.005) * exp(-t * 5.2);

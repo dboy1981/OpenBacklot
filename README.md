@@ -112,6 +112,10 @@ Inside Video Studio, **Projects** opens the project switcher. Collapse either si
 
 ## Edit existing footage & drama episodes in Video Studio
 
+**Add a voice-over to an existing cut.** In a free edit, open **Transcript → Narration** to paste copy or choose an imported SRT. Listen to the A2 voice track on its own or scrub the timeline to hear it with music. Adjust how much the underlying audio dips, then preview or export the mix. The voice follows absolute time. If you shorten the cut, retime the affected lines or disable narration before exporting. Original music and earlier exports remain available.
+
+An Agent can also score a cut to its edit points, render 1080p Web Motion from one HTML source across multiple clips, and extract a PNG at a precise time. [Timed narration, sound and motion commands](plugins/cindy/manual/workflow/references/edit-promo.md) cover imported recordings and optional offline Kokoro setup. Models and Python dependencies are separate from the plugin.
+
 Open the standalone **Video Studio** module (`#/studio`) from the workbench sidebar or home page, or jump straight in from any episode's storyboard or final delivery page (`#/studio/drama/<projectId>/<episode>`). Video Studio is the unified editor for both drama episodes (multi-track cut-plan timeline, single-shot trimming/stage/voice/mask tools, local score, SRT subtitle editing, AI auto-cut, and episode rendering) and standalone edit projects (importing video, images, music, SRT subtitles, or rendering HTML motion cards).
 
 In a standalone edit, choose **Media → Add motion**. Pick a title, chapter, conversation, or countdown, edit the text, and press **Play preview**. Choose a position and press **Add to timeline**, or select **Save to media only** to check the rendered clip first. Built-in templates require no HTML.
@@ -212,6 +216,8 @@ npm test -- --test-concurrency=2
 ```
 
 The Cindy build writes `plugins/cindy/openbacklot-<version>.cindy`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the fork/branch workflow, PR checklist, and review process.
 
 ## License
 
