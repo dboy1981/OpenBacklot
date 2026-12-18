@@ -413,4 +413,43 @@ test('HTTP 路由：/api/projects/:id/storage、/storage/gc 与 /api/workspace/s
   const gcData = await gcRes.json();
   assert.equal(gcData.freedBytes, 4096);
   assert.equal(gcData.after.cache.bytes, 0);
+
+  // 工作区一键回收：多部作品同时清理缓存，dryRun 不删文件，dryRun=false 一次清完并返回 after
+  const createRes2 = await fetch(service.url + '/api/projects/create', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie, origin: service.url },
+    body: JSON.stringify({ title: 'HTTP存储测试2', path: path.join(works, 'http-proj-2') })
+  });
+  assert.equal(createRes2.status, 200);
+  const created2 = await createRes2.json();
+  const c1 = path.join(created.path, '.openbacklot/cache/frames/a.png');
+  const c2 = path.join(created2.path, '.openbacklot/cache/frames/b.png');
+  fs.mkdirSync(path.dirname(c1), { recursive: true });
+  fs.mkdirSync(path.dirname(c2), { recursive: true });
+  fs.writeFileSync(c1, Buffer.alloc(2048, 1));
+  fs.writeFileSync(c2, Buffer.alloc(3072, 2));
+
+  const wsDry = await fetch(`${service.url}/api/workspace/storage/gc`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie, origin: service.url },
+    body: JSON.stringify({ dryRun: true, cleanCache: true, minCacheAgeMs: 0 })
+  });
+  assert.equal(wsDry.status, 200);
+  const wsDryData = await wsDry.json();
+  assert.equal(wsDryData.cleanedProjects, 2);
+  assert.equal(wsDryData.freedBytes, 5120);
+  assert.equal(fs.existsSync(c1), true);
+  assert.equal(fs.existsSync(c2), true);
+
+  const wsClean = await fetch(`${service.url}/api/workspace/storage/gc`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', cookie, origin: service.url },
+    body: JSON.stringify({ dryRun: false, cleanCache: true, minCacheAgeMs: 0 })
+  });
+  assert.equal(wsClean.status, 200);
+  const wsCleanData = await wsClean.json();
+  assert.equal(wsCleanData.cleanedProjects, 2);
+  assert.equal(wsCleanData.freedBytes, 5120);
+  assert.equal(wsCleanData.after.cacheBytes, 0);
+  assert.equal(wsCleanData.after.reclaimableBytes, 0);
 });

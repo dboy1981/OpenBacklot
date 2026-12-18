@@ -45,6 +45,7 @@ import {
   runProjectStorageGC,
   autoSweepProjectStorage,
   inspectWorkspaceStorage as scanWorkspaceStorage,
+  runWorkspaceStorageGC,
   publicStorageSummary
 } from './storage-gc.js';
 import { createUiBridge } from './ui-bridge.js';
@@ -2821,6 +2822,21 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     },
     inspectWorkspaceStorage() {
       return scanWorkspaceStorage(workspace, id => handle(id));
+    },
+    cleanWorkspaceStorage(input = {}, caller) {
+      const dryRun = input.dryRun !== false;
+      if (!dryRun) userOnly(caller, '清理工作区存储与缓存');
+      return runWorkspaceStorageGC(workspace, id => handle(id), {
+        dryRun,
+        cleanStaleStaging: input.cleanStaleStaging !== false,
+        cleanCache: input.cleanCache === true,
+        enforceCacheQuota: input.enforceCacheQuota !== false,
+        cleanRetiredMedia: input.cleanRetiredMedia === true,
+        ...(Number.isFinite(Number(input.cacheQuotaBytes)) && Number(input.cacheQuotaBytes) >= 0 ? { cacheQuotaBytes: Number(input.cacheQuotaBytes) } : {}),
+        ...(Number.isFinite(Number(input.staleStagingAgeMs)) && Number(input.staleStagingAgeMs) >= 0 ? { staleStagingAgeMs: Number(input.staleStagingAgeMs) } : {}),
+        ...(Number.isFinite(Number(input.minCacheAgeMs)) && Number(input.minCacheAgeMs) >= 0 ? { minCacheAgeMs: Number(input.minCacheAgeMs) } : {}),
+        caller
+      });
     },
     abortRunnerWaiters() { runner.close(); },
     close() { engines.close(); edits.close(); avatars.close(); oralEditor.close(); runner.close(); for (const project of handles.values()) project.close(); handles.clear(); routing.close(); }
