@@ -15,7 +15,7 @@ import { planEpisodeDirection, dialogueTargets } from './episode-direction.js';
 import { askDirector } from './director-advisor.js';
 import { scorePanel } from './score-panel.js';
 import { openStageEditorDialog } from './stage-editor.js';
-import { formatTimecode, formatClock, studioPanes, studioIcon, timelineColors } from './studio-timeline.js';
+import { formatTimecode, formatClock, studioPanes, studioIcon, timelineColors, drawFilmstripTiles } from './studio-timeline.js';
 
 const setChildren = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false));
 
@@ -23,10 +23,23 @@ const TRANSITIONS = [
   ['none', msg('硬切')],
   ['dissolve', msg('叠化')],
   ['fadeblack', msg('淡黑')],
+  ['fadewhite', msg('闪白过渡')],
   ['fade', msg('淡化')],
-  ['wipeleft', msg('向左擦除')],
+  ['zoomin', msg('缩放推进')],
+  ['hblur', msg('动感模糊切换')],
+  ['slideleft', msg('向左推入')],
+  ['slideright', msg('向右推入')],
   ['smoothleft', msg('向左滑动')],
-  ['wipeup', msg('向上擦除')]
+  ['smoothright', msg('向右滑动')],
+  ['wipeleft', msg('向左擦除')],
+  ['wiperight', msg('向右擦除')],
+  ['wipeup', msg('向上擦除')],
+  ['wipedown', msg('向下擦除')],
+  ['circleopen', msg('圆形展开')],
+  ['circleclose', msg('圆形收拢')],
+  ['radial', msg('旋转扫描')],
+  ['pixelize', msg('像素化过渡')],
+  ['diagtl', msg('斜向切入')]
 ];
 
 const ROOM_TONES = [
@@ -40,53 +53,54 @@ const ROOM_TONES = [
 
 const dramaThumbCache = new Map();
 
-function loadDramaThumb(src, url, onReady) {
+function notifyDramaWaiters(entry) {
+  for (const fn of [...entry.waiters]) {
+    try { fn(); } catch {}
+  }
+  if (!entry.loading) entry.waiters.clear();
+}
+
+function loadDramaThumb(src, url, filmstripUrl, onReady) {
   if (!src) return null;
-  const key = src.frameId || src.videoId;
+  const key = src.videoId ? `v:${src.videoId}` : src.frameId ? `f:${src.frameId}` : null;
   if (!key) return null;
   const cached = dramaThumbCache.get(key);
-  if (cached) return cached.img || null;
-  const entry = { loading: true, img: null };
-  dramaThumbCache.set(key, entry);
-  if (src.frameId) {
+  if (cached) {
+    if (cached.loading && onReady) cached.waiters.add(onReady);
+    return cached.img ? cached : null;
+  }
+  const loadFallbackFrame = entry => {
+    if (!src.frameId) { entry.loading = false; entry.waiters.clear(); return; }
     const img = new Image();
     img.crossOrigin = 'same-origin';
-    img.onload = () => { entry.loading = false; entry.img = img; onReady(); };
-    img.onerror = () => { entry.loading = false; };
+    img.onload = () => {
+      if (!entry.img) { entry.img = img; entry.count = 1; entry.readyCount = 1; }
+      entry.loading = false;
+      notifyDramaWaiters(entry);
+    };
+    img.onerror = () => { entry.loading = false; entry.waiters.clear(); };
     img.src = url(src.frameId);
+  };
+  if (src.videoId) {
+    const count = 8;
+    const entry = { loading: true, img: null, count, readyCount: 0, waiters: new Set(onReady ? [onReady] : []) };
+    dramaThumbCache.set(key, entry);
+    const img = new Image();
+    img.crossOrigin = 'same-origin';
+    img.onload = () => {
+      entry.loading = false;
+      entry.img = img;
+      entry.count = count;
+      entry.readyCount = count;
+      notifyDramaWaiters(entry);
+    };
+    img.onerror = () => loadFallbackFrame(entry);
+    img.src = filmstripUrl(src.videoId, count);
     return null;
   }
-  const v = document.createElement('video');
-  v.muted = true;
-  v.playsInline = true;
-  v.preload = 'metadata';
-  v.src = url(src.videoId);
-  const cleanup = () => { v.removeAttribute('src'); v.load(); };
-  const capture = () => {
-    try {
-      const w = 160, hPx = 90;
-      const off = document.createElement('canvas');
-      off.width = w; off.height = hPx;
-      const ctx = off.getContext('2d');
-      const vw = v.videoWidth || w, vh = v.videoHeight || hPx;
-      const scale = Math.max(w / vw, hPx / vh);
-      const dw = vw * scale, dh = vh * scale;
-      ctx.drawImage(v, (w - dw) / 2, (hPx - dh) / 2, dw, dh);
-      entry.img = off;
-      entry.loading = false;
-      onReady();
-    } catch { entry.loading = false; }
-    finally { cleanup(); }
-  };
-  v.onloadeddata = () => {
-    try {
-      const target = Math.min(Math.max(0.1, (src.duration || 1) * 0.15), Math.max(0.05, (src.duration || 1) - 0.05));
-      if (Math.abs(v.currentTime - target) > 0.08 && Number.isFinite(target)) v.currentTime = target;
-      else capture();
-    } catch { capture(); }
-  };
-  v.onseeked = capture;
-  v.onerror = () => { entry.loading = false; cleanup(); };
+  const entry = { loading: true, img: null, count: 1, readyCount: 0, waiters: new Set(onReady ? [onReady] : []) };
+  dramaThumbCache.set(key, entry);
+  loadFallbackFrame(entry);
   return null;
 }
 
@@ -121,6 +135,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   const base = '/projects/' + encodeURIComponent(pid);
   const deliveryRoute = base + '/delivery/' + episode;
   const fileUrl = id => '/api' + base + '/media/' + encodeURIComponent(id) + '/file';
+  const filmstripUrl = (id, count) => '/api' + base + '/media/' + encodeURIComponent(id) + '/filmstrip.jpg?count=' + count;
   const root = h('section', { class: 'vs-editor vs-drama-editor' });
 
   let cutData = null, deliv = null, audioLib = [];
@@ -129,6 +144,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   let savedSnap = '', digest = null;
   let studioMode = ['edit', 'mask', 'voice', 'stage'].includes(tool) ? tool : 'timeline';
   let leftTab = 'shots', rightTab = 'clip';
+  let drawnLeftTab = leftTab, drawnRightTab = rightTab;
   const panes = studioPanes(root, msg('镜头栏'));
   let previewMode = 'timeline', previewVersion = null;
   let busy = false, rafId = 0, lastTick = 0, pollTimer = 0;
@@ -535,22 +551,26 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     }, studioIcon('snap'));
     snapBtn.setAttribute('aria-pressed', String(snapOn));
 
+    const moveLeftBtn = h('button', {
+      type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length || selected <= 0, title: msg('前移片段'),
+      onclick: () => mutate(() => { selected = moveClip(plan, selected, selected - 1); })
+    }, studioIcon('back'));
+    const moveRightBtn = h('button', {
+      type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length || selected >= rows.length - 1, title: msg('后移片段'),
+      onclick: () => mutate(() => { selected = moveClip(plan, selected, selected + 1); })
+    }, studioIcon('forward'));
+    const removeBtn = h('button', {
+      type: 'button', class: 'vs-icon-btn is-danger', disabled: busy || rows.length <= 1, title: msg('删除片段'),
+      onclick: () => mutate(() => { plan.shots.splice(selected, 1); selected = Math.max(0, selected - 1); })
+    }, studioIcon('remove'));
+
     const toolbar = h('div', { class: 'vs-tl-toolbar' },
       h('div', { class: 'vs-tl-tools-left' },
         timecodeEl,
         splitBtn,
-        h('button', {
-          type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length || selected <= 0, title: msg('前移片段'),
-          onclick: () => mutate(() => { selected = moveClip(plan, selected, selected - 1); })
-        }, studioIcon('back')),
-        h('button', {
-          type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length || selected >= rows.length - 1, title: msg('后移片段'),
-          onclick: () => mutate(() => { selected = moveClip(plan, selected, selected + 1); })
-        }, studioIcon('forward')),
-        h('button', {
-          type: 'button', class: 'vs-icon-btn is-danger', disabled: busy || rows.length <= 1, title: msg('删除片段'),
-          onclick: () => mutate(() => { plan.shots.splice(selected, 1); selected = Math.max(0, selected - 1); })
-        }, studioIcon('remove'))
+        moveLeftBtn,
+        moveRightBtn,
+        removeBtn
       ),
       h('div', { class: 'vs-tl-tools-right' },
         snapBtn,
@@ -603,12 +623,27 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       paint();
     }
 
+    function ensureTimeVisible(t) {
+      const { cssW, pxPerSec, maxScroll } = metrics();
+      if (maxScroll <= 0.05) return;
+      const visibleSpan = Math.max(0.1, (cssW - 24) / pxPerSec);
+      const pad = Math.min(visibleSpan * 0.05, 0.5);
+      if (t < scrollSec + pad || t > scrollSec + visibleSpan - pad) {
+        scrollSec = clamp(t - visibleSpan * 0.25, 0, maxScroll);
+        trackPrefs.scroll = scrollSec;
+        scrollInput.value = String(Number(scrollSec.toFixed(2)));
+      }
+    }
+
     const timeToX = (t, pxPerSec) => 12 + (t - scrollSec) * pxPerSec;
     const xToTime = (x, pxPerSec) => clamp(scrollSec + (x - 12) / pxPerSec, 0, Math.max(totalDur(), 0));
 
     function updateSplit() {
       const r = rows[selected];
       splitBtn.disabled = busy || !r || !(curTime > r.start + 0.08 && curTime < r.end - 0.08);
+      moveLeftBtn.disabled = busy || !rows.length || selected <= 0;
+      moveRightBtn.disabled = busy || !rows.length || selected >= rows.length - 1;
+      removeBtn.disabled = busy || rows.length <= 1;
     }
 
     function paint() {
@@ -671,12 +706,15 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         ctx.fillStyle = s?.videoId ? (dark ? '#1f364d' : '#cbd5e1') : (dark ? '#2b2838' : '#e2e8f0');
         ctx.fillRect(x, V_Y + 2, w, V_H - 4);
 
-        const img = loadDramaThumb(s, fileUrl, paint);
-        if (img) {
-          const tileW = Math.round((V_H - 4) * (16 / 9));
-          ctx.globalAlpha = 0.78;
-          for (let tx = x; tx < x + w; tx += tileW) ctx.drawImage(img, tx, V_Y + 2, tileW, V_H - 4);
-          ctx.globalAlpha = 1;
+        const speed = row.clip.speed || 1;
+        const srcStart = clamp(row.clip.in + (from - row.start) * speed, 0, row.clip.out);
+        const srcEnd = clamp(row.clip.out + (to - row.end) * speed, srcStart, s?.duration ?? row.clip.out);
+        const strip = loadDramaThumb(s, fileUrl, filmstripUrl, paint);
+        const hasThumb = drawFilmstripTiles(ctx, strip, {
+          x, y: V_Y + 2, w, h: V_H - 4,
+          srcStart, srcEnd, assetDuration: s?.duration || Math.max(srcEnd, 1)
+        });
+        if (hasThumb) {
           const grad = ctx.createLinearGradient(0, V_Y + 2, 0, V_Y + V_H - 2);
           grad.addColorStop(0, 'rgba(9,13,20,0.62)');
           grad.addColorStop(0.55, 'rgba(9,13,20,0.14)');
@@ -685,12 +723,12 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
           ctx.fillRect(x, V_Y + 2, w, V_H - 4);
         }
 
-        ctx.fillStyle = img ? '#f8fafc' : textCol;
+        ctx.fillStyle = hasThumb ? '#f8fafc' : textCol;
         ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
         ctx.textBaseline = 'top';
         ctx.fillText(`#${row.clip.seq} ${s?.scene || msg('镜头')}`, x + 8, V_Y + 6, Math.max(10, w - 16));
 
-        ctx.fillStyle = img ? 'rgba(241,245,249,0.88)' : mutedCol;
+        ctx.fillStyle = hasThumb ? 'rgba(241,245,249,0.88)' : mutedCol;
         ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
         ctx.textBaseline = 'bottom';
         const tags = [
@@ -874,7 +912,9 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       if (!drag) return;
       const d = drag;
       drag = null;
-      if (d.kind === 'trim-left') {
+      if (d.kind === 'scrub') {
+        if (!playing && selected !== drawnSelected) { draw(); return; }
+      } else if (d.kind === 'trim-left') {
         const dt = d.previewFrom - d.row.start;
         const srcDur = sourceOf(d.row.clip)?.duration ?? d.row.clip.out;
         const nextIn = round(clamp(d.row.clip.in + dt * (d.row.clip.speed || 1), 0, d.row.clip.out - 0.08));
@@ -920,14 +960,15 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     canvas.addEventListener('studio-theme', paint);
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { syncScroll(); paint(); }) : null;
     ro?.observe(stage);
-    queueMicrotask(() => { syncScroll(); paint(); });
+    queueMicrotask(() => { syncScroll(); ensureTimeVisible(curTime); paint(); });
 
     return {
       el,
-      setPlayhead(t) {
+      setPlayhead(t, { follow = false } = {}) {
         curTime = clamp(Number(t) || 0, 0, Math.max(totalDur(), 0));
         timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(totalDur())}`;
         updateSplit();
+        if (follow) ensureTimeVisible(curTime);
         paint();
       },
       destroy() { ro?.disconnect(); }
@@ -935,10 +976,15 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   }
 
   let syncPlayheadToMonitor = () => {};
+  let drawnSelected = selected;
 
   function draw({ embedSeq = null, embedMediaId = null } = {}) {
     clearTimeout(pollTimer);
     stopPlayback();
+    const prevLeftScroll = root.querySelector('.vs-left-pane .vs-pane-scroll')?.scrollTop ?? 0;
+    const prevRightScroll = root.querySelector('.vs-right-pane .vs-pane-scroll')?.scrollTop ?? 0;
+    const keepLeftScroll = drawnLeftTab === leftTab;
+    const keepRightScroll = drawnRightTab === rightTab;
     activeTimeline?.destroy?.();
     activeTimeline = null;
     if (studioMode === 'timeline') destroyEmbedded();
@@ -1014,7 +1060,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
 
     // ── Center Monitor ─────────────────────────────────────────────────
     const previewFrame = h('div', { class: 'vs-preview-frame' });
-    const stageVideo = h('video', { playsInline: true, preload: 'metadata' });
+    const stageVideo = h('video', { playsInline: true, preload: 'auto' });
     const stageVoice = h('audio', { preload: 'metadata', hidden: true });
     const stageImg = h('img', { alt: msg('镜头画面'), hidden: true });
     const stageSub = h('div', { class: 'vs-stage-sub', hidden: true });
@@ -1036,9 +1082,16 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       playhead = clamp(t, 0, Math.max(totalDur(), 0));
       scrubRange.value = String(playhead);
       timeReadout.textContent = `${formatClock(playhead)} / ${formatClock(totalDur())}`;
-      activeTimeline?.setPlayhead?.(playhead);
-      if (previewMode !== 'timeline') return;
       const row = rowAt(playhead);
+      if (row) {
+        const rowIdx = rows.indexOf(row);
+        if (rowIdx >= 0 && rowIdx !== selected) {
+          selected = rowIdx;
+          syncLeftShotHighlight(row.clip.seq);
+        }
+      }
+      activeTimeline?.setPlayhead?.(playhead, { follow: playing || forceSeek });
+      if (previewMode !== 'timeline') return;
       if (!row) return;
       const s = sourceOf(row.clip);
       slate.hidden = Boolean(s?.videoId || s?.frameId);
@@ -1060,18 +1113,24 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       if (s?.videoId) {
         stageImg.hidden = true;
         stageVideo.hidden = false;
+        stageVideo.dataset.pendingOffset = String(localT);
+        const seekStage = () => {
+          const target = Number(stageVideo.dataset.pendingOffset) || 0;
+          const cap = Number.isFinite(stageVideo.duration) && stageVideo.duration > 0 ? Math.max(0, stageVideo.duration - 0.02) : target;
+          try { stageVideo.currentTime = Math.min(target, cap); } catch {}
+        };
         if (stageVideo.dataset.key !== s.videoId) {
           stageVideo.dataset.key = s.videoId;
           stageVideo.src = fileUrl(s.videoId);
           stageVideo.onloadedmetadata = () => {
-            try { stageVideo.currentTime = Math.min(localT, Math.max(0, (stageVideo.duration || localT) - 0.02)); } catch {}
+            seekStage();
             stageVideo.playbackRate = (row.clip.speed || 1) * playbackRate;
             if (playing) stageVideo.play().catch(() => {});
           };
         } else {
           stageVideo.playbackRate = (row.clip.speed || 1) * playbackRate;
-          if (forceSeek || Math.abs(stageVideo.currentTime - localT) > 0.25) {
-            try { stageVideo.currentTime = Math.min(localT, Math.max(0, (stageVideo.duration || localT) - 0.02)); } catch {}
+          if (stageVideo.readyState >= 1 && (forceSeek || Math.abs(stageVideo.currentTime - localT) > 0.25)) {
+            seekStage();
           }
           if (playing && stageVideo.paused) stageVideo.play().catch(() => {});
         }
@@ -1111,6 +1170,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       if (playing) {
         stopPlayback();
         setChildren(playBtn, icon('play'));
+        if (selected !== drawnSelected) draw();
         return;
       }
       if (playhead >= totalDur() - 0.03) playhead = 0;
@@ -1129,6 +1189,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
             syncPlayheadToMonitor(totalDur(), { forceSeek: true });
             stopPlayback();
             setChildren(playBtn, icon('play'));
+            if (selected !== drawnSelected) draw();
             return;
           }
         } else {
@@ -1162,6 +1223,9 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         stopPlayback();
         setChildren(playBtn, icon('play'));
         syncPlayheadToMonitor(Number(scrubRange.value), { forceSeek: true });
+      };
+      scrubRange.onchange = () => {
+        if (!playing && selected !== drawnSelected) draw();
       };
       syncPlayheadToMonitor(playhead, { forceSeek: true });
     } else {
@@ -1227,13 +1291,13 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         timeReadout,
         h('div', { class: 'vs-transport-center' },
           h('button', {
-            type: 'button', class: 'vs-icon-btn', title: msg('上一镜'), disabled: !rows.length || previewMode !== 'timeline',
-            onclick: () => { selected = Math.max(0, selected - 1); playhead = rows[selected].start; draw(); }
+            type: 'button', class: 'vs-icon-btn', title: msg('上一镜'), disabled: !rows.length,
+            onclick: () => { previewMode = 'timeline'; previewVersion = null; selected = Math.max(0, selected - 1); playhead = rows[selected].start; draw(); }
           }, studioIcon('prev')),
           playBtn,
           h('button', {
-            type: 'button', class: 'vs-icon-btn', title: msg('下一镜'), disabled: !rows.length || previewMode !== 'timeline',
-            onclick: () => { selected = Math.min(rows.length - 1, selected + 1); playhead = rows[selected].start; draw(); }
+            type: 'button', class: 'vs-icon-btn', title: msg('下一镜'), disabled: !rows.length,
+            onclick: () => { previewMode = 'timeline'; previewVersion = null; selected = Math.min(rows.length - 1, selected + 1); playhead = rows[selected].start; draw(); }
           }, studioIcon('next'))
         ),
         h('div', { class: 'vs-transport-right' }, rateBtn, loopBtn)
@@ -1268,7 +1332,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       } else {
         const activeSeqNow = studioMode !== 'timeline' ? (embedSeq ?? embeddedSeq ?? curClip?.seq) : curClip?.seq;
         leftBody.append(h('div', { class: 'vs-asset-list' }, shotSources.map(s => {
-          const rowIdx = rows.findIndex(r => r.clip.shotId === s.id);
+          const rowIdx = rows.findIndex(r => r.clip.shotId === s.id || Number(r.clip.seq) === Number(s.seq));
           const isCur = Number(activeSeqNow) === Number(s.seq);
           const card = h('div', { class: 'vs-asset-card vs-drama-shot-card' + (isCur ? ' is-active' : '') },
             h('button', {
@@ -1490,21 +1554,27 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     }
 
     if (isTimeline) {
+      drawnSelected = selected;
       const rightPane = h('aside', { class: 'vs-right-pane', 'aria-label': msg('检查器') }, rightTabBar, rightBody);
       activeTimeline = buildDramaTimeline();
       const workspace = h('div', { class: 'vs-workspace' }, leftPane, centerStage, rightPane);
       const dock = h('div', { class: 'vs-timeline-dock' }, activeTimeline.el);
       setChildren(root, header, workspace, dock);
+      if (keepLeftScroll && prevLeftScroll > 0) leftBody.scrollTop = prevLeftScroll;
+      if (keepRightScroll && prevRightScroll > 0) rightBody.scrollTop = prevRightScroll;
     } else {
       destroyEmbedded();
       const hostEl = h('div', { class: 'vs-embed-host' });
       embeddedHost = hostEl;
       const workspace = h('div', { class: 'vs-workspace vs-workspace-embed' }, leftPane, hostEl);
       setChildren(root, header, workspace);
+      if (keepLeftScroll && prevLeftScroll > 0) leftBody.scrollTop = prevLeftScroll;
       const targetSeq = embedSeq ?? rows[selected]?.clip?.seq ?? cutData?.sources?.[0]?.seq ?? 1;
       const targetMid = embedMediaId ?? cutData?.sources?.find(s => Number(s.seq) === Number(targetSeq))?.videoId ?? null;
       mountEmbeddedTool(hostEl, targetSeq, studioMode, targetMid);
     }
+    drawnLeftTab = leftTab;
+    drawnRightTab = rightTab;
 
     if (runningRenders.length) {
       pollTimer = setTimeout(async () => {

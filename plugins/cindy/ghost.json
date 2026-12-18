@@ -150,6 +150,22 @@
           "mode": {
             "type": "string"
           },
+          "specialty": {
+            "enum": [
+              "comic",
+              "mv",
+              "ad",
+              "oral"
+            ]
+          },
+          "template": {
+            "enum": [
+              "ecommerce",
+              "gaming_montage",
+              "vlog",
+              "trailer"
+            ]
+          },
           "episode": {
             "type": "integer"
           },

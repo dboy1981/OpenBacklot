@@ -134,7 +134,7 @@ export async function applyCaptionOverlayToVideo({
     fs.renameSync(part, output);
   } finally {
     if (stream) await stream.close().catch(() => {});
-    fs.rmSync(part, { force: true });
+    try { fs.rmSync(part, { force: true }); } catch {}
     await removeDirWithRetry(temp);
   }
 }

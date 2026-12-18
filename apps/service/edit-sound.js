@@ -4,8 +4,9 @@ import {ProjectError} from '../../packages/project/index.js';
 import {adaptivePauses} from '../../packages/media/pause-detection.js';
 import {measureSource} from './video-tools.js';
 import {paceEvidence} from './edit-beats.js';
-import {run} from '../../packages/media/tools.js';
+import {measureLoudness,run} from '../../packages/media/tools.js';
 import {clipTimes} from './edit-timeline.js';
+import {buildAtempoFilters,SPEED_MIN,SPEED_MAX} from '../../packages/media/speed-ramp.js';
 
 const ms=n=>Math.round(n*1000)/1000;
 const valid=(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max;
@@ -21,7 +22,7 @@ export function syncClips(clips,mode){
     const {start,end,speed}=clip;
     const a=anchor===undefined?{from:times[i].from,start,end,speed}:anchor;
     requireValid(valid(a.from,0,86400000)&&valid(a.start,0,86400)&&valid(a.end,a.start,86400)&&
-      valid(a.speed,.5,2),'片段的字幕时间映射无效');
+      valid(a.speed,SPEED_MIN,SPEED_MAX),'片段的字幕时间映射无效');
     return {...clip,anchor:{from:a.from,start:a.start,end:a.end,speed:a.speed}};
   });
 }
@@ -69,7 +70,8 @@ export function fadeFields(c,asset,duration){
   return {...(fadeIn&&{fadeIn:ms(fadeIn*scale)}),...(fadeOut&&{fadeOut:ms(fadeOut*scale)})};
 }
 export function audioChain(c,duration,effects=[],window,fromOrigin=false){
-  const filters=['asetpts=PTS-STARTPTS',...effects,...(c.speed===1?[]:['atempo='+c.speed]),'volume='+c.volume];
+  const tempo=c.speed===1?[]:buildAtempoFilters(c.speed);
+  const filters=['asetpts=PTS-STARTPTS',...effects,...tempo,'volume='+c.volume];
   if(fromOrigin)filters.push('atrim=start='+window.offset,'asetpts=PTS-STARTPTS');
   filters.push('apad=whole_dur='+duration,'atrim=duration='+duration);
   if(window?.offset)filters.push('asetpts=PTS+'+window.offset+'/TB');
@@ -131,10 +133,11 @@ export function protectPauses(plan,proposed,cues,visual,{selective=false,protect
     const c=plan.clips[t.clip-1];
     return (c.visualOverrides??[]).map(o=>({start:t.from+(o.from-c.start)/c.speed,end:t.from+(o.to-c.start)/c.speed}));
   });
+  const lockedRanges=clipTimes(plan.clips).filter(t=>plan.clips[t.clip-1]?.locked);
   const cuts=[];
   let protectedCount=0,fixed=0;
   for(const r of safe){
-    if(r.start<fixedEnd||overlays.some(o=>o.start<r.end&&o.end>r.start)){
+    if(r.start<fixedEnd||overlays.some(o=>o.start<r.end&&o.end>r.start)||lockedRanges.some(l=>l.from<r.end&&l.to>r.start)){
       if(r.start<fixedEnd)fixed++;
       protectedCount++;continue;
     }
@@ -148,4 +151,57 @@ export function protectPauses(plan,proposed,cues,visual,{selective=false,protect
     cuts.push(...parts);
   }
   return {cuts,protectedCount,beats,fixed};
+}
+
+const db2=n=>Math.round(n*100)/100;
+const volRound=n=>Math.round(n*100)/100;
+
+export async function loudnessReport(p,s,spec,file){
+  const {targetLufs=-16,truePeak=-1,apply=false}=spec??{};
+  requireValid(valid(targetLufs,-24,-10)&&valid(truePeak,-3,-0.1)&&typeof apply==='boolean',
+    '目标响度须在 -24 至 -10 LUFS，真峰值上限须在 -3 至 -0.1 dBTP，apply 须为布尔值');
+  const cache=new Map();
+  const clips=[],changes=[];
+  let skippedLocked=0;
+  for(const [i,c] of s.plan.clips.entries()){
+    const asset=s.assets.find(a=>a.id===c.id);
+    if(!asset?.hasAudio||asset.kind!=='video'||!c.volume)continue;
+    if(!cache.has(c.id)){
+      const source=file(asset.id);
+      const {report}=await measureSource(p,asset,source,'edit-loudness-v1',()=>measureLoudness(source));
+      cache.set(c.id,report);
+    }
+    const m=cache.get(c.id);
+    if(!m||m.silent||!Number.isFinite(m.integratedLufs)){
+      clips.push({clip:i+1,id:c.id,name:asset.name,silent:true,volume:c.volume,...(c.locked&&{locked:true})});
+      continue;
+    }
+    const curGainDb=20*Math.log10(c.volume);
+    const currentLufs=db2(m.integratedLufs+curGainDb);
+    const currentPeak=Number.isFinite(m.truePeakDbtp)?db2(m.truePeakDbtp+curGainDb):null;
+    let deltaDb=targetLufs-currentLufs;
+    let peakLimited=false;
+    if(currentPeak!=null&&currentPeak+deltaDb>truePeak){
+      deltaDb=truePeak-currentPeak;
+      peakLimited=true;
+    }
+    const rawVol=c.volume*Math.pow(10,deltaDb/20);
+    const clampedVol=volRound(Math.min(2,Math.max(0.1,rawVol)));
+    const actualDeltaDb=20*Math.log10(clampedVol/c.volume);
+    const expectedLufs=db2(currentLufs+actualDeltaDb);
+    const needsChange=Math.abs(clampedVol-c.volume)>=0.03;
+    if(c.locked){
+      if(needsChange)skippedLocked++;
+      clips.push({clip:i+1,id:c.id,name:asset.name,locked:true,volume:c.volume,currentLufs,truePeakDbtp:currentPeak,suggestedVolume:clampedVol,expectedLufs});
+      continue;
+    }
+    if(needsChange)changes.push({op:'set',clip:i+1,volume:clampedVol});
+    clips.push({clip:i+1,id:c.id,name:asset.name,volume:c.volume,currentLufs,truePeakDbtp:currentPeak,
+      suggestedVolume:needsChange?clampedVol:c.volume,expectedLufs:needsChange?expectedLufs:currentLufs,
+      changed:needsChange,...(peakLimited&&{peakLimited:true})});
+  }
+  const measured=clips.filter(x=>!x.silent&&Number.isFinite(x.currentLufs));
+  const minLufs=measured.length?Math.min(...measured.map(x=>x.currentLufs)):null;
+  const maxLufs=measured.length?Math.max(...measured.map(x=>x.currentLufs)):null;
+  return {targetLufs,truePeak,measuredCount:measured.length,minLufs,maxLufs,skippedLocked,clips,changes};
 }

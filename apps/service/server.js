@@ -29,10 +29,15 @@ const staticFiles = {
   '/motion-preview.js': ['motion-preview.js', 'text/javascript; charset=utf-8'],
   '/packages/media/web-motion-templates.js': ['../../packages/media/web-motion-templates.js', 'text/javascript; charset=utf-8'],
   '/edit-motion-panel.js': ['edit-motion-panel.js', 'text/javascript; charset=utf-8'],
+  '/edit-mv-ad.js': ['edit-mv-ad.js', 'text/javascript; charset=utf-8'],
+  '/edit-asset-library.js': ['edit-asset-library.js', 'text/javascript; charset=utf-8'],
   '/engine-setup.js': ['engine-setup.js', 'text/javascript; charset=utf-8'],
   '/edit-script.js': ['edit-script.js', 'text/javascript; charset=utf-8'],
   '/edit-picture.js': ['edit-picture.js', 'text/javascript; charset=utf-8'],
   '/edit-repair.js': ['edit-repair.js', 'text/javascript; charset=utf-8'],
+  '/edit-tools.js': ['edit-tools.js', 'text/javascript; charset=utf-8'],
+  '/stage-layer-model.js': ['stage-layer-model.js', 'text/javascript; charset=utf-8'],
+  '/stage-layers.js': ['stage-layers.js', 'text/javascript; charset=utf-8'],
   '/edit-project.js': ['edit-project.js', 'text/javascript; charset=utf-8'],
   '/studio-timeline.js': ['studio-timeline.js', 'text/javascript; charset=utf-8'],
   '/studio-drama.js': ['studio-drama.js', 'text/javascript; charset=utf-8'],
@@ -458,7 +463,8 @@ export async function startService({
 
     const parts = pathname.split('/').slice(2).map(decodeURIComponent); // after /api/
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'score' && parts.length === 5) {
-      return sendFile(req, res, useCases.scoreFile({ projectId: parts[1], episode: parts[3], id: parts[4] }));
+      const format = url.searchParams.get('format') ?? 'wav';
+      return sendFile(req, res, await useCases.scoreFile({ projectId: parts[1], episode: parts[3], id: parts[4], format }));
     }
     // Media files: streamed with Range so the browser can seek and play two takes side by side.
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && parts[4] === 'file' && parts.length === 5) {
@@ -554,6 +560,9 @@ export async function startService({
     }
     if(parts[0]==='projects' && parts[2]==='edit'){
       const projectId=parts[1];
+      if(req.method==='GET' && parts.length===5 && parts[4]==='filmstrip.jpg'){
+        return sendFile(req,res,await useCases.editFilmstrip({projectId,id:parts[3],count:url.searchParams.get('count')}));
+      }
       if(req.method==='GET' && parts.length===4)return sendFile(req,res,useCases.editFile({projectId,id:parts[3]}));
       if(req.method==='POST' && parts[3]==='upload' && parts.length===4){
         return send(res,200,await useCases.uploadEdit({projectId,revision:Number(url.searchParams.get('revision')),cutPlan:{op:'import'}},who,

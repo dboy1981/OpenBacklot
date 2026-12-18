@@ -1,0 +1,319 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { startService } from '../apps/service/server.js';
+import { run, locate } from '../packages/media/tools.js';
+import {
+  stageAspectRatio,
+  defaultPictureRect,
+  calloutAnchorBox,
+  captionPositionBox,
+  collectStageLayers,
+  hitTestStageLayer,
+  nearestAnchor,
+  nearestCaptionPosition,
+  layerQuickChips,
+  assetUsageSummary,
+  assetAddActions,
+  applyChromaKeyRgba
+} from '../apps/workbench/stage-layer-model.js';
+
+async function boot(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ob-stage-layers-')));
+  const svc = await startService({ home: path.join(dir, 'home'), port: 0 });
+  t.after(async () => {
+    await svc.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const token = svc.workspace.addHost('codex');
+  const cookie = (await fetch(svc.mintTicket().url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+  const agent = async (name, args) => {
+    const r = await fetch(svc.url + '/mcp', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } })
+    });
+    const body = await r.json();
+    return JSON.parse(body.result.content[0].text);
+  };
+  const web = async (urlPath, body) => {
+    const r = await fetch(svc.url + '/api' + urlPath, {
+      method: body !== undefined ? 'POST' : 'GET',
+      headers: { cookie, origin: svc.url, 'content-type': 'application/json' },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+    });
+    return { status: r.status, data: await r.json().catch(() => null) };
+  };
+  return { dir, svc, agent, web };
+}
+
+test('5 层舞台模型：分层排序、命中检测、隐藏跳过、吸附与语义快捷标签', () => {
+  const assets = [
+    { id: 'v1', kind: 'video', name: '主画面.mp4', width: 1920, height: 1080, duration: 10 },
+    { id: 'p1', kind: 'image', name: '产品图.png', width: 800, height: 800 },
+    { id: 'l1', kind: 'image', name: '贴纸.png', width: 400, height: 400 }
+  ];
+  const plan = {
+    ratio: '16:9',
+    subtitle: 's1',
+    captionStyle: { preset: 'neon_highlight', position: 'bottom' },
+    clips: [{ id: 'v1', start: 0, end: 8, speed: 1, volume: 1, fit: 'crop', focusX: 0.4, focusY: 0.5, picture: 'p1' }],
+    layers: [{ id: 'ov-1', assetId: 'l1', start: 0, end: 6, x: 0.25, y: 0.3, scale: 0.2, zIndex: 1 }],
+    motionOverlays: [{ id: 'mo-1', start: 1, end: 5, file: '剪辑/动效层/11111111-1111-1111-1111-111111111111.webm', spec: { title: '来电浮窗' } }],
+    callouts: [{ id: 'c1', start: 1, end: 5, kind: 'badge', title: '核心卖点', anchor: 'top_right', theme: 'midnight' }]
+  };
+  const cues = [{ start: 1.5, end: 4, text: '欢迎来到开放片场' }];
+  const row = { index: 0, from: 0, to: 8, clip: plan.clips[0], asset: assets[0] };
+
+  assert.equal(stageAspectRatio(plan, assets), 16 / 9);
+  const defPic = defaultPictureRect(assets[1], 16 / 9);
+  assert.ok(defPic.x > 0.7 && defPic.y === 0.06);
+
+  const layers = collectStageLayers({ plan, assets, row, time: 2.5, cues });
+  assert.deepEqual(layers.map(l => l.kind), ['clip', 'picture', 'layer', 'motion', 'callout', 'caption']);
+
+  // Topmost hit at caption area returns caption
+  const capBox = captionPositionBox('bottom');
+  const capHit = hitTestStageLayer(layers, capBox.x + 0.1, capBox.y + 0.05);
+  assert.equal(capHit?.kind, 'caption');
+
+  // Hiding caption lets lower layer win
+  const hiddenLayers = collectStageLayers({ plan, assets, row, time: 2.5, cues, hiddenKinds: ['caption'] });
+  const afterHide = hitTestStageLayer(hiddenLayers, capBox.x + 0.1, capBox.y + 0.05);
+  assert.notEqual(afterHide?.kind, 'caption');
+
+  // Callout area hits callout above picture
+  const calloutBox = calloutAnchorBox(plan.callouts[0], 16 / 9);
+  const calloutHit = hitTestStageLayer(layers, calloutBox.x + 0.05, calloutBox.y + 0.04);
+  assert.equal(calloutHit?.kind, 'callout');
+
+  // Anchor & caption snapping
+  assert.equal(nearestAnchor(0.15, 0.15), 'top_left');
+  assert.equal(nearestAnchor(0.85, 0.15), 'top_right');
+  assert.equal(nearestAnchor(0.5, 0.45), 'center_card');
+  assert.equal(nearestAnchor(0.5, 0.8), 'lower_third');
+  assert.equal(nearestCaptionPosition(0.45), 'center');
+  assert.equal(nearestCaptionPosition(0.7), 'lower_third');
+  assert.equal(nearestCaptionPosition(0.9), 'bottom');
+
+  // Contextual prompt chips differ by layer kind
+  assert.ok(layerQuickChips({ kind: 'caption' }).some(s => s.includes('字幕')));
+  assert.ok(layerQuickChips({ kind: 'picture' }).some(s => s.includes('配图')));
+  assert.ok(layerQuickChips({ kind: 'callout' }).some(s => s.includes('弹卡')));
+  assert.ok(layerQuickChips({ kind: 'backdrop' }).some(s => s.includes('背景')));
+
+  // L0 backdrop layer + assetUsageSummary + BT.601 chroma-key pixel test
+  const keyPlan = {
+    ratio: '16:9',
+    clips: [
+      { id: 'v1', start: 0, end: 5, speed: 1, volume: 1, fx: { key: { color: 'green', background: 'bg1' } } },
+      { id: 'v1', start: 5, end: 10, speed: 1, volume: 1, fx: { key: { color: 'green', background: 'bg2' } } }
+    ]
+  };
+  const keyAssets = [
+    ...assets,
+    { id: 'bg1', kind: 'video', name: 'bg-fireworks.webm', width: 1280, height: 720, duration: 24 },
+    { id: 'bg2', kind: 'video', name: 'bg-sunset.webm', width: 1920, height: 1080, duration: 30 },
+    { id: 'unused', kind: 'video', name: 'unused.webm', width: 1280, height: 720, duration: 10 }
+  ];
+  const keyLayers = collectStageLayers({
+    plan: keyPlan, assets: keyAssets,
+    row: { index: 0, from: 0, to: 5, clip: keyPlan.clips[0], asset: keyAssets[0] },
+    time: 1
+  });
+  assert.equal(keyLayers[0].kind, 'backdrop');
+  assert.equal(keyLayers[0].level, 0);
+  assert.match(keyLayers[0].label, /bg-fireworks\.webm/);
+
+  assert.deepEqual(assetUsageSummary(keyPlan, 'v1'), { used: true, badges: ['主画面 · 第 1/2 段'] });
+  assert.deepEqual(assetUsageSummary(keyPlan, 'bg1'), { used: true, badges: ['抠像背景 · 第 1 段'] });
+  assert.deepEqual(assetUsageSummary(keyPlan, 'bg2'), { used: true, badges: ['抠像背景 · 第 2 段'] });
+  assert.deepEqual(assetUsageSummary(keyPlan, 'unused'), { used: false, badges: [] });
+
+  // Pure green pixel becomes transparent, warm skin-tone pixel stays opaque
+  const rgba = new Uint8ClampedArray([
+    0, 210, 0, 255,     // green screen
+    220, 150, 120, 255  // foreground subject
+  ]);
+  applyChromaKeyRgba(rgba, { color: 'green', similarity: 0.16, blend: 0.06, despill: true });
+  assert.equal(rgba[3], 0);
+  assert.equal(rgba[7], 255);
+
+  // Contextual asset "+" merge actions
+  assert.deepEqual(
+    assetAddActions({ asset: keyAssets[3], plan: { clips: [] }, layout: { rows: [] }, active: 0 }).map(a => a.kind),
+    ['insert_end']
+  );
+  const bgActions = assetAddActions({
+    asset: keyAssets[4], // bg-sunset.webm
+    plan: keyPlan,
+    layout: { rows: [{ from: 0, to: 5, asset: keyAssets[0] }, { from: 5, to: 10, asset: keyAssets[0] }] },
+    active: 0
+  });
+  assert.equal(bgActions[0].kind, 'set_key_bg');
+  assert.equal(bgActions[0].primary, true);
+  assert.ok(bgActions.some(a => a.kind === 'add_layer' && a.start === 0 && a.end === 5));
+  assert.ok(bgActions.some(a => a.kind === 'insert_after' && a.to === 2));
+
+  const picActions = assetAddActions({
+    asset: keyAssets[1], // image
+    plan: { clips: [{ id: 'v1', start: 0, end: 5, speed: 1, volume: 1 }] },
+    layout: { rows: [{ from: 0, to: 5, asset: keyAssets[0] }] },
+    active: 0
+  });
+  assert.ok(picActions.some(a => a.kind === 'set_picture'));
+});
+
+test('自定义配图位置 pictureRect 校验与真实 FFmpeg 合成、webMotion 原位替换、图层批注与直发 Agent', async t => {
+  if (!locate().ffmpeg || !locate().ffprobe) return t.skip('需要 FFmpeg');
+  const { dir, svc, agent, web } = await boot(t);
+
+  // Verify static serving for both new workbench modules
+  for (const route of ['/stage-layer-model.js', '/stage-layers.js']) {
+    const r = await fetch(svc.url + route);
+    assert.equal(r.status, 200, `${route} should be served`);
+    assert.ok((await r.text()).length > 200);
+  }
+
+  const srcDir = path.join(dir, 'src');
+  fs.mkdirSync(srcDir, { recursive: true });
+  const bgVideo = path.join(srcDir, 'bg.mp4');
+  const redPic = path.join(srcDir, 'red.png');
+  await run('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'color=c=0x102040:s=320x180:r=24:d=2',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2,volume=-18dB',
+    '-shortest', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac', '-ar', '48000', '-ac', '2', bgVideo
+  ]);
+  await run('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'color=c=0xff2222:s=160x90:d=1',
+    '-frames:v', '1', redPic
+  ]);
+
+  const created = await agent('manage_project', {
+    action: 'create', mode: 'edit', title: '分层舞台测试', path: path.join(dir, 'proj')
+  });
+  const pid = created.projectId;
+  let st = await agent('compose_episode', {
+    projectId: pid, action: 'edit', revision: 0,
+    cutPlan: { op: 'import', sources: [bgVideo, redPic] }
+  });
+  const picAsset = st.assets.find(a => a.kind === 'image');
+  assert.ok(picAsset);
+
+  // Remove standalone still clip 2 and attach redPic as custom bottom-left pictureRect on clip 1
+  const customRect = { x: 0.05, y: 0.55, w: 0.35, h: 0.35 };
+  const setRes = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: {
+      op: 'patch',
+      changes: [
+        { op: 'remove', clip: 2 },
+        { op: 'set', clip: 1, picture: picAsset.id, pictureRect: customRect }
+      ]
+    }
+  });
+  assert.equal(setRes.status, 200, JSON.stringify(setRes.data));
+  assert.deepEqual(setRes.data.plan.clips[0].pictureRect, customRect);
+  st = setRes.data;
+
+  // Out-of-bounds pictureRect must be rejected
+  const badRect = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'patch', changes: [{ op: 'set', clip: 1, pictureRect: { x: 0.8, y: 0.8, w: 0.5, h: 0.5 } }] }
+  });
+  assert.equal(badRect.status, 400);
+
+  // Render preview and verify the red picture overlay actually landed in the bottom-left quadrant
+  const renderRes = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    mode: 'preview',
+    cutPlan: { op: 'render' }
+  });
+  assert.equal(renderRes.status, 200);
+  const jobId = renderRes.data.job?.id;
+  assert.ok(jobId);
+  let done = null;
+  for (let i = 0; i < 40; i++) {
+    const poll = await agent('compose_episode', {
+      projectId: pid, action: 'edit', cutPlan: { op: 'read', jobId, waitMs: 500 }
+    });
+    if (poll.job?.state === 'done') { done = poll; break; }
+    if (poll.job?.state === 'failed') assert.fail(poll.job.error || 'render failed');
+  }
+  assert.ok(done?.outputs?.length);
+  const outMp4 = path.join(dir, 'proj', done.outputs[0].file);
+  assert.ok(fs.existsSync(outMp4));
+
+  // Sample average RGB in bottom-left (where red pic is placed) vs top-right (blue bg)
+  const sampleRgb = async cropExpr => {
+    const raw = await run('ffmpeg', [
+      '-v', 'error', '-ss', '0.5', '-i', outMp4,
+      '-frames:v', '1', '-vf', `${cropExpr},scale=1:1,format=rgb24`,
+      '-f', 'rawvideo', '-'
+    ], { encoding: 'buffer' });
+    return [raw.stdout[0], raw.stdout[1], raw.stdout[2]];
+  };
+  const bl = await sampleRgb('crop=iw*0.2:ih*0.2:iw*0.1:ih*0.62');
+  const tr = await sampleRgb('crop=iw*0.2:ih*0.2:iw*0.7:ih*0.1');
+  assert.ok(bl[0] > 180 && bl[0] > bl[2] + 80, `bottom-left should be red picture, got rgb=${bl}`);
+  assert.ok(tr[2] > tr[0], `top-right should stay blue background, got rgb=${tr}`);
+
+  // Add HTML motion clip and replace its title in-place via replaceClip
+  const wm1 = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'webMotion', template: 'title_card', theme: 'midnight', title: '旧标题', duration: 1, engine: 'builtin', insert: true }
+  });
+  assert.equal(wm1.status, 200);
+  assert.equal(wm1.data.plan.clips.length, 2);
+  st = wm1.data;
+
+  const wm2 = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'webMotion', template: 'title_card', theme: 'midnight', title: '新标题', subtitle: '副标题', duration: 1, engine: 'builtin', replaceClip: 2 }
+  });
+  assert.equal(wm2.status, 200);
+  assert.equal(wm2.data.plan.clips.length, 2);
+  assert.equal(wm2.data.created.webMotion.title, '新标题');
+  assert.equal(wm2.data.plan.clips[1].id, wm2.data.created.id);
+  st = wm2.data;
+
+  // Semantic layer note + editBrief exposure + director-note direct dispatch (fallback when no Cindy runner)
+  const noteRes = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: {
+      op: 'note', action: 'add', clip: 1, time: 0.8, sourceTime: 0.8,
+      box: customRect,
+      layer: { kind: 'picture', id: picAsset.id, label: '配图 · red.png' },
+      text: '把这张产品图再往左移一点'
+    }
+  });
+  assert.equal(noteRes.status, 200);
+  assert.equal(noteRes.data.note.layer.kind, 'picture');
+  assert.equal(noteRes.data.note.layer.label, '配图 · red.png');
+
+  const brief = await agent('compose_episode', {
+    projectId: pid, action: 'edit', cutPlan: { op: 'read', brief: true }
+  });
+  assert.equal(brief.openNoteCount, 1);
+  assert.equal(brief.openNotes[0].layer.label, '配图 · red.png');
+
+  const disp = await web(`/projects/${pid}/director-note`, {
+    note: noteRes.data.note.text,
+    clip: 1,
+    time: 0.8,
+    box: customRect,
+    layer: noteRes.data.note.layer,
+    noteId: noteRes.data.note.id
+  });
+  assert.equal(disp.status, 200);
+  assert.equal(disp.data.mode, 'edit');
+  assert.equal(disp.data.dispatched, false);
+  assert.match(disp.data.fallbackCopyText, /配图 · red\.png/);
+  assert.match(disp.data.fallbackCopyText, /把这张产品图再往左移一点/);
+  assert.match(disp.data.fallbackCopyText, new RegExp(noteRes.data.note.id));
+});

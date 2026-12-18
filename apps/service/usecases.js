@@ -172,6 +172,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     const overview = content.getOverview(project);
     return {
       projectId: project.manifest.projectId, title: project.manifest.title,
+      ...(project.manifest.specialty ? { specialty: project.manifest.specialty } : {}),
       path: project.root, formatVersion: project.manifest.formatVersion, episodes: project.episodes(),
       episodeNumbers: overview.episodes.map(e => e.no), overview,
       kickoffCompleted: Boolean(project.policy?.('kickoff')?.completed)
@@ -212,7 +213,8 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     const prompt = typeof input?.prompt === 'string' ? input.prompt.trim() : '';
     need(prompt.length > 0 && prompt.length <= 8000, '一句话创意 prompt 须为 1–8000 字');
     const title = (typeof input.title === 'string' && input.title.trim()) ? input.title.trim() : deriveTitleFromPrompt(prompt);
-    const created = store.createProject({ title, ...(input.path ? { path: input.path } : {}) });
+    const specialty = input.specialty === 'comic' ? 'comic' : undefined;
+    const created = store.createProject({ title, ...(specialty ? { specialty } : {}), ...(input.path ? { path: input.path } : {}) });
     const defaults = workspace.defaultKickoff?.() ?? { preset: 'one_click_auto', grantWorkspaceModels: false, clearManualReview: true };
     // A tier (this call's, or the one saved for new works) takes the place of the older presets.
     const tier = ['beginner', 'advanced', 'pro'].includes(input.tier) ? input.tier : (!input.preset && defaults.tier) || null;
@@ -1024,7 +1026,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       return resultBatchCard({ projectId: input.projectId, items: checked.map(c => ({ type: c.type, versionId: c.versionId })) });
     },
     listProjects: () => store.listProjects(),
-    createProject: (input, caller) => (input.mode!=='edit' && typeof input?.prompt === 'string' && input.prompt.trim() ? quickCreateProject(input, caller) : store.createProject(input)),
+    createProject: (input, caller) => (input.mode!=='edit' && !input.template && (!input.specialty || input.specialty === 'comic') && typeof input?.prompt === 'string' && input.prompt.trim() ? quickCreateProject(input, caller) : store.createProject(input)),
     quickCreateProject,
     listTemplates: () => ({ templates: listTemplates(workspace.home) }),
     templateMediaFile: ({ templateId, fileKey }) => templateMediaFile(templateId, fileKey, workspace.home),
@@ -1653,6 +1655,45 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       userOnly(caller, '直接发给 Agent 修改');
       const project = handle(input.projectId);
       const pid = project.manifest.projectId;
+      if (project.manifest.mode === 'edit') {
+        const note = typeof input.note === 'string' ? input.note.trim().slice(0, 2000) : '';
+        need(Boolean(note), '请填写具体修改意见');
+        const clip = Number.isInteger(Number(input.clip)) && Number(input.clip) >= 1 ? Number(input.clip) : null;
+        const time = Number.isFinite(Number(input.time)) && Number(input.time) >= 0 ? Math.round(Number(input.time) * 1000) / 1000 : null;
+        const sourceTime = Number.isFinite(Number(input.sourceTime)) && Number(input.sourceTime) >= 0 ? Math.round(Number(input.sourceTime) * 1000) / 1000 : null;
+        const noteId = typeof input.noteId === 'string' && input.noteId.trim() ? input.noteId.trim().slice(0, 64) : null;
+        const layer = input.layer && typeof input.layer === 'object' ? input.layer : null;
+        const box = input.box && typeof input.box === 'object' ? input.box : null;
+        const locParts = [
+          clip != null ? `片段 #${clip}` : null,
+          time != null ? `成片 ${time}s` : null,
+          sourceTime != null ? `原片 ${sourceTime}s` : null,
+          layer?.label ? `图层「${String(layer.label).slice(0, 80)}」(${layer.kind || 'layer'})` : (layer?.kind ? `图层(${layer.kind})` : null),
+          box && Number.isFinite(box.x) ? `画面区域 x=${Math.round(box.x * 100)}% y=${Math.round(box.y * 100)}% w=${Math.round(box.w * 100)}% h=${Math.round(box.h * 100)}%` : null
+        ].filter(Boolean);
+        const targetLabel = locParts.join(' · ') || '当前时间线';
+        const title = `${project.manifest.title} · ${clip != null ? `片段 #${clip}` : '画面批注'} 指着说`;
+        const text = `使用 OpenBacklot 开放片场插件（projectId="${pid}"，纯剪辑作品《${project.manifest.title}》）。\n定位：${targetLabel}${noteId ? `\n批注编号：${noteId}` : ''}\n用户修改要求：${note}\n执行要求：先调用 compose_episode(projectId="${pid}", episode=1, action="edit", cutPlan={op:"read", brief:true}) 核对最新修订与未处理批注，再按定位执行精准剪辑/图层/字幕/修复修改（尊重已锁定片段与轨道）；完成后${noteId ? `将批注 ${noteId} 标为 resolved（cutPlan={op:"note", action:"resolve", id:"${noteId}"}）并` : ''}回报结果。`;
+        try {
+          return {
+            projectId: pid,
+            mode: 'edit',
+            target: targetLabel,
+            dispatched: true,
+            ...runner.dispatchMedia({ projectId: pid, title, text })
+          };
+        } catch (err) {
+          if (err?.code !== 'UNAVAILABLE') throw err;
+          return {
+            projectId: pid,
+            mode: 'edit',
+            target: targetLabel,
+            dispatched: false,
+            fallbackCopyText: text,
+            message: '当前未检测到 Cindy 自动接单连接，已生成完整指令供直接发给对话中的 Agent。'
+          };
+        }
+      }
       const ep = Number.isSafeInteger(Number(input.episode)) && Number(input.episode) >= 1 ? Number(input.episode) : 1;
       const seq = Number.isSafeInteger(Number(input.seq)) && Number(input.seq) >= 1 ? Number(input.seq) : null;
       const shotId = typeof input.shot === 'string' && input.shot.trim() ? input.shot.trim() : null;
@@ -1987,6 +2028,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     localScore: input => scores.run(input),
     scoreFile: input => scores.file(input),
     editFile: input=>edits.file(input),
+    editFilmstrip: input=>edits.filmstrip(input),
     uploadEdit: (input,caller,upload)=>edits.edit(input,caller,upload),
     async composeEpisode(input, caller) {
       if(input.action==='edit')return edits.edit(input,caller);

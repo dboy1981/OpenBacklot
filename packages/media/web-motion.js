@@ -377,7 +377,7 @@ async function renderViaChromeFrames({
     };
   } finally {
     if (session) await session.close().catch(() => {});
-    fs.rmSync(part, { force: true });
+    try { fs.rmSync(part, { force: true }); } catch {}
     await removeDirWithRetry(tmpDir);
   }
 }

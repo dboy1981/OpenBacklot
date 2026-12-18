@@ -382,3 +382,139 @@ test('get_content 支持 digest 设定索引与多余历史修订裁剪，get_wr
   });
   assert.match(deltaGuide.staticHint, /勿在主会话全量通读多份手册/);
 });
+
+test('approve_version、inspect_stage 与横屏默认交付模板优化（瘦身大回执 + 避免横屏误落竖屏模板）', { skip: !hasFfmpeg }, async t => {
+  const { nextPlanCall } = await import('../apps/service/tool-guidance.js');
+
+  // 1) approve_version strips full value/byShot and collapses advisoryOnly warnings while preserving actionable warnings
+  const rawApprove = {
+    projectId: 'p1',
+    id: 'rev-sb-1',
+    kind: 'storyboard',
+    state: 'accepted',
+    value: { shots: Array.from({ length: 30 }, (_, i) => ({ seq: i + 1, action: '长动作描述'.repeat(20) })) },
+    checks: {
+      errors: [],
+      byShot: { 1: { errors: [], warnings: [] } },
+      warnings: [
+        { code: 'B26', message: '缺视图', warningId: 'w-act-1' },
+        { code: 'B22', message: '创意建议1', advisoryOnly: true, creativeAdvice: true },
+        { code: 'B22', message: '创意建议2', advisoryOnly: true, creativeAdvice: true },
+        { code: 'B28', message: '可合并镜', advisoryOnly: true, creativeAdvice: true }
+      ]
+    }
+  };
+  const slimApprove = compactMcpBody('approve_version', { type: 'content', versionId: 'rev-sb-1' }, rawApprove);
+  assert.equal(slimApprove.value, undefined, 'approve_version MCP 回执应剥离全量 value');
+  assert.equal(slimApprove.checks.byShot, undefined, 'approve_version 应剥离 checks.byShot');
+  assert.deepEqual(slimApprove.checks.warnings.map(w => w.code), ['B26'], '必须保留非 advisoryOnly 待处理警告');
+  assert.equal(slimApprove.checks.advisorySummary.count, 3);
+  assert.deepEqual(slimApprove.checks.advisorySummary.byCode, { B22: 2, B28: 1 });
+
+  // includeWarnings=true keeps full advisory warnings
+  const fullWarnApprove = compactMcpBody('approve_version', { type: 'content', versionId: 'rev-sb-1', includeWarnings: true }, rawApprove);
+  assert.equal(fullWarnApprove.checks.warnings.length, 4);
+  assert.equal(fullWarnApprove.checks.advisorySummary, undefined);
+
+  // 2) inspect_stage folds storyboardGridPlan prompts when firstFrameEnabled=false or includeFacts!=true
+  const rawInspect = {
+    projectId: 'p1',
+    kind: 'storyboard',
+    checks: rawApprove.checks,
+    storyboardGridPlan: {
+      firstFrameEnabled: false,
+      grids: [{ gridId: 'grid_1', scene: '天台', prompt: '巨长提示词'.repeat(200), panels: [{ seq: 1 }] }],
+      singles: [],
+      stats: { totalShots: 4, gridShots: 4, gridCalls: 1, singleCalls: 0, totalCalls: 1, savedImageCalls: 3, savingsPercent: 75 }
+    }
+  };
+  const slimInspect = compactMcpBody('inspect_stage', { kind: 'storyboard' }, rawInspect);
+  assert.equal(slimInspect.storyboardGridPlan.firstFrameEnabled, false);
+  assert.equal(slimInspect.storyboardGridPlan.grids, undefined, '未启用首帧时应折叠 grids 提示词');
+  assert.equal(slimInspect.storyboardGridPlan.stats.totalShots, 4);
+  const fullInspect = compactMcpBody('inspect_stage', { kind: 'storyboard', includeFacts: true }, rawInspect);
+  assert.equal(fullInspect.storyboardGridPlan.grids.length, 1);
+
+  // 3) prepare_reference chat guidance recommends batching 3-4 assets per subagent
+  const refGuidance = nextPlanCall({
+    plan: { id: 'pl-1', state: 'running', spec: { episode: 1 } },
+    next: {
+      action: 'prepare_reference',
+      tool: 'prepare_generation',
+      args: { asset: '凛', use: 'portrait' },
+      instruction: '第 1 镜缺少前置参考：先准备「凛」定妆照。',
+      preparation: { owner: 'agent' }
+    },
+    status: { kind: 'waiting_claim' },
+    runner: { mode: 'chat', enabled: false }
+  }, 'p1');
+  assert.match(refGuidance.message, /3–4 张合批/);
+
+  // 4) End-to-end landscape project: director 16:9 syncs deliveryProfile to broadcast-ebu-r128,
+  // storyboardGridPlan uses 16:9 横屏, and final compose + verify pass QC02 on first render.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-landscape-opt-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const clip = path.join(dir, 'clip-16x9.mp4');
+  await run('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=24:duration=2.5',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=2.5',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k',
+    clip
+  ], { step: 'test_clip_16x9' });
+
+  const ws = openWorkspace(path.join(dir, 'ws'));
+  const uc = createUseCases(ws);
+  t.after(() => uc.close());
+  const user = { kind: 'user', actor: 'user:test', canApprove: true };
+  const agent = { kind: 'host', actor: 'agent:cindy', canApprove: false };
+  const created = await uc.manageProject({ action: 'create', path: path.join(dir, 'proj'), title: '横屏MV测试' }, user);
+  const pid = created.projectId;
+
+  const dirRev = await uc.saveContent({
+    projectId: pid,
+    kind: 'director',
+    expectedBase: null,
+    operationId: 'dir-16x9',
+    value: {
+      format: { mode: 'landscape_cinema', aspect_ratio: '16:9' },
+      cinematography: { framing_philosophy: '三分法', lens_strategy: '35mm', camera_discipline: '稳推' },
+      lighting_and_color: { lighting_style: '冷青霓虹硬侧光', color_palette: '冷蓝与猩红' }
+    }
+  }, agent);
+  const dirRevId = dirRev.revision?.id ?? dirRev.id;
+  if (dirRev.state !== 'accepted') {
+    await uc.approveVersion({ projectId: pid, type: 'content', versionId: dirRevId, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-dir' }, agent);
+  }
+
+  const routingAfterDir = await uc.manageProject({ action: 'routing', projectId: pid }, agent);
+  assert.equal(routingAfterDir.policies.planDefaults.aspectRatio, 'landscape');
+  assert.equal(routingAfterDir.policies.planDefaults.deliveryProfile, 'broadcast-ebu-r128');
+
+  const sb = await uc.saveContent({
+    projectId: pid, kind: 'storyboard', episode: 1, expectedBase: null, operationId: 'sb-16x9',
+    value: {
+      shots: [
+        { id: 's1', seq: 1, duration: 2.5, scene: '天台', characters: [], framing: '全景', camera: '固定', action: '雨夜天台霓虹闪烁', image_prompt: '雨夜天台远景' },
+        { id: 's2', seq: 2, duration: 2.5, scene: '天台', characters: [], framing: '中景', camera: '缓慢前推', action: '水洼倒映远方高塔红光', image_prompt: '天台水洼倒影' }
+      ]
+    }
+  }, agent);
+  const sbRevId = sb.revision?.id ?? sb.id;
+  await uc.approveVersion({ projectId: pid, type: 'content', versionId: sbRevId, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-sb-16x9' }, agent);
+
+  const inspected = uc.inspectStage({ projectId: pid, kind: 'storyboard', episode: 1 }, agent);
+  assert.equal(inspected.storyboardGridPlan.grids[0].aspectRatio, 'landscape');
+  assert.match(inspected.storyboardGridPlan.grids[0].prompt, /16:9 横屏/);
+
+  const a1 = await uc.attachMedia({ projectId: pid, episode: 1, shot: 1, use: 'video', path: clip, operationId: 'att-l1' }, agent);
+  const a2 = await uc.attachMedia({ projectId: pid, episode: 1, shot: 2, use: 'video', path: clip, operationId: 'att-l2' }, agent);
+  await uc.approveVersion({ projectId: pid, type: 'media', versionId: a1.media.id, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-l1' }, agent);
+  await uc.approveVersion({ projectId: pid, type: 'media', versionId: a2.media.id, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-l2' }, agent);
+
+  const composed = await uc.composeEpisode({ projectId: pid, episode: 1, mode: 'final', wait: 120 }, agent);
+  assert.equal(composed.techSummary.channelProfile, 'broadcast-ebu-r128');
+  const verified = await uc.verifyDelivery({ projectId: pid, episode: 1, mode: 'final', mediaId: composed.media.id }, agent);
+  const qc02 = verified.receipt.items.find(i => i.ruleId === 'QC02');
+  assert.equal(qc02.verdict, 'pass', '横屏成片首版即应通过 QC02 画幅质检');
+});

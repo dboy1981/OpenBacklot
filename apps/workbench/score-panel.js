@@ -33,6 +33,7 @@ export function scorePanel(projectId, episode, request = api) {
   } });
   const audio = h('audio', { controls: true, preload: 'none', 'aria-label': msg('配乐试听') });
   const download = h('a', { class: 'btn', text: msg('下载 WAV') });
+  const downloadMp3 = h('a', { class: 'btn', text: msg('下载 MP3') });
   const level = h('span');
   const volume = h('input', { type: 'range', min: 2, max: 100, step: 1, oninput: updateActions });
   const select = id => load({ mode: 'select', id, expectedSelectedId: state.selectedId,
@@ -40,7 +41,7 @@ export function scorePanel(projectId, episode, request = api) {
   const apply = h('button', { class: 'primary', onclick: () => select(history.value) });
   const clear = h('button', { text: msg('取消使用'), onclick: () => select(null) });
   const player = h('div', { class: 'score-player stack', hidden: true },
-    h('div', { class: 'score-listen' }, history, audio, download),
+    h('div', { class: 'score-listen' }, history, audio, download, downloadMp3),
     h('div', { class: 'row score-mix' }, h('label', {}, msg('合成音量'), volume, level), apply, clear));
   const note = h('p', { class: 'small muted' });
   const controls = h('fieldset', { class: 'score-controls stack', hidden: true, 'aria-label': msg('本地配乐') },
@@ -65,6 +66,8 @@ export function scorePanel(projectId, episode, request = api) {
     audio.src = item.url;
     download.href = item.url;
     download.download = msg`第${episode}集-${item.name}-${item.bpm}BPM.wav`;
+    downloadMp3.href = item.mp3Url ?? `${item.url}?format=mp3`;
+    downloadMp3.download = msg`第${episode}集-${item.name}-${item.bpm}BPM.mp3`;
     updateActions();
   }
 
