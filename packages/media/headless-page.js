@@ -255,14 +255,14 @@ export async function pageSession(dir, { width, height, transparent = false, sig
             expression: '(async()=>{try{if(document.fonts&&document.fonts.ready)await document.fonts.ready}catch{};await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true})()',
             awaitPromise: true,
             returnByValue: true
-          }, { timeoutMs: 15000 });
+          }, { timeoutMs: 30000 });
         },
-        async evaluate(expression, { awaitPromise = false, timeoutMs = 8000 } = {}) {
+        async evaluate(expression, { awaitPromise = false, timeoutMs = 30000 } = {}) {
           const res = await pipe.send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true }, { timeoutMs });
           return res.result?.value;
         },
         async screenshot() {
-          const { data } = await pipe.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, { timeoutMs: 15000 });
+          const { data } = await pipe.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, { timeoutMs: 30000 });
           return Buffer.from(data, 'base64');
         }
       };

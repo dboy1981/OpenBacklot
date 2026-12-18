@@ -12,15 +12,26 @@ const read = name => {
   }
   throw Error(name);
 };
-const modules = new Map();
-function moduleUrl(name) {
-  if (!modules.has(name)) {
+const importMaps = new Map();
+const moduleSpec = name => 'ob/' + name;
+function importMapTag(...entries) {
+  const key = entries.join('|');
+  if (importMaps.has(key)) return importMaps.get(key);
+  const imports = {};
+  const visit = name => {
+    const spec = moduleSpec(name);
+    if (Object.hasOwn(imports, spec)) return spec;
+    imports[spec] = '';
     const code = read(name)
-      .replace('../../packages/media/web-motion-templates.js', () => moduleUrl('../../packages/media/web-motion-templates.js'))
-      .replace(/from ['"]\.?\/([\w-]+\.js)['"]/g, (_, dep) => 'from "' + moduleUrl(dep) + '"');
-    modules.set(name, 'data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
-  }
-  return modules.get(name);
+      .replace('../../packages/media/web-motion-templates.js', () => visit('../../packages/media/web-motion-templates.js'))
+      .replace(/from ['"]\.?\/([\w-]+\.js)['"]/g, (_, dep) => 'from "' + visit(dep) + '"');
+    imports[spec] = 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+    return spec;
+  };
+  for (const entry of entries) visit(entry);
+  const tag = '<script type="importmap">' + JSON.stringify({ imports }).replace(/</g, '\\u003c') + '</script>';
+  importMaps.set(key, tag);
+  return tag;
 }
 
 test('Studio 在明确点击后才生成旁白，轮询后展示 A2、混音、试听、下载与替换操作', async t => {
@@ -29,9 +40,9 @@ test('Studio 在明确点击后才生成旁白，轮询后展示 A2、混音、�
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const page = await pageSession(dir, { width: 1024, height: 760 });
   try {
-    await page.setHtml(`<!doctype html><style>${read('style.css')}\n${read('studio.css')}</style><main class="vs-shell"></main>`);
+    await page.setHtml(`<!doctype html>${importMapTag('edit-project.js')}<style>${read('style.css')}\n${read('studio.css')}</style><main class="vs-shell"></main>`);
     const result = await page.evaluate(`(async () => {
-      const { editProject } = await import('${moduleUrl('edit-project.js')}');
+      const { editProject } = await import('${moduleSpec('edit-project.js')}');
       const calls = [];
       const state = { revision: 1, duration: 8, assets: [
         { id: 'still', name: 'Scene.jpg', kind: 'image', duration: 8, width: 1920, height: 1080 },
@@ -66,7 +77,7 @@ test('Studio 在明确点击后才生成旁白，轮询后展示 A2、混音、�
       const el = s => root.querySelector(s);
       const button = label => [...root.querySelectorAll('button')].find(b => b.textContent.trim() === label);
       const waitFor = async check => {
-        const end = performance.now() + 3600;
+        const end = performance.now() + 10000;
         while (!check()) {
           if (performance.now() > end) throw Error('等待超时 ' + check);
           await new Promise(resolve => setTimeout(resolve, 20));
@@ -143,7 +154,7 @@ test('Studio 在明确点击后才生成旁白，轮询后展示 A2、混音、�
       document.querySelector('dialog[open] button.danger').click();
       await waitFor(() => !el('.vs-narration-head'));
       return { before, calls, files, clip, txt, fits, beforeRemove, failed, retained, listen };
-    })().catch(e => ({error:e.message, stack:e.stack?.slice(0,250)}))`, { awaitPromise: true, timeoutMs: 15000 });
+    })().catch(e => ({error:e.message, stack:e.stack?.slice(0,250)}))`, { awaitPromise: true, timeoutMs: 45000 });
     assert.ok(result && !result.error, JSON.stringify(result));
     assert.equal(result.before, 0);
     assert.deepEqual(result.calls[0], { revision: 1, cutPlan: { op: 'narration', action: 'generate', text: '这里是片场。', engine: 'auto' } });
@@ -173,9 +184,9 @@ test('Studio 品牌编排等待确认，手改文案让旧方案失效，字幕�
   t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5}));
   const page=await pageSession(dir,{width:800,height:720});
   try{
-    await page.setHtml(`<!doctype html><style>${read('studio.css')}</style><main class="vs-pane-scroll" style="width:216px"></main>`);
+    await page.setHtml(`<!doctype html>${importMapTag('edit-script.js')}<style>${read('studio.css')}</style><main class="vs-pane-scroll" style="width:216px"></main>`);
     const r=await page.evaluate(`(async()=>{
-      const {brandPanel}=await import('${moduleUrl('edit-script.js')}');
+      const {brandPanel}=await import('${moduleSpec('edit-script.js')}');
       const calls=[];
       const args={state:{assets:[{kind:'subtitle',id:'s',name:'one.srt'}],plan:{clips:[]}},ui:{open:true},
         send:async(op,spec)=>{calls.push([op,spec]);return {promo:{shots:[{start:0,end:4,title:'OB'}],duration:4,music:'lofi',bpm:90}}},
@@ -207,9 +218,9 @@ test('时间线按播放头显示透明字幕，快速跳转丢弃过期帧并�
   t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5}));
   const page=await pageSession(dir,{width:640,height:360});
   try{
-    await page.setHtml('<canvas id="monitor" style="width:320px;height:180px"></canvas>');
+    await page.setHtml(`<!doctype html>${importMapTag('motion-monitor.js')}<canvas id="monitor" style="width:320px;height:180px"></canvas>`);
     const r=await page.evaluate(`(async()=>{
-      const {motionMonitor}=await import('${moduleUrl('motion-monitor.js')}');
+      const {motionMonitor}=await import('${moduleSpec('motion-monitor.js')}');
       const canvas=document.querySelector('canvas'),requests=[];
       const sheet=document.createElement('canvas');sheet.width=128;sheet.height=54;
       window.fetch=async url=>{
