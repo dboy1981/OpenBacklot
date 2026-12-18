@@ -98,7 +98,12 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
       const current = project.policy?.('planDefaults') ?? {};
       const patch = {};
       const mappedRatio = aspectRatioFromString(val.format?.aspect_ratio);
-      if (mappedRatio) patch.aspectRatio = mappedRatio;
+      if (mappedRatio) {
+        patch.aspectRatio = mappedRatio;
+        if (mappedRatio !== 'portrait' && ['cn-microdrama-vertical', 'global-vertical-ott'].includes(current.deliveryProfile ?? 'cn-microdrama-vertical')) {
+          patch.deliveryProfile = 'broadcast-ebu-r128';
+        }
+      }
       const curPreset = current.mediaStylePreset ?? {};
       const presetPatch = {};
       if (val.format?.mode) presetPatch.medium = String(val.format.mode).trim().slice(0, 80);
@@ -1329,11 +1334,21 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
         }
       }
     }
+    const firstFrameEnabled = Boolean(project.shotOptions?.().firstFrame);
+    const directorVal = accepted(project, 'director')?.value ?? null;
     const shotTierReport = kind === 'storyboard'
-      ? compileShotTiers(rev.value?.shots ?? [], { director: accepted(project, 'director')?.value ?? null })
+      ? compileShotTiers(rev.value?.shots ?? [], { director: directorVal })
       : null;
     const storyboardGridPlan = kind === 'storyboard'
-      ? planStoryboardGrids(rev.value?.shots ?? [])
+      ? {
+          ...planStoryboardGrids(rev.value?.shots ?? [], {
+            assets: assets?.value ?? acceptedAssets(project),
+            director: directorVal,
+            aspectRatio: pd.aspectRatio ?? aspectRatioFromString(directorVal?.format?.aspect_ratio) ?? 'portrait',
+            episode
+          }),
+          firstFrameEnabled
+        }
       : null;
     const promptAnchors = project.lineage?.listPromptAnchors ? project.lineage.listPromptAnchors() : [];
     // 检查的是这一版分镜本身，所以用它的镜头来指出冲突位置，而不是已采纳的那一版。
