@@ -15,6 +15,7 @@ export function formatNoteReference(note, projectTitle = '') {
     : `${formatClock(note.time)} (${round2(note.time)}s)`;
   parts.push(span);
   if (note.sourceTime != null) parts.push(msg`原片 ${round2(note.sourceTime)}s`);
+  if (note.layer?.label) parts.push(msg`图层 ${note.layer.label}`);
   if (note.box) {
     const p = v => `${Math.round(v * 100)}%`;
     parts.push(msg`画面区域 x=${p(note.box.x)} y=${p(note.box.y)} w=${p(note.box.w)} h=${p(note.box.h)}`);

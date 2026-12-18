@@ -144,6 +144,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   let savedSnap = '', digest = null;
   let studioMode = ['edit', 'mask', 'voice', 'stage'].includes(tool) ? tool : 'timeline';
   let leftTab = 'shots', rightTab = 'clip';
+  let drawnLeftTab = leftTab, drawnRightTab = rightTab;
   const panes = studioPanes(root, msg('镜头栏'));
   let previewMode = 'timeline', previewVersion = null;
   let busy = false, rafId = 0, lastTick = 0, pollTimer = 0;
@@ -980,6 +981,10 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   function draw({ embedSeq = null, embedMediaId = null } = {}) {
     clearTimeout(pollTimer);
     stopPlayback();
+    const prevLeftScroll = root.querySelector('.vs-left-pane .vs-pane-scroll')?.scrollTop ?? 0;
+    const prevRightScroll = root.querySelector('.vs-right-pane .vs-pane-scroll')?.scrollTop ?? 0;
+    const keepLeftScroll = drawnLeftTab === leftTab;
+    const keepRightScroll = drawnRightTab === rightTab;
     activeTimeline?.destroy?.();
     activeTimeline = null;
     if (studioMode === 'timeline') destroyEmbedded();
@@ -1555,16 +1560,21 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       const workspace = h('div', { class: 'vs-workspace' }, leftPane, centerStage, rightPane);
       const dock = h('div', { class: 'vs-timeline-dock' }, activeTimeline.el);
       setChildren(root, header, workspace, dock);
+      if (keepLeftScroll && prevLeftScroll > 0) leftBody.scrollTop = prevLeftScroll;
+      if (keepRightScroll && prevRightScroll > 0) rightBody.scrollTop = prevRightScroll;
     } else {
       destroyEmbedded();
       const hostEl = h('div', { class: 'vs-embed-host' });
       embeddedHost = hostEl;
       const workspace = h('div', { class: 'vs-workspace vs-workspace-embed' }, leftPane, hostEl);
       setChildren(root, header, workspace);
+      if (keepLeftScroll && prevLeftScroll > 0) leftBody.scrollTop = prevLeftScroll;
       const targetSeq = embedSeq ?? rows[selected]?.clip?.seq ?? cutData?.sources?.[0]?.seq ?? 1;
       const targetMid = embedMediaId ?? cutData?.sources?.find(s => Number(s.seq) === Number(targetSeq))?.videoId ?? null;
       mountEmbeddedTool(hostEl, targetSeq, studioMode, targetMid);
     }
+    drawnLeftTab = leftTab;
+    drawnRightTab = rightTab;
 
     if (runningRenders.length) {
       pollTimer = setTimeout(async () => {

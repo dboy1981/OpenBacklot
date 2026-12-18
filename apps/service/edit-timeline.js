@@ -82,7 +82,7 @@ export function patchPlan(plan,changes,validate,assets=[]){
           result.clips=spliceTime(clips,values.at,values.at);
           break;
         case 'set': {
-          allowed(change,['op','clip','start','end','volume','speed','speedCurve','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx','locked']);
+          allowed(change,['op','clip','start','end','volume','speed','speedCurve','fadeIn','fadeOut','picture','pictureRect','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx','locked']);
           const idx=position(clip,clips.length);
           const keys=Object.keys(values);
           if('locked' in values&&typeof values.locked!=='boolean')fail('locked 须为布尔值');
@@ -93,9 +93,10 @@ export function patchPlan(plan,changes,validate,assets=[]){
           const target=clips[idx];
           for(const [k,v] of Object.entries(values)){
             if(k==='locked'&&v===false)delete target.locked;
-            else if(v===null&&['transitionIn','speedCurve','cameraMotion','keyframes','vfx','fx','picture'].includes(k))delete target[k];
+            else if(v===null&&['transitionIn','speedCurve','cameraMotion','keyframes','vfx','fx','picture','pictureRect'].includes(k))delete target[k];
             else target[k]=v;
           }
+          if(!target.picture)delete target.pictureRect;
           break;
         }
         case 'slip': {
@@ -214,7 +215,7 @@ export function patchPlan(plan,changes,validate,assets=[]){
           break;
         }
         case 'insert':
-          allowed(change,['op','id','to','start','end','speed','speedCurve','volume','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx','locked']);
+          allowed(change,['op','id','to','start','end','speed','speedCurve','volume','fadeIn','fadeOut','picture','pictureRect','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx','locked']);
           ensureNotLocked(result,[],'插入片段');
           clips.splice(position(to??clips.length+1,clips.length+1),0,{...values,anchor:null});
           break;

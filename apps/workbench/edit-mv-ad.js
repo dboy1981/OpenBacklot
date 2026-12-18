@@ -196,9 +196,9 @@ export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, ru
           onState(next);
         }), running || noAudio || noVisual, 'small'),
         onOpenLyrics ? button(msg('🎤 智能歌词卡点'), onOpenLyrics, false, 'small') : null
-      ),
-      noAudio ? h('p', { class: 'small muted', text: msg('请先在「素材」页导入音乐文件（MP3/WAV/M4A）。') }) : null
+      )
     );
+    if (noAudio) root.append(h('p', { class: 'small muted', text: msg('请先在「素材」页导入音乐文件（MP3/WAV/M4A）。') }));
   } else {
     const noVisual = !visuals.length;
     root.append(
