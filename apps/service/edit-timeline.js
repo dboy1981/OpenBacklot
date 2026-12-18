@@ -1,10 +1,13 @@
 // Positions in an edit request refer to the current cut, not to source time.
 // A revision check at the storage boundary protects the entire batch.
+import {randomUUID} from 'node:crypto';
 import {ProjectError} from '../../packages/project/index.js';
+import {clipOutputDuration} from '../../packages/media/speed-ramp.js';
+import {computeTransitionOverlaps} from '../../packages/media/effects-library.js';
 
 const fail=msg=>{throw new ProjectError('INVALID',msg)};
 const ms=t=>Math.round(t*1000)/1000;
-const span=c=>(c.end-c.start)/c.speed;
+const span=c=>clipOutputDuration(c);
 const allowed=(obj,keys)=>{
   if(!obj||typeof obj!=='object'||Array.isArray(obj)||Object.keys(obj).some(k=>!keys.includes(k)))
     fail('剪辑指令字段无效，请核对操作和参数');
@@ -15,11 +18,14 @@ const position=(n,len)=>{
 };
 
 export function clipTimes(clips){
+  const durs=clips.map(span);
+  const overlaps=computeTransitionOverlaps(clips,durs);
   let t=0;
   return clips.map((c,i)=>{
-    const from=ms(t);
-    t+=span(c);
-    return {clip:i+1,from,to:ms(t)};
+    const overlapIn=overlaps[i]??0;
+    const from=ms(Math.max(0,t-overlapIn));
+    t=from+durs[i];
+    return {clip:i+1,from,to:ms(t),...(overlapIn?{transitionOverlapIn:overlapIn}:{})};
   });
 }
 
@@ -76,7 +82,7 @@ export function patchPlan(plan,changes,validate,assets=[]){
           result.clips=spliceTime(clips,values.at,values.at);
           break;
         case 'set': {
-          allowed(change,['op','clip','start','end','volume','speed','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','locked']);
+          allowed(change,['op','clip','start','end','volume','speed','speedCurve','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx','locked']);
           const idx=position(clip,clips.length);
           const keys=Object.keys(values);
           if('locked' in values&&typeof values.locked!=='boolean')fail('locked 须为布尔值');
@@ -84,8 +90,12 @@ export function patchPlan(plan,changes,validate,assets=[]){
           if(result.lockedTrack&&!toggleLockOnly)lockedConflict('主画面轨已锁定，请先解锁再修改片段');
           if(clips[idx].locked&&!(toggleLockOnly&&values.locked===false))
             lockedConflict('第 '+(idx+1)+' 段已锁定，请先解锁再修改');
-          Object.assign(clips[idx],values);
-          if(values.locked===false)delete clips[idx].locked;
+          const target=clips[idx];
+          for(const [k,v] of Object.entries(values)){
+            if(k==='locked'&&v===false)delete target.locked;
+            else if(v===null&&['transitionIn','speedCurve','cameraMotion','keyframes','vfx','fx','picture'].includes(k))delete target[k];
+            else target[k]=v;
+          }
           break;
         }
         case 'slip': {
@@ -135,11 +145,13 @@ export function patchPlan(plan,changes,validate,assets=[]){
           break;
         }
         case 'settings':
-          allowed(change,['op','ratio','music','musicStart','musicFit','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','captionStyle','callouts','motionOverlays','lockedTrack']);
+          allowed(change,['op','ratio','music','musicStart','musicFit','musicSpeed','musicTone','sfxCues','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','lut','captionStyle','callouts','motionOverlays','layers','lockedTrack']);
           if('lockedTrack' in values&&typeof values.lockedTrack!=='boolean')fail('lockedTrack 须为布尔值');
           if('music' in values&&values.music!==result.music){
             delete result.musicStart;
             delete result.musicFit;
+            delete result.musicSpeed;
+            delete result.musicTone;
           }
           if('subtitle' in values&&values.subtitle!==result.subtitle){
             for(const c of clips)delete c.anchor;
@@ -158,11 +170,51 @@ export function patchPlan(plan,changes,validate,assets=[]){
             delete result.motionOverlays;
             delete values.motionOverlays;
           }
+          if(values.layers===null){
+            delete result.layers;
+            delete values.layers;
+          }
+          if(values.lut===null){
+            delete result.lut;
+            delete values.lut;
+          }
+          if(values.sfxCues===null){
+            delete result.sfxCues;
+            delete values.sfxCues;
+          }
           Object.assign(result,values);
           if(values.lockedTrack===false)delete result.lockedTrack;
           break;
+        case 'layer_add': {
+          allowed(change,['op','layer']);
+          if(!values.layer||typeof values.layer!=='object'||Array.isArray(values.layer))fail('layer_add 须提供 layer 对象');
+          const nextLayers=[...(result.layers??[]),{id:randomUUID(),...values.layer}];
+          result.layers=nextLayers;
+          break;
+        }
+        case 'layer_update': {
+          allowed(change,['op','id','assetId','start','end','sourceStart','speed','volume','zIndex','x','y','scale','rotate','opacity','blend','mask','keyframes']);
+          const {id,...layerPatch}=values;
+          const idx=(result.layers??[]).findIndex(l=>l.id===id);
+          if(idx<0)fail('未找到指定的叠加层');
+          const updated={...result.layers[idx]};
+          for(const [k,v] of Object.entries(layerPatch)){
+            if(v===null&&['mask','keyframes','blend'].includes(k))delete updated[k];
+            else updated[k]=v;
+          }
+          result.layers=result.layers.map((l,j)=>j===idx?updated:l);
+          break;
+        }
+        case 'layer_remove': {
+          allowed(change,['op','id']);
+          const before=(result.layers??[]).length;
+          result.layers=(result.layers??[]).filter(l=>l.id!==values.id);
+          if(result.layers.length===before)fail('未找到待删除的叠加层');
+          if(!result.layers.length)delete result.layers;
+          break;
+        }
         case 'insert':
-          allowed(change,['op','id','to','start','end','speed','volume','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','locked']);
+          allowed(change,['op','id','to','start','end','speed','speedCurve','volume','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx','locked']);
           ensureNotLocked(result,[],'插入片段');
           clips.splice(position(to??clips.length+1,clips.length+1),0,{...values,anchor:null});
           break;

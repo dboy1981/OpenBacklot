@@ -249,9 +249,11 @@ button.quiet:hover { color: var(--text); background: var(--soft); }
 .home-section { display: grid; grid-template-columns: minmax(0,1fr); gap: 17px; }
 .home-section-head h2 { font-size: 16px; font-weight: 600; }
 .home-count { padding: 1px 6px; font-size: 11px; line-height: 16px; font-weight: 550; font-variant-numeric: tabular-nums; color: var(--muted); background: var(--soft); border-radius: 5px; }
-.project-scope { gap: 22px; }
+.project-scope { gap: 16px; flex-wrap: wrap; }
 .project-scope button { min-height: 32px; padding: 0; border: none; border-radius: 0; background: transparent; color: var(--muted); box-shadow: none; }
+.project-scope button .home-count { opacity: .75; }
 .project-scope button:hover, .project-scope button[aria-pressed="true"] { color: var(--text); }
+.project-scope button:hover .home-count, .project-scope button[aria-pressed="true"] .home-count { opacity: 1; color: var(--text); }
 .project-scope button[aria-pressed="true"] { font-weight: 600; }
 .home-tools { min-width: 0; }
 .project-search { display: flex; align-items: center; gap: 8px; width: 178px; min-width: 0; padding: 0 10px; border-radius: var(--radius); border: 1px solid var(--line); color: var(--muted); }

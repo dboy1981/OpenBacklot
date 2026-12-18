@@ -172,6 +172,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     const overview = content.getOverview(project);
     return {
       projectId: project.manifest.projectId, title: project.manifest.title,
+      ...(project.manifest.specialty ? { specialty: project.manifest.specialty } : {}),
       path: project.root, formatVersion: project.manifest.formatVersion, episodes: project.episodes(),
       episodeNumbers: overview.episodes.map(e => e.no), overview,
       kickoffCompleted: Boolean(project.policy?.('kickoff')?.completed)
@@ -212,7 +213,8 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     const prompt = typeof input?.prompt === 'string' ? input.prompt.trim() : '';
     need(prompt.length > 0 && prompt.length <= 8000, '一句话创意 prompt 须为 1–8000 字');
     const title = (typeof input.title === 'string' && input.title.trim()) ? input.title.trim() : deriveTitleFromPrompt(prompt);
-    const created = store.createProject({ title, ...(input.path ? { path: input.path } : {}) });
+    const specialty = input.specialty === 'comic' ? 'comic' : undefined;
+    const created = store.createProject({ title, ...(specialty ? { specialty } : {}), ...(input.path ? { path: input.path } : {}) });
     const defaults = workspace.defaultKickoff?.() ?? { preset: 'one_click_auto', grantWorkspaceModels: false, clearManualReview: true };
     // A tier (this call's, or the one saved for new works) takes the place of the older presets.
     const tier = ['beginner', 'advanced', 'pro'].includes(input.tier) ? input.tier : (!input.preset && defaults.tier) || null;
@@ -1024,7 +1026,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       return resultBatchCard({ projectId: input.projectId, items: checked.map(c => ({ type: c.type, versionId: c.versionId })) });
     },
     listProjects: () => store.listProjects(),
-    createProject: (input, caller) => (input.mode!=='edit' && typeof input?.prompt === 'string' && input.prompt.trim() ? quickCreateProject(input, caller) : store.createProject(input)),
+    createProject: (input, caller) => (input.mode!=='edit' && !input.template && (!input.specialty || input.specialty === 'comic') && typeof input?.prompt === 'string' && input.prompt.trim() ? quickCreateProject(input, caller) : store.createProject(input)),
     quickCreateProject,
     listTemplates: () => ({ templates: listTemplates(workspace.home) }),
     templateMediaFile: ({ templateId, fileKey }) => templateMediaFile(templateId, fileKey, workspace.home),
@@ -1987,6 +1989,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     localScore: input => scores.run(input),
     scoreFile: input => scores.file(input),
     editFile: input=>edits.file(input),
+    editFilmstrip: input=>edits.filmstrip(input),
     uploadEdit: (input,caller,upload)=>edits.edit(input,caller,upload),
     async composeEpisode(input, caller) {
       if(input.action==='edit')return edits.edit(input,caller);

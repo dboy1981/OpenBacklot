@@ -178,8 +178,12 @@ export function nextPlanCall({ plan, next, status, runner }, projectId) {
   if (next.action === 'audience_compare' && episode && next.mediaId && next.compareMediaId)
     return call(next.instruction + stay, 'inspect_review_media', { projectId, episode, mediaId: next.mediaId, compareMediaId: next.compareMediaId, evidence: 'audience' });
   if (next.action === 'gate' && next.args) return call('先核对第 ' + next.seq + ' 镜的文字检查，通过后继续。', 'inspect_stage', { ...next.args, projectId });
-  if (next.action === 'prepare_reference' && next.tool && next.args && next.preparation?.owner === 'agent')
-    return call(next.instruction + stay, next.tool, { ...next.args, projectId });
+  if (next.action === 'prepare_reference' && next.tool && next.args && next.preparation?.owner === 'agent') {
+    const batchTip = runner?.mode === 'chat'
+      ? ' 多张设定图或场景机位视图优先按 3–4 张合批委派给 1–2 个独立短上下文子 Agent 完成生图、交回与盲审（仅回 ≤250 字 JSON），避免单张拆十余个子 Agent 频繁唤醒重上下文主会话。'
+      : '';
+    return call(next.instruction + batchTip + stay, next.tool, { ...next.args, projectId });
+  }
   if (next.revisionId && (status?.reason === 'warning_review' || next.issues?.[0]?.warningId))
     return warningGuidance(projectId, episode, next.revisionId, next.issues, next.assetsRevisionId);
   if (status?.reason === 'pre_shoot_repair' && next.revisionId && next.seq != null) {

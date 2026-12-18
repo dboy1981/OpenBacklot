@@ -12,7 +12,30 @@ export function rememberStill(id, shots) {
 }
 
 let layout = preferences.getItem('openbacklot.homeLayout') === 'list' ? 'list' : 'grid';
-let query = '', favoritesOnly = false;
+let query = '', activeFilter = 'all';
+
+export function projectCategory(p) {
+  if (p?.mode !== 'edit') return p?.specialty === 'comic' ? 'comic' : 'drama';
+  if (p.specialty === 'mv') return 'mv';
+  if (p.specialty === 'ad') return 'ad';
+  if (p.specialty === 'oral') return 'oral';
+  return 'edit';
+}
+
+function categoryMeta(cat, tpl) {
+  if (cat === 'mv' && tpl === 'gaming_montage') return { label: msg('游戏高光 · MV'), tone: 'on' };
+  if (cat === 'ad' && tpl === 'ecommerce') return { label: msg('电商种草 · 买量'), tone: 'warn' };
+  if (cat === 'edit' && tpl === 'vlog') return { label: msg('Vlog 剪辑'), tone: 'done' };
+  if (cat === 'edit' && tpl === 'trailer') return { label: msg('预告片 · 剪辑'), tone: 'done' };
+  return ({
+    drama: { label: msg('短剧'), tone: '' },
+    comic: { label: msg('漫剧'), tone: 'on' },
+    mv: { label: msg('音乐 MV'), tone: 'on' },
+    ad: { label: msg('买量广告'), tone: 'warn' },
+    oral: { label: msg('口播'), tone: 'done' },
+    edit: { label: msg('自由剪辑'), tone: 'done' }
+  })[cat] || { label: msg('短剧'), tone: '' };
+}
 const posters = ['ridge', 'port', 'arcade', 'coast', 'eclipse', 'city'];
 export function posterOf(seed) {
   if (/电车|列车|地铁|末班|夜班|车站|站台/.test(seed)) return 'city';
@@ -87,10 +110,13 @@ export function checkpointText({ checkpointSummary: text, checkpointSource: sour
 
 function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
   const id = encodeURIComponent(p.projectId);
-  const [status, tone] = projectStatus(p);
+  const cat = projectCategory(p);
+  const isStudioOnly = p.mode === 'edit';
+  const catInfo = categoryMeta(cat, p.template);
+  const [status, tone] = isStudioOnly ? [catInfo.label, catInfo.tone] : projectStatus(p);
   const last = p.lastActiveAt || p.opened;
   const time = last && new Date(last).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
-  const board = '#/p/' + id + '/board/1';
+  const primaryHref = isStudioOnly ? ('#/studio/edit/' + id) : ('#/p/' + id + '/board/1');
   const link = (href, glyph, label) => h('a', { href, class: 'btn small' }, icon(glyph), label);
   const detail = p.available ? checkpointText(p) || p.activePlan?.title : p.path;
   const favorite = h('button', { type: 'button', class: 'ui-ghost-btn favorite', onclick: () => {
@@ -107,62 +133,111 @@ function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
   }
   syncStar();
   return h('article', { class: 'project-card' },
-    h(p.available ? 'a' : 'div', { class: 'project-main', href: p.available ? board : null, title: p.available ? msg('进入分镜 · ') + p.title : p.path },
+    h(p.available ? 'a' : 'div', { class: 'project-main', href: p.available ? primaryHref : null, title: p.available ? (isStudioOnly ? msg('进入视频 Studio · ') : msg('进入分镜 · ')) + p.title : p.path },
       cover(p), h('h3', { text: p.title })),
     h('div', { class: 'project-meta' },
       h('span', { class: 'project-state ' + tone }, h('i', { class: 'dot' }), status),
+      !isStudioOnly ? h('span', { class: 'badge', text: catInfo.label }) : null,
       time ? h('time', { datetime: last, title: when(last), text: time }) : null),
     detail ? h('p', { class: 'project-note', title: detail, text: detail }) : null,
     h('div', { class: 'project-tools' }, favorite, moreMenu([
-      p.available ? link(board, 'board', msg('进入分镜')) : null,
-      p.available ? link('#/p/' + id + '/plan', 'production', msg('制片进度')) : null,
-      p.available ? link('#/studio/drama/' + id + '/1', 'studio', msg('视频 Studio')) : null,
+      p.available && !isStudioOnly ? link(primaryHref, 'board', msg('进入分镜')) : null,
+      p.available && !isStudioOnly ? link('#/p/' + id + '/plan', 'production', msg('制片进度')) : null,
+      p.available ? link(isStudioOnly ? primaryHref : '#/studio/drama/' + id + '/1', 'studio', msg('视频 Studio')) : null,
       h('div', { class: 'project-location small muted', text: p.path }),
-      p.available ? h('button', { text: msg('设为样板'), onclick: () => onTemplate(p) }) : null,
+      p.available && !isStudioOnly ? h('button', { text: msg('设为样板'), onclick: () => onTemplate(p) }) : null,
       p.available ? h('button', { text: msg('迁移位置'), onclick: () => onMove(p) }) : null,
       h('button', { class: 'danger', text: p.available ? msg('删除作品') : msg('从列表移除'), onclick: () => onDelete(p) })
     ], msg('作品操作 · ') + p.title)),
-    h('div', { class: 'project-shortcuts' }, p.available ? [
+    h('div', { class: 'project-shortcuts' }, p.available ? (isStudioOnly ? [
+      link(primaryHref, 'studio', cat === 'mv' ? msg('打开 MV 工坊') : cat === 'ad' ? msg('打开买量工坊') : cat === 'oral' ? msg('打开口播精剪') : msg('进入剪辑'))
+    ] : [
       link('#/p/' + id + '/plan', 'production', msg('制片进度')), link('#/studio/drama/' + id + '/1', 'studio', msg('剪辑'))
-    ] : h('button', { class: 'small', onclick: onOpen }, icon('folder'), msg('重新打开'))));
+    ]) : h('button', { class: 'small', onclick: onOpen }, icon('folder'), msg('重新打开'))));
 }
 
 export function projectGallery(projects, actions) {
   if (!projects.length) return h('section', { class: 'project-empty' },
-    h('h2', { text: msg('开始第一部短剧') }), h('p', { text: msg('写下故事灵感，或从下方样板开始。') }),
+    h('h2', { text: msg('开始第一部作品') }), h('p', { text: msg('可以创作短剧、漫剧，或直接新建音乐 MV、买量广告、口播与自由剪辑工程。') }),
     h('a', { class: 'btn', href: '#/studio' }, icon('studio'), msg('打开视频 Studio')));
   const search = h('input', { type: 'search', 'aria-label': msg('筛选作品'), placeholder: msg('搜索片名'), value: query });
-  const count = h('span', { class: 'home-count', 'aria-live': 'polite' });
+  const filterDefs = [
+    ['all', msg('全部')],
+    ['drama', msg('短剧')],
+    ['comic', msg('漫剧')],
+    ['mv', msg('音乐 MV')],
+    ['ad', msg('买量广告')],
+    ['oral', msg('口播')],
+    ['edit', msg('自由剪辑')],
+    ['fav', msg('已收藏')]
+  ];
+  const countEls = new Map();
   const group = h('div', { class: 'project-scope', role: 'group', 'aria-label': msg('筛选范围') },
-    ...[msg('最近作品'), msg('已收藏')].map((label, i) => h('button', {
-      type: 'button', onclick: () => { favoritesOnly = Boolean(i); filter(); }
-    }, label)));
+    ...filterDefs.map(([key, label]) => {
+      const badge = h('span', { class: 'home-count', 'aria-live': key === activeFilter ? 'polite' : 'off', text: '0' });
+      countEls.set(key, badge);
+      return h('button', {
+        type: 'button', onclick: () => { activeFilter = key; filter(); }
+      }, label, badge);
+    }));
   const list = h('div', { class: 'project-grid', 'data-layout': layout },
     projects.map(p => projectCard(p, { ...actions, onFavorite: () => {
       actions.onFavorite();
       filter();
-      if (favoritesOnly) group.children[1].focus({ preventScroll: true });
+      if (activeFilter === 'fav') group.children[filterDefs.length - 1].focus({ preventScroll: true });
     } })));
   const emptyText = h('span');
   const empty = h('div', { class: 'empty no-match' }, emptyText,
     h('button', { class: 'link', text: msg('显示全部'), onclick: () => {
-      favoritesOnly = false; search.value = ''; filter(); search.focus();
+      activeFilter = 'all'; search.value = ''; filter(); search.focus();
     } }));
   function filter() {
     query = search.value;
     const term = query.trim().toLocaleLowerCase();
+    const counts = { all: 0, drama: 0, comic: 0, mv: 0, ad: 0, oral: 0, edit: 0, fav: 0 };
     let visible = 0;
     projects.forEach((p, i) => {
-      const show = (!favoritesOnly || isFavorite(p.projectId)) && p.title.toLocaleLowerCase().includes(term);
+      const matchTerm = p.title.toLocaleLowerCase().includes(term);
+      const cat = projectCategory(p);
+      const fav = isFavorite(p.projectId);
+      if (matchTerm) {
+        counts.all++;
+        if (cat in counts) counts[cat]++;
+        if (fav) counts.fav++;
+      }
+      const matchTab = activeFilter === 'all'
+        ? true
+        : activeFilter === 'fav'
+          ? fav
+          : cat === activeFilter;
+      const show = matchTab && matchTerm;
       list.children[i].hidden = !show;
       if (show) visible++;
     });
-    [...group.children].forEach((btn, i) => btn.setAttribute('aria-pressed', String(Boolean(i) === favoritesOnly)));
-    group.children[Number(favoritesOnly)].append(count);
-    count.textContent = String(visible);
+    const activeIdx = Math.max(0, filterDefs.findIndex(([k]) => k === activeFilter));
+    [...group.children].forEach((btn, i) => {
+      const isActive = i === activeIdx;
+      btn.setAttribute('aria-pressed', String(isActive));
+      const key = filterDefs[i][0];
+      const badge = countEls.get(key);
+      if (badge) {
+        badge.textContent = String(counts[key] ?? 0);
+        badge.setAttribute('aria-live', isActive ? 'polite' : 'off');
+      }
+    });
     list.hidden = !visible;
     empty.hidden = Boolean(visible);
-    emptyText.textContent = !term && favoritesOnly ? msg('点击作品旁的星标即可收藏') : msg('没有匹配的作品');
+    emptyText.textContent = !term && activeFilter === 'fav'
+      ? msg('点击作品旁的星标即可收藏')
+      : !term && activeFilter === 'comic'
+        ? msg('还没有漫剧作品，点右上角「新建作品」并选「漫剧」即可创建')
+        : !term && activeFilter === 'mv'
+          ? msg('还没有音乐 MV 工程，点右上角「新建专项 / 模板」即可创建')
+          : !term && activeFilter === 'ad'
+            ? msg('还没有买量广告工程，点右上角「新建专项 / 模板」即可创建')
+            : !term && activeFilter === 'oral'
+              ? msg('还没有口播精剪工程，点右上角「新建专项 / 模板」即可创建')
+              : msg('没有匹配的作品');
   }
   const views = h('div', { class: 'view-seg home-layout', role: 'group', 'aria-label': msg('作品布局') },
     [['grid', msg('卡片视图')], ['list', msg('列表视图')]].map(([value, label]) => h('button', {

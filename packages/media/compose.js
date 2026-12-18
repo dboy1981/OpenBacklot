@@ -8,6 +8,9 @@ import path from 'node:path';
 import { findChrome } from './headless-page.js';
 import { run, probe, measureLoudnormPass1, MediaError } from './tools.js';
 import { buildAnimaticMotionFilter, classifyAnimaticMove } from './animatic.js';
+import { TRANSITION_TYPES, EXTENDED_COLOR_GRADES } from './effects-library.js';
+import { buildLut3dFilter } from './lut-cube.js';
+import { STINGER_PRESETS, renderStingerWav, bgmToneFilter, bgmSpeedFilter, loadSamplePack } from './sound-bank.js';
 import { iso639_2 } from '../production/delivery-profiles.js';
 
 export { buildAnimaticMotionFilter, classifyAnimaticMove };
@@ -127,15 +130,10 @@ export function usableSpan(ranges) {
   return { start: Math.round(start * 1000) / 1000, limit: Math.round((end - start) * 1000) / 1000 };
 }
 
-// 电影级统一调色预设（零模型费用，全片压制跨镜色差与 AI 塑料感）。
-export const COLOR_GRADES = Object.freeze({
-  none: '',
-  natural_film: 'eq=contrast=1.06:saturation=0.94:brightness=-0.01,colorbalance=rs=-0.02:bs=0.03:rh=0.02:bh=-0.02',
-  cold_noir: 'eq=contrast=1.12:saturation=0.80:brightness=-0.03,colorbalance=rs=-0.06:gs=-0.02:bs=0.07:rm=-0.02:bm=0.03',
-  warm_cinema: 'eq=contrast=1.07:saturation=0.98:brightness=0.01,colorbalance=rs=0.03:gs=0.01:bs=-0.04:rh=0.05:gh=0.02:bh=-0.04',
-  amber_teal: 'eq=contrast=1.10:saturation=0.95:brightness=-0.01,colorbalance=rs=-0.06:gs=0.02:bs=0.07:rh=0.07:gh=0.02:bh=-0.06',
-  desaturated_realism: 'eq=contrast=1.08:saturation=0.76:brightness=-0.02,colorbalance=rs=-0.01:bs=0.02',
-});
+// 电影级与商业广告统一调色预设（零模型费用，全片压制跨镜色差与 AI 塑料感）。
+export const COLOR_GRADES = Object.freeze(
+  Object.fromEntries(Object.entries(EXTENDED_COLOR_GRADES).map(([k, v]) => [k, v.filter]))
+);
 
 // 零素材合成环境音底（Room Tone）预设：用于兜住镜间外挂配音与原声切换的底噪断崖。
 export const ROOM_TONE_PRESETS = Object.freeze({
@@ -147,7 +145,7 @@ export const ROOM_TONE_PRESETS = Object.freeze({
   city_distant: { color: 'brown', filter: 'lowpass=f=600,highpass=f=50', defaultVolume: 0.06, label: '远处城市底噪' },
 });
 
-export const SCENE_TRANSITIONS = Object.freeze(['none', 'fadeblack', 'dissolve', 'fade', 'wipeleft', 'smoothleft', 'wipeup']);
+export const SCENE_TRANSITIONS = TRANSITION_TYPES;
 
 // Michel Chion 离画声源（Acousmêtre）空间化语音滤镜预设
 export const ACOUSMETRE_FILTERS = Object.freeze({
@@ -167,7 +165,8 @@ export const PSYCHOACOUSTIC_CUES = Object.freeze({
   },
   tension_riser: {
     label: '高潮前低频升调 Riser',
-    defaultVolume: 0.085,
+    defaultVolume: 0.14,
+    stinger: 'riser',
     expr: dur => `0.55*sin(2*PI*(38+88*t/${Math.max(0.2, dur).toFixed(3)})*t)+0.25*sin(2*PI*(76+176*t/${Math.max(0.2, dur).toFixed(3)})*t)`,
     filter: 'lowpass=f=520'
   },
@@ -204,7 +203,8 @@ export const PSYCHOACOUSTIC_CUES = Object.freeze({
   },
   foley_whoosh_dash: {
     label: '疾风挥袖/破空闪身拟音',
-    defaultVolume: 0.16,
+    defaultVolume: 0.22,
+    stinger: 'whoosh',
     expr: dur => `(random(0)*2-1)*sin(PI*min(1,t/${Math.max(0.2, dur).toFixed(3)}))`,
     filter: 'bandpass=f=780:width_type=h:w=900'
   },
@@ -213,6 +213,34 @@ export const PSYCHOACOUSTIC_CUES = Object.freeze({
     defaultVolume: 0.21,
     expr: () => '((random(0)*2-1)*0.65*exp(-3.2*t)+0.45*sin(2*PI*48*t)*exp(-2.1*t))',
     filter: 'lowpass=f=680'
+  },
+  impact_boom: {
+    label: '低频重击/反转落地 Boom',
+    defaultVolume: 0.28,
+    stinger: 'boom',
+    expr: () => '0.85*sin(2*PI*42*t)*exp(-2.5*t)',
+    filter: 'lowpass=f=320'
+  },
+  transition_whoosh: {
+    label: '转场破空 Whoosh',
+    defaultVolume: 0.24,
+    stinger: 'whoosh',
+    expr: dur => `(random(0)*2-1)*sin(PI*min(1,t/${Math.max(0.2, dur).toFixed(3)}))`,
+    filter: 'bandpass=f=850:width_type=h:w=1000'
+  },
+  drop_hit: {
+    label: '卡点切入 Drop Hit',
+    defaultVolume: 0.28,
+    stinger: 'drop',
+    expr: () => '0.85*sin(2*PI*52*t)*exp(-8*t)',
+    filter: 'lowpass=f=6000'
+  },
+  pop_accent: {
+    label: '弹卡提示 Pop',
+    defaultVolume: 0.22,
+    stinger: 'pop',
+    expr: () => '0.7*sin(2*PI*320*t)*exp(-28*t)',
+    filter: 'highpass=f=120'
   }
 });
 
@@ -741,6 +769,7 @@ export async function composeEpisodeMaster({
   roomTone = null,
   sfxTracks = [],
   psychoCues = [],
+  sampleDir = null,
   autoMix = false,
   bgm = null,
   bgmVolume = 0.16,
@@ -1058,20 +1087,29 @@ export async function composeEpisodeMaster({
         addBus('sfx');
       }
 
-      // 3.5) 零素材心理声学张力轨（sub_bass_drone / tension_riser / heartbeat_pulse）
+      // 3.5) 零素材心理声学张力轨与音效 Stinger（sound-bank 48kHz 采样/合成 + aevalsrc 回退）
       if (validPsycho.length) {
+        const samplePack = sampleDir ? loadSamplePack(sampleDir) : null;
         const pLabels = [];
         for (let i = 0; i < validPsycho.length; i++) {
           const cue = validPsycho[i];
           const spec = PSYCHOACOUSTIC_CUES[cue.kind];
-          const cDur = clamp(Number(cue.duration) || 1.2, 0.25, Math.min(12, totalDur));
+          const cDur = clamp(Number(cue.duration) || 1.2, 0.2, Math.min(8, totalDur));
           const cAt = clamp(Number(cue.at) || 0, 0, Math.max(0, totalDur - 0.1));
-          const cVol = clamp(Number(cue.volume) || spec.defaultVolume, 0.01, 0.35);
-          const fin = cue.kind === 'foley_footsteps' ? 0.004 : cue.kind === 'tension_riser' ? Math.min(cDur * 0.75, 1.0) : Math.min(0.25, cDur * 0.3);
-          const fout = cue.kind === 'tension_riser' ? 0.06 : Math.min(0.35, cDur * 0.3);
+          const cVol = clamp(Number(cue.volume) || spec.defaultVolume, 0.01, 0.65);
           const delayMs = Math.round(cAt * 1000);
-          const expr = spec.expr(cDur);
-          aGraph.push(`aevalsrc='${expr}':s=44100:d=${cDur.toFixed(3)},${spec.filter},aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${cVol.toFixed(4)},afade=t=in:st=0:d=${fin.toFixed(3)},afade=t=out:st=${Math.max(0, cDur - fout).toFixed(3)}:d=${fout.toFixed(3)}${delayMs > 0 ? `,adelay=${delayMs}|${delayMs}` : ''},apad=whole_dur=${totalDur.toFixed(3)},asetpts=N/SR/TB,atrim=duration=${totalDur.toFixed(3)}[psy${i}]`);
+          if (spec.stinger) {
+            const wavPath = path.join(workDir, `psy_stinger_${i}.wav`);
+            renderStingerWav(spec.stinger, wavPath, { duration: cDur, seed: 1337 + i * 97, samplePack });
+            const idx = aIdx++;
+            aInputs.push('-i', wavPath);
+            aGraph.push(`[${idx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${cVol.toFixed(4)}${delayMs > 0 ? `,adelay=${delayMs}|${delayMs}` : ''},apad=whole_dur=${totalDur.toFixed(3)},asetpts=N/SR/TB,atrim=duration=${totalDur.toFixed(3)}[psy${i}]`);
+          } else {
+            const fin = cue.kind === 'foley_footsteps' ? 0.004 : Math.min(0.25, cDur * 0.3);
+            const fout = Math.min(0.35, cDur * 0.3);
+            const expr = spec.expr(cDur);
+            aGraph.push(`aevalsrc='${expr}':s=44100:d=${cDur.toFixed(3)},${spec.filter},aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${cVol.toFixed(4)},afade=t=in:st=0:d=${fin.toFixed(3)},afade=t=out:st=${Math.max(0, cDur - fout).toFixed(3)}:d=${fout.toFixed(3)}${delayMs > 0 ? `,adelay=${delayMs}|${delayMs}` : ''},apad=whole_dur=${totalDur.toFixed(3)},asetpts=N/SR/TB,atrim=duration=${totalDur.toFixed(3)}[psy${i}]`);
+          }
           pLabels.push(`[psy${i}]`);
         }
         if (pLabels.length === 1) aGraph.push(`${pLabels[0]}anull[psybus]`);
@@ -1332,28 +1370,35 @@ export async function composeEpisodeMaster({
  */
 export async function postProcessEpisode({
   input, output, format = FORMATS.final,
-  bgm = null, bgmVolume = 0.16, bgmEnvelopes = [], bgmSidechain = true, bgmSpeech = [], bgmWindow = null, bgmFadeIn = null, loudnorm = false, burnSrt = null,
-  colorGradePreset = 'none', grainStrength = 0, vignette = false,
+  bgm = null, bgmVolume = 0.16, bgmEnvelopes = [], bgmSidechain = true, bgmSpeech = [], bgmWindow = null, bgmFadeIn = null,
+  bgmSpeed = 1, bgmTone = 'none', sfxCues = [], sampleDir = null,
+  loudnorm = false, burnSrt = null,
+  colorGradePreset = 'none', grainStrength = 0, vignette = false, lutFile = null, lutIntensity = 1.0,
   duration = null, manifestDigest = null, signal, step = 'postprocess', subtitleRenderer = null
 }) {
   const info = await probe(input, { step, signal });
-  const totalDur = Math.max(0.1, Number(bgmWindow?.duration??duration) || info.duration || info.video?.duration || 1);
+  const totalDur = Math.max(0.1, Number(bgmWindow?.duration ?? duration) || info.duration || info.video?.duration || 1);
+  const outDur = Math.max(0.1, Number(bgmWindow ? duration : totalDur) || info.duration || info.video?.duration || 1);
   let hasBgm = false;
   if (bgm) {
     const bgmInfo = await probe(bgm, { step, signal });
     if (!bgmInfo.audio) throw new MediaError('INPUT_INVALID', '配乐文件里没有音轨', { step });
     hasBgm = true;
   }
+  const validSfxCues = (Array.isArray(sfxCues) ? sfxCues : [])
+    .filter(c => c && Object.hasOwn(STINGER_PRESETS, c.kind) && Number.isFinite(Number(c.at)) && Number(c.at) >= 0 && Number(c.at) < outDur)
+    .slice(0, 60);
   const cues = burnSrt && fs.existsSync(burnSrt) ? parseSrtCues(fs.readFileSync(burnSrt, 'utf8')).slice(0, 120) : [];
   const needBurn = cues.length > 0;
   const gradeChain = buildColorGradeChain({ colorGradePreset, grainStrength, vignette });
-  const needGrade = Boolean(gradeChain);
+  const lutChain = lutFile && fs.existsSync(lutFile) ? buildLut3dFilter(lutFile, lutIntensity) : '';
+  const needGrade = Boolean(gradeChain || lutChain);
   // 纯静音轨道（如无声首帧 Animatic 预览）直接进 FFmpeg loudnorm 会产出 NaN 导致 AAC 编码失败，自动跳过响度均衡。
-  const applyLoudnorm = Boolean(loudnorm) && (hasBgm || (Boolean(info.audio) && await hasAudibleAudio(input, { step, signal })));
-  if (!hasBgm && !applyLoudnorm && !needBurn && !needGrade) {
+  const applyLoudnorm = Boolean(loudnorm) && (hasBgm || validSfxCues.length > 0 || (Boolean(info.audio) && await hasAudibleAudio(input, { step, signal })));
+  if (!hasBgm && !validSfxCues.length && !applyLoudnorm && !needBurn && !needGrade) {
     fs.mkdirSync(path.dirname(output), { recursive: true });
     fs.copyFileSync(input, output);
-    return { bgmApplied: false, loudnormApplied: false, burnedSubtitles: 0, colorGradeApplied: 'none', grainStrength: 0, vignetteApplied: false };
+    return { bgmApplied: false, sfxApplied: 0, loudnormApplied: false, burnedSubtitles: 0, colorGradeApplied: 'none', grainStrength: 0, vignetteApplied: false };
   }
 
   const filtersText = await ffmpegFilters(signal);
@@ -1369,7 +1414,7 @@ export async function postProcessEpisode({
     inputs.push('-stream_loop', '-1', '-i', bgm);
   }
 
-  const workDir = needBurn && !hasSubFilter ? fs.mkdtempSync(path.join(os.tmpdir(), 'ob-burn-')) : null;
+  const workDir = ((needBurn && !hasSubFilter) || validSfxCues.length > 0) ? fs.mkdtempSync(path.join(os.tmpdir(), 'ob-burn-')) : null;
   const part = output + '.part.mp4';
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.rmSync(part, { force: true });
@@ -1380,7 +1425,15 @@ export async function postProcessEpisode({
     let audioMap = '0:a';
 
     if (needGrade) {
-      graph.push(`[0:v]${gradeChain}[vgrade]`);
+      let cur = '0:v';
+      if (gradeChain) {
+        const nextTag = lutChain ? 'vgrade_pre' : 'vgrade';
+        graph.push(`[${cur}]${gradeChain}[${nextTag}]`);
+        cur = nextTag;
+      }
+      if (lutChain) {
+        graph.push(`[${cur}]${lutChain}[vgrade]`);
+      }
       videoMap = '[vgrade]';
     }
 
@@ -1411,28 +1464,65 @@ export async function postProcessEpisode({
       }
     }
 
-    if (hasBgm) {
-      let volExpr = buildBgmVolumeExpr(bgmVolume, bgmEnvelopes);
-      if (bgmSpeech.length) {
-        // Lower music to 30% over speech, with an attack and release around each cue.
-        const terms = bgmSpeech.map(({start,end}) => {
-          const from=Number(start).toFixed(3), to=Number(end).toFixed(3);
-          return 'clip(min((t-'+from+'+0.10)/0.10,('+to+'+0.24-t)/0.24),0,1)';
-        });
-        volExpr = "'"+volExpr.replaceAll("'",'')+"*(1-0.7*min(1,"+terms.join('+')+"))'";
-      }
-      const fadeOutStart = Math.max(0, totalDur - Math.min(1.2, totalDur * 0.35));
-      const bgmChain = `[${bgmIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${volExpr}:eval=frame,afade=t=in:st=0:d=${Math.min(bgmFadeIn ?? 0.8, totalDur * 0.25).toFixed(3)},afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${Math.min(1.2, totalDur * 0.35).toFixed(3)},atrim=duration=${totalDur.toFixed(3)}[bgm]`;
-      graph.push(bgmWindow ? bgmChain.replace('[bgm]', ',atrim=start='+bgmWindow.offset+':duration='+duration+',asetpts=PTS-STARTPTS[bgm]') : bgmChain);
-      const norm = applyLoudnorm ? ',loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100' : '';
-      if (hasSidechain && bgmSidechain) {
-        graph.push('[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,asplit=2[fg][sc]');
-        graph.push('[bgm][sc]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300[ducked]');
-        graph.push(`[fg][ducked]amix=inputs=2:duration=first:normalize=0${norm}[aout]`);
+    if (hasBgm || validSfxCues.length) {
+      const mixInputs = [];
+      const fgSrc = info.audio ? '[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo' : `anullsrc=r=44100:cl=stereo:d=${outDur.toFixed(3)},aformat=sample_fmts=fltp:channel_layouts=stereo`;
+      if (hasBgm && hasSidechain && bgmSidechain && info.audio) {
+        graph.push(`${fgSrc},asplit=2[fg][sc]`);
       } else {
-        graph.push(`[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo[fg]`);
-        graph.push(`[fg][bgm]amix=inputs=2:duration=first:normalize=0${norm}[aout]`);
+        graph.push(`${fgSrc}[fg]`);
       }
+      mixInputs.push('[fg]');
+
+      if (hasBgm) {
+        let volExpr = buildBgmVolumeExpr(bgmVolume, bgmEnvelopes);
+        if (bgmSpeech.length) {
+          // Lower music to 30% over speech, with an attack and release around each cue.
+          const terms = bgmSpeech.map(({start,end}) => {
+            const from=Number(start).toFixed(3), to=Number(end).toFixed(3);
+            return 'clip(min((t-'+from+'+0.10)/0.10,('+to+'+0.24-t)/0.24),0,1)';
+          });
+          volExpr = "'"+volExpr.replaceAll("'",'')+"*(1-0.7*min(1,"+terms.join('+')+"))'";
+        }
+        const speedF = bgmSpeedFilter(bgmSpeed);
+        const toneF = bgmToneFilter(bgmTone);
+        const fxParts = [speedF, toneF].filter(Boolean);
+        const fxChain = fxParts.length ? ',' + fxParts.join(',') : '';
+        const fadeOutStart = Math.max(0, totalDur - Math.min(1.2, totalDur * 0.35));
+        const bgmChain = `[${bgmIdx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo${fxChain},volume=${volExpr}:eval=frame,afade=t=in:st=0:d=${Math.min(bgmFadeIn ?? 0.8, totalDur * 0.25).toFixed(3)},afade=t=out:st=${fadeOutStart.toFixed(3)}:d=${Math.min(1.2, totalDur * 0.35).toFixed(3)},atrim=duration=${totalDur.toFixed(3)}[bgm]`;
+        graph.push(bgmWindow ? bgmChain.replace('[bgm]', ',atrim=start='+bgmWindow.offset+':duration='+outDur+',asetpts=PTS-STARTPTS[bgm]') : bgmChain);
+        if (hasSidechain && bgmSidechain && info.audio) {
+          graph.push('[bgm][sc]sidechaincompress=threshold=0.03:ratio=4:attack=30:release=300[ducked]');
+          mixInputs.push('[ducked]');
+        } else {
+          mixInputs.push('[bgm]');
+        }
+      }
+
+      if (validSfxCues.length) {
+        const samplePack = sampleDir ? loadSamplePack(sampleDir) : null;
+        const sfxLabels = [];
+        for (let i = 0; i < validSfxCues.length; i++) {
+          const cue = validSfxCues[i];
+          const preset = STINGER_PRESETS[cue.kind];
+          const cDur = clamp(Number(cue.duration) || preset.defaultDuration, 0.15, Math.min(6, outDur));
+          const cAt = clamp(Number(cue.at) || 0, 0, Math.max(0, outDur - 0.05));
+          const cVol = clamp(Number(cue.volume) || preset.defaultVolume, 0.05, 1.0);
+          const wavPath = path.join(workDir, `edit_stinger_${i}.wav`);
+          renderStingerWav(cue.kind, wavPath, { duration: cDur, seed: 2411 + i * 131, samplePack });
+          const idx = nextInputIdx++;
+          inputs.push('-i', wavPath);
+          const delayMs = Math.round(cAt * 1000);
+          graph.push(`[${idx}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,volume=${cVol.toFixed(3)}${delayMs > 0 ? `,adelay=${delayMs}|${delayMs}` : ''},apad=whole_dur=${outDur.toFixed(3)},asetpts=N/SR/TB,atrim=duration=${outDur.toFixed(3)}[sfx${i}]`);
+          sfxLabels.push(`[sfx${i}]`);
+        }
+        if (sfxLabels.length === 1) graph.push(`${sfxLabels[0]}anull[sfxbus]`);
+        else graph.push(`${sfxLabels.join('')}amix=inputs=${sfxLabels.length}:duration=first:normalize=0[sfxbus]`);
+        mixInputs.push('[sfxbus]');
+      }
+
+      const norm = applyLoudnorm ? ',loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100' : '';
+      graph.push(`${mixInputs.join('')}amix=inputs=${mixInputs.length}:duration=first:normalize=0${norm}[aout]`);
       audioMap = '[aout]';
     } else if (applyLoudnorm) {
       graph.push('[0:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=44100[aout]');
@@ -1440,19 +1530,20 @@ export async function postProcessEpisode({
     }
 
     const vCodec = (needBurn || needGrade) ? [...(await videoEncoder(format, signal)), '-r', String(format?.fps || 24)] : ['-c:v', 'copy'];
-    const aCodec = (hasBgm || applyLoudnorm) ? ['-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2'] : ['-c:a', 'copy'];
+    const aCodec = (hasBgm || validSfxCues.length || applyLoudnorm) ? ['-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2'] : ['-c:a', 'copy'];
     await run('ffmpeg', [
       '-y', '-v', 'error', ...inputs,
       ...(graph.length ? ['-filter_complex', graph.join(';')] : []),
       '-map', videoMap, '-map', audioMap,
       '-map', '0:s?', '-c:s', 'copy',
       ...(manifestDigest ? ['-metadata', 'comment=OpenBacklot ' + manifestDigest] : []),
-      '-t', (bgmWindow?duration:totalDur).toFixed(3),
+      '-t', outDur.toFixed(3),
       ...vCodec, ...aCodec, '-movflags', '+faststart', part
     ], { step, signal });
     fs.renameSync(part, output);
     return {
       bgmApplied: hasBgm,
+      sfxApplied: validSfxCues.length,
       loudnormApplied: applyLoudnorm,
       burnedSubtitles: cues.length,
       colorGradeApplied: COLOR_GRADES[colorGradePreset] ? colorGradePreset : 'none',

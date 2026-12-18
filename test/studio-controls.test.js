@@ -1,18 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { findChrome, pageSession } from '../packages/media/headless-page.js';
 
-const source = name => readFileSync(join('apps/workbench', name), 'utf8');
+const source = name => {
+  for (const dir of ['apps/workbench', 'packages/media', 'packages/production']) {
+    const file = join(dir, name);
+    if (existsSync(file)) return readFileSync(file, 'utf8');
+  }
+  return readFileSync(join('apps/workbench', name), 'utf8');
+};
 
 // Use the real component and styles without a server, a project or a browser profile.
+const moduleCache = new Map();
 function moduleUrl(name) {
+  if (moduleCache.has(name)) return moduleCache.get(name);
   const code = source(name)
     .replace("../../packages/media/web-motion-templates.js", () => moduleUrl("../../packages/media/web-motion-templates.js"))
-    .replace(/from ['"]\.\/([\w-]+\.js)['"]/g, (_, dep) => 'from "' + moduleUrl(dep) + '"');
-  return 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+    .replace(/from ['"]\.?\/([\w-]+\.js)['"]/g, (_, dep) => 'from "' + moduleUrl(dep) + '"');
+  const url = 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+  moduleCache.set(name, url);
+  return url;
 }
 
 test('Studio 窄栏文稿可横向阅读，跨搜索勾选后按原句编号确认剪辑', async t => {
@@ -121,5 +131,285 @@ test('Studio 动效窗在小屏可直接提交空副标题，保留草稿，按�
     } finally {
       await page.close();
     }
+  }
+});
+
+test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区与检查器同步跟随', async t => {
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir = mkdtempSync(join(tmpdir(), 'ob-studio-sync-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const page = await pageSession(dir, { width: 1280, height: 820 });
+  try {
+    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
+    const result = await page.evaluate(`(async () => {
+      const assets = [
+        { id: 'fg', kind: 'video', name: 'green-roll.webm', duration: 35.8, width: 1920, height: 1080, hasAudio: false },
+        { id: 'bg1', kind: 'video', name: 'bg-fireworks.webm', duration: 24.4, width: 1280, height: 720, hasAudio: false },
+        { id: 'bg2', kind: 'video', name: 'bg-aurora.webm', duration: 24.3, width: 4240, height: 2832, hasAudio: false },
+        { id: 'bg3', kind: 'video', name: 'bg-city.webm', duration: 29.0, width: 1920, height: 1080, hasAudio: false },
+        { id: 'bg4', kind: 'video', name: 'bg-jellyfish.webm', duration: 12.7, width: 1920, height: 1080, hasAudio: false },
+        { id: 'bg5', kind: 'video', name: 'bg-sunset.webm', duration: 30.2, width: 1920, height: 1080, hasAudio: false },
+        { id: 'unused', kind: 'video', name: 'unused-take.webm', duration: 14.2, width: 1080, height: 1920, hasAudio: false }
+      ];
+      const plan = {
+        ratio: '16:9',
+        clips: [
+          { id: 'fg', start: 0, end: 7.2, speed: 1, volume: 1, fx: { key: { color: 'green', background: 'bg1' } } },
+          { id: 'fg', start: 7.2, end: 13.9, speed: 1, volume: 1, fx: { key: { color: 'green', background: 'bg2' } } },
+          { id: 'fg', start: 13.9, end: 20.6, speed: 1, volume: 1, fx: { key: { color: 'green', background: 'bg3' } } },
+          { id: 'fg', start: 20.6, end: 27.3, speed: 1, volume: 1, fx: { key: { color: 'green', background: 'bg4' } } },
+          { id: 'fg', start: 27.3, end: 34.0, speed: 1, volume: 1, fx: { key: { color: 'green', background: 'bg5' } } }
+        ]
+      };
+      const mockState = { revision: 3, duration: 34.0, canUndo: true, canRedo: false, plan, assets, outputs: [], job: null };
+      window.fetch = async url => {
+        if (String(url).startsWith('/api/projects/p1/edit')) {
+          return new Response(JSON.stringify(mockState), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response('', { status: 404 });
+      };
+
+      const { buildClipLayout, findClipForAsset } = await import('${moduleUrl('studio-timeline.js')}');
+      const layout = buildClipLayout(plan, assets);
+      const unitMatches = {
+        aurora: findClipForAsset(plan, layout, 'bg2', 0),
+        sunset: findClipForAsset(plan, layout, 'bg5', 1),
+        fgStay: findClipForAsset(plan, layout, 'fg', 2, { cycle: false }),
+        fgCycle: findClipForAsset(plan, layout, 'fg', 2, { cycle: true }),
+        unused: findClipForAsset(plan, layout, 'unused', 0),
+        layer: findClipForAsset({ ...plan, layers: [{ id: 'l1', assetId: 'unused', start: 15, end: 19 }] }, layout, 'unused', 0)
+      };
+
+      const { editProject } = await import('${moduleUrl('edit-project.js')}');
+      const root = await editProject({ projectId: 'p1', title: '绿幕测试', mode: 'edit' });
+      document.getElementById('mount').append(root);
+      await new Promise(r => setTimeout(r, 30));
+
+      const zoom = root.querySelector('.vs-tl-zoom');
+      zoom.value = '4';
+      zoom.dispatchEvent(new Event('input'));
+      await new Promise(r => setTimeout(r, 10));
+
+      const clickAsset = name => {
+        const btn = [...root.querySelectorAll('.vs-asset-main')].find(b => b.textContent.includes(name));
+        btn.click();
+      };
+      const snap = () => ({
+        pill: root.querySelector('.vs-preview-pill')?.textContent,
+        timecode: root.querySelector('.vs-tl-timecode')?.textContent,
+        inspector: root.querySelector('.vs-insp-head strong')?.textContent,
+        scroll: Number(root.querySelector('.vs-tl-scroll')?.value || 0),
+        moveLeftDisabled: root.querySelector('[title="前移片段"]')?.disabled
+      });
+
+      const initial = snap();
+      clickAsset('bg-aurora.webm');
+      await new Promise(r => setTimeout(r, 30));
+      const afterAurora = snap();
+
+      clickAsset('bg-sunset.webm');
+      await new Promise(r => setTimeout(r, 30));
+      const afterSunset = snap();
+
+      // Switch back via prev button from item preview
+      root.querySelector('[title="上一段"]').click();
+      await new Promise(r => setTimeout(r, 30));
+      const afterPrev = snap();
+
+      // Scrub across clips in timeline mode
+      const scrub = root.querySelector('.vs-transport-scrub');
+      scrub.value = '15.0';
+      scrub.dispatchEvent(new Event('input'));
+      const duringScrub = snap();
+      scrub.dispatchEvent(new Event('change'));
+      await new Promise(r => setTimeout(r, 20));
+      const afterScrubChange = snap();
+
+      // Clicking an unplaced asset still opens item preview cleanly
+      clickAsset('unused-take.webm');
+      await new Promise(r => setTimeout(r, 20));
+      const afterUnused = snap();
+
+      return { unitMatches, initial, afterAurora, afterSunset, afterPrev, duringScrub, afterScrubChange, afterUnused };
+    })()`, { awaitPromise: true });
+
+    assert.equal(result.unitMatches.aurora.index, 1);
+    assert.equal(result.unitMatches.aurora.time, 7.2);
+    assert.equal(result.unitMatches.sunset.index, 4);
+    assert.equal(result.unitMatches.sunset.time, 27.3);
+    assert.equal(result.unitMatches.fgStay.index, 2);
+    assert.equal(result.unitMatches.fgCycle.index, 3);
+    assert.equal(result.unitMatches.unused, null);
+    assert.equal(result.unitMatches.layer.index, 2);
+    assert.equal(result.unitMatches.layer.time, 15);
+
+    assert.equal(result.initial.timecode, '00:00.00 / 00:34.00');
+    assert.match(result.initial.inspector, /第 1 段/);
+    assert.equal(result.initial.moveLeftDisabled, true);
+
+    assert.match(result.afterAurora.pill, /bg-aurora\.webm/);
+    assert.equal(result.afterAurora.timecode, '00:07.20 / 00:34.00');
+    assert.match(result.afterAurora.inspector, /第 2 段/);
+    assert.equal(result.afterAurora.moveLeftDisabled, false);
+
+    assert.match(result.afterSunset.pill, /bg-sunset\.webm/);
+    assert.equal(result.afterSunset.timecode, '00:27.30 / 00:34.00');
+    assert.match(result.afterSunset.inspector, /第 5 段/);
+    assert.ok(result.afterSunset.scroll > 0, JSON.stringify(result.afterSunset));
+
+    assert.equal(result.afterPrev.pill, '时间轴预览');
+    assert.equal(result.afterPrev.timecode, '00:20.60 / 00:34.00');
+    assert.match(result.afterPrev.inspector, /第 4 段/);
+
+    assert.equal(result.duringScrub.timecode, '00:15.00 / 00:34.00');
+    assert.equal(result.duringScrub.moveLeftDisabled, false);
+    assert.match(result.afterScrubChange.inspector, /第 3 段/);
+    assert.match(result.afterUnused.pill, /unused-take\.webm/);
+  } finally {
+    await page.close();
+  }
+});
+
+test('短剧 Studio 切换镜头与拖动进度条时，底部时间轴同步跳转、滚动并高亮当前镜头', async t => {
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir = mkdtempSync(join(tmpdir(), 'ob-studio-drama-sync-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const page = await pageSession(dir, { width: 1280, height: 820 });
+  try {
+    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
+    const result = await page.evaluate(`(async () => {
+      const cutData = {
+        planDigest: 'd1',
+        sources: [
+          { id: 's1', seq: 1, scene: '站台开场', duration: 6 },
+          { id: 's2', seq: 2, scene: '检票口', duration: 6 },
+          { id: 's3', seq: 3, scene: '月台转身', duration: 6 },
+          { id: 's4', seq: 4, scene: '末班车进站', duration: 6 }
+        ],
+        plan: {
+          shots: [
+            { shotId: 's1', seq: 1, in: 0, out: 6, speed: 1 },
+            { shotId: 's2', seq: 2, in: 0, out: 6, speed: 1 },
+            { shotId: 's3', seq: 3, in: 0, out: 6, speed: 1 },
+            { shotId: 's4', seq: 4, in: 0, out: 6, speed: 1 }
+          ]
+        }
+      };
+      window.fetch = async url => {
+        const s = String(url);
+        if (s.includes('/cut-plan')) return new Response(JSON.stringify(cutData), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (s.includes('/delivery/1')) return new Response(JSON.stringify({ renders: [], slots: {} }), { status: 200, headers: { 'content-type': 'application/json' } });
+        if (s.includes('/library')) return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { 'content-type': 'application/json' } });
+        return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } });
+      };
+
+      const { studioDramaEditor } = await import('${moduleUrl('studio-drama.js')}');
+      const root = await studioDramaEditor({ projectId: 'd1', title: '末班车', episodeNumbers: [1] }, 1, {});
+      document.getElementById('mount').append(root);
+      await new Promise(r => setTimeout(r, 30));
+
+      const zoom = root.querySelector('.vs-tl-zoom');
+      zoom.value = '4';
+      zoom.dispatchEvent(new Event('input'));
+      await new Promise(r => setTimeout(r, 10));
+
+      const snap = () => ({
+        timecode: root.querySelector('.vs-tl-timecode')?.textContent,
+        inspector: root.querySelector('.vs-insp-head strong')?.textContent,
+        activeShotCard: root.querySelector('.vs-drama-shot-card.is-active strong')?.textContent,
+        scroll: Number(root.querySelector('.vs-tl-scroll')?.value || 0),
+        moveLeftDisabled: root.querySelector('[title="前移片段"]')?.disabled
+      });
+
+      const initial = snap();
+      [...root.querySelectorAll('.vs-drama-shot-card .vs-asset-main')][3].click();
+      await new Promise(r => setTimeout(r, 30));
+      const afterShot4 = snap();
+
+      const scrub = root.querySelector('.vs-transport-scrub');
+      scrub.value = '8.0';
+      scrub.dispatchEvent(new Event('input'));
+      const duringScrub = snap();
+      scrub.dispatchEvent(new Event('change'));
+      await new Promise(r => setTimeout(r, 20));
+      const afterScrubChange = snap();
+
+      return { initial, afterShot4, duringScrub, afterScrubChange };
+    })()`, { awaitPromise: true });
+
+    assert.equal(result.initial.timecode, '00:00.00 / 00:24.00');
+    assert.match(result.initial.inspector, /第 1 镜/);
+    assert.equal(result.initial.moveLeftDisabled, true);
+
+    assert.equal(result.afterShot4.timecode, '00:18.00 / 00:24.00');
+    assert.match(result.afterShot4.inspector, /第 4 镜/);
+    assert.equal(result.afterShot4.activeShotCard, '末班车进站');
+    assert.ok(result.afterShot4.scroll > 0, JSON.stringify(result.afterShot4));
+    assert.equal(result.afterShot4.moveLeftDisabled, false);
+
+    assert.equal(result.duringScrub.timecode, '00:08.00 / 00:24.00');
+    assert.equal(result.duringScrub.activeShotCard, '检票口');
+    assert.match(result.afterScrubChange.inspector, /第 2 镜/);
+  } finally {
+    await page.close();
+  }
+});
+
+test('V1 画面按片段入出点时间抽帧绘制多帧胶片条，不再所有格重复第一帧', async t => {
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir = mkdtempSync(join(tmpdir(), 'ob-studio-filmstrip-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const page = await pageSession(dir, { width: 1200, height: 420 });
+  try {
+    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
+    const result = await page.evaluate(`(async () => {
+      const { filmstripFrameIndex, drawFilmstripTiles } = await import('${moduleUrl('studio-timeline.js')}');
+      // Build a 10-frame color-coded sprite sheet: frame 0=red .. frame 9=blue
+      const sprite = document.createElement('canvas');
+      const count = 10, tw = 80, th = 45;
+      sprite.width = tw * count;
+      sprite.height = th;
+      const sctx = sprite.getContext('2d');
+      for (let i = 0; i < count; i++) {
+        const r = Math.round(255 * (1 - i / (count - 1)));
+        const b = Math.round(255 * (i / (count - 1)));
+        sctx.fillStyle = 'rgb(' + r + ',40,' + b + ')';
+        sctx.fillRect(i * tw, 0, tw, th);
+      }
+
+      const out = document.createElement('canvas');
+      out.width = 600;
+      out.height = 60;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, 600, 60);
+
+      // Clip 1: 0-10s of a 30s video, Clip 2: 20-30s of the same 30s video
+      const strip = { img: sprite, count, readyCount: count };
+      drawFilmstripTiles(ctx, strip, { x: 0, y: 6, w: 280, h: 48, srcStart: 0, srcEnd: 10, assetDuration: 30 });
+      drawFilmstripTiles(ctx, strip, { x: 300, y: 6, w: 280, h: 48, srcStart: 20, srcEnd: 30, assetDuration: 30 });
+
+      const sample = x => [...ctx.getImageData(x, 30, 1, 1).data.slice(0, 3)];
+      return {
+        idx0: filmstripFrameIndex(1, 30, 10),
+        idxMid: filmstripFrameIndex(15, 30, 10),
+        idxEnd: filmstripFrameIndex(29, 30, 10),
+        clip1Left: sample(20),
+        clip1Right: sample(250),
+        clip2Left: sample(320),
+        clip2Right: sample(550)
+      };
+    })()`, { awaitPromise: true });
+
+    assert.equal(result.idx0, 0);
+    assert.equal(result.idxMid, 5);
+    assert.equal(result.idxEnd, 9);
+    // Clip 1 starts red-heavy and progresses toward more blue; Clip 2 is predominantly blue
+    assert.ok(result.clip1Left[0] > result.clip1Right[0], JSON.stringify(result));
+    assert.ok(result.clip1Left[2] < result.clip1Right[2], JSON.stringify(result));
+    assert.ok(result.clip2Left[2] > result.clip1Right[2], JSON.stringify(result));
+    assert.ok(result.clip2Right[2] > result.clip2Left[2], JSON.stringify(result));
+  } finally {
+    await page.close();
   }
 });
