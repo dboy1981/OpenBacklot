@@ -33,6 +33,7 @@ const staticFiles = {
   '/edit-script.js': ['edit-script.js', 'text/javascript; charset=utf-8'],
   '/edit-picture.js': ['edit-picture.js', 'text/javascript; charset=utf-8'],
   '/edit-repair.js': ['edit-repair.js', 'text/javascript; charset=utf-8'],
+  '/edit-tools.js': ['edit-tools.js', 'text/javascript; charset=utf-8'],
   '/edit-project.js': ['edit-project.js', 'text/javascript; charset=utf-8'],
   '/studio-timeline.js': ['studio-timeline.js', 'text/javascript; charset=utf-8'],
   '/studio-drama.js': ['studio-drama.js', 'text/javascript; charset=utf-8'],

@@ -437,6 +437,8 @@ function nextFor(name, args, r, cindyHost) {
     if(r.lines)return agent(r.total?'按句子编号选择要删的内容，用 cutLines 传 lines 和当前 revision。重点复核 review 标记。':r.asr?.available?'可用 transcribe 离线识别原声，或导入 SRT。':'请导入带时间码的 SRT。');
     if(r.lineEdit)return agent('已按句剪掉对应音画，句子编号已更新。可试播或撤销。');
     if(r.cues)return agent('这是当前成片的字幕时间，按 offset 分页查看。');
+    if(r.loudness)return agent(r.loudness.applied?'已按目标响度校准各段音量，可试播或撤销。':r.loudness.changes?.length?'已测算响度差异。沿用 revision、token 和参数，apply=true 一键回写音量。':'各段响度已达标或已锁定，时间线未改动。');
+    if(r.note)return finished('已记录画面批注。读取剪辑进度时会自动带出待处理批注。');
     if(r.pauses)return agent(r.pauses.applied?'已缩短停顿，可试播或撤销。':r.pauses.count?'已定位停顿。沿用 revision、token 和检测参数，apply=true 应用。':'没有符合条件的内部停顿，时间线未改动。');
     if(r.music)return agent(r.music.now.selected?'这是按响度和小节线量出来的建议，时间线未改动。要用就把 suggest 的 musicStart、musicFit 放进 patch 的 settings，试播 plan.joins 处的接点后再导出。':
       '这首还没启用。先在 patch 的 settings 里设 music，再设入点和适配方式。');

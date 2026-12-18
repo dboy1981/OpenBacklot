@@ -10,6 +10,7 @@ import { repairPanel, batchPanel } from './edit-repair.js';
 import { motionTemplateNames, openMotionComposer } from './motion-composer.js';
 import { scriptPanel } from './edit-script.js';
 import { createStudioTimeline, buildClipLayout, formatClock, studioPanes, studioIcon } from './studio-timeline.js';
+import { formatNoteReference, copyClipAttrs, openSlipDialog, openRetimeDialog, openPasteAttrsDialog, attachPointOverlay } from './edit-tools.js';
 import { h, api, apiRaw, icon, showError, toast, formDialog, confirmDialog } from './dom.js';
 
 const kinds = { video: msg('视频'), image: msg('图片'), audio: msg('音频'), subtitle: msg('字幕') };
@@ -165,7 +166,15 @@ export async function editProject(project) {
   const panes = studioPanes(root, msg('素材栏'));
   let locked = false, timer, rafId = 0, lastTick = 0;
   let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
-  let currentTimeline = null;
+  let currentTimeline = null, currentPointOverlay = null;
+  let copiedAttrs = null, pointMode = false, focusedNoteId = null;
+
+  const copyToClipboard = async text => {
+    try {
+      if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
+    } catch {}
+    return false;
+  };
 
   const send = (op, extra = {}, mode) => api(route, { method: 'POST', body: { revision: state.revision, cutPlan: { op, ...extra }, mode } });
   const button = (text, fn, disabled = false, css = '') => h('button', { type: 'button', text, class: css, disabled, onclick: fn });
@@ -696,6 +705,53 @@ export async function editProject(project) {
         syncTimelineMonitor(Number(scrubRange.value), { forceSeek: true });
       };
       syncTimelineMonitor(playhead, { forceSeek: true });
+      currentPointOverlay?.destroy();
+      const highlightNote = (state.notes ?? []).find(x => x.id === focusedNoteId && !x.resolved) ?? null;
+      if (pointMode || highlightNote?.box) {
+        currentPointOverlay = attachPointOverlay({
+          frame: previewFrame,
+          active: pointMode && !running,
+          highlightNote,
+          getContext: () => {
+            const row = rowAtTime(playhead);
+            const sourceTime = row ? Number((row.clip.start + (playhead - row.from) * (row.clip.speed || 1)).toFixed(3)) : null;
+            return { time: Number(playhead.toFixed(3)), clip: row ? row.index + 1 : null, sourceTime };
+          },
+          onCapture: async ctx => {
+            pauseMonitor();
+            const posLabel = [
+              ctx.clip != null ? msg`片段 #${ctx.clip}` : null,
+              `${formatClock(ctx.time)} (${ctx.time}s)`,
+              ctx.box ? msg`区域 x=${Math.round(ctx.box.x * 100)}% y=${Math.round(ctx.box.y * 100)}% w=${Math.round(ctx.box.w * 100)}% h=${Math.round(ctx.box.h * 100)}%` : null
+            ].filter(Boolean).join(' · ');
+            const ans = await formDialog(msg('指着说 · 添加画面批注'), [
+              { type: 'static', text: posLabel },
+              {
+                type: 'textarea', name: 'text', label: msg('告诉 Agent 这里要怎么改'), required: true,
+                placeholder: msg('例如：把右上角多余字样抹掉 / 这里切早半秒 / 压低背景音'),
+                chips: [msg('画面穿帮需修复'), msg('节奏偏慢切紧一点'), msg('字幕位置偏高'), msg('换更有张力的镜头')]
+              }
+            ], msg('保存并复制给 Agent'));
+            if (!ans) return;
+            await perform(async () => {
+              const res = await send('note', {
+                action: 'add', time: ctx.time, clip: ctx.clip, sourceTime: ctx.sourceTime,
+                box: ctx.box, text: ans.text.trim()
+              });
+              state = res;
+              focusedNoteId = res.note?.id ?? null;
+              pointMode = false;
+              rightTab = 'notes';
+              if (res.note) {
+                const copied = await copyToClipboard(formatNoteReference(res.note, project.title));
+                toast(copied ? msg('已保存批注并复制到剪贴板，可直接粘贴给 Agent') : msg('已保存批注，Agent 读取本作品时自动可见'));
+              }
+            });
+          }
+        });
+      } else {
+        currentPointOverlay = null;
+      }
     } else {
       previewFrame.append(
         h('div', { class: 'vs-empty-stage' },
@@ -717,10 +773,23 @@ export async function editProject(project) {
       h('span', { text: msg('上次任务失败：') + (job.error || msg('未知错误')) })
     ) : null);
 
+    const openNotes = (state.notes ?? []).filter(x => !x.resolved);
     const previewBar = h('div', { class: 'vs-preview-bar' },
       h('div', { class: 'vs-preview-bar-left' },
         h('span', { class: 'vs-preview-pill' + (previewMode === 'timeline' ? ' is-live' : ''), text: previewMode === 'timeline' ? msg('时间轴预览') : (src?.kind === 'output' ? msg('导出预览 · ') + label(src) : msg('素材预览 · ') + (src?.name || '')) }),
-        previewMode === 'item' && n ? button(msg('回到时间线预览'), () => { previewMode = 'timeline'; selected = null; draw(); }, false, 'small') : null
+        previewMode === 'item' && n ? button(msg('回到时间线预览'), () => { previewMode = 'timeline'; selected = null; draw(); }, false, 'small') : null,
+        previewMode === 'timeline' && n ? h('button', {
+          type: 'button',
+          class: 'btn small' + (pointMode ? ' primary' : ''),
+          disabled: running,
+          title: msg('在画面拖拽框选或点击，生成带时间码和坐标的修改批注给 Agent'),
+          text: pointMode ? msg('框选画面中… (Esc)') : (openNotes.length ? msg`指着说 (${openNotes.length})` : msg('指着说')),
+          onclick: () => {
+            pointMode = !pointMode;
+            if (pointMode) pauseMonitor();
+            draw();
+          }
+        }) : null
       ),
       h('div', { class: 'vs-preview-bar-right' },
         panes.button('focus'),
@@ -1028,12 +1097,76 @@ export async function editProject(project) {
 
     const leftPane = h('aside', { class: 'vs-left-pane', 'aria-label': msg('素材与动效') }, leftTabBar, leftBody);
 
-    // ── Right Inspector (Clip / Settings / Versions) ───────────────────
+    // ── Right Inspector (Clip / Settings / Versions / Notes) ───────────
+    const openSlip = idx => {
+      const target = plan.clips[idx], a = target && asset(target.id);
+      if (!target || !a || a.kind !== 'video') return;
+      if (plan.lockedTrack || target.locked) return toast(msg('该片段或主画面轨已锁定，请先解锁'));
+      if (a.duration - (target.end - target.start) <= 0.05) return toast(msg('已覆盖整条原视频，没有可左右平移的余量'));
+      pauseMonitor();
+      openSlipDialog({
+        clip: target, clipIndex: idx, asset: a, url,
+        onApply: nextStart => patch({ op: 'slip', clip: idx + 1, start: nextStart }, idx)
+      });
+    };
+
+    const openRetime = () => {
+      if (!plan.clips.length) return;
+      if (plan.lockedTrack) return toast(msg('主画面轨已锁定，请先解锁'));
+      pauseMonitor();
+      openRetimeDialog({
+        plan, assets, total: layout.total,
+        onApply: factor => patch({ op: 'retime', factor })
+      });
+    };
+
+    const doCopyAttrs = idx => {
+      const target = plan.clips[idx], a = target && asset(target.id);
+      if (!target) return;
+      copiedAttrs = copyClipAttrs(target, a);
+      toast(msg`已复制第 ${idx + 1} 段属性，选中目标片段后点「贴属性」或按 ⌘⇧V`);
+      draw();
+    };
+
+    const doPasteAttrs = idx => {
+      const target = plan.clips[idx], a = target && asset(target.id);
+      if (!target || !copiedAttrs) return;
+      if (plan.lockedTrack || target.locked) return toast(msg('目标片段或主画面轨已锁定，请先解锁'));
+      openPasteAttrsDialog({
+        source: copiedAttrs, targetIndex: idx, targetAsset: a,
+        onApply: attrs => patch({ op: 'set', clip: idx + 1, ...attrs }, idx)
+      });
+    };
+
+    const runLoudnessCalibrate = () => perform(async () => {
+      const res = await send('loudness');
+      const rep = res.loudness;
+      if (!rep.measuredCount) return toast(msg('时间线上没有可测算的有声视频片段'));
+      if (!rep.changes.length) {
+        const rangeText = rep.minLufs === rep.maxLufs ? `${rep.minLufs} LUFS` : `${rep.minLufs} ~ ${rep.maxLufs} LUFS`;
+        return toast(msg`各段响度（${rangeText}）已在目标附近` + (rep.skippedLocked ? msg`（已跳过 ${rep.skippedLocked} 段锁定片段）` : ''));
+      }
+      const lines = rep.clips.filter(c => c.changed).slice(0, 6).map(c =>
+        msg`第 ${c.clip} 段：${c.currentLufs} → ${c.expectedLufs} LUFS（音量 ${Math.round(c.volume * 100)}% → ${Math.round(c.suggestedVolume * 100)}%）`
+      ).join('\n');
+      const more = rep.changes.length > 6 ? msg`\n…等共 ${rep.changes.length} 段` : '';
+      const lockedNote = rep.skippedLocked ? msg`\n已跳过 ${rep.skippedLocked} 段锁定片段。` : '';
+      if (await confirmDialog(
+        msg`一键校准响度至 ${rep.targetLufs} LUFS`,
+        lines + more + lockedNote + msg('\n应用后支持一步撤销。'),
+        msg('一键应用')
+      )) {
+        state = await send('loudness', { targetLufs: rep.targetLufs, truePeak: rep.truePeak, apply: true, token: rep.token });
+        toast(msg`已校准 ${rep.changes.length} 段原声响度`);
+      }
+    });
+
     const rightTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
       [
         ['clip', msg('片段属性')],
         ['settings', msg('成片设置')],
-        ['versions', msg`版本 (${outputs.length})`]
+        ['versions', msg`版本 (${outputs.length})`],
+        ['notes', openNotes.length ? msg`批注 (${openNotes.length})` : msg('批注')]
       ].map(([id, text]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(rightTab === id),
         class: 'vs-tab' + (rightTab === id ? ' is-active' : ''), text,
@@ -1046,17 +1179,33 @@ export async function editProject(project) {
     if (rightTab === 'clip') {
       if (n) {
         const clip = plan.clips[active], a = asset(clip.id);
+        const clipLocked = Boolean(plan.lockedTrack || clip.locked);
         const field = (text, key, min, max, step) => wrap(text, h('input', {
           type: 'number', min, max, step, value: clip[key] ?? 0,
           onchange: e => { const val = e.target.valueAsNumber; patch({ op: 'set', clip: active + 1, [key]: val }); }
         }));
         const isVideo = a?.kind === 'video';
+        const canSlipClip = Boolean(isVideo && !clipLocked && (a.duration - (clip.end - clip.start)) > 0.05);
         rightBody.append(
           h('div', { class: 'vs-insp-head' },
             h('strong', { text: msg`第 ${active + 1} 段 · ${a?.name || ''}` }),
             h('small', { class: 'muted', text: `${isVideo ? msg('视频') : msg('图片')} · ${sec((clip.end - clip.start) / clip.speed)}` })
           ),
-          h('fieldset', { class: 'vs-insp-form', disabled: running },
+          h('div', { class: 'vs-clip-quickbar' },
+            h('label', { class: 'vs-check-row' },
+              h('input', {
+                type: 'checkbox', checked: Boolean(clip.locked), disabled: running,
+                onchange: e => patch({ op: 'set', clip: active + 1, locked: e.target.checked }, active)
+              }),
+              h('span', { text: msg('锁定此段（防误改与 Agent 改写）') })
+            ),
+            h('div', { class: 'ed-bar' },
+              isVideo ? button(msg('滑窗重选'), () => openSlip(active), running || !canSlipClip, 'small') : null,
+              button(msg('复制属性'), () => doCopyAttrs(active), running, 'small'),
+              button(msg('粘贴属性'), () => doPasteAttrs(active), running || clipLocked || !copiedAttrs, 'small')
+            )
+          ),
+          h('fieldset', { class: 'vs-insp-form', disabled: running || clipLocked },
             isVideo ? field(msg('入点 / 秒'), 'start', 0, a.duration, 0.01) : null,
             isVideo ? field(msg('出点 / 秒'), 'end', 0.04, a.duration, 0.01) : wrap(msg('停留 / 秒'), h('input', {
               type: 'number', min: 0.04, max: 3600, step: 0.05,
@@ -1077,7 +1226,7 @@ export async function editProject(project) {
             )) : null
           ),
           repairPanel({
-            assets, clip, index: active + 1, url, running, button, choose, wrap,
+            assets, clip, index: active + 1, url, running: running || clipLocked, button, choose, wrap,
             clear: () => patch({ op: 'set', clip: active + 1, fx: null }),
             preview: fx => perform(async () => {
               state = await send('repair', { clip: active + 1, fx });
@@ -1094,6 +1243,10 @@ export async function editProject(project) {
       rightBody.append(h('fieldset', { class: 'vs-insp-form', disabled: running },
         wrap(msg('画幅比例'), choose([['auto', msg('随第一段方向')], ['16:9', msg('横屏 16:9')], ['9:16', msg('竖屏 9:16')], ['1:1', msg('方形 1:1')]], plan.ratio, v => patch({ op: 'settings', ratio: v }))),
         wrap(msg('整体色调'), choose([['none', msg('原色')], ['cold_noir', msg('冷调悬疑')], ['natural_film', msg('自然电影')], ['warm_cinema', msg('暖色电影')]], plan.grade ?? 'none', grade => patch({ op: 'settings', grade }))),
+        n ? h('div', { class: 'ed-bar' },
+          button(msg('全片等比变速'), openRetime, running || Boolean(plan.lockedTrack), 'small'),
+          button(msg('一键校准人声响度'), runLoudnessCalibrate, running || Boolean(plan.lockedTrack), 'small')
+        ) : null,
         wrap(msg('背景音乐'), selectAsset('audio', 'music', msg('无配乐'))),
         plan.music ? wrap(msg('音乐音量 · ') + Math.round(plan.volume * 100) + '%', h('input', {
           type: 'range', min: 0, max: 100, value: Math.round(plan.volume * 100),
@@ -1163,6 +1316,53 @@ export async function editProject(project) {
         }
         rightBody.append(list);
       }
+    } else if (rightTab === 'notes') {
+      const allNotes = [...(state.notes ?? [])].sort((a, b) => Number(a.resolved) - Number(b.resolved) || a.time - b.time);
+      if (!allNotes.length) {
+        rightBody.append(h('div', { class: 'vs-pane-empty muted small' },
+          h('p', { text: msg('点击预览区上方「指着说」后在画面框选区域，即可生成带精确时间码与坐标的批注并复制给 Agent。') }),
+          n ? button(msg('开始框选画面'), () => { previewMode = 'timeline'; pointMode = true; pauseMonitor(); draw(); }, running, 'small primary') : null
+        ));
+      } else {
+        const list = h('div', { class: 'vs-version-list' });
+        for (const note of allNotes) {
+          const loc = [
+            note.clip != null ? msg`片段 #${note.clip}` : null,
+            formatClock(note.time),
+            note.box ? msg`框选 ${Math.round(note.box.w * 100)}%×${Math.round(note.box.h * 100)}%` : null
+          ].filter(Boolean).join(' · ');
+          list.append(h('div', { class: 'vs-version-card vs-note-card' + (note.id === focusedNoteId ? ' is-active' : '') + (note.resolved ? ' is-resolved' : '') },
+            h('div', { class: 'vs-version-head' },
+              h('strong', { class: 'mono small', text: loc }),
+              h('span', { class: 'badge' + (note.resolved ? ' ok' : ''), text: note.resolved ? msg('已处理') : msg('待改') })
+            ),
+            h('p', { class: 'vs-note-text', text: note.text }),
+            h('div', { class: 'vs-version-actions' },
+              button(msg('定位'), () => {
+                previewMode = 'timeline';
+                focusedNoteId = note.id;
+                playhead = note.time;
+                if (note.clip != null && note.clip <= plan.clips.length) active = note.clip - 1;
+                pauseMonitor();
+                draw();
+              }, false, 'small'),
+              button(msg('复制给 Agent'), async () => {
+                const ok = await copyToClipboard(formatNoteReference(note, project.title));
+                toast(ok ? msg('已复制结构化批注，直接粘贴到聊天即可') : msg('浏览器未允许写入剪贴板'));
+              }, false, 'small'),
+              button(note.resolved ? msg('重开') : msg('已处理'), () => perform(async () => {
+                state = await send('note', { action: note.resolved ? 'reopen' : 'resolve', id: note.id });
+                if (note.id === focusedNoteId && !note.resolved) focusedNoteId = null;
+              }), running, 'small'),
+              button(msg('删除'), () => perform(async () => {
+                state = await send('note', { action: 'remove', id: note.id });
+                if (note.id === focusedNoteId) focusedNoteId = null;
+              }), running, 'small danger')
+            )
+          ));
+        }
+        rightBody.append(list);
+      }
     }
 
     const rightPane = h('aside', { class: 'vs-right-pane', 'aria-label': msg('检查器') }, rightTabBar, rightBody);
@@ -1198,6 +1398,12 @@ export async function editProject(project) {
       onTrim: (idx, change) => patch({ op: 'set', clip: idx + 1, ...change }, idx),
       onDuplicate: idx => patch({ op: 'copy', clip: idx + 1 }, idx + 1),
       onRemove: idx => patch({ op: 'remove', clip: idx + 1 }, Math.max(0, idx - 1)),
+      onSlip: openSlip,
+      onRetime: openRetime,
+      onCopyAttrs: doCopyAttrs,
+      onPasteAttrs: doPasteAttrs,
+      hasCopiedAttrs: Boolean(copiedAttrs),
+      onToggleTrackLock: next => patch({ op: 'settings', lockedTrack: next }),
       onDropFiles: importFiles
     });
 
@@ -1215,6 +1421,33 @@ export async function editProject(project) {
     root.classList.remove('ed-drag');
     if (state.job?.state !== 'running' && e.dataTransfer?.files?.length) importFiles(e.dataTransfer.files);
   };
+
+  root.tabIndex = -1;
+  root.addEventListener('keydown', e => {
+    if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+    if (e.key === 'Escape' && pointMode) { pointMode = false; draw(); return; }
+    if ((e.metaKey || e.ctrlKey) && e.shiftKey && state.plan.clips.length) {
+      const k = e.key.toLowerCase();
+      if (k === 'c') {
+        e.preventDefault();
+        const target = state.plan.clips[active], a = state.assets.find(x => x.id === target?.id);
+        if (target) {
+          copiedAttrs = copyClipAttrs(target, a);
+          toast(msg`已复制第 ${active + 1} 段属性，按 ⌘⇧V 粘贴到目标片段`);
+          draw();
+        }
+      } else if (k === 'v' && copiedAttrs) {
+        e.preventDefault();
+        const target = state.plan.clips[active], a = state.assets.find(x => x.id === target?.id);
+        if (target && !state.plan.lockedTrack && !target.locked) {
+          openPasteAttrsDialog({
+            source: copiedAttrs, targetIndex: active, targetAsset: a,
+            onApply: attrs => patch({ op: 'set', clip: active + 1, ...attrs }, active)
+          });
+        }
+      }
+    }
+  });
 
   draw();
   return root;

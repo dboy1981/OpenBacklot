@@ -378,7 +378,7 @@ export const tools = [
   },
   {
     name: 'compose_episode', useCase: 'composeEpisode',
-    description: 'edit cutPlan: auto+brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). score: music, select id+expectedSelectedId. Compose/verify/export. Direct interactive timeline editing to open_workbench.',
+    description: 'edit cutPlan: auto+brief, read(jobId,waitMs), patch(slip/retime/locked), loudness, note, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). score: music, select id+expectedSelectedId. Compose/verify/export. Direct interactive timeline editing to open_workbench.',
     inputSchema: read({
       action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit'] },
       includeDetails:{ type:'boolean' },
