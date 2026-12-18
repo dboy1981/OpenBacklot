@@ -14,15 +14,30 @@ const source = name => {
 };
 
 // Use the real component and styles without a server, a project or a browser profile.
-const moduleCache = new Map();
-function moduleUrl(name) {
-  if (moduleCache.has(name)) return moduleCache.get(name);
-  const code = source(name)
-    .replace("../../packages/media/web-motion-templates.js", () => moduleUrl("../../packages/media/web-motion-templates.js"))
-    .replace(/from ['"]\.?\/([\w-]+\.js)['"]/g, (_, dep) => 'from "' + moduleUrl(dep) + '"');
-  const url = 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
-  moduleCache.set(name, url);
-  return url;
+// Emit a flat <script type="importmap"> so shared modules are base64-encoded and evaluated once
+// instead of recursively re-inlined into multi-megabyte data: URLs.
+const importMapCache = new Map();
+function moduleSpec(name) {
+  return 'ob/' + name;
+}
+function importMapTag(...entries) {
+  const cacheKey = entries.join('|');
+  if (importMapCache.has(cacheKey)) return importMapCache.get(cacheKey);
+  const imports = {};
+  const visit = name => {
+    const spec = moduleSpec(name);
+    if (Object.hasOwn(imports, spec)) return spec;
+    imports[spec] = '';
+    const code = source(name)
+      .replace("../../packages/media/web-motion-templates.js", () => visit("../../packages/media/web-motion-templates.js"))
+      .replace(/from ['"]\.?\/([\w-]+\.js)['"]/g, (_, dep) => 'from "' + visit(dep) + '"');
+    imports[spec] = 'data:text/javascript;base64,' + Buffer.from(code).toString('base64');
+    return spec;
+  };
+  for (const entry of entries) visit(entry);
+  const tag = '<script type="importmap">' + JSON.stringify({ imports }).replace(/</g, '\\u003c') + '</script>';
+  importMapCache.set(cacheKey, tag);
+  return tag;
 }
 
 test('Studio 窄栏文稿可横向阅读，跨搜索勾选后按原句编号确认剪辑', async t => {
@@ -31,10 +46,10 @@ test('Studio 窄栏文稿可横向阅读，跨搜索勾选后按原句编号确�
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const page = await pageSession(dir, { width: 1440, height: 780 });
   try {
-    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}</style>
+    await page.setHtml(`<!doctype html>${importMapTag('edit-script.js')}<style>${source('style.css')}\n${source('studio.css')}</style>
       <main class="vs-shell"><aside class="vs-left-pane"><div class="vs-pane-scroll"></div></aside></main>`);
     const result = await page.evaluate(`(async () => {
-      const { scriptPanel } = await import('${moduleUrl('edit-script.js')}');
+      const { scriptPanel } = await import('${moduleSpec('edit-script.js')}');
       const pane = document.querySelector('.vs-pane-scroll');
       const lines = [
         { line: 1, start: 0.6, end: 6.6, text: '沿着河岸，一直走到黄昏。' },
@@ -82,9 +97,9 @@ test('Studio 动效窗在小屏可直接提交空副标题，保留草稿，按�
   for (const [width, height] of [[320, 510], [500, 750], [1024, 440]]) {
     const page = await pageSession(dir, { width, height });
     try {
-      await page.setHtml('<!doctype html><style>' + ['style.css', 'studio.css', 'motion-composer.css'].map(source).join('\n') + '</style>');
+      await page.setHtml('<!doctype html>' + importMapTag('motion-composer.js') + '<style>' + ['style.css', 'studio.css', 'motion-composer.css'].map(source).join('\n') + '</style>');
       const result = await page.evaluate(`(async () => {
-        const { openMotionComposer } = await import('${moduleUrl('motion-composer.js')}');
+        const { openMotionComposer } = await import('${moduleSpec('motion-composer.js')}');
         const calls = [];
         openMotionComposer({
           projectTitle: '新片', plan: { clips: [{ id: 'v' }, { id: 'v' }], subtitle: 's' },
@@ -170,10 +185,10 @@ test('headless Chrome 清理重试瞬态 ENOTEMPTY，关闭会话时自动清除
 test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区与检查器同步跟随', async t => {
   if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
   const dir = mkdtempSync(join(tmpdir(), 'ob-studio-sync-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const page = await pageSession(dir, { width: 1280, height: 820 });
   try {
-    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}\nhtml,body,#mount{height:100%;margin:0}#mount{display:flex;flex-direction:column;overflow:hidden}.vs-left-pane .vs-pane-scroll{max-height:180px}</style><div id="mount"></div>`);
+    await page.setHtml(`<!doctype html>${importMapTag('studio-timeline.js', 'edit-project.js')}<style>${source('style.css')}\n${source('studio.css')}\nhtml,body,#mount{height:100%;margin:0}#mount{display:flex;flex-direction:column;overflow:hidden}.vs-left-pane .vs-pane-scroll{max-height:180px}</style><div id="mount"></div>`);
     const result = await page.evaluate(`(async () => {
       const assets = [
         { id: 'fg', kind: 'video', name: 'green-roll.webm', duration: 35.8, width: 1920, height: 1080, hasAudio: false },
@@ -202,7 +217,7 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
         return new Response('', { status: 404 });
       };
 
-      const { buildClipLayout, findClipForAsset } = await import('${moduleUrl('studio-timeline.js')}');
+      const { buildClipLayout, findClipForAsset } = await import('${moduleSpec('studio-timeline.js')}');
       const layout = buildClipLayout(plan, assets);
       const unitMatches = {
         aurora: findClipForAsset(plan, layout, 'bg2', 0),
@@ -213,7 +228,7 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
         layer: findClipForAsset({ ...plan, layers: [{ id: 'l1', assetId: 'unused', start: 15, end: 19 }] }, layout, 'unused', 0)
       };
 
-      const { editProject } = await import('${moduleUrl('edit-project.js')}');
+      const { editProject } = await import('${moduleSpec('edit-project.js')}');
       const root = await editProject({ projectId: 'p1', title: '绿幕测试', mode: 'edit' });
       document.getElementById('mount').append(root);
       await new Promise(r => setTimeout(r, 30));
@@ -311,10 +326,10 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
 test('短剧 Studio 切换镜头与拖动进度条时，底部时间轴同步跳转、滚动并高亮当前镜头', async t => {
   if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
   const dir = mkdtempSync(join(tmpdir(), 'ob-studio-drama-sync-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const page = await pageSession(dir, { width: 1280, height: 820 });
   try {
-    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
+    await page.setHtml(`<!doctype html>${importMapTag('studio-drama.js')}<style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
     const result = await page.evaluate(`(async () => {
       const cutData = {
         planDigest: 'd1',
@@ -341,7 +356,7 @@ test('短剧 Studio 切换镜头与拖动进度条时，底部时间轴同步跳
         return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } });
       };
 
-      const { studioDramaEditor } = await import('${moduleUrl('studio-drama.js')}');
+      const { studioDramaEditor } = await import('${moduleSpec('studio-drama.js')}');
       const root = await studioDramaEditor({ projectId: 'd1', title: '末班车', episodeNumbers: [1] }, 1, {});
       document.getElementById('mount').append(root);
       await new Promise(r => setTimeout(r, 30));
@@ -396,12 +411,12 @@ test('短剧 Studio 切换镜头与拖动进度条时，底部时间轴同步跳
 test('V1 画面按片段入出点时间抽帧绘制多帧胶片条，不再所有格重复第一帧', async t => {
   if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
   const dir = mkdtempSync(join(tmpdir(), 'ob-studio-filmstrip-'));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const page = await pageSession(dir, { width: 1200, height: 420 });
   try {
-    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
+    await page.setHtml(`<!doctype html>${importMapTag('studio-timeline.js')}<style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
     const result = await page.evaluate(`(async () => {
-      const { filmstripFrameIndex, drawFilmstripTiles } = await import('${moduleUrl('studio-timeline.js')}');
+      const { filmstripFrameIndex, drawFilmstripTiles } = await import('${moduleSpec('studio-timeline.js')}');
       // Build a 10-frame color-coded sprite sheet: frame 0=red .. frame 9=blue
       const sprite = document.createElement('canvas');
       const count = 10, tw = 80, th = 45;
