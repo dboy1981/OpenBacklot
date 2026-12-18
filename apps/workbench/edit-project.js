@@ -10,7 +10,7 @@ import { assetLibraryPanel } from './edit-asset-library.js';
 import { lyricStyles } from './lyric-motion.js';
 import { repairPanel, batchPanel } from './edit-repair.js';
 import { motionTemplateNames, openMotionComposer } from './motion-composer.js';
-import { scriptPanel, narrationPanel } from './edit-script.js';
+import { scriptPanel, narrationPanel, brandPanel } from './edit-script.js';
 import { createStudioTimeline, buildClipLayout, findClipForAsset, formatClock, studioPanes, studioIcon } from './studio-timeline.js';
 import { formatNoteReference, copyClipAttrs, openSlipDialog, openRetimeDialog, openPasteAttrsDialog } from './edit-tools.js';
 import { createLayeredStage } from './stage-layers.js';
@@ -212,7 +212,7 @@ export async function editProject(project) {
     ...(template === 'ecommerce' ? { adTemplate: 'ecommerce_seed', adPlatform: 'douyin' } : {})
   };
   const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, libraryUi = {};
-  const narrationUi = {};
+  const narrationUi = {}, promoUi = {}, brandCaptionUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
   let leftTab = (specialty === 'mv' || specialty === 'ad')
@@ -354,7 +354,10 @@ export async function editProject(project) {
     const was = state.job;
     state = await api(route);
     if (was?.state === 'running' && state.job?.state === 'done') {
-      if (state.job.kind === 'narration') narrationReady();
+      if (state.job.kind === 'promo') {
+        previewMode='timeline';selected=null;active=0;playhead=0;
+        toast(msg('编排已生成，请试播核对。'));
+      } else if (state.job.kind === 'narration') narrationReady();
       else if (state.job.kind === 'transcribe') { leftTab = 'captions'; toast(msg('原声转写完成，可在文稿中删句')); }
       else if (state.job.kind === 'lyric_align') { leftTab = 'ai'; toast(msg('歌词对齐完成，请核对再导出')); }
       else if (state.job.kind === 'batch_qc') { leftTab = 'ai'; toast(msg('批量检查完成')); }
@@ -983,6 +986,8 @@ export async function editProject(project) {
 
       currentStage?.destroy();
       currentStage = createLayeredStage({
+        revision: state.revision,
+        captionLayout: state.outputs.findLast(o=>o.revision===state.revision&&!o.variant&&o.captionLayout)?.captionLayout,
         frame: previewFrame,
         stageVideo,
         stageImg,
@@ -1325,6 +1330,7 @@ export async function editProject(project) {
         })) : h('div', { class: 'vs-pane-empty muted small', text: msg('支持拖入 MP4、MOV、WebM、图片、音频和 SRT 字幕。原文件不会被覆盖。') })
       );
     } else if (leftTab === 'special') {
+      leftBody.append(brandPanel({state,ui:promoUi,send,perform,running,onState:next=>{state=next}}));
       leftBody.append(mvAdStudioPanel({
         state, send, perform, button, choose, wrap, running, ui: specialUi,
         onState: next => { state = next; draw(); },
@@ -1460,7 +1466,8 @@ export async function editProject(project) {
         results
       );
       finder.ontoggle = () => { findOpen = finder.open; };
-      leftBody.append(narration, script, finder);
+      leftBody.append(narration,brandPanel({state,ui:brandCaptionUi,send,perform,running,captions:true,
+        onState:next=>{state=next;selected=null;previewMode='timeline';toast(msg('请试播核对字幕位置。'))}}),script,finder);
     } else if (leftTab === 'ai') {
       const lyrics = lyricsPanel({
         state, send, url, button, choose, wrap, running, ui: lyricUi,

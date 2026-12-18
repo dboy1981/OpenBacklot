@@ -112,6 +112,10 @@ Inside Video Studio, **Projects** opens the project switcher. Collapse either si
 
 ## Edit existing footage & drama episodes in Video Studio
 
+**Timeline preview.** Studio displays rendered alpha overlays and animated captions at the playhead, including in existing projects. It reads video frames without running project scripts. Smart caption placement uses the current frame until a render of the same revision provides exact positions.
+
+**Build a brand film from copy.** In a free edit, open the specialty tab and choose **Brand film**. Enter the brand and script, optionally select a logo and images, then preview the shot plan. Generate the timeline and preview or export it. **Transcript → Smart captions** highlights key terms and looks for quieter areas of the frame. This uses local Chrome or Chromium and FFmpeg. The [Agent workflow](plugins/cindy/manual/workflow/references/edit-promo.md) needs no custom HTML.
+
 **Add a voice-over to an existing cut.** In a free edit, open **Transcript → Narration** to paste copy or choose an imported SRT. Listen to the A2 voice track on its own or scrub the timeline to hear it with music. Adjust how much the underlying audio dips, then preview or export the mix. The voice follows absolute time. If you shorten the cut, retime the affected lines or disable narration before exporting. Original music and earlier exports remain available.
 
 An Agent can also score a cut to its edit points, render 1080p Web Motion from one HTML source across multiple clips, and extract a PNG at a precise time. [Timed narration, sound and motion commands](plugins/cindy/manual/workflow/references/edit-promo.md) cover imported recordings and optional offline Kokoro setup. Models and Python dependencies are separate from the plugin.

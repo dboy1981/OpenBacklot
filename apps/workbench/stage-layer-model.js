@@ -315,7 +315,7 @@ export function collectStageLayers({ plan, assets = [], row = null, time = 0, cu
     });
   }
 
-  const activeMotions = (plan?.motionOverlays ?? []).filter(m => time >= m.start && time <= m.end);
+  const activeMotions = (plan?.motionOverlays ?? []).filter(m => time >= m.start && time < m.end);
   for (const m of activeMotions) {
     const title = m.spec?.title || m.spec?.template || '透明动效层';
     layers.push({
@@ -358,7 +358,7 @@ export function collectStageLayers({ plan, assets = [], row = null, time = 0, cu
   }
 
   if (plan?.subtitle && plan.burnCaptions !== false && Array.isArray(cues) && cues.length) {
-    const cue = cues.find(q => time >= q.start && time <= q.end) ?? null;
+    const cue = cues.find(q => time >= q.start && time < q.end) ?? null;
     if (cue) {
       const pos = plan.captionStyle?.position ?? 'bottom';
       layers.push({
@@ -386,6 +386,7 @@ export function hitTestStageLayer(layers, nx, ny, { includeBase = true } = {}) {
   for (let i = layers.length - 1; i >= 0; i--) {
     const l = layers[i];
     if (l.hidden) continue;
+    if (l.kind === 'motion' && l.visibleAt && !l.visibleAt(nx,ny)) continue;
     if (!includeBase && (l.kind === 'clip' || l.kind === 'webMotion')) continue;
     const b = l.box;
     if (nx >= b.x && nx <= b.x + b.w && ny >= b.y && ny <= b.y + b.h) {

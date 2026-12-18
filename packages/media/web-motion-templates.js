@@ -1,7 +1,9 @@
 // Deterministic frame-driven Web Motion HTML templates and sandboxed clock bridge.
 // Every built-in template implements window.__obRender(t, meta); custom_html also supports standard CSS @keyframes / WAAPI.
 
+import {brandHtml,BRAND_TEMPLATES} from './brand-motion.js';
 export const WEB_MOTION_TEMPLATES = [
+  ...BRAND_TEMPLATES,
   'title_card',
   'chapter_card',
   'chat_bubble',
@@ -105,6 +107,7 @@ export function wrapMotionDocument(html, { meta, assets = {}, transparent = fals
 }
 
 export function buildWebMotionHtml(spec = {}, format = { width: 1080, height: 1920 }) {
+  if (BRAND_TEMPLATES.includes(spec.template)) return brandHtml(spec,format);
   if (spec.template === 'custom_html' && typeof spec.html === 'string' && spec.html.trim()) {
     return spec.html;
   }

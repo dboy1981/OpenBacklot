@@ -47,6 +47,10 @@ const THEME_OPTIONS = [
 const THEME_LABELS = Object.fromEntries(THEME_OPTIONS);
 
 const MOTION_TEMPLATE_OPTIONS = [
+  ['brand_intro', msg('品牌片头')],
+  ['brand_feature', msg('功能展示')],
+  ['brand_compare', msg('双图对比')],
+  ['brand_outro', msg('品牌片尾')],
   ['kinetic_title', msg('大字卡点标题（kinetic_title）')],
   ['title_card', msg('片头 / 剧名卡（title_card）')],
   ['chapter_card', msg('章节字幕卡（chapter_card）')],
@@ -201,7 +205,10 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
       { name: 'subtitle', label: msg('副标题（可选）'), value: spec.subtitle ?? '', placeholder: msg('副标题或补充信息') },
       ...(imgAssets.length ? [{
         name: 'assetId', label: msg('引用本作品图片（产品界面/自定义 HTML 可用）'), type: 'select',
-        value: spec.assetId ?? '', options: [['', msg('不引用图片')], ...imgAssets.map(a => [a.id, a.name])]
+        value: spec.assetId ?? spec.assets?.primary ?? '', options: [['', msg('不引用图片')], ...imgAssets.map(a => [a.id, a.name])]
+      },{
+        name:'second',label:msg('对比图（可选）'),type:'select',
+        value:spec.assets?.secondary??'',options:[['',msg('不引用图片')],...imgAssets.map(a=>[a.id,a.name])]
       }] : []),
       { name: 'duration', label: msg('时长（秒，1–30）'), type: 'number', value: String(spec.duration ?? 3) },
       { name: 'start', label: msg('叠层开始秒数（仅透明叠层生效）'), type: 'number', value: String(existing?.start ?? 0) },
@@ -226,6 +233,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
         subtitle: form.subtitle,
         duration,
         ...(form.assetId ? { assetId: form.assetId } : {}),
+        ...(form.template==='brand_compare'&&form.assetId&&form.second?{assets:{primary:form.assetId,secondary:form.second}}:{}),
         ...(beats.length ? { beats } : {}),
         ...(placement === 'overlay' ? { start, end: start + duration } : {}),
         ...(form.template === 'custom_html' ? { html: form.html } : {})
