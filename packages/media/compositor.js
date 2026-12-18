@@ -9,7 +9,8 @@ import {
   normalizeKeyframes,
   resolveKeyframes,
   sampleChannelCurve,
-  buildPiecewiseExpr
+  buildPiecewiseExpr,
+  buildFixedZoomFilter
 } from './keyframes.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
@@ -296,8 +297,7 @@ export async function applyCompositeLayersToVideo({
     if (kf) {
       const sPts = sampleChannelCurve(kf, 'scale', layerDur, 1);
       if (sPts.some(p => Math.abs(p[1] - 1) > 1e-4)) {
-        const sExpr = buildPiecewiseExpr(sPts, 't');
-        chain.push(`scale=w='max(4,trunc(iw*(${sExpr})/2)*2)':h='max(4,trunc(ih*(${sExpr})/2)*2)':eval=frame`);
+        chain.push(buildFixedZoomFilter(sPts, { width: targetW, height: targetH, fps, forcePad: true }));
       }
       const rPts = sampleChannelCurve(kf, 'rotate', layerDur, layer.rotate ?? 0);
       if (rPts.some(p => Math.abs(p[1]) > 1e-3)) {
