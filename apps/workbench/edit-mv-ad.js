@@ -39,7 +39,7 @@ const VARIANT_OPTIONS = [
   ['4', msg('4 个测试版 (A/B/C/D)')]
 ];
 
-export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, running, ui, onState }) {
+export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, running, ui, onState, onOpenLyrics }) {
   const { assets = [], plan = {} } = state;
   const audios = assets.filter(a => a.kind === 'audio');
   const visuals = assets.filter(a => a.kind === 'video' || a.kind === 'image');
@@ -194,7 +194,8 @@ export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, ru
             includeLyrics: ui.mvLyrics
           });
           onState(next);
-        }), running || noAudio || noVisual, 'small')
+        }), running || noAudio || noVisual, 'small'),
+        onOpenLyrics ? button(msg('🎤 智能歌词卡点'), onOpenLyrics, false, 'small') : null
       ),
       noAudio ? h('p', { class: 'small muted', text: msg('请先在「素材」页导入音乐文件（MP3/WAV/M4A）。') }) : null
     );

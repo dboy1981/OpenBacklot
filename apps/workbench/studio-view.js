@@ -13,7 +13,9 @@ let searchText = '';
 const groupOpen = {
   mv: preferences.getItem('openbacklot.studioGroup.mv') !== '0',
   ad: preferences.getItem('openbacklot.studioGroup.ad') !== '0',
+  oral: preferences.getItem('openbacklot.studioGroup.oral') !== '0',
   edit: preferences.getItem('openbacklot.studioGroup.edit') !== '0',
+  comic: preferences.getItem('openbacklot.studioGroup.comic') !== '0',
   drama: preferences.getItem('openbacklot.studioGroup.drama') !== '0'
 };
 
@@ -50,8 +52,10 @@ export async function studioView(r) {
   S.projects = all;
   const mvProjects = all.filter(p => p.mode === 'edit' && p.specialty === 'mv');
   const adProjects = all.filter(p => p.mode === 'edit' && p.specialty === 'ad');
-  const editProjects = all.filter(p => p.mode === 'edit' && !p.specialty);
-  const dramaProjects = all.filter(p => p.mode !== 'edit');
+  const oralProjects = all.filter(p => p.mode === 'edit' && p.specialty === 'oral');
+  const editProjects = all.filter(p => p.mode === 'edit' && !['mv', 'ad', 'oral'].includes(p.specialty));
+  const comicProjects = all.filter(p => p.mode !== 'edit' && p.specialty === 'comic');
+  const dramaProjects = all.filter(p => p.mode !== 'edit' && p.specialty !== 'comic');
 
   // Resolve target project (either drama episode or standalone edit project)
   let target = null;
@@ -74,17 +78,25 @@ export async function studioView(r) {
   }
 
   const createStudioProject = async (defaultKind = 'mv') => {
-    const form = await formDialog(msg('新建专项剪辑工程（MV / 买量 / 自由剪辑）'), [
-      { name: 'kind', label: msg('工程分类'), type: 'select', value: typeof defaultKind === 'string' ? defaultKind : 'mv', options: [
-        ['mv', msg('🎵 音乐 MV 专项（歌曲结构卡点 + 流派特效）')],
+    const form = await formDialog(msg('新建专项剪辑 / 行业模板工程'), [
+      { name: 'kind', label: msg('工程分类 / 模板'), type: 'select', value: typeof defaultKind === 'string' ? defaultKind : 'mv', options: [
+        ['mv', msg('🎵 音乐 MV 专项（歌曲结构卡点 + 流派特效 + 歌词）')],
         ['ad', msg('🔥 买量广告工坊（前 3 秒钩子 + 渠道体检 + A/B 裂变）')],
-        ['edit', msg('✂️ 自由剪辑工程（通用多轨剪辑 + 开放资源库）')]
+        ['oral', msg('🎙️ 口播精剪工坊（Whisper 转写 + 删气口重录 + 荧光字幕）')],
+        ['edit', msg('✂️ 自由剪辑工程（通用多轨剪辑 + 开放资源库）')],
+        ['tpl:ecommerce', msg('🛍️ 电商带货 / 产品种草（买量模板 · 卖点卡 + 促单）')],
+        ['tpl:gaming_montage', msg('🎮 游戏高光 / 混剪（MV 模板 · 赛博电音高密度卡点）')],
+        ['tpl:vlog', msg('✈️ Vlog / 旅行生活记录（自由剪辑 · 电影胶片调色）')],
+        ['tpl:trailer', msg('🎞️ 预告片 / 影视解说（自由剪辑 · 冷调宽银幕 + 叙事粗剪）')]
       ] },
-      { name: 'title', label: msg('工程名称'), placeholder: msg('例如：霓虹电音 MV / 游戏买量 15s 测试'), required: true }
+      { name: 'title', label: msg('工程名称'), placeholder: msg('例如：霓虹电音 MV / 游戏买量 15s / 口播干货第 1 期'), required: true }
     ], msg('创建并进入 Studio'));
     if (!form?.title?.trim()) return;
     try {
-      const body = { mode: 'edit', title: form.title.trim(), ...(form.kind && form.kind !== 'edit' ? { specialty: form.kind } : {}) };
+      const title = form.title.trim();
+      const body = form.kind?.startsWith('tpl:')
+        ? { mode: 'edit', title, template: form.kind.slice(4) }
+        : { mode: 'edit', title, ...(form.kind && form.kind !== 'edit' ? { specialty: form.kind } : {}) };
       const created = await api('/projects/create', { method: 'POST', body });
       go('#/studio/edit/' + encodeURIComponent(created.projectId));
     } catch (e) { showError(e); }
@@ -128,19 +140,20 @@ export async function studioView(r) {
 
   const renderProjectRow = (p, kind) => {
     const isCurrent = target && p.projectId === target.projectId;
-    const href = kind === 'drama'
+    const isDramaLike = kind === 'drama' || kind === 'comic';
+    const href = isDramaLike
       ? `#/studio/drama/${encodeURIComponent(p.projectId)}/${isCurrent ? (r.episode || 1) : 1}`
       : `#/studio/edit/${encodeURIComponent(p.projectId)}`;
     const ep = isCurrent ? (r.episode || 1) : 1;
     const menu = moreMenu([
       h('div', { class: 'project-location small muted' }, h('b', { text: p.title }), h('div', { text: p.path })),
-      kind === 'drama' && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/board/${ep}`, text: msg('打开剧集分镜管理') }) : null,
-      kind === 'drama' && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/final/${ep}`, text: msg('打开剧集成片交付') }) : null,
+      isDramaLike && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/board/${ep}`, text: msg('打开剧集分镜管理') }) : null,
+      isDramaLike && p.available ? h('a', { role: 'menuitem', href: `#/p/${encodeURIComponent(p.projectId)}/final/${ep}`, text: msg('打开剧集成片交付') }) : null,
       p.available ? h('button', { text: msg('在文件夹中显示'), onclick: () => api(`/projects/${p.projectId}/reveal`, { method: 'POST', body: {} }).catch(showError) }) : null,
       p.available ? h('button', { text: msg('迁移位置'), onclick: () => moveDialog(p) }) : null,
       h('button', { class: 'danger', text: p.available ? msg('删除工程') : msg('从列表移除'), onclick: () => deleteDialog(p) })
     ], msg('工程操作'));
-    const rowIcon = kind === 'mv' ? 'music' : kind === 'ad' ? 'spark' : kind === 'drama' ? 'studio' : 'scissors';
+    const rowIcon = kind === 'mv' ? 'music' : kind === 'ad' ? 'spark' : kind === 'oral' ? 'captions' : kind === 'comic' ? 'assets' : kind === 'drama' ? 'studio' : 'scissors';
     return h('div', { class: 'vs-proj-item' + (isCurrent ? ' is-active' : '') + (!p.available ? ' is-offline' : '') },
       h('a', { class: 'vs-proj-link', href, title: p.title, 'aria-current': isCurrent ? 'page' : null },
         icon(rowIcon),
@@ -172,12 +185,16 @@ export async function studioView(r) {
     const q = searchText.trim().toLocaleLowerCase();
     const matchedMv = mvProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
     const matchedAd = adProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
+    const matchedOral = oralProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
     const matchedEdit = editProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
+    const matchedComic = comicProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
     const matchedDrama = dramaProjects.filter(p => !q || p.title.toLocaleLowerCase().includes(q));
     const nodes = [];
     if (matchedMv.length) nodes.push(renderGroup('mv', msg('音乐 MV'), matchedMv));
     if (matchedAd.length) nodes.push(renderGroup('ad', msg('买量广告'), matchedAd));
+    if (matchedOral.length) nodes.push(renderGroup('oral', msg('口播精剪'), matchedOral));
     if (matchedEdit.length) nodes.push(renderGroup('edit', msg('自由剪辑'), matchedEdit));
+    if (matchedComic.length) nodes.push(renderGroup('comic', msg('漫剧作品'), matchedComic));
     if (matchedDrama.length) nodes.push(renderGroup('drama', msg('短剧作品'), matchedDrama));
     if (!nodes.length) {
       nodes.push(h('div', { class: 'vs-pane-empty muted small', text: all.length ? msg('没有匹配的工程') : msg('暂无可编辑工程') }));

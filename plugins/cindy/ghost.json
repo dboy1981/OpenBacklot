@@ -152,8 +152,18 @@
           },
           "specialty": {
             "enum": [
+              "comic",
               "mv",
-              "ad"
+              "ad",
+              "oral"
+            ]
+          },
+          "template": {
+            "enum": [
+              "ecommerce",
+              "gaming_montage",
+              "vlog",
+              "trailer"
             ]
           },
           "episode": {

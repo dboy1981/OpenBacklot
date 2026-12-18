@@ -61,7 +61,16 @@ const round=n=>Math.round(n*1000)/1000;
 const number=(x,min,max)=>Number.isFinite(x)&&x>=min&&x<=max;
 const base='剪辑';
 const manifest=base+'/时间线.json';
-const newPlan=()=>({clips:[],ratio:'auto',music:null,volume:.18,subtitle:null});
+const newPlan=(p)=>{
+  const tpl=p?.manifest?.template,spec=p?.manifest?.specialty;
+  const plan={clips:[],ratio:'auto',music:null,volume:.18,subtitle:null};
+  if(tpl==='vlog') return {...plan,grade:'natural_film'};
+  if(tpl==='trailer') return {...plan,ratio:'16:9',grade:'cold_noir'};
+  if(tpl==='ecommerce'||spec==='ad') return {...plan,ratio:'9:16',grade:'vivid_ad'};
+  if(tpl==='gaming_montage') return {...plan,ratio:'9:16',grade:'cyber_neon'};
+  if(spec==='oral') return {...plan,ratio:'9:16',ducking:'speech'};
+  return plan;
+};
 function folder(p,part=''){
   const root=path.join(p.root,base);
   for(const d of [root,...(part?[path.join(root,part)]:[])]) {
@@ -73,7 +82,7 @@ function folder(p,part=''){
 function load(p){
   need(p.manifest.mode==='edit','请在纯剪辑项目中使用此操作');
   const f=path.join(folder(p),'时间线.json');
-  if(!fs.existsSync(f)) return {projectId:p.manifest.projectId,mode:'edit',revision:0,assets:[],plan:newPlan(),history:[],outputs:[]};
+  if(!fs.existsSync(f)) return {projectId:p.manifest.projectId,mode:'edit',revision:0,assets:[],plan:newPlan(p),history:[],outputs:[]};
   need(fs.lstatSync(f).isFile(),'剪辑记录已被替换','CONFLICT');
   const state=JSON.parse(fs.readFileSync(f,'utf8'));
   need(state.projectId===p.manifest.projectId,'剪辑记录与项目不符','CONFLICT');

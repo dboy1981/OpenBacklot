@@ -150,7 +150,8 @@ export function openWorkspace(home = workspaceHome()) {
         const entry = {
           ...(prev || {}),
           id: manifest.projectId, title: manifest.title, path: root, ...(manifest.mode==='edit' && {mode:'edit'}),
-          ...(manifest.mode==='edit' && ['mv','ad'].includes(manifest.specialty) ? {specialty:manifest.specialty} : {}),
+          ...((manifest.mode==='edit' ? ['mv','ad','oral'].includes(manifest.specialty) : manifest.specialty==='comic') ? {specialty:manifest.specialty} : {}),
+          ...(manifest.mode==='edit' && ['ecommerce','gaming_montage','vlog','trailer'].includes(manifest.template) ? {template:manifest.template} : {}),
           opened: nowIso, lastActiveAt: prev?.lastActiveAt ?? nowIso
         };
         data.projects = [entry, ...data.projects.filter(p => p.id !== entry.id)];

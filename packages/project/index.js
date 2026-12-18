@@ -276,15 +276,25 @@ function immutableFile(root, relative, bytes) {
   }
 }
 
-export const PROJECT_SPECIALTIES = Object.freeze(['mv', 'ad']);
+export const PROJECT_SPECIALTIES = Object.freeze(['comic', 'mv', 'ad', 'oral']);
+export const EDIT_SPECIALTIES = Object.freeze(['mv', 'ad', 'oral']);
+export const PROJECT_TEMPLATES = Object.freeze(['ecommerce', 'gaming_montage', 'vlog', 'trailer']);
 
-export function createProject(directory, title = path.basename(path.resolve(directory)), mode, specialty) {
+export function createProject(directory, title = path.basename(path.resolve(directory)), mode, specialty, template) {
   if (typeof title !== 'string' || !title.trim()) throw Error('作品名称不能为空');
   const root = path.resolve(directory);
   // Claim a fresh directory first. Never initialize over another creator's files.
   fs.mkdirSync(root);
-  const normSpec = mode === 'edit' && PROJECT_SPECIALTIES.includes(specialty) ? specialty : null;
-  const manifest = { formatVersion: 1, projectId: randomUUID(), title, ...(mode==='edit' && {mode}), ...(normSpec && {specialty: normSpec}) };
+  const normSpec = mode === 'edit'
+    ? (EDIT_SPECIALTIES.includes(specialty) ? specialty : null)
+    : (specialty === 'comic' ? 'comic' : null);
+  const normTpl = mode === 'edit' && PROJECT_TEMPLATES.includes(template) ? template : null;
+  const manifest = {
+    formatVersion: 1, projectId: randomUUID(), title,
+    ...(mode === 'edit' && { mode }),
+    ...(normSpec && { specialty: normSpec }),
+    ...(normTpl && { template: normTpl })
+  };
   try {
     for (const sub of folders) fs.mkdirSync(path.join(root, sub), { recursive: true });
     const db = new DatabaseSync(path.join(root, databaseName));

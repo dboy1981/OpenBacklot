@@ -293,7 +293,7 @@ const enParams = {
   title: 'Work title; required when path is omitted',
   action: 'Operation action',
   mode: 'Mode parameter (full/slice/digest, preview/trial/final, or trash/forget)',
-  specialty: 'Optional dedicated studio specialty when creating an edit project: mv (Music MV) or ad (UA Ad)',
+  specialty: 'Optional project specialty category: comic (Motion Comic), mv (Music MV), ad (UA Ad), or oral (Talking Head)',
   voiceMix: 'Voice mixing mode: replace, duck, or keep_ambient',
   confirmTitle: 'For delete with mode=trash: must equal the work title',
   content: 'Submitted content text',

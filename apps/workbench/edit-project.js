@@ -201,11 +201,24 @@ export async function editProject(project) {
   let state = await api(route);
   let selected = state.outputs.findLast(o => !o.variant && o.revision === state.revision)?.id ?? null;
   let previewMode = selected ? 'item' : 'timeline';
-  const specialty = project.specialty === 'mv' || project.specialty === 'ad' ? project.specialty : null;
-  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, specialUi = { mode: specialty === 'ad' ? 'ad' : 'mv' }, libraryUi = {};
+  const specialty = ['mv', 'ad', 'oral'].includes(project.specialty) ? project.specialty : null;
+  const template = ['ecommerce', 'gaming_montage', 'vlog', 'trailer'].includes(project.template) ? project.template : null;
+  const specialUi = {
+    mode: (specialty === 'ad' || template === 'ecommerce') ? 'ad' : 'mv',
+    ...(template === 'gaming_montage' ? { mvPreset: 'cyber_edm', mvDensity: 'high' } : {}),
+    ...(template === 'ecommerce' ? { adTemplate: 'ecommerce_seed', adPlatform: 'douyin' } : {})
+  };
+  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, libraryUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
-  let leftTab = specialty ? 'special' : 'assets', rightTab = 'clip';
+  let leftTab = (specialty === 'mv' || specialty === 'ad')
+    ? 'special'
+    : specialty === 'oral'
+      ? 'captions'
+      : template === 'trailer'
+        ? 'ai'
+        : 'assets';
+  let rightTab = 'clip';
   const panes = studioPanes(root, msg('素材栏'));
   let locked = false, timer, rafId = 0, lastTick = 0;
   let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
@@ -329,10 +342,18 @@ export async function editProject(project) {
       text: msg`来自《${state.sourceDrama.title}》第 ${state.sourceDrama.episode} 集 ↗`
     }) : null;
 
-    const specialtyBadge = specialty ? h('span', {
-      class: 'vs-source-pill',
-      text: specialty === 'mv' ? msg('🎵 音乐 MV') : msg('🔥 买量广告')
-    }) : null;
+    const badgeText = specialty === 'mv'
+      ? (template === 'gaming_montage' ? msg('🎮 游戏高光 · MV') : msg('🎵 音乐 MV'))
+      : specialty === 'ad'
+        ? (template === 'ecommerce' ? msg('🛍️ 电商种草 · 买量') : msg('🔥 买量广告'))
+        : specialty === 'oral'
+          ? msg('🎙️ 口播精剪')
+          : template === 'vlog'
+            ? msg('✈️ Vlog 胶片')
+            : template === 'trailer'
+              ? msg('🎞️ 预告片剪辑')
+              : null;
+    const specialtyBadge = badgeText ? h('span', { class: 'vs-source-pill', text: badgeText }) : null;
 
     const header = h('header', { class: 'vs-header' },
       h('div', { class: 'vs-header-left' },
@@ -823,7 +844,7 @@ export async function editProject(project) {
         ['assets', msg`素材 ${assets.length}`],
         ['special', specialty === 'mv' ? msg('MV 专项') : specialty === 'ad' ? msg('买量专项') : msg('专项')],
         ['compositions', msg`动效`],
-        ['captions', msg('文稿')],
+        ['captions', specialty === 'oral' ? msg('口播文稿') : msg('文稿')],
         ['ai', msg('智能')]
       ].map(([id, text]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(leftTab === id),
@@ -865,7 +886,8 @@ export async function editProject(project) {
     } else if (leftTab === 'special') {
       leftBody.append(mvAdStudioPanel({
         state, send, perform, button, choose, wrap, running, ui: specialUi,
-        onState: next => { state = next; draw(); }
+        onState: next => { state = next; draw(); },
+        onOpenLyrics: () => { leftTab = 'ai'; draw(); }
       }));
     } else if (leftTab === 'compositions') {
       const motionStudio = motionStudioPanel({

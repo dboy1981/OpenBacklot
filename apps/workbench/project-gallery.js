@@ -15,17 +15,24 @@ let layout = preferences.getItem('openbacklot.homeLayout') === 'list' ? 'list' :
 let query = '', activeFilter = 'all';
 
 export function projectCategory(p) {
-  if (p?.mode !== 'edit') return 'drama';
+  if (p?.mode !== 'edit') return p?.specialty === 'comic' ? 'comic' : 'drama';
   if (p.specialty === 'mv') return 'mv';
   if (p.specialty === 'ad') return 'ad';
+  if (p.specialty === 'oral') return 'oral';
   return 'edit';
 }
 
-function categoryMeta(cat) {
+function categoryMeta(cat, tpl) {
+  if (cat === 'mv' && tpl === 'gaming_montage') return { label: msg('游戏高光 · MV'), tone: 'on' };
+  if (cat === 'ad' && tpl === 'ecommerce') return { label: msg('电商种草 · 买量'), tone: 'warn' };
+  if (cat === 'edit' && tpl === 'vlog') return { label: msg('Vlog 剪辑'), tone: 'done' };
+  if (cat === 'edit' && tpl === 'trailer') return { label: msg('预告片 · 剪辑'), tone: 'done' };
   return ({
     drama: { label: msg('短剧'), tone: '' },
+    comic: { label: msg('漫剧'), tone: 'on' },
     mv: { label: msg('音乐 MV'), tone: 'on' },
     ad: { label: msg('买量广告'), tone: 'warn' },
+    oral: { label: msg('口播'), tone: 'done' },
     edit: { label: msg('自由剪辑'), tone: 'done' }
   })[cat] || { label: msg('短剧'), tone: '' };
 }
@@ -104,8 +111,8 @@ export function checkpointText({ checkpointSummary: text, checkpointSource: sour
 function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
   const id = encodeURIComponent(p.projectId);
   const cat = projectCategory(p);
-  const isStudioOnly = cat !== 'drama';
-  const catInfo = categoryMeta(cat);
+  const isStudioOnly = p.mode === 'edit';
+  const catInfo = categoryMeta(cat, p.template);
   const [status, tone] = isStudioOnly ? [catInfo.label, catInfo.tone] : projectStatus(p);
   const last = p.lastActiveAt || p.opened;
   const time = last && new Date(last).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -143,7 +150,7 @@ function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
       h('button', { class: 'danger', text: p.available ? msg('删除作品') : msg('从列表移除'), onclick: () => onDelete(p) })
     ], msg('作品操作 · ') + p.title)),
     h('div', { class: 'project-shortcuts' }, p.available ? (isStudioOnly ? [
-      link(primaryHref, 'studio', cat === 'mv' ? msg('打开 MV 工坊') : cat === 'ad' ? msg('打开买量工坊') : msg('进入剪辑'))
+      link(primaryHref, 'studio', cat === 'mv' ? msg('打开 MV 工坊') : cat === 'ad' ? msg('打开买量工坊') : cat === 'oral' ? msg('打开口播精剪') : msg('进入剪辑'))
     ] : [
       link('#/p/' + id + '/plan', 'production', msg('制片进度')), link('#/studio/drama/' + id + '/1', 'studio', msg('剪辑'))
     ]) : h('button', { class: 'small', onclick: onOpen }, icon('folder'), msg('重新打开'))));
@@ -151,15 +158,17 @@ function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
 
 export function projectGallery(projects, actions) {
   if (!projects.length) return h('section', { class: 'project-empty' },
-    h('h2', { text: msg('开始第一部作品') }), h('p', { text: msg('可以写故事拍短剧，或直接新建音乐 MV、买量广告与自由剪辑工程。') }),
+    h('h2', { text: msg('开始第一部作品') }), h('p', { text: msg('可以创作短剧、漫剧，或直接新建音乐 MV、买量广告、口播与自由剪辑工程。') }),
     h('a', { class: 'btn', href: '#/studio' }, icon('studio'), msg('打开视频 Studio')));
   const search = h('input', { type: 'search', 'aria-label': msg('筛选作品'), placeholder: msg('搜索片名'), value: query });
   const count = h('span', { class: 'home-count', 'aria-live': 'polite' });
   const filterDefs = [
     ['all', msg('全部')],
     ['drama', msg('短剧')],
+    ['comic', msg('漫剧')],
     ['mv', msg('音乐 MV')],
     ['ad', msg('买量广告')],
+    ['oral', msg('口播')],
     ['edit', msg('自由剪辑')],
     ['fav', msg('已收藏')]
   ];
@@ -201,11 +210,15 @@ export function projectGallery(projects, actions) {
     empty.hidden = Boolean(visible);
     emptyText.textContent = !term && activeFilter === 'fav'
       ? msg('点击作品旁的星标即可收藏')
-      : !term && activeFilter === 'mv'
-        ? msg('还没有音乐 MV 工程，点右上角「新建 MV / 买量」即可创建')
-        : !term && activeFilter === 'ad'
-          ? msg('还没有买量广告工程，点右上角「新建 MV / 买量」即可创建')
-          : msg('没有匹配的作品');
+      : !term && activeFilter === 'comic'
+        ? msg('还没有漫剧作品，点右上角「新建作品」并选「漫剧」即可创建')
+        : !term && activeFilter === 'mv'
+          ? msg('还没有音乐 MV 工程，点右上角「新建专项 / 模板」即可创建')
+          : !term && activeFilter === 'ad'
+            ? msg('还没有买量广告工程，点右上角「新建专项 / 模板」即可创建')
+            : !term && activeFilter === 'oral'
+              ? msg('还没有口播精剪工程，点右上角「新建专项 / 模板」即可创建')
+              : msg('没有匹配的作品');
   }
   const views = h('div', { class: 'view-seg home-layout', role: 'group', 'aria-label': msg('作品布局') },
     [['grid', msg('卡片视图')], ['list', msg('列表视图')]].map(([value, label]) => h('button', {

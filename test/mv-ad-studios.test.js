@@ -274,6 +274,49 @@ test('MV 与买量广告专项工程独立分类：创建、持久化、列表�
   assert.equal(adCreated.mode, 'edit');
   assert.equal(adCreated.specialty, 'ad');
 
+  const oralCreated = await api('/api/projects/create', { title: 'AI 工具口播第 1 期', specialty: 'oral' });
+  assert.equal(oralCreated.status, 200);
+  assert.equal(oralCreated.json.mode, 'edit');
+  assert.equal(oralCreated.json.specialty, 'oral');
+  const oralState = await api(`/api/projects/${encodeURIComponent(oralCreated.json.projectId)}/edit`);
+  assert.equal(oralState.status, 200);
+  assert.equal(oralState.json.plan.ratio, '9:16');
+  assert.equal(oralState.json.plan.ducking, 'speech');
+
+  const comicCreated = await api('/api/projects/quick-create', {
+    title: '末日机甲漫剧',
+    prompt: '末日废土中少年唤醒沉睡百年的机甲，拍一集 2.5D 动态漫',
+    specialty: 'comic'
+  });
+  assert.equal(comicCreated.status, 200);
+  assert.notEqual(comicCreated.json.mode, 'edit');
+  assert.equal(comicCreated.json.specialty, 'comic');
+
+  const ecomCreated = await api('/api/projects/create', { title: '新款蓝牙耳机种草', template: 'ecommerce' });
+  assert.equal(ecomCreated.status, 200);
+  assert.equal(ecomCreated.json.mode, 'edit');
+  assert.equal(ecomCreated.json.specialty, 'ad');
+  assert.equal(ecomCreated.json.template, 'ecommerce');
+
+  const gamingCreated = await api('/api/projects/create', { title: '五杀高光混剪', template: 'gaming_montage' });
+  assert.equal(gamingCreated.status, 200);
+  assert.equal(gamingCreated.json.specialty, 'mv');
+  assert.equal(gamingCreated.json.template, 'gaming_montage');
+
+  const vlogCreated = await api('/api/projects/create', { title: '京都秋日 Vlog', template: 'vlog' });
+  assert.equal(vlogCreated.status, 200);
+  assert.equal(vlogCreated.json.mode, 'edit');
+  assert.equal(vlogCreated.json.specialty, undefined);
+  assert.equal(vlogCreated.json.template, 'vlog');
+  const vlogState = await api(`/api/projects/${encodeURIComponent(vlogCreated.json.projectId)}/edit`);
+  assert.equal(vlogState.json.plan.grade, 'natural_film');
+
+  const trailerCreated = await api('/api/projects/create', { title: '暗夜行动预告片', template: 'trailer' });
+  assert.equal(trailerCreated.status, 200);
+  const trailerState = await api(`/api/projects/${encodeURIComponent(trailerCreated.json.projectId)}/edit`);
+  assert.equal(trailerState.json.plan.ratio, '16:9');
+  assert.equal(trailerState.json.plan.grade, 'cold_noir');
+
   const editCreated = await api('/api/projects/create', { title: '普通剪辑工程', mode: 'edit' });
   assert.equal(editCreated.status, 200);
   assert.equal(editCreated.json.mode, 'edit');
@@ -284,14 +327,23 @@ test('MV 与买量广告专项工程独立分类：创建、持久化、列表�
   assert.notEqual(dramaCreated.json.mode, 'edit');
   assert.equal(dramaCreated.json.specialty, undefined);
 
-  const invalid = await api('/api/projects/create', { title: '非法分类', specialty: 'unknown' });
-  assert.equal(invalid.status, 400);
+  const invalidSpec = await api('/api/projects/create', { title: '非法分类', specialty: 'unknown' });
+  assert.equal(invalidSpec.status, 400);
+  const invalidComicEdit = await api('/api/projects/create', { title: '漫剧混剪辑', mode: 'edit', specialty: 'comic' });
+  assert.equal(invalidComicEdit.status, 400);
+  const invalidTpl = await api('/api/projects/create', { title: '非法模板', template: 'unknown' });
+  assert.equal(invalidTpl.status, 400);
 
   const listed = await api('/api/projects');
   assert.equal(listed.status, 200);
   const byId = new Map(listed.json.map(p => [p.projectId, p]));
   assert.equal(byId.get(mvCreated.json.projectId)?.specialty, 'mv');
   assert.equal(byId.get(adCreated.projectId)?.specialty, 'ad');
+  assert.equal(byId.get(oralCreated.json.projectId)?.specialty, 'oral');
+  assert.equal(byId.get(comicCreated.json.projectId)?.specialty, 'comic');
+  assert.equal(byId.get(ecomCreated.json.projectId)?.template, 'ecommerce');
+  assert.equal(byId.get(gamingCreated.json.projectId)?.template, 'gaming_montage');
+  assert.equal(byId.get(vlogCreated.json.projectId)?.template, 'vlog');
   assert.equal(byId.get(editCreated.json.projectId)?.specialty ?? null, null);
   assert.notEqual(byId.get(dramaCreated.json.projectId)?.mode, 'edit');
   assert.equal(byId.get(dramaCreated.json.projectId)?.specialty ?? null, null);
