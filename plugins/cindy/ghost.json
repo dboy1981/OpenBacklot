@@ -16,7 +16,7 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.80",
+  "version": "0.40.81",
   "releaseNotes": "Studio 时间线直接显示已渲染的透明动效和动效字幕。播放和拖动按实际帧同步，智能字幕复用同版成片的位置与高亮。",
   "entry": "main.js",
   "command": "openbacklot",
