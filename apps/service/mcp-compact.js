@@ -5,7 +5,7 @@ import { videoTraceBrief } from './video-direction.js';
 import { parseSlot } from '../../packages/project/media.js';
 import { originalEpisodes } from '../../packages/production/original.js';
 
-const WRITE_TOOLS = new Set(['save_content', 'edit_storyboard']);
+const WRITE_TOOLS = new Set(['save_content', 'edit_storyboard', 'approve_version']);
 
 export function stripSchemaDescriptions(schema, collapseContinuity = false) {
   if (!schema || typeof schema !== 'object') return schema;
@@ -54,10 +54,52 @@ export function slimDirectorExample(ex) {
   return out;
 }
 
-function slimChecks(checks) {
+function slimChecks(checks, { collapseAdvisory = false } = {}) {
   if (!checks || typeof checks !== 'object') return checks;
   const { byShot: _bs, ...rest } = checks;
+  if (collapseAdvisory && Array.isArray(rest.warnings)) {
+    const actionable = [];
+    const byCode = {};
+    let advisoryCount = 0;
+    for (const w of rest.warnings) {
+      if (w?.advisoryOnly) {
+        advisoryCount += 1;
+        const code = w.code || 'ADVISORY';
+        byCode[code] = (byCode[code] ?? 0) + 1;
+      } else {
+        actionable.push(w);
+      }
+    }
+    if (advisoryCount > 0) {
+      rest.warnings = actionable;
+      rest.advisorySummary = {
+        count: advisoryCount,
+        byCode,
+        note: '创意参考建议已折叠，需要展开时传 includeWarnings=true'
+      };
+    }
+  }
   return rest;
+}
+
+function slimGridPlan(plan, { includeFacts = false } = {}) {
+  if (!plan || typeof plan !== 'object') return plan;
+  if (includeFacts) return plan;
+  if (plan.firstFrameEnabled === false) {
+    return {
+      firstFrameEnabled: false,
+      stats: plan.stats,
+      note: '当前未启用逐镜首帧，已折叠多宫格联画提示词；需查看时传 includeFacts=true'
+    };
+  }
+  if (Array.isArray(plan.grids)) {
+    return {
+      ...plan,
+      grids: plan.grids.map(({ prompt: _p, panels: _pn, ...g }) => g),
+      note: '多宫格联画提示词已折叠，需完整生图提示词时传 includeFacts=true'
+    };
+  }
+  return plan;
 }
 
 // Keep order identifiers and live routing for reconciliation. The saved input snapshot
@@ -239,13 +281,18 @@ export function compactMcpBody(toolName, args = {}, body) {
 
   if (WRITE_TOOLS.has(toolName)) {
     const { value: _v, text: _t, content: _c, ...rest } = body;
-    if (rest.checks) rest.checks = slimChecks(rest.checks);
+    if (rest.checks) rest.checks = slimChecks(rest.checks, { collapseAdvisory: args.includeWarnings !== true });
     return rest;
   }
 
   if (toolName === 'get_content' || toolName === 'inspect_stage') {
     const out = { ...body };
-    if (out.checks && !Array.isArray(out.checks)) out.checks = slimChecks(out.checks);
+    if (out.checks && !Array.isArray(out.checks)) {
+      out.checks = slimChecks(out.checks, { collapseAdvisory: toolName === 'inspect_stage' && args.includeWarnings !== true });
+    }
+    if (toolName === 'inspect_stage' && out.storyboardGridPlan) {
+      out.storyboardGridPlan = slimGridPlan(out.storyboardGridPlan, { includeFacts: args.includeFacts === true });
+    }
     if (toolName === 'get_content' && args.includeAllRevisions !== true && Array.isArray(out.revisions) && out.revisions.length > 4) {
       const keep = new Set();
       for (const r of out.revisions) {

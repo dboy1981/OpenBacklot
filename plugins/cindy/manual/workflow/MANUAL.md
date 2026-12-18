@@ -13,7 +13,7 @@
 
 - `prepare_generation(use="next",episode,shot)` 汇总原单、候选、参考图、镜尾和额度。镜头详情见 `get_media(packet=true)`。模型目录见 `manage_project(action="routing",includeCatalogs=true)`。偏好、模型选择与外发授权相互独立。
 - 授权范围内可用 autoReserve。仅 reserved=true 表示新预留，可向对应工具提交一次。分步预留用 `record_generation(action="reserve")`，偏好更新时重新准备。handoffPreflight 列出需要在执行端交接的文件。
-- 异步订单用 `record_generation(action="submitted",generationId,jobId)` 登记。视频/长任务优先在独立短上下文子 Agent 中调 `mivo-local` 的 `wait_result(jobId,workspaceDir,maxWaitSeconds=360,autoDownload=true)` 等待至终态，避免重上下文主会话反复轮询或定时唤醒。文件用 `attach_media` 按 generationId 交回，同步结果可附 jobId。ORDER_IN_PROGRESS 或 RESULT_UNKNOWN 时核对原单。未下单的预留可 release，供应商确认失败可登记 failed。额度不足时可用 show_choices 显示选项。
+- 异步订单用 `record_generation(action="submitted",generationId,jobId)` 登记。视频/长任务用独立短上下文子 Agent 调 `mivo-local` 的 `wait_result(...,autoDownload=true)` 等待，多张设定图/机位视图按 3–4 张合批交子 Agent，避免主会话轮询或高频唤醒。文件用 `attach_media` 按 generationId 交回，同步结果可附 jobId。ORDER_IN_PROGRESS 或 RESULT_UNKNOWN 时核对原单；未下单可 release，确认失败可记 failed；额度不足用 show_choices。
 
 ## 审片和交付
 

@@ -16,6 +16,7 @@ import { ProjectError, shotSlot, assetSlot, episodeSlot, parseSlot, contentTarge
 import { directorTreatmentBrief } from '../../packages/production/guides.js';
 import { measure, measureImage, measureAestheticTelemetry, detectTemporalArtifacts, measureRgbSeam, compareFramePair, frameAt, lastVideoFrame, probe, sayToFile, sayVoices, synthesizeLocalVoice, versions, freeBytes as diskFree, locate, run as runMediaTool, MediaError } from '../../packages/media/tools.js';
 import { FORMATS, COLOR_GRADES, ROOM_TONE_PRESETS, SCENE_TRANSITIONS, formatFor, renderShot, joinShots, composeEpisodeMaster, remuxSubtitles, postProcessEpisode, buildSrt, buildJlCutPlan, inferAutoFoleyPsychoCues, shotLimit, usableSpan, usableSegments, encoderName } from '../../packages/media/compose.js';
+import { resolveProjectSampleDir } from '../../packages/media/sound-bank.js';
 import { VOICE_AUDITION_PRESETS, compileVoiceDirection, applyVoiceAdjustments, voiceAudioFilters, evaluatePostLipSyncNeed } from '../../packages/production/voice.js';
 import { renderSlateCardImage, synthesizeScratchVoice } from '../../packages/media/animatic.js';
 import { extractFilmstrip, buildFramesContactSheet, computeAutoTrim, measureShotColorProfile, computeColorMatch } from '../../packages/media/post-repair.js';
@@ -532,8 +533,12 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }
     }
     const deliveryResolution = pd.deliveryResolution ?? '720p';
+    const effectiveAspect = pd.aspectRatio ?? 'portrait';
+    const verticalOnlyProfile = ['cn-microdrama-vertical', 'global-vertical-ott'].includes(pd.deliveryProfile);
     const autoChannelId = mode === 'final' && composeOpts.channelProfile === undefined
-      ? (pd.deliveryProfile ?? ((pd.aspectRatio ?? 'portrait') === 'portrait' ? 'cn-microdrama-vertical' : null))
+      ? (effectiveAspect !== 'portrait' && (!pd.deliveryProfile || verticalOnlyProfile)
+        ? 'broadcast-ebu-r128'
+        : (pd.deliveryProfile ?? (effectiveAspect === 'portrait' ? 'cn-microdrama-vertical' : 'broadcast-ebu-r128')))
       : null;
     const channelId = (composeOpts.channelProfile === false || composeOpts.channelProfile === null)
       ? null
@@ -1005,6 +1010,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         roomTone: manifest.roomTone ?? null,
         sfxTracks: allSfxTracks,
         psychoCues: mergedPsychoCues,
+        sampleDir: resolveProjectSampleDir(project.root),
         autoMix: manifest.autoMix === true,
         bgm: manifest.bgm?.file ?? null,
         localScore: manifest.bgm?.localScore === true,
@@ -2712,7 +2718,9 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }
       if (!media) throw new ProjectError('NOT_FOUND', `第 ${episode} 集尚未找到可供质检的交付成片版本`);
       const videoFile = abs(project, media);
-      const defaultProfile = media.inputs?.channelProfile ?? (mode === 'final' ? 'cn-microdrama-vertical' : 'preview-internal');
+      const pdVerify = project.policy?.('planDefaults') ?? {};
+      const defaultFinalProfile = (pdVerify.aspectRatio ?? 'portrait') !== 'portrait' ? 'broadcast-ebu-r128' : 'cn-microdrama-vertical';
+      const defaultProfile = media.inputs?.channelProfile ?? (mode === 'final' ? defaultFinalProfile : 'preview-internal');
       const spec = resolveDeliveryProfile(input.channelProfile ?? defaultProfile, input.profileOverrides ?? null);
       const srtCandidate = media.inputs?.subtitles ? videoFile.replace(/\.mp4$/, '.srt') : null;
       const srtFile = input.srtFile ?? (srtCandidate && fs.existsSync(srtCandidate) ? srtCandidate : null);

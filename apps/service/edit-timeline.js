@@ -74,10 +74,12 @@ export function patchPlan(plan,changes,validate){
           }
           break;
         case 'settings':
-          allowed(change,['op','ratio','music','musicStart','musicFit','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','lut','captionStyle','callouts','motionOverlays','layers']);
+          allowed(change,['op','ratio','music','musicStart','musicFit','musicSpeed','musicTone','sfxCues','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','lut','captionStyle','callouts','motionOverlays','layers']);
           if('music' in values&&values.music!==result.music){
             delete result.musicStart;
             delete result.musicFit;
+            delete result.musicSpeed;
+            delete result.musicTone;
           }
           if('subtitle' in values&&values.subtitle!==result.subtitle){
             for(const c of clips)delete c.anchor;
@@ -103,6 +105,10 @@ export function patchPlan(plan,changes,validate){
           if(values.lut===null){
             delete result.lut;
             delete values.lut;
+          }
+          if(values.sfxCues===null){
+            delete result.sfxCues;
+            delete values.sfxCues;
           }
           Object.assign(result,values);
           break;
