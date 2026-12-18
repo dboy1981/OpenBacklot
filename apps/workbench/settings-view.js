@@ -600,21 +600,126 @@ function projectStorageCard(pid) {
 
 function workspaceStorageCard() {
   const card = h('section', { class: 'card flat stack', id: 'workspace-storage' });
-  setChildren(card, h('h2', { text: msg('工作区存储概览') }), h('p', { class: 'muted small', text: msg('正在统计各作品空间占用…') }));
-  api('/workspace/storage').then(res => {
-    const top = (res.projects || []).slice(0, 6);
+  let busy = false;
+  let data = null;
+  let expanded = false;
+
+  const paint = () => {
+    if (!data) {
+      setChildren(card,
+        h('h2', { text: msg('工作区存储概览') }),
+        h('p', { class: 'muted small', text: msg('正在统计各作品空间占用…') })
+      );
+      return;
+    }
+    const all = data.projects || [];
+    const shown = expanded ? all : all.slice(0, 6);
+    const safeBytes = data.reclaimableBytes ?? 0;
+    const retiredBytes = data.retiredMediaBytes ?? 0;
+
+    const refresh = async () => {
+      if (busy) return;
+      busy = true;
+      paint();
+      try { data = await api('/workspace/storage'); }
+      catch (err) { showError(err); }
+      finally { busy = false; paint(); }
+    };
+
+    const runWorkspaceGc = async (opts, label) => {
+      if (busy) return;
+      if (opts.cleanRetiredMedia) {
+        const preview = await api('/workspace/storage/gc', { method: 'POST', body: { ...opts, dryRun: true } }).catch(err => { showError(err); return null; });
+        if (!preview) return;
+        if (!preview.freedFiles) { toast(msg('没有可回收的历史废弃候选')); return; }
+        const ok = await confirmDialog(
+          msg('一键深度清理全部废弃历史候选'),
+          msg`将清理 ${preview.cleanedProjects} 部作品中约 ${fmtBytes(preview.freedBytes)}（${preview.freedFiles} 个文件），仅删除已被替代或退回且不再被任何时间线/成片引用的旧版本；所有原片、已采纳版本和当前候选均受保护。确认继续？`,
+          msg('确认清理'),
+          { danger: true }
+        );
+        if (!ok) return;
+      }
+      busy = true;
+      paint();
+      try {
+        const res = await api('/workspace/storage/gc', { method: 'POST', body: { ...opts, dryRun: false } });
+        if (res.after) data = res.after;
+        toast(res.freedFiles
+          ? msg`${label}：已清理 ${res.cleanedProjects} 部作品，释放 ${fmtBytes(res.freedBytes)}（${res.freedFiles} 个文件）`
+          : msg('没有可清理的文件'));
+      } catch (err) {
+        showError(err);
+      } finally {
+        busy = false;
+        paint();
+      }
+    };
+
+    const runSingleProjectCacheGc = async (p) => {
+      if (busy) return;
+      busy = true;
+      paint();
+      try {
+        const res = await api(`/projects/${p.projectId}/storage/gc`, {
+          method: 'POST',
+          body: { dryRun: false, cleanStaleStaging: true, cleanCache: true, cleanRetiredMedia: false, minCacheAgeMs: 0 }
+        });
+        toast(res.freedFiles
+          ? msg`已清理「${p.title}」缓存：释放 ${fmtBytes(res.freedBytes)}（${res.freedFiles} 个文件）`
+          : msg`「${p.title}」没有可清理的缓存`);
+        data = await api('/workspace/storage');
+      } catch (err) {
+        showError(err);
+      } finally {
+        busy = false;
+        paint();
+      }
+    };
+
     setChildren(card,
       h('div', { class: 'row between' },
         h('h2', { text: msg('工作区存储概览') }),
-        h('span', { class: 'muted small', text: msg`${res.projectCount} 部作品 · 共 ${fmtBytes(res.totalBytes)} · 可安全回收 ${fmtBytes(res.reclaimableBytes)}` })),
-      top.length
-        ? h('dl', { class: 'machine-facts' }, ...top.flatMap(p => [
+        h('span', {
+          class: 'muted small',
+          text: msg`${data.projectCount} 部作品 · 共 ${fmtBytes(data.totalBytes)} · 可安全回收 ${fmtBytes(safeBytes)}`
+            + (data.diskFreeBytes != null ? msg` · 磁盘剩余 ${fmtBytes(data.diskFreeBytes)}` : '')
+        })),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'small', disabled: busy, text: busy ? msg('处理中…') : msg('重新盘点'), onclick: refresh }),
+        h('button', {
+          type: 'button', class: 'small primary', disabled: busy || safeBytes <= 0,
+          text: msg`一键清理全部缓存与超期临时（${fmtBytes(safeBytes)}）`,
+          onclick: () => runWorkspaceGc({ cleanStaleStaging: true, cleanCache: true, cleanRetiredMedia: false, minCacheAgeMs: 0 }, msg('工作区缓存清理完成'))
+        }),
+        retiredBytes > 0 ? h('button', {
+          type: 'button', class: 'small danger', disabled: busy,
+          text: msg`一键清理废弃历史候选（${fmtBytes(retiredBytes)}）`,
+          onclick: () => runWorkspaceGc({ cleanStaleStaging: true, cleanCache: false, cleanRetiredMedia: true }, msg('工作区深度清理完成'))
+        }) : null),
+      shown.length
+        ? h('dl', { class: 'machine-facts' }, ...shown.flatMap(p => [
             h('dt', {}, h('a', { href: `#/p/${p.projectId}/settings?section=location`, text: p.title })),
-            h('dd', { text: msg`${fmtBytes(p.totalBytes)}（缓存与超期临时 ${fmtBytes(p.reclaimableBytes)}，废弃候选 ${fmtBytes(p.retiredMediaBytes)}）` })
+            h('dd', { class: 'row between' },
+              h('span', { text: msg`${fmtBytes(p.totalBytes)}（缓存与超期临时 ${fmtBytes(p.reclaimableBytes)}，废弃候选 ${fmtBytes(p.retiredMediaBytes)}）` }),
+              p.reclaimableBytes > 0 ? h('button', {
+                type: 'button', class: 'small', disabled: busy,
+                text: msg('清理缓存'),
+                onclick: () => runSingleProjectCacheGc(p)
+              }) : null)
           ]))
-        : h('p', { class: 'muted small', text: msg('当前工作区还没有作品。') })
+        : h('p', { class: 'muted small', text: msg('当前工作区还没有作品。') }),
+      all.length > 6 ? h('div', { class: 'row' },
+        h('button', {
+          type: 'button', class: 'link small',
+          text: expanded ? msg('收起，仅显示前 6 部') : msg`展开全部 ${all.length} 部作品`,
+          onclick: () => { expanded = !expanded; paint(); }
+        })) : null
     );
-  }).catch(() => {
+  };
+
+  paint();
+  api('/workspace/storage').then(res => { data = res; paint(); }).catch(() => {
     setChildren(card, h('h2', { text: msg('工作区存储概览') }), h('p', { class: 'muted small', text: msg('暂时无法读取工作区存储统计。') }));
   });
   return card;

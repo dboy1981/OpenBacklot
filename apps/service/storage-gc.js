@@ -565,3 +565,52 @@ export function inspectWorkspaceStorage(workspace, openProject, options = {}) {
     projects
   };
 }
+
+export function runWorkspaceStorageGC(workspace, openProject, options = {}) {
+  const dryRun = options.dryRun !== false;
+  if (!dryRun && options.cleanRetiredMedia && options.caller && !options.caller.canApprove) {
+    throw new ProjectError('FORBIDDEN', '只有本机用户可以在确认后清理历史废弃候选素材');
+  }
+  const known = typeof workspace?.projects === 'function' ? workspace.projects() : [];
+  const results = [];
+  let freedBytes = 0;
+  let freedFiles = 0;
+  let cleanedProjects = 0;
+  const skippedProjects = [];
+
+  for (const entry of known) {
+    const pid = entry.id ?? entry.projectId;
+    let proj = null;
+    try {
+      proj = openProject(pid);
+    } catch (err) {
+      skippedProjects.push({ projectId: pid, message: err.message });
+      continue;
+    }
+    if (!proj) continue;
+    const res = runProjectStorageGC(proj, options);
+    if (res.freedFiles > 0) cleanedProjects += 1;
+    freedBytes += res.freedBytes;
+    freedFiles += res.freedFiles;
+    results.push({
+      projectId: proj.manifest?.projectId ?? pid,
+      title: proj.manifest?.title ?? entry.title ?? pid,
+      freedBytes: res.freedBytes,
+      freedFiles: res.freedFiles,
+      stagingBytes: res.removed.stagingBytes,
+      cacheBytes: res.removed.cacheBytes,
+      retiredMediaBytes: res.removed.retiredMediaBytes
+    });
+  }
+
+  return {
+    dryRun,
+    projectCount: results.length,
+    cleanedProjects,
+    freedBytes,
+    freedFiles,
+    projects: results,
+    skippedProjects,
+    ...(dryRun ? {} : { after: inspectWorkspaceStorage(workspace, openProject, options) })
+  };
+}

@@ -463,6 +463,9 @@ export async function startService({
     if (pathname === '/api/workspace/storage' && req.method === 'GET') {
       return send(res, 200, useCases.inspectWorkspaceStorage());
     }
+    if (pathname === '/api/workspace/storage/gc' && req.method === 'POST') {
+      return send(res, 200, useCases.cleanWorkspaceStorage(await readJson(req), who));
+    }
     if (pathname === '/api/kickoff/preflight' && req.method === 'GET') return send(res, 200, useCases.kickoffPreflight());
     if (pathname === '/api/templates' && req.method === 'GET') return send(res, 200, useCases.listTemplates());
     if (req.method === 'GET' && pathname === '/api/tasks') return send(res, 200, useCases.listTasks({ status: url.searchParams.get('status') ?? 'all' }, who));
