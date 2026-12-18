@@ -323,6 +323,8 @@ npm test -- --test-concurrency=2
 
 Cindy 安装包位于 `plugins/cindy/openbacklot-<版本号>.cindy`。可在 Cindy 桌面端导入本地包，按[工作流程](plugins/cindy/manual/workflow/MANUAL.md)试用。
 
+参与协作、提 PR 或查看代码审查规范，请参阅[贡献指南](CONTRIBUTING.zh-CN.md)。
+
 ## 许可证
 
 OpenBacklot 源码采用 [MIT 许可证](LICENSE)。随包附有 [whisper.cpp](packages/media/runtime/whisper-cpp-LICENSE) 和 [Whisper](packages/media/runtime/whisper-LICENSE) 各自的许可声明。另行下载的模型和工具遵循各自的使用条款。

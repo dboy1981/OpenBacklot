@@ -210,6 +210,8 @@ npm test -- --test-concurrency=2
 
 The Cindy build writes `plugins/cindy/openbacklot-<version>.cindy`.
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the fork/branch workflow, PR checklist, and review process.
+
 ## License
 
 OpenBacklot is available under the [MIT License](LICENSE). Bundled components retain their own notices for [whisper.cpp](packages/media/runtime/whisper-cpp-LICENSE) and [Whisper](packages/media/runtime/whisper-LICENSE). Separately downloaded tools and models have their own terms. The optional avatar engine is for personal or research use only and requires the subject’s consent.
