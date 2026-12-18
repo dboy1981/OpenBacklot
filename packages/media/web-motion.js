@@ -450,7 +450,8 @@ async function renderMotion({
   if (transparent && requested === 'builtin') {
     throw new MediaError('INPUT_INVALID', '透明叠加动效仅支持 chrome 引擎', { step });
   }
-  const mustChrome = requested === 'chrome' || transparent || template === 'custom_html';
+  if(template.startsWith('brand_')&&requested==='builtin')throw new MediaError('INPUT_INVALID','品牌动效需要 Chrome',{step});
+  const mustChrome = template.startsWith('brand_') || requested === 'chrome' || transparent || template === 'custom_html';
   if (mustChrome && !chromePath) {
     throw new MediaError('TOOL_MISSING', '未检测到本机 Chrome/Chromium，请安装 Chrome/Chromium 或设置 OPENBACKLOT_CHROME', { step });
   }

@@ -30,7 +30,7 @@ async function setup(t) {
   const root = path.join(dir, '剪辑项目');
   const { projectId } = await call('manage_project', { action: 'create', mode: 'edit', title: '动效实测', path: root });
   const edit = (revision, spec) => call('compose_episode', { projectId, action: 'edit', episode: 1, revision, cutPlan: { op: 'motion', ...spec } });
-  return { edit, root, dir };
+  return { edit, root, dir, service, projectId };
 }
 
 async function pixel(file, x = 30, y = 30, time = 0) {
@@ -176,4 +176,37 @@ test('连续动效按剪辑点分段并共用整片时钟，中途出错不保�
   assert.ok((await pixel(cover.motion.frame.path))[2]>220,'同一片头的另一版应使用自己的动效源码');
   assert.equal((await edit(2,{op:'undo'})).clipCount,2);
   assert.equal((await edit(3,{op:'undo'})).clipCount,0);
+});
+
+test('时间线透明动效图集按本地时间取帧，校验版本、访问权限和文件边界',{skip},async t=>{
+  const {edit,root,service,projectId}=await setup(t);
+  const item=await edit(0,{action:'add',template:'custom_html',placement:'overlay',mode:'preview',
+    aspectRatio:'landscape',fps:12,start:4,end:5.5,checkSheet:false,
+    html:'<div id="patch" style="position:absolute;inset:0"></div><script>window.__obRender=t=>{document.querySelector("#patch").style.background=t<.4?"red":t>=1?"blue":"transparent"}</script>'});
+  assert.ok(item.motion?.overlay,item.error?.message);
+  const {file,id}=item.motion.overlay;
+  const endpoint=service.url+'/api/projects/'+projectId+'/edit/'+id+'/motion.png?';
+  const cookie=(await fetch(service.mintTicket().url,{redirect:'manual'})).headers.get('set-cookie').split(';')[0];
+  const get=(block,revision=1)=>fetch(endpoint+'revision='+revision+'&block='+block,{headers:{cookie}});
+  assert.notEqual((await fetch(endpoint+'revision=1&block=0')).status,200);
+  assert.notEqual((await get(0,0)).status,200);
+  for(const bad of [-1,0.5,2,999])assert.notEqual((await get(bad)).status,200);
+  const read=async block=>{
+    const r=await get(block);
+    assert.equal(r.status,200);
+    assert.equal(r.headers.get('content-type'),'image/png');
+    const tmp=path.join(root,'frame'+block+'.png');
+    fs.writeFileSync(tmp,Buffer.from(await r.arrayBuffer()));
+    return tmp;
+  };
+  const a=await read(0),b=await read(1);
+  const w=(await probe(a)).video.width/4,h=(await probe(a)).video.height/3;
+  assert.ok((await pixel(a))[0]>235);
+  assert.equal((await pixel(a,w+30,h+30))[3],0);
+  assert.ok((await pixel(b))[2]>235);
+  assert.equal((await pixel(b,w*3+30,h*2+30))[3],0);
+  const target=path.join(root,file);
+  fs.renameSync(target,target+'.moved');
+  assert.notEqual((await get(0)).status,200);
+  assert.equal((await edit(1,{op:'read'})).revision,1);
 });

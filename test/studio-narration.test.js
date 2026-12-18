@@ -166,3 +166,72 @@ test('Studio 在明确点击后才生成旁白，轮询后展示 A2、混音、�
     assert.deepEqual(result.calls[7].cutPlan, { op: 'narration', action: 'remove' });
   } finally { await page.close(); }
 });
+
+test('Studio 品牌编排等待确认，手改文案让旧方案失效，字幕独立应用',async t=>{
+  if(!findChrome())return t.skip('需要 Chrome');
+  const dir=mkdtempSync(join(tmpdir(),'ob-brand-studio-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5}));
+  const page=await pageSession(dir,{width:800,height:720});
+  try{
+    await page.setHtml(`<!doctype html><style>${read('studio.css')}</style><main class="vs-pane-scroll" style="width:216px"></main>`);
+    const r=await page.evaluate(`(async()=>{
+      const {brandPanel}=await import('${moduleUrl('edit-script.js')}');
+      const calls=[];
+      const args={state:{assets:[{kind:'subtitle',id:'s',name:'one.srt'}],plan:{clips:[]}},ui:{open:true},
+        send:async(op,spec)=>{calls.push([op,spec]);return {promo:{shots:[{start:0,end:4,title:'OB'}],duration:4,music:'lofi',bpm:90}}},
+        perform:async fn=>fn(),onState:()=>{}};
+      const p=brandPanel(args),q=brandPanel({...args,ui:{open:true},captions:true});
+      document.querySelector('main').append(p,q);
+      const set=(node,value)=>{node.value=value;node.dispatchEvent(new Event('input'))};
+      set(p.querySelector('input'),'OB');set(p.querySelector('textarea'),'一个故事。');
+      const [show,make]=p.querySelectorAll('button');
+      const blocked=make.disabled;
+      show.click();await new Promise(r=>setTimeout(r,30));
+      const ready=!make.disabled;
+      set(p.querySelector('textarea'),'新的故事。');
+      const stale=make.disabled;
+      show.click();await new Promise(r=>setTimeout(r,30));make.click();
+      q.querySelector('button').click();
+      return {blocked,ready,stale,calls};
+    })()`,{awaitPromise:true});
+    assert.ok(r.blocked&&r.ready&&r.stale);
+    assert.equal(r.calls[2][1].text,'新的故事。');
+    assert.equal(r.calls[2][1].action,'generate');
+    assert.equal(r.calls[3][1].changes[0].captionStyle.position,'auto');
+  }finally{await page.close()}
+});
+
+test('时间线按播放头显示透明字幕，快速跳转丢弃过期帧并保留透明空档',async t=>{
+  if(!findChrome())return t.skip('需要 Chrome');
+  const dir=mkdtempSync(join(tmpdir(),'ob-frame-preview-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true,maxRetries:5}));
+  const page=await pageSession(dir,{width:640,height:360});
+  try{
+    await page.setHtml('<canvas id="monitor" style="width:320px;height:180px"></canvas>');
+    const r=await page.evaluate(`(async()=>{
+      const {motionMonitor}=await import('${moduleUrl('motion-monitor.js')}');
+      const canvas=document.querySelector('canvas'),requests=[];
+      const sheet=document.createElement('canvas');sheet.width=128;sheet.height=54;
+      window.fetch=async url=>{
+        const b=Number(url.split('block=')[1]);requests.push(b);
+        const c=sheet.getContext('2d');
+        c.clearRect(0,0,128,54);c.fillStyle=b===1?'blue':'red';
+        if(b!==2)c.fillRect(0,0,128,54);
+        const blob=await new Promise(resolve=>sheet.toBlob(resolve));
+        if(b===0)await new Promise(resolve=>setTimeout(resolve,40));
+        return new Response(blob);
+      };
+      const m=motionMonitor(canvas,{motion:{id:'id',start:1,end:4,spec:{fps:12}},url:x=>x,revision:12,onError:()=>{}});
+      const wait=async n=>{for(let i=0;i<100&&canvas.dataset.frame!==String(n);i++)await new Promise(r=>setTimeout(r,8));};
+      m.sync(1.1);m.sync(2.2);await wait(14);
+      const color=Array.from(canvas.getContext('2d').getImageData(0,0,1,1).data);
+      const hit=m.hit(.5,.5);
+      m.sync(3.1);await wait(25);
+      const gap=m.hit(.5,.5);
+      m.dispose();
+      return {color,hit,gap,requests};
+    })()`,{awaitPromise:true});
+    assert.deepEqual(r.color,[0,0,255,255]);assert.ok(r.hit&&!r.gap);
+    assert.deepEqual(r.requests,[0,1,2]);
+  }finally{await page.close()}
+});

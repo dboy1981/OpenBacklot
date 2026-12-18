@@ -423,7 +423,7 @@ function nextFor(name, args, r, cindyHost) {
     if(r.reused&&r.output?.variant?.story)return agent('已复用同一版粗剪试片，直接查看 output，不重复导出。');
     if(r.job?.state==='running'&&(r.job.kind==='recut'||r.job.multiStory||r.batch&&r.job.kind==='story'))return call('用原批次直接查回比较结果，不用读取整条时间线。','compose_episode',{...scope,cutPlan:{op:'compare',batch:r.job.id}});
     if(r.batch&&['story','recut'].includes(r.job?.kind)&&r.job.state!=='done')return agent('这批试剪已停止，核对 job.error，不自动重提。');
-    if(['narration','score','motion'].includes(r.job?.kind)&&['failed','cancelled'].includes(r.job.state))return agent('本次任务未提交，原时间线已保留。请核对 job.error 后再处理。');
+    if(['promo','narration','score','motion'].includes(r.job?.kind)&&['failed','cancelled'].includes(r.job.state))return agent('本次任务未提交，原时间线已保留。请核对 job.error 后再处理。');
     if(r.job?.state==='running')return call('查询本次任务。','compose_episode',{...scope,cutPlan:{op:'read',jobId:r.job.id,waitMs:5000}});
     if(r.intent)return agent(r.intent.changed?'检查具体变化和未执行项。按同一 brief 和 token 试剪，保留原时间线。':'本次没有可执行的改动，请核对 notes，不要重复渲染。');
     if(r.comparison?.ranks?.length>1&&r.comparison.ranks[0].version)return agent(r.comparison.reason+'。版本号按 version，不按分数。同区间声画一起换用 recut、batch 和 brief。保留原声用 recut、batch 和 change.kind=picture。');
@@ -454,6 +454,8 @@ function nextFor(name, args, r, cindyHost) {
     if(r.sample)return agent('按本机画面和时间码核对取舍，按当前时间线保存。');
     if(r.job?.state==='done'&&['score','motion'].includes(r.job.kind))return agent('已保存到本作品，按新 revision 继续剪辑或试播。');
     if(r.motion?.frame)return agent('已保存动效静帧，未改变时间线。可据此检查排版或选择封面。');
+    if(r.promo)return agent('编排预览不会修改作品。沿用相同参数提交 promo.generate，完成后用 render 导出。');
+    if(r.job?.kind==='promo'&&r.job.state==='done')return agent('宣传片时间线已保存。用 render 试播或导出成片。');
     if(r.narration?.overrun)return agent('剪辑后旁白超出了画面，请按新片长调整时间窗或停用旁白。');
     if(r.job?.kind==='narration'&&r.job.state==='done')return agent('旁白已单独入库，原声、配乐和字幕保留。用 render 试播，或在 Studio 文稿面板调整。');
     if(!r.plan)return call('纯剪辑已就绪。按 workflow/references/edit.md 导入用户素材，不走剧本或生成。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});
