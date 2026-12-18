@@ -532,8 +532,12 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }
     }
     const deliveryResolution = pd.deliveryResolution ?? '720p';
+    const effectiveAspect = pd.aspectRatio ?? 'portrait';
+    const verticalOnlyProfile = ['cn-microdrama-vertical', 'global-vertical-ott'].includes(pd.deliveryProfile);
     const autoChannelId = mode === 'final' && composeOpts.channelProfile === undefined
-      ? (pd.deliveryProfile ?? ((pd.aspectRatio ?? 'portrait') === 'portrait' ? 'cn-microdrama-vertical' : null))
+      ? (effectiveAspect !== 'portrait' && (!pd.deliveryProfile || verticalOnlyProfile)
+        ? 'broadcast-ebu-r128'
+        : (pd.deliveryProfile ?? (effectiveAspect === 'portrait' ? 'cn-microdrama-vertical' : 'broadcast-ebu-r128')))
       : null;
     const channelId = (composeOpts.channelProfile === false || composeOpts.channelProfile === null)
       ? null
@@ -2712,7 +2716,9 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }
       if (!media) throw new ProjectError('NOT_FOUND', `第 ${episode} 集尚未找到可供质检的交付成片版本`);
       const videoFile = abs(project, media);
-      const defaultProfile = media.inputs?.channelProfile ?? (mode === 'final' ? 'cn-microdrama-vertical' : 'preview-internal');
+      const pdVerify = project.policy?.('planDefaults') ?? {};
+      const defaultFinalProfile = (pdVerify.aspectRatio ?? 'portrait') !== 'portrait' ? 'broadcast-ebu-r128' : 'cn-microdrama-vertical';
+      const defaultProfile = media.inputs?.channelProfile ?? (mode === 'final' ? defaultFinalProfile : 'preview-internal');
       const spec = resolveDeliveryProfile(input.channelProfile ?? defaultProfile, input.profileOverrides ?? null);
       const srtCandidate = media.inputs?.subtitles ? videoFile.replace(/\.mp4$/, '.srt') : null;
       const srtFile = input.srtFile ?? (srtCandidate && fs.existsSync(srtCandidate) ? srtCandidate : null);
