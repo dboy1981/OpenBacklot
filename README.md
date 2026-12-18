@@ -118,6 +118,8 @@ In a standalone edit, choose **Media → Add motion**. Pick a title, chapter, co
 
 Under **Transcript**, use **Listen** to listen to a sentence. Check the lines to remove and press **Cut N lines**. The selection survives searches. Confirm to cut the matching picture and sound together, with a single undo.
 
+In Video Studio, you can also **Point & pin** directly on the preview frame (drag a box to save normalized coordinates, timecode, and clip index as a structured note for your agent and copy it in one click), **lock individual clips or the main video track** (persisted so agents and auto-cuts never overwrite manual tweaks), **slip-trim** a clip window across its source footage without changing timeline duration, **retime the whole cut** proportionally, **copy/paste selected clip attributes** (`⌘⇧C` / `⌘⇧V`), and run **one-click loudness calibration** (measures per-clip LUFS and true peak, skips locked clips, and applies volume gains in a single undoable commit).
+
 | What you want to change | What to try |
 | --- | --- |
 | A reaction comes too late | Replace two seconds of picture with another take while keeping the dialogue, music, and subtitles. |

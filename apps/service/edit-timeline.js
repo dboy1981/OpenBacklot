@@ -29,6 +29,15 @@ export function clipTimes(clips){
   });
 }
 
+const lockedConflict=msg=>{throw new ProjectError('CONFLICT',msg)};
+
+function ensureNotLocked(result,indices,actionLabel){
+  if(result.lockedTrack)lockedConflict('主画面轨已锁定，请先解锁再'+actionLabel);
+  for(const idx of indices){
+    if(result.clips[idx]?.locked)lockedConflict('第 '+(idx+1)+' 段已锁定，请先解锁再'+actionLabel);
+  }
+}
+
 // Intervals are half open. Never remove unrequested material to make a
 // sliver fit the renderer. Validation rejects such an edit as a whole.
 function spliceTime(clips,start,end){
@@ -36,6 +45,12 @@ function spliceTime(clips,start,end){
   if(!Number.isFinite(start)||!Number.isFinite(end)||start<0||end<start||
      !times.length||end>times.at(-1).to)fail('请按成片秒数指定时间线内的区间');
   if(start===end && !times.some(t=>t.from<start&&t.to>start))fail('分割点应在片段内部');
+  for(const [i,c] of clips.entries()){
+    if(!c.locked)continue;
+    const {from,to}=times[i];
+    if(start===end?(from<start&&to>start):(to>start&&from<end))
+      lockedConflict('第 '+(i+1)+' 段已锁定，请先解锁再裁切或分割');
+  }
   return clips.flatMap((c,i)=>{
     const {from,to}=times[i];
     if(to<=start||from>=end)return [c];
@@ -46,9 +61,10 @@ function spliceTime(clips,start,end){
   });
 }
 
-export function patchPlan(plan,changes,validate){
+export function patchPlan(plan,changes,validate,assets=[]){
   if(!Array.isArray(changes)||!changes.length||changes.length>100)fail('每次请提供 1–100 条剪辑指令');
   let result=structuredClone(plan);
+  const assetOf=id=>assets.find(a=>a.id===id);
   for(const [i,change] of changes.entries()){
     try{
       const {op,clip,to,...values}=change??{};
@@ -56,25 +72,81 @@ export function patchPlan(plan,changes,validate){
       switch(op){
         case 'cut':
           allowed(change,['op','start','end']);
+          ensureNotLocked(result,[],'删减片段');
           if(!(values.end>values.start))fail('删除区间的结束时间须晚于开始时间');
           result.clips=spliceTime(clips,values.start,values.end);
           break;
         case 'split':
           allowed(change,['op','at']);
+          ensureNotLocked(result,[],'分割片段');
           result.clips=spliceTime(clips,values.at,values.at);
           break;
-        case 'set':
-          allowed(change,['op','clip','start','end','volume','speed','speedCurve','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx']);
-          {
-            const target=clips[position(clip,clips.length)];
-            for(const [k,v] of Object.entries(values)){
-              if(v===null&&['transitionIn','speedCurve','cameraMotion','keyframes','vfx','fx','picture'].includes(k))delete target[k];
-              else target[k]=v;
+        case 'set': {
+          allowed(change,['op','clip','start','end','volume','speed','speedCurve','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx','locked']);
+          const idx=position(clip,clips.length);
+          const keys=Object.keys(values);
+          if('locked' in values&&typeof values.locked!=='boolean')fail('locked 须为布尔值');
+          const toggleLockOnly=keys.length===1&&keys[0]==='locked';
+          if(result.lockedTrack&&!toggleLockOnly)lockedConflict('主画面轨已锁定，请先解锁再修改片段');
+          if(clips[idx].locked&&!(toggleLockOnly&&values.locked===false))
+            lockedConflict('第 '+(idx+1)+' 段已锁定，请先解锁再修改');
+          const target=clips[idx];
+          for(const [k,v] of Object.entries(values)){
+            if(k==='locked'&&v===false)delete target.locked;
+            else if(v===null&&['transitionIn','speedCurve','cameraMotion','keyframes','vfx','fx','picture'].includes(k))delete target[k];
+            else target[k]=v;
+          }
+          break;
+        }
+        case 'slip': {
+          allowed(change,['op','clip','start','delta']);
+          if(('start' in values)===('delta' in values))fail('滑窗重选请提供 start 或 delta 其中一项');
+          const idx=position(clip,clips.length);
+          ensureNotLocked(result,[idx],'滑窗重选');
+          const target=clips[idx];
+          const item=assetOf(target.id);
+          if(item&&item.kind!=='video')fail('只有视频片段支持滑窗重选');
+          const len=ms(target.end-target.start);
+          const nextStart='start' in values?values.start:ms(target.start+values.delta);
+          if(!Number.isFinite(nextStart))fail('滑窗入点无效');
+          const maxStart=item?ms(Math.max(0,item.duration-len)):86400;
+          if(nextStart<0||nextStart>maxStart+1e-6)fail('滑窗范围超出原视频时长（允许入点 0–'+maxStart+' 秒）');
+          const clampedStart=ms(Math.min(maxStart,Math.max(0,nextStart)));
+          const clampedEnd=ms(Math.min(item?item.duration:clampedStart+len,clampedStart+len));
+          target.start=clampedStart;
+          target.end=clampedEnd;
+          break;
+        }
+        case 'retime': {
+          allowed(change,['op','factor']);
+          if(result.lockedTrack)lockedConflict('主画面轨已锁定，请先解锁再全片变速');
+          const factor=values.factor;
+          if(!Number.isFinite(factor)||factor<0.25||factor>4)fail('全片变速倍率须在 0.25–4 倍之间');
+          const unlocked=clips.map((c,idx)=>({c,idx})).filter(x=>!x.c.locked);
+          if(!unlocked.length)lockedConflict('所有片段均已锁定，没有可变速的片段');
+          for(const {c,idx} of unlocked){
+            const item=assetOf(c.id);
+            if(item?.kind==='image'){
+              const nextDur=ms((c.end-c.start)/factor);
+              if(nextDur<0.04||nextDur>3600)fail('第 '+(idx+1)+' 段图片缩放后时长超出范围');
+            }else{
+              const nextSpeed=ms((c.speed??1)*factor);
+              if(nextSpeed<0.5||nextSpeed>2)fail('第 '+(idx+1)+' 段变速后为 '+nextSpeed+'x，超出 0.5–2x 限制');
+            }
+          }
+          for(const {c} of unlocked){
+            const item=assetOf(c.id);
+            if(item?.kind==='image'){
+              c.end=ms(c.start+(c.end-c.start)/factor);
+            }else{
+              c.speed=ms((c.speed??1)*factor);
             }
           }
           break;
+        }
         case 'settings':
-          allowed(change,['op','ratio','music','musicStart','musicFit','musicSpeed','musicTone','sfxCues','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','lut','captionStyle','callouts','motionOverlays','layers']);
+          allowed(change,['op','ratio','music','musicStart','musicFit','musicSpeed','musicTone','sfxCues','subtitle','subtitleMode','burnCaptions','volume','ducking','grade','lut','captionStyle','callouts','motionOverlays','layers','lockedTrack']);
+          if('lockedTrack' in values&&typeof values.lockedTrack!=='boolean')fail('lockedTrack 须为布尔值');
           if('music' in values&&values.music!==result.music){
             delete result.musicStart;
             delete result.musicFit;
@@ -111,6 +183,7 @@ export function patchPlan(plan,changes,validate){
             delete values.sfxCues;
           }
           Object.assign(result,values);
+          if(values.lockedTrack===false)delete result.lockedTrack;
           break;
         case 'layer_add': {
           allowed(change,['op','layer']);
@@ -141,31 +214,40 @@ export function patchPlan(plan,changes,validate){
           break;
         }
         case 'insert':
-          allowed(change,['op','id','to','start','end','speed','speedCurve','volume','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx']);
+          allowed(change,['op','id','to','start','end','speed','speedCurve','volume','fadeIn','fadeOut','picture','fit','focusX','focusY','fx','transitionIn','cameraMotion','keyframes','vfx','locked']);
+          ensureNotLocked(result,[],'插入片段');
           clips.splice(position(to??clips.length+1,clips.length+1),0,{...values,anchor:null});
           break;
         case 'move': {
           allowed(change,['op','clip','to']);
+          const src=position(clip,clips.length);
           const dest=position(to,clips.length);
-          const [item]=clips.splice(position(clip,clips.length),1);
+          ensureNotLocked(result,[src],'移动片段');
+          const [item]=clips.splice(src,1);
           clips.splice(dest,0,item);
           break;
         }
         case 'copy': {
           allowed(change,['op','clip']);
+          ensureNotLocked(result,[],'复制片段');
           const index=position(clip,clips.length);
-          clips.splice(index+1,0,{...clips[index]});
+          const clone={...clips[index]};
+          delete clone.locked;
+          clips.splice(index+1,0,clone);
           break;
         }
-        case 'remove':
+        case 'remove': {
           allowed(change,['op','clip']);
-          clips.splice(position(clip,clips.length),1);
+          const idx=position(clip,clips.length);
+          ensureNotLocked(result,[idx],'删除片段');
+          clips.splice(idx,1);
           break;
+        }
         default:fail('未知的时间线操作');
       }
       result=validate(result);
     }catch(e){
-      if(e.code==='INVALID')fail('第 '+(i+1)+' 条修改未应用，整组保持原样。'+e.message);
+      if(e.code==='INVALID'||e.code==='CONFLICT')throw new ProjectError(e.code,'第 '+(i+1)+' 条修改未应用，整组保持原样。'+e.message);
       throw e;
     }
   }

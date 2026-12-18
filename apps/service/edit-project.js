@@ -44,7 +44,7 @@ import {selectPerceptionAgentRoute} from './perception-router.js';
 import {planVariants,voiceRanges} from './edit-variants.js';
 import {scriptLines,scriptPage,selectLines,recognizeTimeline} from './edit-script.js';
 import {Readable} from 'node:stream';
-import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses} from './edit-sound.js';
+import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses,loudnessReport} from './edit-sound.js';
 import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
 import {referenceOperation} from './reference-film.js';
 import {blueprintOperation} from './blueprint-studio.js';
@@ -112,6 +112,7 @@ function validate(plan,assets){
     need(c.picture==null||item.kind==='video'&&assets.some(a=>a.kind==='image'&&a.id===c.picture),'画中画必须使用素材库图片和视频片段');
     const {fit='pad',focusX=.5,focusY=.5}=c;
     need(['pad','crop','blur'].includes(fit)&&number(focusX,0,1)&&number(focusY,0,1),'第 '+(i+1)+' 段的画面适配或取景位置无效');
+    need(c.locked===undefined||typeof c.locked==='boolean','第 '+(i+1)+' 段的锁定标记无效');
     const framing=fit==='crop'?{fit,focusX,focusY}:fit==='blur'?{fit}:{};
     let speedCurve=null,transitionIn=null,cameraMotion=null,keyframes=null,vfx=null;
     try{
@@ -123,9 +124,10 @@ function validate(plan,assets){
       vfx=normalizeClipVfx(c.vfx);
     }catch(e){throw new ProjectError('INVALID','第 '+(i+1)+' 段：'+e.message)}
     const dur=clipOutputDuration({start,end,speed,...(speedCurve&&{speedCurve})});
-    return {id:c.id,start,end,speed,volume,...(speedCurve&&{speedCurve}),...(transitionIn&&{transitionIn}),...(cameraMotion&&{cameraMotion}),...(keyframes&&{keyframes}),...(vfx&&{vfx}),...framing,...normalizeOverrides({...c,start,end,speed},assets),...effectsFor(c,item,assets),...(c.picture&&{picture:c.picture}),...fadeFields(c,item,dur),anchor:c.anchor};
+    return {id:c.id,start,end,speed,volume,...(speedCurve&&{speedCurve}),...(transitionIn&&{transitionIn}),...(cameraMotion&&{cameraMotion}),...(keyframes&&{keyframes}),...(vfx&&{vfx}),...framing,...(c.locked&&{locked:true}),...normalizeOverrides({...c,start,end,speed},assets),...effectsFor(c,item,assets),...(c.picture&&{picture:c.picture}),...fadeFields(c,item,dur),anchor:c.anchor};
   });
   const {music=null,subtitle=null,volume=.18,ratio='auto'}=plan;
+  need(plan.lockedTrack===undefined||typeof plan.lockedTrack==='boolean','轨道锁定选项无效');
   need(!music||assets.some(a=>a.id===music&&a.kind==='audio'),'音乐素材无效');
   need(!subtitle||assets.some(a=>a.id===subtitle&&a.kind==='subtitle'),'字幕素材无效');
   need(number(volume,0,1)&&['auto','16:9','9:16','1:1'].includes(ratio),'音量或画幅无效');
@@ -173,7 +175,7 @@ function validate(plan,assets){
     layers=plan.layers?normalizeLayers(plan.layers,assets):[];
   }catch(e){throw new ProjectError('INVALID',e.message)}
   const speedSaved=Math.abs(musicSpeed-1)>=.001?round(musicSpeed):0;
-  return {clips:syncClips(clips,subtitleMode),...(grade!=='none'&&{grade}),...(lut&&{lut}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),...(speedSaved&&{musicSpeed:speedSaved}),...(musicTone!=='none'&&{musicTone}),...(sfxCues.length&&{sfxCues}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays}),...(layers.length&&{layers})};
+  return {clips:syncClips(clips,subtitleMode),...(plan.lockedTrack&&{lockedTrack:true}),...(grade!=='none'&&{grade}),...(lut&&{lut}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),...(speedSaved&&{musicSpeed:speedSaved}),...(musicTone!=='none'&&{musicTone}),...(sfxCues.length&&{sfxCues}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays}),...(layers.length&&{layers})};
 }
 const seconds=plan=>round(clipTimes(plan.clips).at(-1)?.to??0);
 function commit(p,s,plan,travel=false){
@@ -577,9 +579,16 @@ function editBrief(s,job){
       ...(variant&&{candidate:true}),...(lyrics&&{lyrics:{review:lyrics.review,style:lyrics.style,layout:lyrics.layout,
         scan:lyrics.scan,anchorCount:lyrics.anchors?.length}})}));
   const nav=navigation(s);
+  const lockedClipCount=s.plan.clips.filter(c=>c.locked).length;
+  const openNotes=(s.notes??[]).filter(n=>!n.resolved);
   return {mode:'edit',projectId:s.projectId,revision:s.revision,brief:true,duration:seconds(s.plan),
     clipCount:s.plan.clips.length,assetCount:s.assets.length,outputCount:s.outputs.length,
-    canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,...(s.plan.subtitle&&{subtitleMode:s.plan.subtitleMode}),
+    canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,...(s.plan.lockedTrack&&{lockedTrack:true}),
+    ...(lockedClipCount&&{lockedClipCount}),
+    ...(openNotes.length&&{openNoteCount:openNotes.length,openNotes:openNotes.slice(-5).map(({id,clip,time,endTime,box,text})=>({
+      id,...(clip!=null&&{clip}),time,...(endTime!=null&&{endTime}),...(box&&{box}),text
+    }))}),
+    ...(s.plan.subtitle&&{subtitleMode:s.plan.subtitleMode}),
     ...(s.plan.captionStyle&&{captionPreset:s.plan.captionStyle.preset}),
     ...(s.plan.callouts?.length&&{calloutCount:s.plan.callouts.length}),
     ...(s.plan.motionOverlays?.length&&{motionOverlayCount:s.plan.motionOverlays.length}),
@@ -926,6 +935,10 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
         }
         return {projectId,mode:'edit',sample:{id:a.id,frames}};
       }
+      if(op==='note'&&spec.action==='list'){
+        const notes=(s.notes??[]).filter(n=>spec.onlyOpen?!n.resolved:true);
+        return {mode:'edit',projectId,revision:s.revision,notes};
+      }
       need(!caller?.reviewOnly,'审片会话不能修改剪辑','FORBIDDEN');
       if(op==='cancel'){
         const job=jobs.get(projectId);
@@ -1063,15 +1076,68 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           const bundle=await buildBundle(p,s,spec,{file:id=>mediaFile(p,s,id).path,root:folder(p,'发布包'),
             cues:id=>parseSrtCues(fs.readFileSync(mediaFile(p,s,id).path,'utf8'))});
           return {projectId,mode:'edit',revision:s.revision,bundle};
+        }else if(op==='note'){
+          const action=spec.action??'add';
+          need(['add','resolve','reopen','remove'].includes(action),'批注操作须为 add、resolve、reopen 或 remove');
+          s.notes??=[];
+          if(action==='add'){
+            need(s.notes.length<100,'待处理批注已达 100 条上限，请先清理已处理批注');
+            const time=Number(spec.time);
+            need(number(time,0,86400),'请提供有效的成片时间（秒）');
+            const endTime=spec.endTime===undefined||spec.endTime===null?null:Number(spec.endTime);
+            need(endTime===null||(number(endTime,time,86400)&&endTime>time),'批注结束时间须晚于开始时间');
+            const clip=spec.clip===undefined||spec.clip===null?null:Number(spec.clip);
+            need(clip===null||(Number.isInteger(clip)&&clip>=1&&clip<=s.plan.clips.length),'批注片段序号超出范围');
+            const sourceTime=spec.sourceTime===undefined||spec.sourceTime===null?null:Number(spec.sourceTime);
+            need(sourceTime===null||number(sourceTime,0,86400),'原片时间码无效');
+            let box=null;
+            if(spec.box!=null){
+              need(typeof spec.box==='object'&&!Array.isArray(spec.box),'框选区域须为对象');
+              const {x,y,w,h}=spec.box;
+              need(number(x,0,1)&&number(y,0,1)&&number(w,0.005,1)&&number(h,0.005,1)&&x+w<=1.001&&y+h<=1.001,
+                '框选区域坐标须为 0–1 归一化数值');
+              box={x:round(x),y:round(y),w:round(Math.min(w,1-x)),h:round(Math.min(h,1-y))};
+            }
+            const text=String(spec.text??'').trim().slice(0,500);
+            need(text.length>0,'请填写批注内容');
+            const note={id:randomUUID().slice(0,12),revision:s.revision,time:round(time),
+              ...(endTime!=null&&{endTime:round(endTime)}),...(clip!=null&&{clip}),
+              ...(sourceTime!=null&&{sourceTime:round(sourceTime)}),...(box&&{box}),
+              text,resolved:false,createdAt:new Date().toISOString()};
+            s.notes.push(note);
+            persist(p,s);
+            return {...view(s),note};
+          }
+          const idx=s.notes.findIndex(n=>n.id===spec.id);
+          need(idx>=0,'找不到指定的批注','NOT_FOUND');
+          if(action==='remove')s.notes.splice(idx,1);
+          else s.notes[idx].resolved=action==='resolve';
+          persist(p,s);
+          return view(s);
+        }else if(op==='loudness'){
+          if(spec.apply)need(!s.plan.lockedTrack,'主画面轨已锁定，请先解锁再校准响度','CONFLICT');
+          const report=await loudnessReport(p,s,spec,id=>mediaFile(p,s,id).path);
+          const token=createHash('sha256').update(JSON.stringify([projectId,revision,report.targetLufs,report.truePeak,report.changes])).digest('hex').slice(0,20);
+          if(spec.token!==undefined)need(spec.token===token,'时间线或响度方案已变化，请重新测算','CONFLICT');
+          const summary={...report,applied:false,...(report.changes.length&&!spec.apply&&{token})};
+          if(!spec.apply)return {mode:'edit',projectId,revision:s.revision,duration:seconds(s.plan),loudness:summary};
+          if(report.changes.length){
+            const plan=patchPlan(s.plan,report.changes,plan=>validate(plan,s.assets),s.assets);
+            commit(p,s,plan);
+            summary.applied=true;
+          }
+          return {...view(s),loudness:summary};
         }else if(op==='cutLines'){
+          need(!s.plan.lockedTrack,'主画面轨已锁定，请先解锁再按句剪辑','CONFLICT');
           const duration=seconds(s.plan);
           const lines=scriptLines(captions(p,s),duration);
           const {changes,removed,count}=selectLines(lines,spec.lines,duration);
           const base=validate({...s.plan,subtitleMode:'follow'},s.assets);
-          const plan=patchPlan(base,changes,plan=>validate(plan,s.assets));
+          const plan=patchPlan(base,changes,plan=>validate(plan,s.assets),s.assets);
           commit(p,s,plan);
           return {...view(s),lineEdit:{count,removed}};
         }else if(op==='pauses'){
+          if(spec.apply)need(!s.plan.lockedTrack,'主画面轨已锁定，请先解锁再缩短停顿','CONFLICT');
           const report=await pauseReport(p,s,spec,id=>mediaFile(p,s,id).path);
           const {min,keep,detection}=report;
           const {cuts,protectedCount,beats,fixed}=protectPauses(s.plan,report.cuts,captions(p,s),timelineIndex(s,observations(p,s)));
@@ -1085,7 +1151,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           if(cuts.length){
             need(cuts.length<=100,'超过 100 处停顿，请提高停顿阈值后重试');
             const changes=cuts.reverse().map(r=>({op:'cut',...r}));
-            const plan=patchPlan(s.plan,changes,plan=>validate(plan,s.assets));
+            const plan=patchPlan(s.plan,changes,plan=>validate(plan,s.assets),s.assets);
             commit(p,s,plan);
             summary.applied=true;
           }
@@ -1158,9 +1224,12 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
         }else if(op==='undo'||op==='redo'){
           commit(p,s,navigate(s,op,newPlan),true);
         }else if(op==='patch'){
-          const plan=patchPlan(s.plan,spec.changes,plan=>validate(plan,s.assets));
+          const plan=patchPlan(s.plan,spec.changes,plan=>validate(plan,s.assets),s.assets);
           if(JSON.stringify(plan)!==JSON.stringify(s.plan))commit(p,s,plan);
-        }else if(op==='rough')commit(p,s,await roughCut(p,s,spec.seconds,captions(p,s),id=>mediaFile(p,s,id).path));
+        }else if(op==='rough'){
+          need(!s.plan.lockedTrack&&!s.plan.clips.some(c=>c.locked),'存在已锁定片段或已锁主画面轨，请先解锁再按时长粗剪','CONFLICT');
+          commit(p,s,await roughCut(p,s,spec.seconds,captions(p,s),id=>mediaFile(p,s,id).path));
+        }
         else if(op==='save'){
           need(spec.plan&&typeof spec.plan==='object'&&!Array.isArray(spec.plan),'缺少剪辑方案');
           const plan={...s.plan,...spec.plan};

@@ -583,3 +583,34 @@ dialog.vs-projects-drawer {
 .vs-pane-scroll .ed-finder .ed-lines { max-height: none; overflow: visible; }
 .vs-pane-scroll .ed-finder .ed-line { gap: 6px; }
 .vs-pane-scroll .ed-finder .ed-line > :is(strong,span) { flex-basis: 100%; }
+
+/* Point-and-say overlay, slip dialog, retime dialog, and note cards */
+.vs-point-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  pointer-events: none; z-index: 6;
+}
+.vs-point-canvas.is-picking { pointer-events: auto; cursor: crosshair; }
+.vs-clip-quickbar {
+  display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px;
+  margin-bottom: 8px; border-bottom: 1px solid var(--line);
+}
+.vs-note-card.is-resolved { opacity: 0.65; }
+.vs-note-text { margin: 4px 0 6px; font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vs-tool-dialog { width: min(560px, 92vw); }
+.vs-slip-video {
+  width: 100%; max-height: 280px; background: #000; border-radius: 8px; object-fit: contain;
+}
+.vs-slip-rail {
+  position: relative; height: 34px; border-radius: 7px; background: var(--soft);
+  border: 1px solid var(--line); cursor: ew-resize; user-select: none; overflow: hidden;
+}
+.vs-slip-window {
+  position: absolute; top: 2px; bottom: 2px; border-radius: 5px;
+  background: rgba(15, 165, 150, 0.28); border: 2px solid #0fa596; box-sizing: border-box;
+}
+.vs-slip-playhead {
+  position: absolute; top: 0; bottom: 0; width: 2px; background: #f59e0b; pointer-events: none;
+}
+.vs-slip-readout { color: var(--muted); }
+.vs-slip-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.vs-retime-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }

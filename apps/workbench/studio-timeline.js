@@ -409,11 +409,19 @@ export function createStudioTimeline({
   onTrim,
   onDuplicate,
   onRemove,
+  onSlip,
+  onRetime,
+  onCopyAttrs,
+  onPasteAttrs,
+  hasCopiedAttrs,
+  onToggleTrackLock,
   onDropFiles,
   trackPrefs
 }) {
   const prefs = trackPrefs || { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   const { plan, assets } = state;
+  const lockedV = Boolean(plan.lockedTrack);
+  prefs.lockedV = lockedV;
   const layout = buildClipLayout(plan, assets);
   const total = Math.max(layout.total, 0.1);
   let activeIndex = active;
@@ -479,7 +487,9 @@ export function createStudioTimeline({
 
   const hasClips = layout.rows.length > 0;
   const curRow = layout.rows[activeIndex] ?? null;
-  const canSplit = Boolean(curRow && curRow.asset?.kind === 'video' && curTime > curRow.from + 0.05 && curTime < curRow.to - 0.05);
+  const curLocked = Boolean(lockedV || curRow?.clip?.locked);
+  const canSplit = Boolean(curRow && !curLocked && curRow.asset?.kind === 'video' && curTime > curRow.from + 0.05 && curTime < curRow.to - 0.05);
+  const canSlip = Boolean(curRow && !curLocked && curRow.asset?.kind === 'video' && (curRow.asset.duration - (curRow.clip.end - curRow.clip.start)) > 0.05);
 
   const splitBtn = h('button', {
     type: 'button',
@@ -489,18 +499,26 @@ export function createStudioTimeline({
     onclick: () => onSplit?.(curTime)
   }, icon('scissors'), h('span', { text: msg('分割') }));
 
-  const moveLeftBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || activeIndex <= 0, title: msg('前移片段'), onclick: () => onMove?.(activeIndex, activeIndex - 1) }, icon('back'));
-  const moveRightBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || activeIndex >= layout.rows.length - 1, title: msg('后移片段'), onclick: () => onMove?.(activeIndex, activeIndex + 1) }, studioIcon('forward'));
-  const copyBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips, title: msg('复制选中片段'), onclick: () => onDuplicate?.(activeIndex) }, studioIcon('copy'));
-  const removeBtn = h('button', { type: 'button', class: 'vs-icon-btn is-danger', disabled: running || !hasClips, title: msg('移出选中片段'), onclick: () => onRemove?.(activeIndex) }, studioIcon('remove'));
+  const slipBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !canSlip, title: msg('滑窗重选：不改时长，在原片内平移取景区间'), onclick: () => onSlip?.(activeIndex) }, h('span', { text: msg('滑窗') }));
+  const retimeBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || lockedV, title: msg('全片等比变速'), onclick: () => onRetime?.() }, h('span', { text: msg('变速') }));
+  const moveLeftBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || curLocked || activeIndex <= 0, title: msg('前移片段'), onclick: () => onMove?.(activeIndex, activeIndex - 1) }, icon('back'));
+  const moveRightBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || curLocked || activeIndex >= layout.rows.length - 1, title: msg('后移片段'), onclick: () => onMove?.(activeIndex, activeIndex + 1) }, studioIcon('forward'));
+  const copyBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || lockedV, title: msg('复制选中片段'), onclick: () => onDuplicate?.(activeIndex) }, studioIcon('copy'));
+  const copyAttrsBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips, title: msg('复制片段属性 (⌘⇧C)'), onclick: () => onCopyAttrs?.(activeIndex) }, h('span', { text: msg('复属性') }));
+  const pasteAttrsBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || curLocked || !hasCopiedAttrs, title: msg('粘贴片段属性 (⌘⇧V)'), onclick: () => onPasteAttrs?.(activeIndex) }, h('span', { text: msg('贴属性') }));
+  const removeBtn = h('button', { type: 'button', class: 'vs-icon-btn is-danger', disabled: running || !hasClips || curLocked, title: msg('移出选中片段'), onclick: () => onRemove?.(activeIndex) }, studioIcon('remove'));
 
   const toolbar = h('div', { class: 'vs-tl-toolbar' },
     h('div', { class: 'vs-tl-tools-left' },
       timecodeEl,
       splitBtn,
+      slipBtn,
+      retimeBtn,
       moveLeftBtn,
       moveRightBtn,
       copyBtn,
+      copyAttrsBtn,
+      pasteAttrsBtn,
       removeBtn
     ),
     h('div', { class: 'vs-tl-tools-right' },
@@ -514,12 +532,16 @@ export function createStudioTimeline({
 
   const lockBtn = h('button', {
     type: 'button',
-    class: 'vs-track-ctrl' + (prefs.lockedV ? ' is-active' : ''),
-    title: prefs.lockedV ? msg('解锁主画面轨') : msg('锁定主画面轨（防误拖）'),
+    class: 'vs-track-ctrl' + (lockedV ? ' is-active' : ''),
+    disabled: running,
+    title: lockedV ? msg('解锁主画面轨（已持久化保护，Agent 不可改）') : msg('锁定主画面轨（持久化保护，防误拖与 Agent 改写）'),
     onclick: () => {
-      prefs.lockedV = !prefs.lockedV;
-      lockBtn.classList.toggle('is-active', prefs.lockedV);
-      paint();
+      if (onToggleTrackLock) onToggleTrackLock(!lockedV);
+      else {
+        prefs.lockedV = !prefs.lockedV;
+        lockBtn.classList.toggle('is-active', prefs.lockedV);
+        paint();
+      }
     }
   }, icon('lock'));
 
@@ -589,14 +611,20 @@ export function createStudioTimeline({
 
   function updateSplitButton() {
     const row = layout.rows[activeIndex];
-    splitBtn.disabled = running || !row || row.asset?.kind !== 'video' || !(curTime > row.from + 0.05 && curTime < row.to - 0.05);
+    const rowLocked = Boolean(lockedV || row?.clip?.locked);
+    splitBtn.disabled = running || !row || rowLocked || row.asset?.kind !== 'video' || !(curTime > row.from + 0.05 && curTime < row.to - 0.05);
   }
 
   function syncActiveControls() {
-    moveLeftBtn.disabled = running || !hasClips || activeIndex <= 0;
-    moveRightBtn.disabled = running || !hasClips || activeIndex >= layout.rows.length - 1;
-    copyBtn.disabled = running || !hasClips;
-    removeBtn.disabled = running || !hasClips;
+    const row = layout.rows[activeIndex];
+    const rowLocked = Boolean(lockedV || row?.clip?.locked);
+    slipBtn.disabled = running || !row || rowLocked || row.asset?.kind !== 'video' || !((row.asset.duration - (row.clip.end - row.clip.start)) > 0.05);
+    moveLeftBtn.disabled = running || !hasClips || rowLocked || activeIndex <= 0;
+    moveRightBtn.disabled = running || !hasClips || rowLocked || activeIndex >= layout.rows.length - 1;
+    copyBtn.disabled = running || !hasClips || lockedV;
+    copyAttrsBtn.disabled = running || !hasClips;
+    pasteAttrsBtn.disabled = running || !hasClips || rowLocked || !hasCopiedAttrs;
+    removeBtn.disabled = running || !hasClips || rowLocked;
     updateSplitButton();
   }
 
@@ -712,6 +740,7 @@ export function createStudioTimeline({
         const tags = [
           `${(to - from).toFixed(1)}s`,
           row.clip.speed !== 1 ? `${row.clip.speed}x` : '',
+          row.clip.locked ? msg('已锁') : '',
           isMotion ? 'HTML' : '',
           bgAsset ? `fx · ${bgAsset.name}` : (row.clip.fx ? 'fx' : ''),
           row.clip.picture ? 'PIP' : ''
@@ -719,14 +748,18 @@ export function createStudioTimeline({
         ctx.fillText(tags, x + 8, V_Y + V_H - 5, Math.max(10, w - 16));
         ctx.restore();
 
-        // Clip border
-        ctx.strokeStyle = isSel ? activeCol : (dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.18)');
-        ctx.lineWidth = isSel ? 2 : 1;
+        // Clip border (amber dashed indicator if clip is locked)
+        const isLockedClip = Boolean(lockedV || row.clip.locked);
+        ctx.save();
+        ctx.strokeStyle = isSel ? activeCol : (row.clip.locked ? '#f59e0b' : (dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.18)'));
+        ctx.lineWidth = isSel ? 2 : (row.clip.locked ? 1.5 : 1);
+        if (row.clip.locked && !isSel) ctx.setLineDash([4, 3]);
         roundRect(ctx, x + 0.5, V_Y + 2.5, w - 1, V_H - 5, 6);
         ctx.stroke();
+        ctx.restore();
 
-        // Trim handles on selected clip
-        if (isSel && !prefs.lockedV && !running) {
+        // Trim handles on selected unlocked clip
+        if (isSel && !isLockedClip && !running) {
           ctx.fillStyle = activeCol;
           if (row.asset?.kind === 'video') {
             roundRect(ctx, x, V_Y + 2, 6, V_H - 4, 3); ctx.fill();
@@ -788,6 +821,17 @@ export function createStudioTimeline({
       ctx.fillText(msg`字幕 · ${subAsset.name} (${subAsset.count ?? 0} 条)`, tx + 8, T_Y + T_H / 2, Math.max(20, tw - 16));
     }
 
+    // Open point-and-say note markers on the ruler
+    for (const note of state.notes ?? []) {
+      if (note.resolved) continue;
+      const nx = timeToX(note.time, pxPerSec);
+      if (nx < 0 || nx > cssW) continue;
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(nx, RULER_H - 5, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Playhead (OpenMotion green vertical line + triangle cap)
     const px = timeToX(curTime, pxPerSec);
     if (px >= 0 && px <= cssW) {
@@ -820,7 +864,7 @@ export function createStudioTimeline({
         const rw = Math.max(18, row.duration * pxPerSec - 2);
         if (x >= rx && x <= rx + rw) {
           const edge = 9;
-          if (!prefs.lockedV && !running && !dimSelection && row.index === activeIndex) {
+          if (!lockedV && !row.clip.locked && !running && !dimSelection && row.index === activeIndex) {
             if (row.asset?.kind === 'video' && x - rx <= edge) return { zone: 'trim-left', row, x, y, t };
             if (rx + rw - x <= edge) return { zone: 'trim-right', row, x, y, t };
           }
@@ -863,7 +907,7 @@ export function createStudioTimeline({
         updateSplitButton();
         onSeek?.(curTime);
       }
-      if (!prefs.lockedV && !running) {
+      if (!lockedV && !hit.row.clip.locked && !running) {
         drag = { kind: 'maybe-move', index: hit.row.index, startX: hit.x, targetIndex: hit.row.index };
       }
       paint();
