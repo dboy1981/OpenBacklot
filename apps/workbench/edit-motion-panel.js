@@ -1,7 +1,7 @@
 import { msg } from './i18n.js';
 // Pure-edit Packaging, Web Motion & Blueprint visual studio panel.
 // Zero inline style attributes (strict CSP compliant) and reuses shared caption-motion.js painter for 1:1 live preview.
-import { h, toast, showError, confirmDialog, formDialog } from './dom.js';
+import { h, api, toast, showError, confirmDialog, formDialog } from './dom.js';
 import { estimateWordsFromCues, markEmphasisWords, paintCaptionOverlay } from './caption-motion.js';
 
 const PRESET_OPTIONS = [
@@ -190,12 +190,16 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
     const imgAssets = assets.filter(a => a.kind === 'image');
     const isUpdate = Boolean(existing);
     const spec = existing?.spec ?? {};
+    const packData = await api('/library/packs').catch(() => ({ motionTemplates: [] }));
+    const packOptions = (packData.motionTemplates ?? []).map(t => [t.ref, msg`资源包：${t.name}（${t.ref}）`]);
+    const templateOptions = [...MOTION_TEMPLATE_OPTIONS, ...packOptions];
+    const currentTemplate = spec.packTemplate ?? spec.template ?? (presetPlacement === 'overlay' ? 'lower_third_callout' : 'kinetic_title');
     const fields = [
       ...(!isUpdate ? [{
         name: 'placement', label: msg('添加方式'), type: 'select', value: presetPlacement,
         options: [['clip', msg('独立动效片段（插入时间线）')], ['overlay', msg('透明动效叠层（叠在当前视频上）')]]
       }] : []),
-      { name: 'template', label: msg('动效模板'), type: 'select', value: spec.template ?? (presetPlacement === 'overlay' ? 'lower_third_callout' : 'kinetic_title'), options: MOTION_TEMPLATE_OPTIONS },
+      { name: 'template', label: msg('动效模板'), type: 'select', value: currentTemplate, options: templateOptions },
       { name: 'theme', label: msg('视觉主题'), type: 'select', value: spec.theme ?? 'midnight', options: THEME_OPTIONS },
       { name: 'title', label: msg('主标题'), value: spec.title ?? msg('核心亮点'), placeholder: msg('标题文案 / 手机联系人') },
       { name: 'subtitle', label: msg('副标题（可选）'), value: spec.subtitle ?? '', placeholder: msg('副标题或补充信息') },
