@@ -10,7 +10,7 @@ import { assetLibraryPanel } from './edit-asset-library.js';
 import { lyricStyles } from './lyric-motion.js';
 import { repairPanel, batchPanel } from './edit-repair.js';
 import { motionTemplateNames, openMotionComposer } from './motion-composer.js';
-import { scriptPanel } from './edit-script.js';
+import { scriptPanel, narrationPanel } from './edit-script.js';
 import { createStudioTimeline, buildClipLayout, findClipForAsset, formatClock, studioPanes, studioIcon } from './studio-timeline.js';
 import { formatNoteReference, copyClipAttrs, openSlipDialog, openRetimeDialog, openPasteAttrsDialog } from './edit-tools.js';
 import { createLayeredStage } from './stage-layers.js';
@@ -212,6 +212,7 @@ export async function editProject(project) {
     ...(template === 'ecommerce' ? { adTemplate: 'ecommerce_seed', adPlatform: 'douyin' } : {})
   };
   const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, libraryUi = {};
+  const narrationUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
   let leftTab = (specialty === 'mv' || specialty === 'ad')
@@ -332,11 +333,29 @@ export async function editProject(project) {
     }
   });
 
+  function openNarration() {
+    panes.reveal('left');
+    leftTab = 'captions';
+    narrationUi.open = true;
+    draw();
+    const summary = root.querySelector('.ed-narration > summary');
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function narrationReady() {
+    Object.assign(narrationUi, { open: true, replace: false, draft: null });
+    previewMode = 'timeline';
+    selected = null;
+    toast(msg('旁白已生成，请试播核对混音。'));
+  }
+
   const refresh = () => perform(async () => {
     const was = state.job;
     state = await api(route);
     if (was?.state === 'running' && state.job?.state === 'done') {
-      if (state.job.kind === 'transcribe') { leftTab = 'captions'; toast(msg('原声转写完成，可在文稿中删句')); }
+      if (state.job.kind === 'narration') narrationReady();
+      else if (state.job.kind === 'transcribe') { leftTab = 'captions'; toast(msg('原声转写完成，可在文稿中删句')); }
       else if (state.job.kind === 'lyric_align') { leftTab = 'ai'; toast(msg('歌词对齐完成，请核对再导出')); }
       else if (state.job.kind === 'batch_qc') { leftTab = 'ai'; toast(msg('批量检查完成')); }
       else if (state.job.results?.length) {
@@ -373,6 +392,7 @@ export async function editProject(project) {
   function draw() {
     clearTimeout(timer);
     stopPlayback();
+    root.querySelector('.ed-narration audio')?.pause();
     document.querySelectorAll('.vs-add-menu').forEach(el => el.remove());
     const prevLeftScroll = root.querySelector('.vs-left-pane .vs-pane-scroll')?.scrollTop ?? 0;
     const prevRightScroll = root.querySelector('.vs-right-pane .vs-pane-scroll')?.scrollTop ?? 0;
@@ -621,7 +641,26 @@ export async function editProject(project) {
     const previewFrame = h('div', { class: 'vs-preview-frame' });
     const stageVideo = h('video', { playsInline: true, preload: 'auto' });
     const stageImg = h('img', { alt: msg('预览画面'), hidden: true });
-    const stageAudio = h('audio', { preload: 'metadata', hidden: true });
+    const narration = plan.narration?.enabled !== false && plan.narration?.volume > 0 ? plan.narration : null;
+    const voiceAudio = narration ? h('audio', { class: 'vs-narration-monitor', preload: 'metadata', hidden: true }) : null;
+    // Native media volume tops out at one. Scale both sides of the monitor
+    // mix together so a boosted voice keeps its balance against the bed.
+    const monitorScale = 1 / Math.max(1, narration?.volume ?? 1);
+    const voiceWindows = [];
+    for (const { start, end } of narration?.cues ?? []) {
+      if (voiceWindows.length && start - voiceWindows.at(-1).end <= 0.18) voiceWindows.at(-1).end = end;
+      else voiceWindows.push({ start, end });
+    }
+    const bedGain = t => {
+      if (!narration?.duckDb) return monitorScale;
+      let phase = 1;
+      for (const { start, end } of voiceWindows) {
+        if (start > t + 0.08) break;
+        phase = Math.min(phase, Math.max(0, (start - t) / 0.08, (t - end) / 0.24));
+      }
+      const low = 10 ** (-narration.duckDb / 20);
+      return monitorScale * (low + (1 - low) * (0.5 - 0.5 * Math.cos(Math.PI * phase)));
+    };
     const bgmAudio = h('audio', { preload: 'metadata', hidden: true });
     const overlayTitle = h('span', { class: 'vs-stage-badge' });
 
@@ -661,6 +700,21 @@ export async function editProject(project) {
       currentTimeline?.setPlayhead?.(playhead, { follow: playing || forceSeek });
       overlayTitle.textContent = `${row.index + 1}/${layout.rows.length} · ${row.asset.name}`;
       const localOffset = row.clip.start + (playhead - row.from) * (row.clip.speed || 1);
+      const bed = bedGain(playhead);
+      if (voiceAudio) {
+        // The WAV includes all silent gaps and follows output time, not the
+        // source clip's in-point or speed. Never loop a shorter voice stem.
+        voiceAudio.volume = Math.min(1, narration.volume * monitorScale);
+        voiceAudio.playbackRate = playbackRate;
+        const ended = Number.isFinite(voiceAudio.duration) && playhead >= voiceAudio.duration;
+        if (ended) voiceAudio.pause();
+        else {
+          if (forceSeek || (voiceAudio.readyState && !voiceAudio.seeking && Math.abs(voiceAudio.currentTime - playhead) > 0.12)) {
+            voiceAudio.currentTime = playhead;
+          }
+          if (playing && voiceAudio.paused && !voiceAudio.error) voiceAudio.play().catch(() => {});
+        }
+      }
 
       if (row.asset.kind === 'video') {
         stageImg.hidden = true;
@@ -678,12 +732,12 @@ export async function editProject(project) {
           stageVideo.onloadedmetadata = () => {
             seekStage();
             stageVideo.playbackRate = (row.clip.speed || 1) * playbackRate;
-            stageVideo.volume = Math.max(0, Math.min(1, row.clip.volume ?? 1));
-            if (playing) stageVideo.play().catch(() => {});
+            stageVideo.volume = Math.max(0, Math.min(1, (row.clip.volume ?? 1) * bedGain(playhead)));
+            if (playing && stageVideo.isConnected && !stageVideo.hidden) stageVideo.play().catch(() => {});
           };
         } else {
           stageVideo.playbackRate = (row.clip.speed || 1) * playbackRate;
-          stageVideo.volume = Math.max(0, Math.min(1, row.clip.volume ?? 1));
+          stageVideo.volume = Math.max(0, Math.min(1, (row.clip.volume ?? 1) * bed));
           if (stageVideo.readyState >= 1 && (forceSeek || Math.abs(stageVideo.currentTime - localOffset) > 0.25)) {
             seekStage();
           }
@@ -706,7 +760,7 @@ export async function editProject(project) {
           bgmAudio.dataset.key = plan.music;
           bgmAudio.src = musicUrl;
         }
-        bgmAudio.volume = Math.max(0, Math.min(1, plan.volume ?? 0.18));
+        bgmAudio.volume = Math.max(0, Math.min(1, (plan.volume ?? 0.18) * bed));
         bgmAudio.playbackRate = playbackRate;
         const mTarget = (plan.musicStart || 0) + playhead;
         if (forceSeek && bgmAudio.readyState >= 1 && Number.isFinite(bgmAudio.duration) && bgmAudio.duration > 0) {
@@ -749,6 +803,7 @@ export async function editProject(project) {
     }
 
     function togglePlay() {
+      root.querySelector('.ed-narration audio')?.pause();
       if (previewMode === 'item') {
         const el = previewFrame.querySelector('video, audio');
         if (!el) return;
@@ -884,7 +939,11 @@ export async function editProject(project) {
       }
     } else if (layout.rows.length) {
       ensureCuesLoaded();
-      previewFrame.append(stageAudio, bgmAudio, overlayTitle);
+      if (voiceAudio) {
+        voiceAudio.src = url(narration.assetId);
+        previewFrame.append(voiceAudio);
+      }
+      previewFrame.append(bgmAudio, overlayTitle);
       layerBar = h('div', { class: 'vs-layer-bar', role: 'toolbar', 'aria-label': msg('当前画面图层') });
       const renderLayerBar = layers => {
         layerBar.replaceChildren(h('span', { class: 'vs-layer-bar-label', text: msg('图层') }));
@@ -1307,6 +1366,19 @@ export async function editProject(project) {
         })) : h('div', { class: 'vs-pane-empty muted small', text: msg('添加过的动效会保存在这里，点 ＋ 可以再次使用。') })
       );
     } else if (leftTab === 'captions') {
+      const narration = narrationPanel({
+        state, ui: narrationUi, url, pause: pauseMonitor, render: exportCut,
+        change: args => perform(async () => {
+          state = await send('narration', args);
+          if (args.action === 'generate') {
+            if (state.job?.state === 'done') narrationReady();
+          } else {
+            if (args.action === 'remove') Object.assign(narrationUi, { draft: null, replace: false });
+            previewMode = 'timeline';
+            selected = null;
+          }
+        })
+      });
       const script = scriptPanel({
         pause: pauseMonitor,
         state, url, send, open: scriptOpen, onToggle: v => { scriptOpen = v; },
@@ -1388,7 +1460,7 @@ export async function editProject(project) {
         results
       );
       finder.ontoggle = () => { findOpen = finder.open; };
-      leftBody.append(script, finder);
+      leftBody.append(narration, script, finder);
     } else if (leftTab === 'ai') {
       const lyrics = lyricsPanel({
         state, send, url, button, choose, wrap, running, ui: lyricUi,
@@ -1778,6 +1850,7 @@ export async function editProject(project) {
           button(msg('全片等比变速'), openRetime, running || Boolean(plan.lockedTrack), 'small'),
           button(msg('一键校准人声响度'), runLoudnessCalibrate, running || Boolean(plan.lockedTrack), 'small')
         ) : null,
+        button(plan.narration ? msg('管理旁白') : msg('添加旁白'), openNarration, false, 'small'),
         wrap(msg('背景音乐'), selectAsset('audio', 'music', msg('无配乐'))),
         plan.music ? wrap(msg('音乐音量 · ') + Math.round(plan.volume * 100) + '%', h('input', {
           type: 'range', min: 0, max: 100, value: Math.round(plan.volume * 100),
@@ -1945,6 +2018,7 @@ export async function editProject(project) {
       running,
       dimSelection: Boolean(previewMode === 'item' && src && src.kind !== 'output' && !itemClipMatch),
       trackPrefs,
+      onNarration: openNarration,
       onSelectClip: (idx, atTime) => {
         active = idx;
         selected = null;

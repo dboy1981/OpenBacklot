@@ -53,9 +53,12 @@ import {STINGER_KINDS,BGM_TONE_KEYS,resolveProjectSampleDir} from '../../package
 import {renderWebMotion,WEB_MOTION_TEMPLATES,WEB_MOTION_THEMES} from '../../packages/media/web-motion.js';
 import {normalizeCaptionStyle,normalizeCallouts,estimateWordsFromCues,markEmphasisWords} from '../../packages/media/caption-motion.js';
 import {applyCaptionOverlayToVideo} from '../../packages/media/overlay-render.js';
-import {normalizeMotionOverlays,applyMotionOverlaysToVideo,runEditMotion} from './edit-motion.js';
+import {normalizeMotionOverlays,applyMotionOverlaysToVideo,runEditMotion,sequenceDurations} from './edit-motion.js';
 import {musicReport,musicMeasure} from './edit-music.js';
 import {keyReport} from './edit-key.js';
+import {mixNarration} from '../../packages/media/narration.js';
+import {renderLocalScore} from '../../packages/media/local-score.js';
+import {normalizeNarration,prepareNarration,changeNarration,createNarration,narrationBrief} from './edit-narration.js';
 import {buildBundle} from './edit-bundle.js';
 
 const need=(ok,msg,code='INVALID')=>{if(!ok)throw new ProjectError(code,msg)};
@@ -182,8 +185,10 @@ function validate(plan,assets){
     motionOverlays=plan.motionOverlays?normalizeMotionOverlays(plan.motionOverlays):[];
     layers=plan.layers?normalizeLayers(plan.layers,assets):[];
   }catch(e){throw new ProjectError('INVALID',e.message)}
+  const narration=normalizeNarration(plan.narration,assets);
+  need(!narration?.enabled||narration.volume===0||!volume||music!==narration.assetId,'旁白已在独立音轨上，请勿将同一份录音再设为背景音乐');
   const speedSaved=Math.abs(musicSpeed-1)>=.001?round(musicSpeed):0;
-  return {clips:syncClips(clips,subtitleMode),...(plan.lockedTrack&&{lockedTrack:true}),...(grade!=='none'&&{grade}),...(lut&&{lut}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),...(speedSaved&&{musicSpeed:speedSaved}),...(musicTone!=='none'&&{musicTone}),...(sfxCues.length&&{sfxCues}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays}),...(layers.length&&{layers})};
+  return {clips:syncClips(clips,subtitleMode),...(narration&&{narration}),...(plan.lockedTrack&&{lockedTrack:true}),...(grade!=='none'&&{grade}),...(lut&&{lut}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),...(speedSaved&&{musicSpeed:speedSaved}),...(musicTone!=='none'&&{musicTone}),...(sfxCues.length&&{sfxCues}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays}),...(layers.length&&{layers})};
 }
 const seconds=plan=>round(clipTimes(plan.clips).at(-1)?.to??0);
 function commit(p,s,plan,travel=false){
@@ -199,7 +204,7 @@ function commit(p,s,plan,travel=false){
   persist(p,s);
   if(stale)removePictureFiles(folder(p,'试剪'),stale.files);
 }
-async function ingest(p,s,name,stream){
+async function ingest(p,s,name,stream,onDuplicate='skip'){
   const id=randomUUID(), dir=folder(p,'素材'), tmp=path.join(dir,id+'.part');
   const hash=createHash('sha256');
   try {
@@ -207,7 +212,12 @@ async function ingest(p,s,name,stream){
       fs.createWriteStream(tmp,{flags:'wx',mode:0o600}));
     const digest=hash.digest('hex');
     need(!p.media.referenceOwner(digest),REFERENCE_ONLY,'FORBIDDEN');
-    if(s.assets.some(a=>a.digest===digest))return null;
+    const existing=s.assets.find(a=>a.digest===digest);
+    if(existing&&onDuplicate!=='keep'){
+      if(onDuplicate!=='reuse')return null;
+      mediaFile(p,s,existing.id);
+      return existing;
+    }
     const size=fs.statSync(tmp).size;
     need(size>0,'不能导入空文件');
     const entry={id,digest,name:path.basename(name).slice(0,200)};
@@ -380,6 +390,9 @@ async function render(p,s,mode,job,variant=null,home=null){
   const full=validate(variant?.plan??s.plan,s.assets);
   const w=variant?.window;
   const {plan,audio:clock}=w?windowPlan(full,w,x=>validate(x,s.assets)):{plan:full};
+  if(w&&full.narration?.enabled&&full.narration.volume>0){
+    need(Math.abs(seconds(plan)-(w.end-w.start))<=.002,'局部试播改变了转场长度，旁白会错位。请扩大试播范围或试播整片');
+  }
   need(plan.clips.length,'请先添加视频或图片');
   const asset=id=>s.assets.find(a=>a.id===id);
   const file=id=>mediaFile(p,s,id).path;
@@ -451,6 +464,7 @@ async function render(p,s,mode,job,variant=null,home=null){
       fs.writeFileSync(list,parts.join('\n')+'\n');
       await run('ffmpeg',['-v','error','-f','concat','-safe','1','-i',list,'-c','copy','-movflags','+faststart',joined],{signal});
     }
+    const narration=full.narration?.enabled&&full.narration.volume>0?full.narration:null;
     const result=path.join(dir,'done.mp4');
     const timed=full.burnCaptions!==false||full.ducking==='speech'||(full.captionStyle?.preset&&full.captionStyle.preset!=='none')?captions(p,{...s,plan:full}):[];
     const cues=full.burnCaptions===false?[]:!w?timed:timed.filter(q=>q.start<w.end&&q.end>w.start)
@@ -535,10 +549,18 @@ async function render(p,s,mode,job,variant=null,home=null){
         crf:format.crf,preset:format.preset,signal
       });
     }
+    if(narration){
+      need(w||narration.cues.at(-1).end<=totalDur+.002,'时间线已缩短，旁白将被截断。请调整时间窗、重新生成或停用旁白');
+      job.step='混合旁白与背景声';
+      const bed=path.join(dir,'background.mp4');
+      fs.renameSync(result,bed);
+      await mixNarration({input:bed,output:result,voicePath:file(narration.assetId),cues:narration.cues,
+        volume:narration.volume,duckDb:narration.duckDb,offset:w?.start??0,duration:totalDur,signal});
+    }
     const info=await probe(result,{signal});
     need(info.video&&info.audio&&info.duration>0,'输出音视频校验失败');
     const output={id:job.id,kind:'output',ext:'.mp4',mode,revision:s.revision,duration:info.duration,
-      subtitleCount:cues.length,...(activeSfxCues.length&&{sfxCount:activeSfxCues.length}),...(plan.music&&{ducking:plan.volume?ducking:'muted'}),
+      subtitleCount:cues.length,...(narration&&{narrationId:narration.assetId}),...(activeSfxCues.length&&{sfxCount:activeSfxCues.length}),...(plan.music&&{ducking:plan.volume?ducking:'muted'}),
       ...((fitted||full.musicSpeed||full.musicTone)&&{music:{...(fitted?{fit:fitted.fit,start:fitted.start,joins:fitted.joins,...(fitted.notes.length&&{notes:fitted.notes})}:{}),...(full.musicSpeed&&{speed:full.musicSpeed}),...(full.musicTone&&{tone:full.musicTone})}}),
       ...(variant&&{variant:{...(variant.repair&&{repair:variant.repair}),...(variant.directed&&{directed:variant.directed}),...(variant.mv&&{mv:variant.mv}),...(variant.ad&&{ad:variant.ad}),targets:variant.targets,lines:variant.lines,pictures:variant.pictures,...(variant.match&&{match:variant.match}),...(variant.assembly&&{assembly:variant.assembly}),...(variant.polish&&{polish:variant.polish}),...(variant.recut&&{recut:variant.recut}),...(variant.story&&{story:variant.story}),...(variant.intent&&{intent:variant.intent})}}),width:info.video.width,height:info.video.height,file:path.relative(p.root,target)};
     signal.throwIfAborted();
@@ -605,6 +627,7 @@ function editBrief(s,job){
     ...(openNotes.length&&{openNoteCount:openNotes.length,openNotes:openNotes.slice(-5).map(({id,clip,time,endTime,box,layer,text})=>({
       id,...(clip!=null&&{clip}),time,...(endTime!=null&&{endTime}),...(box&&{box}),...(layer&&{layer}),text
     }))}),
+    ...narrationBrief(s.plan.narration,seconds(s.plan)),
     ...(s.plan.subtitle&&{subtitleMode:s.plan.subtitleMode}),
     ...(s.plan.captionStyle&&{captionPreset:s.plan.captionStyle.preset}),
     ...(s.plan.callouts?.length&&{calloutCount:s.plan.callouts.length}),
@@ -997,6 +1020,74 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
             return result??view(s);
           }finally{preparing.delete(projectId)}
         }
+        const sequence=op==='motion'&&spec.action==='sequence';
+        if(op==='narration'||op==='score'||sequence){
+          const segments=sequence?sequenceDurations(spec):null;
+          if(sequence)need(!s.plan.lockedTrack&&segments.length+s.plan.clips.length<=500,'请先解锁主画面轨，并确保总片段数不超过 500');
+          if(op==='narration'&&spec.action!=null&&spec.action!=='generate'){
+            const plan=changeNarration(spec,s.plan);
+            if(JSON.stringify(plan)!==JSON.stringify(s.plan))commit(p,s,plan);
+            return view(s);
+          }
+          const duration=seconds(s.plan);
+          const narration=op==='narration';
+          const request=narration?prepareNarration(spec,s,duration,id=>mediaFile(p,s,id).path):null;
+          const {style='electronic',bpm=120,seed=1}=spec;
+          const marks=spec.cues??clipTimes(s.plan.clips).slice(1).map(c=>c.from);
+          if(op==='score'){
+            need((spec.action??'generate')==='generate'&&number(duration,1,600),'请先添加 1–600 秒的画面，再生成配乐');
+            need(['electronic','funk','lofi','cinematic','suspense'].includes(style)&&number(bpm,50,200)&&Number.isSafeInteger(seed)&&seed>=1,'请检查配乐风格、速度和种子');
+            need(Array.isArray(marks)&&marks.length<=500&&marks.every(x=>number(x,0,duration))&&number(spec.volume??.35,0,1),'请检查配乐打点与音量');
+          }
+          const job={id:randomUUID(),kind:op,revision,state:'running',step:sequence?'准备连续动效':narration?'生成本机旁白':'按时间线生成配乐',controller:new AbortController()};
+          const {signal}=job.controller;
+          const tmp=fs.mkdtempSync(path.join(folder(p),op+'-')),before=s.assets.length;
+          // Two sequences may share every pixel of their opening clip while
+          // having different source code, time offsets and subsequent shots.
+          const store=(file,name)=>ingest(p,s,name,fs.createReadStream(file),sequence?'keep':'reuse');
+          const save=plan=>{
+            signal.throwIfAborted();
+            need(load(p).revision===revision,'剪辑版本已变动，请重新读取后再试','CONFLICT');
+            commit(p,s,plan);
+          };
+          const work=async()=>{
+            if(sequence){
+              const stage={...s,plan:structuredClone(s.plan)};
+              const ids=[];
+              for(const segment of segments){
+                signal.throwIfAborted();
+                job.step='渲染动效 '+(ids.length+1)+' / '+segments.length;
+                const item={...spec,...segment,action:'add',checkSheet:false,to:undefined};
+                if(ids.length){delete item.html;item.basedOnAssetId=ids[0]}
+                const shot=await runEditMotion({p,s:stage,spec:item,signal,folder:part=>folder(p,part),
+                  fileOf:id=>mediaFile(p,s,id),ingestFile:store,commit:plan=>{stage.plan=plan},seconds});
+                ids.push(shot.assetId);
+              }
+              save(stage.plan);
+              job.results=ids;
+              return;
+            }
+            if(narration)return createNarration({request,tmp,signal,store,save:n=>save({...s.plan,narration:n})});
+            const file=path.join(tmp,'score.wav');
+            await renderLocalScore({file,duration,style,bpm,seed,cues:marks,sampleDir:resolveProjectSampleDir(p.root)});
+            signal.throwIfAborted();
+            const audio=await store(file,'本地配乐-'+style+'-'+bpm+'bpm.wav');
+            const {musicFit,musicStart,musicTone,musicSpeed,...plan}=s.plan;
+            save({...plan,music:audio.id,volume:spec.volume??.35});
+            job.results=[audio.id];
+          };
+          jobs.set(projectId,job);pending=true;
+          job.completion=work().then(()=>{
+            job.revision=s.revision;job.state='done';job.step=sequence?'连续动效已入库':narration?'旁白与字幕已入库':'配乐已入库';
+          },error=>{
+            job.state=signal.aborted?'cancelled':'failed';job.error=error.message;job.errorCode=error.code;
+            if(load(p).revision===revision)for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
+          }).finally(()=>{
+            busy.delete(projectId);
+            fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3});
+          });
+          return view(s);
+        }
         if(op==='lyrics'){
           return lyricOperation({s,spec,media:p.media,file:id=>mediaFile(p,s,id).path,dest:folder(p,'导出'),save:()=>persist(p,s),
             start:(kind,work)=>{
@@ -1077,17 +1168,11 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           const motion=await runEditMotion({
             p,s,spec,folder:part=>folder(p,part),
             fileOf:id=>mediaFile(p,s,id),
-            ingestFile:async(filePath,name)=>{
-              const created=await ingest(p,s,name,fs.createReadStream(filePath));
-              if(created)return created;
-              const digest=createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
-              const existing=s.assets.find(a=>a.digest===digest);
-              need(existing,'无法入库代码动效素材');
-              return existing;
-            },
+            ingestFile:(filePath,name)=>ingest(p,s,name,fs.createReadStream(filePath),'keep'),
             commit:plan=>commit(p,s,plan),
             seconds
           });
+          if(spec.action==='frame')return {projectId,mode:'edit',revision,motion};
           return {...view(s),motion};
         }else if(op==='bundle'){
           const bundle=await buildBundle(p,s,spec,{file:id=>mediaFile(p,s,id).path,root:folder(p,'发布包'),
@@ -1185,6 +1270,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           }
           return {...view(s),pauses:summary};
         }else if(op==='import'){
+          need(spec.libraryOnly==null||typeof spec.libraryOnly==='boolean','仅入库选项须为布尔值');
           const sources=upload?[upload.name]:spec.sources;
           need(Array.isArray(sources)&&sources.length>0,'请提供本机素材路径');
           const plan=structuredClone(s.plan),before=s.assets.length;
@@ -1198,7 +1284,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
                 stream=fs.createReadStream(real);
               }
               const a=await ingest(p,s,src,stream);
-              if(!a)continue;
+              if(!a||spec.libraryOnly)continue;
               if(a.kind==='audio') plan.music??=a.id;
               else if(a.kind==='subtitle'){
                 if(!plan.subtitle){plan.subtitle=a.id;plan.subtitleMode='follow'}
@@ -1228,7 +1314,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           const tmpOut=path.join(folder(p,'动效'),randomUUID()+'.mp4');
           try{
             const rendered=await renderWebMotion({
-              spec:{template,theme,title,subtitle,lines,html,duration,aspectRatio,mode:'final',...(spec.engine?{engine:spec.engine}:{}),...(spec.startSeconds?{startSeconds:spec.startSeconds}:{})},
+              spec:{template,theme,title,subtitle,lines,html,duration,aspectRatio,resolution:spec.resolution??'1080p',mode:'final',...(spec.engine?{engine:spec.engine}:{}),...(spec.startSeconds?{startSeconds:spec.startSeconds}:{})},
               output:tmpOut,
               step:'studio_web_motion'
             });

@@ -66,17 +66,19 @@ export function wrapMotionDocument(html, { meta, assets = {}, transparent = fals
 (function(){
   window.__obMeta = ${safeJson(meta)};
   window.__obAssets = ${safeJson(assets)};
-  let __nowMs = 0;
+  const start = window.__obMeta?.startSeconds || 0;
+  let __nowMs = start * 1000;
   try { performance.now = () => __nowMs; } catch {}
-  window.__obStep = function(t) {
+  window.__obStep = async function(t, localTime = t - start) {
     __nowMs = t * 1000;
+    window.__obMeta.localTime = localTime;
     const root = document.documentElement;
     if (root) {
       root.style.setProperty('--ob-t', String(t));
-      root.style.setProperty('--ob-progress', String(window.__obMeta?.duration ? Math.min(1, Math.max(0, t / window.__obMeta.duration)) : 0));
+      root.style.setProperty('--ob-progress', String(window.__obMeta?.duration ? Math.min(1, Math.max(0, localTime / window.__obMeta.duration)) : 0));
     }
     if (typeof window.__obRender === 'function') {
-      window.__obRender(t, window.__obMeta);
+      await window.__obRender(t, window.__obMeta);
       return true;
     }
     if (typeof document.getAnimations === 'function') {

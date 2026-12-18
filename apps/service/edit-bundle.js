@@ -40,8 +40,9 @@ export function chapterText(chapters,duration){
 const folderName=(title,revision)=>(title.normalize('NFKC').replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').replace(/^[.\s]+|[.\s]+$/g,'').slice(0,60)||'发布包')+'-V'+revision;
 
 export async function buildBundle(p,s,spec,{file,root,cues}){
-  const allowed=['op','id','title','description','tags','chapters','coverAt','profile'];
-  need(Object.keys(spec).every(k=>allowed.includes(k)),'发布包只接受 id、title、description、tags、chapters、coverAt、profile');
+  const allowed=['op','id','title','description','tags','chapters','coverAt','profile','includeNarration'];
+  need(Object.keys(spec).every(k=>allowed.includes(k)),'发布包只接受 id、title、description、tags、chapters、coverAt、profile、includeNarration');
+  need(spec.includeNarration==null||typeof spec.includeNarration==='boolean','includeNarration 须为布尔值');
   const {title,description='',tags=[],chapters=[],profile='preview-internal'}=spec;
   need(text(title,100)&&title.trim()&&!/[\r\n]/.test(title),'请填写 1–100 字的单行标题');
   need(text(description,5000),'说明最多 5000 字');
@@ -62,7 +63,9 @@ export async function buildBundle(p,s,spec,{file,root,cues}){
   if(!saved)notes.push('缺少这一版的剪辑记录，发布包里不含字幕文件');
   const srt=captions.length?toSrt(captions):null;
 
-  const name=folderName(title.trim(),output.revision);
+  const voice=spec.includeNarration?saved?.narration:null;
+  if(spec.includeNarration)need(voice?.enabled&&voice.volume>0&&output.narrationId===voice.assetId,'所选成片没有启用旁白，不能从其他修订取用');
+  const name=folderName(title.trim(),output.revision)+(voice?'-含旁白素材':'');
   const dir=path.join(root,name);
   const stat=fs.lstatSync(dir,{throwIfNoEntry:false});
   need(!stat||stat.isDirectory()&&!stat.isSymbolicLink(),'发布包目录已被替换','CONFLICT');
@@ -74,6 +77,16 @@ export async function buildBundle(p,s,spec,{file,root,cues}){
   fs.copyFileSync(source,path.join(dir,NAMES.video),fs.constants.COPYFILE_EXCL);
   files.push(NAMES.video);
   if(srt)write(NAMES.srt,srt);
+  if(voice){
+    for(const [key,name] of [['assetId','旁白.wav'],['subtitleId','旁白.srt']]){
+      const dest=path.join(dir,name);
+      fs.rmSync(dest,{force:true});
+      fs.copyFileSync(file(voice[key]),dest,fs.constants.COPYFILE_EXCL);
+      files.push(name);
+    }
+    fs.rmSync(path.join(dir,'旁白.txt'),{force:true});
+    write('旁白.txt',voice.cues.map(q=>q.text).join('\n')+'\n');
+  }
   if(lines.length)write(NAMES.chapters,lines.join('\n')+'\n');
   const hashtags=tags.map(t=>'#'+t.trim());
   write(NAMES.description,[title.trim(),description.trim(),lines.join('\n'),hashtags.join(' ')].filter(Boolean).join('\n\n')+'\n');

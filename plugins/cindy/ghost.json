@@ -4,7 +4,7 @@
   "id": "openbacklot",
   "name": "OpenBacklot 开放片场",
   "description": "本机短剧工坊：领取工作台发起的任务，读写分镜候选，生成一次性链接在网页工作台审阅与采纳。作品保存在你选择的本地文件夹。",
-  "whenToUse": "用户提到 OpenBacklot、OB、开放片场、短剧工坊，智能歌词卡点、逐词歌词动效、纯剪辑项目、直接剪辑用户提供的本机视频和图片，在聊天中用数字人主播复刻授权音色、同步口型、生成双人问答，精剪口播、删停顿和重录、插入配图，智能剪辑短剧、预览剪辑建议、调整镜头节奏、对白混音、为分镜本地配乐、试听换曲和合成背景音乐，或要领取片场任务、写或修改某集分镜、提交分镜候选、读回已采纳分镜、查看待采纳内容、打开分镜工作台，或查询、修改工作区和单部作品的出图、出片、配音、审片模型与默认外发授权时",
+  "whenToUse": "用户提到 OpenBacklot、OB、开放片场、短剧工坊，宣传片制作、给已有视频加口播或定时旁白、自动避让配乐、1080p 代码动效与封面、智能歌词卡点、逐词歌词动效、纯剪辑项目、直接剪辑用户提供的本机视频和图片，在聊天中用数字人主播复刻授权音色、同步口型、生成双人问答，精剪口播、删停顿和重录、插入配图，智能剪辑短剧、预览剪辑建议、调整镜头节奏、对白混音、为分镜本地配乐、试听换曲和合成背景音乐，或要领取片场任务、写或修改某集分镜、提交分镜候选、读回已采纳分镜、查看待采纳内容、打开分镜工作台，或查询、修改工作区和单部作品的出图、出片、配音、审片模型与默认外发授权时",
   "icon": "assets/icon.png",
   "readme": {
     "en": "README.md",
@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.77",
-  "releaseNotes": "新增工作台 30 天免重复验证会话、本机直开与手机扫码登录；完整支持 Web Motion 逐帧代码动效与镜头叠层；完善控制台多语言与 Agent 接入指南；拆分本集/全剧 Token 预警、自动检出未入账子 Agent 用量并瘦身设定库与历史修订载荷。",
+  "version": "0.40.78",
+  "releaseNotes": "自由剪辑支持独立旁白、按句定时与自动避让，可按剪辑点在本机配乐。1080p 动效支持连续分段渲染和单帧封面。可选的 Kokoro 模型需在本机配置。",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
@@ -1427,7 +1427,7 @@
     },
     {
       "name": "compose_episode",
-      "description": "Compose/verify/export, edit cutPlan, viewer_cut, oral_cut, avatar, score. Interactive editing uses open_workbench.",
+      "description": "Compose/verify/export, edit cutPlan (narration, score, motion/frame), viewer_cut, oral_cut, avatar, score. Interactive editing uses open_workbench.",
       "parameters": {
         "type": "object",
         "properties": {
