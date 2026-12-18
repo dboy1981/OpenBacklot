@@ -6,7 +6,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {ProjectError,REFERENCE_ONLY,parseSlot} from '../../packages/project/index.js';
 import {detectMedia, MEDIA_TYPES} from '../../packages/production/media-format.js';
-import {probe,run,frameAt} from '../../packages/media/tools.js';
+import {probe,run,frameAt,locate} from '../../packages/media/tools.js';
+import {extractFilmstrip} from '../../packages/media/post-repair.js';
 import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
 import {allowedRoots} from './media.js';
 import {startBatch,batchPage,runBatch} from './edit-batch.js';
@@ -444,9 +445,30 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
     return {...state,canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,assets:s.assets.map(({digest,...a})=>a),duration:seconds(s.plan),
       history:s.history.map(h=>h.revision),...(job&&{job:{id:job.id,kind:job.kind,...(job.multiStory&&{multiStory:true}),results:job.results,recommended:job.recommended,reason:job.reason,state:job.state,step:job.step,error:job.error,errorCode:job.errorCode}})};
   };
+  const filmstripTasks=new Map();
   return {
     busy:id=>busy.has(id),close(){for(const j of jobs.values())j.controller.abort()},
     file({projectId,id}){const p=handle(projectId);return mediaFile(p,load(p),id)},
+    async filmstrip({projectId,id,count}){
+      const p=handle(projectId),s=load(p);
+      const asset=s.assets.find(x=>x.id===id);
+      const output=!asset?s.outputs.find(x=>x.id===id):null;
+      need(asset?.kind==='video'||output,'仅视频支持胶片缩略图条');
+      const file=mediaFile(p,s,id);
+      const n=Math.min(40,Math.max(4,Math.round(Number(count)||16)));
+      const key=String(asset?.digest||id).replace(/[^a-zA-Z0-9_-]/g,'').slice(0,24)||'clip';
+      const jpg=path.join(p.root,'.openbacklot/cache/frames',key,`strip-${n}.jpg`);
+      if(!fs.existsSync(jpg)){
+        need(locate().ffmpeg,'本机缺少 FFmpeg，无法生成胶片缩略图条','TOOL_MISSING');
+        let task=filmstripTasks.get(jpg);
+        if(!task){
+          task=extractFilmstrip({input:file.path,output:jpg,count:n}).finally(()=>filmstripTasks.delete(jpg));
+          filmstripTasks.set(jpg,task);
+        }
+        await task;
+      }
+      return {path:jpg,mime:'image/jpeg',size:fs.statSync(jpg).size};
+    },
     read(projectId,brief=false){
       const s=load(handle(projectId));
       return brief&&s.revision?currentBrief(s):view(s);

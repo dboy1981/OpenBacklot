@@ -82,7 +82,8 @@ test('视频 Studio 独立模块静态文件与前端路由/解耦边界', async
 
 test('视频 Studio 支持渲染并插入 HTML 动效片段且支持撤销', async t => {
   if (!locate().ffmpeg || !locate().ffprobe) return t.skip('需要 FFmpeg');
-  const { dir, agent, web } = await boot(t);
+  const { dir, svc, agent, web } = await boot(t);
+  const cookie = (await fetch(svc.mintTicket().url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
   const created = await agent('manage_project', {
     action: 'create',
     mode: 'edit',
@@ -110,6 +111,15 @@ test('视频 Studio 支持渲染并插入 HTML 动效片段且支持撤销', asy
   assert.ok(res.data.created?.webMotion);
   assert.equal(res.data.created.webMotion.template, 'title_card');
   assert.equal(res.data.created.webMotion.title, '第一章 雨夜站台');
+
+  // Verify edit filmstrip.jpg endpoint generates a multi-frame JPEG sprite strip
+  const stripRes = await fetch(`${svc.url}/api/projects/${encodeURIComponent(created.projectId)}/edit/${encodeURIComponent(res.data.created.id)}/filmstrip.jpg?count=8`, {
+    headers: { cookie }
+  });
+  assert.equal(stripRes.status, 200);
+  assert.equal(stripRes.headers.get('content-type'), 'image/jpeg');
+  const stripBuf = Buffer.from(await stripRes.arrayBuffer());
+  assert.ok(stripBuf.length > 500 && stripBuf[0] === 0xff && stripBuf[1] === 0xd8, 'should return valid JPEG filmstrip');
 
   const first = await web(`/projects/${created.projectId}/edit`, {
     revision: 1,

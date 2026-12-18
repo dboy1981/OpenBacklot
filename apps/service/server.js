@@ -554,6 +554,9 @@ export async function startService({
     }
     if(parts[0]==='projects' && parts[2]==='edit'){
       const projectId=parts[1];
+      if(req.method==='GET' && parts.length===5 && parts[4]==='filmstrip.jpg'){
+        return sendFile(req,res,await useCases.editFilmstrip({projectId,id:parts[3],count:url.searchParams.get('count')}));
+      }
       if(req.method==='GET' && parts.length===4)return sendFile(req,res,useCases.editFile({projectId,id:parts[3]}));
       if(req.method==='POST' && parts[3]==='upload' && parts.length===4){
         return send(res,200,await useCases.uploadEdit({projectId,revision:Number(url.searchParams.get('revision')),cutPlan:{op:'import'}},who,
