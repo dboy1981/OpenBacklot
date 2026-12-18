@@ -161,7 +161,6 @@ export function projectGallery(projects, actions) {
     h('h2', { text: msg('开始第一部作品') }), h('p', { text: msg('可以创作短剧、漫剧，或直接新建音乐 MV、买量广告、口播与自由剪辑工程。') }),
     h('a', { class: 'btn', href: '#/studio' }, icon('studio'), msg('打开视频 Studio')));
   const search = h('input', { type: 'search', 'aria-label': msg('筛选作品'), placeholder: msg('搜索片名'), value: query });
-  const count = h('span', { class: 'home-count', 'aria-live': 'polite' });
   const filterDefs = [
     ['all', msg('全部')],
     ['drama', msg('短剧')],
@@ -172,10 +171,15 @@ export function projectGallery(projects, actions) {
     ['edit', msg('自由剪辑')],
     ['fav', msg('已收藏')]
   ];
+  const countEls = new Map();
   const group = h('div', { class: 'project-scope', role: 'group', 'aria-label': msg('筛选范围') },
-    ...filterDefs.map(([key, label]) => h('button', {
-      type: 'button', onclick: () => { activeFilter = key; filter(); }
-    }, label)));
+    ...filterDefs.map(([key, label]) => {
+      const badge = h('span', { class: 'home-count', 'aria-live': key === activeFilter ? 'polite' : 'off', text: '0' });
+      countEls.set(key, badge);
+      return h('button', {
+        type: 'button', onclick: () => { activeFilter = key; filter(); }
+      }, label, badge);
+    }));
   const list = h('div', { class: 'project-grid', 'data-layout': layout },
     projects.map(p => projectCard(p, { ...actions, onFavorite: () => {
       actions.onFavorite();
@@ -190,22 +194,37 @@ export function projectGallery(projects, actions) {
   function filter() {
     query = search.value;
     const term = query.trim().toLocaleLowerCase();
+    const counts = { all: 0, drama: 0, comic: 0, mv: 0, ad: 0, oral: 0, edit: 0, fav: 0 };
     let visible = 0;
     projects.forEach((p, i) => {
+      const matchTerm = p.title.toLocaleLowerCase().includes(term);
       const cat = projectCategory(p);
+      const fav = isFavorite(p.projectId);
+      if (matchTerm) {
+        counts.all++;
+        if (cat in counts) counts[cat]++;
+        if (fav) counts.fav++;
+      }
       const matchTab = activeFilter === 'all'
         ? true
         : activeFilter === 'fav'
-          ? isFavorite(p.projectId)
+          ? fav
           : cat === activeFilter;
-      const show = matchTab && p.title.toLocaleLowerCase().includes(term);
+      const show = matchTab && matchTerm;
       list.children[i].hidden = !show;
       if (show) visible++;
     });
     const activeIdx = Math.max(0, filterDefs.findIndex(([k]) => k === activeFilter));
-    [...group.children].forEach((btn, i) => btn.setAttribute('aria-pressed', String(i === activeIdx)));
-    group.children[activeIdx].append(count);
-    count.textContent = String(visible);
+    [...group.children].forEach((btn, i) => {
+      const isActive = i === activeIdx;
+      btn.setAttribute('aria-pressed', String(isActive));
+      const key = filterDefs[i][0];
+      const badge = countEls.get(key);
+      if (badge) {
+        badge.textContent = String(counts[key] ?? 0);
+        badge.setAttribute('aria-live', isActive ? 'polite' : 'off');
+      }
+    });
     list.hidden = !visible;
     empty.hidden = Boolean(visible);
     emptyText.textContent = !term && activeFilter === 'fav'
