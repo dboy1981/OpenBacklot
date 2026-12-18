@@ -110,6 +110,14 @@ function validate(plan,assets){
     need(number(start,0,86400)&&number(end,start+.04,item.kind==='image'?3600:item.duration)&&
       number(speed,SPEED_MIN,SPEED_MAX)&&number(volume,0,2),'第 '+(i+1)+' 段的入点、出点、速度或音量无效');
     need(c.picture==null||item.kind==='video'&&assets.some(a=>a.kind==='image'&&a.id===c.picture),'画中画必须使用素材库图片和视频片段');
+    let pictureRect=null;
+    if(c.picture&&c.pictureRect!=null){
+      need(typeof c.pictureRect==='object'&&!Array.isArray(c.pictureRect),'第 '+(i+1)+' 段的配图位置须为对象');
+      const {x,y,w,h}=c.pictureRect;
+      need(number(x,0,0.95)&&number(y,0,0.95)&&number(w,0.08,0.95)&&number(h,0.08,0.95)&&x+w<=1.001&&y+h<=1.001,
+        '第 '+(i+1)+' 段的配图区域须在 0–1 画幅内，宽高 0.08–0.95');
+      pictureRect={x:round(x),y:round(y),w:round(Math.min(w,1-x)),h:round(Math.min(h,1-y))};
+    }
     const {fit='pad',focusX=.5,focusY=.5}=c;
     need(['pad','crop','blur'].includes(fit)&&number(focusX,0,1)&&number(focusY,0,1),'第 '+(i+1)+' 段的画面适配或取景位置无效');
     need(c.locked===undefined||typeof c.locked==='boolean','第 '+(i+1)+' 段的锁定标记无效');
@@ -124,7 +132,7 @@ function validate(plan,assets){
       vfx=normalizeClipVfx(c.vfx);
     }catch(e){throw new ProjectError('INVALID','第 '+(i+1)+' 段：'+e.message)}
     const dur=clipOutputDuration({start,end,speed,...(speedCurve&&{speedCurve})});
-    return {id:c.id,start,end,speed,volume,...(speedCurve&&{speedCurve}),...(transitionIn&&{transitionIn}),...(cameraMotion&&{cameraMotion}),...(keyframes&&{keyframes}),...(vfx&&{vfx}),...framing,...(c.locked&&{locked:true}),...normalizeOverrides({...c,start,end,speed},assets),...effectsFor(c,item,assets),...(c.picture&&{picture:c.picture}),...fadeFields(c,item,dur),anchor:c.anchor};
+    return {id:c.id,start,end,speed,volume,...(speedCurve&&{speedCurve}),...(transitionIn&&{transitionIn}),...(cameraMotion&&{cameraMotion}),...(keyframes&&{keyframes}),...(vfx&&{vfx}),...framing,...(c.locked&&{locked:true}),...normalizeOverrides({...c,start,end,speed},assets),...effectsFor(c,item,assets),...(c.picture&&{picture:c.picture,...(pictureRect&&{pictureRect})}),...fadeFields(c,item,dur),anchor:c.anchor};
   });
   const {music=null,subtitle=null,volume=.18,ratio='auto'}=plan;
   need(plan.lockedTrack===undefined||typeof plan.lockedTrack==='boolean','轨道锁定选项无效');
@@ -297,8 +305,17 @@ async function videoInputs(c,baseFilter,width,height,asset,file,signal,key){
   }
   if(c.picture){
     inputs.push('-i',file(c.picture));
-    graph.push('['+index+':v]scale='+Math.floor(width*.36)+':'+Math.floor(height*.35)+
-      ':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[photo];['+label+'][photo]overlay=W-w-W*0.045:H*0.06:repeatlast=1[v]');
+    if(c.pictureRect){
+      const pw=Math.max(2,Math.floor(width*c.pictureRect.w/2)*2);
+      const ph=Math.max(2,Math.floor(height*c.pictureRect.h/2)*2);
+      const px=Math.max(0,Math.min(width-2,Math.round(width*c.pictureRect.x)));
+      const py=Math.max(0,Math.min(height-2,Math.round(height*c.pictureRect.y)));
+      graph.push('['+index+':v]scale='+pw+':'+ph+
+        ':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[photo];['+label+'][photo]overlay='+px+':'+py+':repeatlast=1[v]');
+    }else{
+      graph.push('['+index+':v]scale='+Math.floor(width*.36)+':'+Math.floor(height*.35)+
+        ':force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[photo];['+label+'][photo]overlay=W-w-W*0.045:H*0.06:repeatlast=1[v]');
+    }
     label='v';
   }
   return [...inputs,'-filter_complex',graph.join(';'),'-map','['+label+']'];
@@ -585,8 +602,8 @@ function editBrief(s,job){
     clipCount:s.plan.clips.length,assetCount:s.assets.length,outputCount:s.outputs.length,
     canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,...(s.plan.lockedTrack&&{lockedTrack:true}),
     ...(lockedClipCount&&{lockedClipCount}),
-    ...(openNotes.length&&{openNoteCount:openNotes.length,openNotes:openNotes.slice(-5).map(({id,clip,time,endTime,box,text})=>({
-      id,...(clip!=null&&{clip}),time,...(endTime!=null&&{endTime}),...(box&&{box}),text
+    ...(openNotes.length&&{openNoteCount:openNotes.length,openNotes:openNotes.slice(-5).map(({id,clip,time,endTime,box,layer,text})=>({
+      id,...(clip!=null&&{clip}),time,...(endTime!=null&&{endTime}),...(box&&{box}),...(layer&&{layer}),text
     }))}),
     ...(s.plan.subtitle&&{subtitleMode:s.plan.subtitleMode}),
     ...(s.plan.captionStyle&&{captionPreset:s.plan.captionStyle.preset}),
@@ -991,7 +1008,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
                 job.state='done';job.step=kind==='lyric_align'?'对齐完成':'歌词视频已导出';
               },e=>{
                 job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
-              }).finally(()=>{busy.delete(projectId);fs.rmSync(tmp,{recursive:true,force:true,maxRetries:2})});
+              }).finally(()=>{busy.delete(projectId);try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:80})}catch{const retry=setTimeout(()=>{try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:4,retryDelay:120})}catch{}},300);retry.unref?.();}});
               return view(s);
             }});
         }
@@ -1098,11 +1115,22 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
                 '框选区域坐标须为 0–1 归一化数值');
               box={x:round(x),y:round(y),w:round(Math.min(w,1-x)),h:round(Math.min(h,1-y))};
             }
+            let layer=null;
+            if(spec.layer!=null){
+              need(typeof spec.layer==='object'&&!Array.isArray(spec.layer),'批注图层信息须为对象');
+              const kind=String(spec.layer.kind??'');
+              need(['caption','callout','picture','layer','motion','webMotion','clip','region'].includes(kind),'未知的批注图层类型');
+              const label=spec.layer.label!=null?String(spec.layer.label).trim().slice(0,120):'';
+              const layerId=spec.layer.id!=null?String(spec.layer.id).trim().slice(0,80):'';
+              const layerText=spec.layer.text!=null?String(spec.layer.text).trim().slice(0,160):'';
+              layer={kind,...(layerId&&{id:layerId}),...(label&&{label}),...(layerText&&{text:layerText})};
+            }
             const text=String(spec.text??'').trim().slice(0,500);
             need(text.length>0,'请填写批注内容');
             const note={id:randomUUID().slice(0,12),revision:s.revision,time:round(time),
               ...(endTime!=null&&{endTime:round(endTime)}),...(clip!=null&&{clip}),
               ...(sourceTime!=null&&{sourceTime:round(sourceTime)}),...(box&&{box}),
+              ...(layer&&{layer}),
               text,resolved:false,createdAt:new Date().toISOString()};
             s.notes.push(note);
             persist(p,s);
@@ -1211,7 +1239,17 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
             if(!entry)entry=s.assets.find(a=>a.digest===hash);
             need(entry,'动效渲染完成但导入失败');
             entry.webMotion={template,theme,title,subtitle,duration:rendered.duration,aspectRatio,engine:rendered.engine};
-            if(spec.insert!==false){
+            if(Number.isInteger(spec.replaceClip)){
+              need(!s.plan.lockedTrack,'主画面轨已锁定，请先解锁再替换动效片段','CONFLICT');
+              const rIdx=spec.replaceClip-1;
+              need(rIdx>=0&&rIdx<s.plan.clips.length,'待替换的动效片段序号超出范围');
+              need(!s.plan.clips[rIdx]?.locked,'第 '+spec.replaceClip+' 段已锁定，请先解锁再修改','CONFLICT');
+              const plan=structuredClone(s.plan);
+              const prev=plan.clips[rIdx];
+              plan.clips[rIdx]={...prev,id:entry.id,start:0,end:entry.duration,speed:1};
+              delete plan.clips[rIdx].anchor;
+              commit(p,s,plan);
+            }else if(spec.insert!==false){
               const plan=structuredClone(s.plan);
               const at=Number.isInteger(spec.at)?Math.max(0,Math.min(plan.clips.length,spec.at)):plan.clips.length;
               plan.clips.splice(at,0,{id:entry.id});

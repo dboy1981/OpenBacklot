@@ -140,7 +140,7 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const page = await pageSession(dir, { width: 1280, height: 820 });
   try {
-    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
+    await page.setHtml(`<!doctype html><style>${source('style.css')}\n${source('studio.css')}\nhtml,body,#mount{height:100%;margin:0}#mount{display:flex;flex-direction:column;overflow:hidden}.vs-left-pane .vs-pane-scroll{max-height:180px}</style><div id="mount"></div>`);
     const result = await page.evaluate(`(async () => {
       const assets = [
         { id: 'fg', kind: 'video', name: 'green-roll.webm', duration: 35.8, width: 1920, height: 1080, hasAudio: false },
@@ -225,10 +225,14 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
       await new Promise(r => setTimeout(r, 20));
       const afterScrubChange = snap();
 
-      // Clicking an unplaced asset still opens item preview cleanly
+      // Clicking an unplaced asset still opens item preview cleanly and keeps left scroll position
+      const leftPaneScroll = root.querySelector('.vs-left-pane .vs-pane-scroll');
+      leftPaneScroll.scrollTop = 120;
+      const scrollBefore = leftPaneScroll.scrollTop;
       clickAsset('unused-take.webm');
       await new Promise(r => setTimeout(r, 20));
-      const afterUnused = snap();
+      const leftScrollAfter = root.querySelector('.vs-left-pane .vs-pane-scroll')?.scrollTop ?? 0;
+      const afterUnused = { ...snap(), scrollBefore, leftScrollAfter };
 
       return { unitMatches, initial, afterAurora, afterSunset, afterPrev, duringScrub, afterScrubChange, afterUnused };
     })()`, { awaitPromise: true });
@@ -262,6 +266,7 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
     assert.match(result.afterPrev.inspector, /第 4 段/);
 
     assert.equal(result.duringScrub.timecode, '00:15.00 / 00:34.00');
+    assert.ok(result.afterUnused.scrollBefore > 0 && result.afterUnused.leftScrollAfter === result.afterUnused.scrollBefore, JSON.stringify(result.afterUnused));
     assert.equal(result.duringScrub.moveLeftDisabled, false);
     assert.match(result.afterScrubChange.inspector, /第 3 段/);
     assert.match(result.afterUnused.pill, /unused-take\.webm/);

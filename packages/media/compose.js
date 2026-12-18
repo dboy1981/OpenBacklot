@@ -5,7 +5,7 @@ import { subtitleLayers } from './caption-track.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findChrome } from './headless-page.js';
+import { cleanupTempDir, findChrome } from './headless-page.js';
 import { run, probe, measureLoudnormPass1, MediaError } from './tools.js';
 import { buildAnimaticMotionFilter, classifyAnimaticMove } from './animatic.js';
 import { TRANSITION_TYPES, EXTENDED_COLOR_GRADES } from './effects-library.js';
@@ -1360,8 +1360,8 @@ export async function composeEpisodeMaster({
       singlePassVideo: true
     };
   } finally {
-    fs.rmSync(part, { force: true });
-    fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 3 });
+    try { fs.rmSync(part, { force: true }); } catch {}
+    cleanupTempDir(workDir);
   }
 }
 
@@ -1551,8 +1551,8 @@ export async function postProcessEpisode({
       vignetteApplied: Boolean(vignette),
     };
   } finally {
-    fs.rmSync(part, { force: true });
-    if (workDir) fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 3 });
+    try { fs.rmSync(part, { force: true }); } catch {}
+    cleanupTempDir(workDir);
   }
 }
 

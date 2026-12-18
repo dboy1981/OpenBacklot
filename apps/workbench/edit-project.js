@@ -12,7 +12,9 @@ import { repairPanel, batchPanel } from './edit-repair.js';
 import { motionTemplateNames, openMotionComposer } from './motion-composer.js';
 import { scriptPanel } from './edit-script.js';
 import { createStudioTimeline, buildClipLayout, findClipForAsset, formatClock, studioPanes, studioIcon } from './studio-timeline.js';
-import { formatNoteReference, copyClipAttrs, openSlipDialog, openRetimeDialog, openPasteAttrsDialog, attachPointOverlay } from './edit-tools.js';
+import { formatNoteReference, copyClipAttrs, openSlipDialog, openRetimeDialog, openPasteAttrsDialog } from './edit-tools.js';
+import { createLayeredStage } from './stage-layers.js';
+import { assetUsageSummary, assetAddActions } from './stage-layer-model.js';
 import { h, api, apiRaw, icon, showError, toast, formDialog, confirmDialog } from './dom.js';
 
 const kinds = { video: msg('视频'), image: msg('图片'), audio: msg('音频'), subtitle: msg('字幕') };
@@ -223,14 +225,59 @@ export async function editProject(project) {
   const panes = studioPanes(root, msg('素材栏'));
   let locked = false, timer, rafId = 0, lastTick = 0;
   let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
-  let currentTimeline = null, currentPointOverlay = null;
+  let currentTimeline = null, currentStage = null;
   let copiedAttrs = null, pointMode = false, focusedNoteId = null;
+  let selectedLayerKey = null, selectedLayerObj = null;
+  let drawnLeftTab = leftTab, drawnRightTab = rightTab;
+  const hiddenLayerKinds = new Set();
+  let cachedCuesKey = '', cachedCues = [];
 
   const copyToClipboard = async text => {
     try {
       if (navigator.clipboard?.writeText) { await navigator.clipboard.writeText(text); return true; }
     } catch {}
     return false;
+  };
+
+  const dispatchNoteToAgent = async note => {
+    try {
+      const res = await api('/projects/' + project.projectId + '/director-note', {
+        method: 'POST',
+        body: {
+          note: note.text,
+          clip: note.clip,
+          time: note.time,
+          sourceTime: note.sourceTime,
+          box: note.box,
+          layer: note.layer,
+          noteId: note.id
+        }
+      });
+      if (res?.dispatched) {
+        toast(msg('已保存批注并直接交给当前 Agent 处理'));
+        return true;
+      }
+      const fallback = res?.fallbackCopyText || formatNoteReference(note, project.title);
+      const copied = await copyToClipboard(fallback);
+      toast(copied ? msg('未检测到 Cindy 自动接单，已复制完整指令到剪贴板') : msg('已保存批注，Agent 读取本作品时自动可见'));
+      return false;
+    } catch (e) {
+      const copied = await copyToClipboard(formatNoteReference(note, project.title));
+      toast(copied ? msg('已保存批注并复制到剪贴板，可直接粘贴给 Agent') : (e?.message || msg('已保存批注')));
+      return false;
+    }
+  };
+
+  const ensureCuesLoaded = () => {
+    const key = state.plan.subtitle ? `${state.revision}:${state.plan.subtitle}:${state.plan.subtitleMode ?? 'fixed'}` : '';
+    if (!key) { cachedCuesKey = ''; cachedCues = []; return; }
+    if (key === cachedCuesKey) return;
+    cachedCuesKey = key;
+    send('captions', { offset: 0, count: 120 }).then(res => {
+      if (cachedCuesKey !== key || !root.isConnected) return;
+      cachedCues = Array.isArray(res?.cues) ? res.cues : [];
+      if (currentStage) draw();
+    }).catch(() => {});
   };
 
   const send = (op, extra = {}, mode) => api(route, { method: 'POST', body: { revision: state.revision, cutPlan: { op, ...extra }, mode } });
@@ -326,6 +373,12 @@ export async function editProject(project) {
   function draw() {
     clearTimeout(timer);
     stopPlayback();
+    document.querySelectorAll('.vs-add-menu').forEach(el => el.remove());
+    const prevLeftScroll = root.querySelector('.vs-left-pane .vs-pane-scroll')?.scrollTop ?? 0;
+    const prevRightScroll = root.querySelector('.vs-right-pane .vs-pane-scroll')?.scrollTop ?? 0;
+    const prevCenterScroll = root.querySelector('.vs-center-stage')?.scrollTop ?? 0;
+    const keepLeftScroll = drawnLeftTab === leftTab;
+    const keepRightScroll = drawnRightTab === rightTab;
     currentTimeline?.destroy?.();
     currentTimeline = null;
 
@@ -661,6 +714,7 @@ export async function editProject(project) {
         }
         if (playing && bgmAudio.paused) bgmAudio.play().catch(() => {});
       }
+      currentStage?.sync(playhead, row);
     }
 
     function pauseMonitor() {
@@ -761,7 +815,10 @@ export async function editProject(project) {
     let itemReview = null;
     let repairCompareBar = null;
 
+    let layerBar = null;
     if (previewMode === 'item' && src) {
+      currentStage?.destroy();
+      currentStage = null;
       if (src.kind === 'image') {
         previewFrame.append(h('img', { src: url(src.id), alt: src.name || '' }));
         timeReadout.textContent = msg('图片素材');
@@ -826,7 +883,149 @@ export async function editProject(project) {
         itemReview = reviewPanel(src, previewFrame, choices, send, button);
       }
     } else if (layout.rows.length) {
-      previewFrame.append(stageVideo, stageImg, stageAudio, bgmAudio, overlayTitle);
+      ensureCuesLoaded();
+      previewFrame.append(stageAudio, bgmAudio, overlayTitle);
+      layerBar = h('div', { class: 'vs-layer-bar', role: 'toolbar', 'aria-label': msg('当前画面图层') });
+      const renderLayerBar = layers => {
+        layerBar.replaceChildren(h('span', { class: 'vs-layer-bar-label', text: msg('图层') }));
+        const ordered = [...layers].reverse();
+        for (const l of ordered) {
+          const levelTag = `L${l.level}`;
+          const isSel = l.key === selectedLayerKey;
+          const chip = h('span', {
+            class: 'vs-layer-chip' + (isSel ? ' is-active' : '') + (l.hidden ? ' is-hidden' : ''),
+            title: l.editableText ? msg('单击选中，双击画面原位改字') : l.draggable ? msg('单击选中，在画面直接拖动调整') : l.label,
+            onclick: () => {
+              selectedLayerKey = l.key;
+              selectedLayerObj = l;
+              currentStage?.setSelectedLayerKey(l.key);
+              rightTab = 'clip';
+              draw();
+            }
+          },
+            h('span', { class: 'mono', text: levelTag }),
+            h('span', { text: l.label }),
+            (l.level > 1 || l.level === 0) ? h('button', {
+              type: 'button',
+              class: 'vs-layer-eye',
+              title: l.hidden ? msg('显示该层预览') : msg('隐藏该层预览'),
+              text: l.hidden ? msg('隐') : msg('显'),
+              onclick: e => {
+                e.stopPropagation();
+                if (hiddenLayerKinds.has(l.kind)) hiddenLayerKinds.delete(l.kind);
+                else hiddenLayerKinds.add(l.kind);
+                draw();
+              }
+            }) : null
+          );
+          layerBar.append(chip);
+        }
+      };
+
+      currentStage?.destroy();
+      currentStage = createLayeredStage({
+        frame: previewFrame,
+        stageVideo,
+        stageImg,
+        plan,
+        assets,
+        url,
+        cues: cachedCues,
+        notes: state.notes ?? [],
+        focusedNoteId,
+        selectedLayerKey,
+        hiddenKinds: hiddenLayerKinds,
+        pointMode,
+        running,
+        getPlayhead: () => playhead,
+        getRow: () => rowAtTime(playhead),
+        callbacks: {
+          onPause: pauseMonitor,
+          onLayersChange: layers => {
+            renderLayerBar(layers);
+            if (selectedLayerKey) {
+              const found = layers.find(x => x.key === selectedLayerKey) ?? null;
+              if (found) selectedLayerObj = found;
+            }
+          },
+          onSelectLayer: layer => {
+            const changed = selectedLayerKey !== layer.key;
+            selectedLayerKey = layer.key;
+            selectedLayerObj = layer;
+            if (layer.clipIndex != null && layer.clipIndex !== active) active = layer.clipIndex;
+            if (changed && layer.level > 1) {
+              rightTab = 'clip';
+              draw();
+            }
+          },
+          onFocusNote: note => {
+            focusedNoteId = note.id;
+            rightTab = 'notes';
+            playhead = note.time;
+            if (note.clip != null && note.clip <= plan.clips.length) active = note.clip - 1;
+            pauseMonitor();
+            draw();
+          },
+          onCommitPictureRect: (clipIdx, pictureRect) => patch({ op: 'set', clip: clipIdx + 1, pictureRect }, clipIdx),
+          onCommitLayer: (id, vals) => patch({ op: 'layer_update', id, ...vals }),
+          onCommitCalloutAnchor: (idx, anchor) => {
+            const next = (plan.callouts ?? []).map((c, i) => (i === idx ? { ...c, anchor } : c));
+            patch({ op: 'settings', callouts: next });
+          },
+          onSaveCalloutText: (idx, { title, body }) => {
+            const next = (plan.callouts ?? []).map((c, i) => {
+              if (i !== idx) return c;
+              const copy = { ...c, title };
+              if (body) copy.body = body; else delete copy.body;
+              return copy;
+            });
+            patch({ op: 'settings', callouts: next });
+          },
+          onCommitCaptionPosition: position => {
+            const base = plan.captionStyle && plan.captionStyle.preset !== 'none'
+              ? plan.captionStyle
+              : { preset: 'minimal_bar' };
+            patch({ op: 'settings', captionStyle: { ...base, position } });
+          },
+          onCommitCropFocus: (clipIdx, focusX, focusY) => patch({ op: 'set', clip: clipIdx + 1, focusX, focusY }, clipIdx),
+          onSaveWebMotionText: (clipIdx, wm) => perform(async () => {
+            state = await send('webMotion', {
+              template: wm.template,
+              theme: wm.theme,
+              title: wm.title,
+              subtitle: wm.subtitle,
+              duration: wm.duration,
+              aspectRatio: wm.aspectRatio,
+              replaceClip: clipIdx + 1
+            });
+            toast(msg('已更新 HTML 动效文字并替换原位'));
+          }),
+          onEditCaption: () => {
+            rightTab = 'settings';
+            leftTab = 'captions';
+            draw();
+            toast(msg('已在左侧打开文稿、右侧打开字幕样式，也可直接拖字幕调整高度'));
+          },
+          onSubmitPointNote: async ({ clip, time, sourceTime, box, layer, text, dispatch }) => {
+            await perform(async () => {
+              const res = await send('note', { action: 'add', clip, time, sourceTime, box, layer, text });
+              state = res;
+              focusedNoteId = res.note?.id ?? null;
+              pointMode = false;
+              rightTab = 'notes';
+              if (res.note) {
+                if (dispatch) {
+                  await dispatchNoteToAgent(res.note);
+                } else {
+                  const copied = await copyToClipboard(formatNoteReference(res.note, project.title));
+                  toast(copied ? msg('已保存批注并复制到剪贴板，可直接粘贴给 Agent') : msg('已保存批注，Agent 读取本作品时自动可见'));
+                }
+              }
+            });
+          }
+        }
+      });
+
       scrubRange.oninput = () => {
         stopPlayback();
         bgmAudio.pause();
@@ -837,54 +1036,9 @@ export async function editProject(project) {
         if (!playing && active !== drawnActive) draw();
       };
       syncTimelineMonitor(playhead, { forceSeek: true });
-      currentPointOverlay?.destroy();
-      const highlightNote = (state.notes ?? []).find(x => x.id === focusedNoteId && !x.resolved) ?? null;
-      if (pointMode || highlightNote?.box) {
-        currentPointOverlay = attachPointOverlay({
-          frame: previewFrame,
-          active: pointMode && !running,
-          highlightNote,
-          getContext: () => {
-            const row = rowAtTime(playhead);
-            const sourceTime = row ? Number((row.clip.start + (playhead - row.from) * (row.clip.speed || 1)).toFixed(3)) : null;
-            return { time: Number(playhead.toFixed(3)), clip: row ? row.index + 1 : null, sourceTime };
-          },
-          onCapture: async ctx => {
-            pauseMonitor();
-            const posLabel = [
-              ctx.clip != null ? msg`片段 #${ctx.clip}` : null,
-              `${formatClock(ctx.time)} (${ctx.time}s)`,
-              ctx.box ? msg`区域 x=${Math.round(ctx.box.x * 100)}% y=${Math.round(ctx.box.y * 100)}% w=${Math.round(ctx.box.w * 100)}% h=${Math.round(ctx.box.h * 100)}%` : null
-            ].filter(Boolean).join(' · ');
-            const ans = await formDialog(msg('指着说 · 添加画面批注'), [
-              { type: 'static', text: posLabel },
-              {
-                type: 'textarea', name: 'text', label: msg('告诉 Agent 这里要怎么改'), required: true,
-                placeholder: msg('例如：把右上角多余字样抹掉 / 这里切早半秒 / 压低背景音'),
-                chips: [msg('画面穿帮需修复'), msg('节奏偏慢切紧一点'), msg('字幕位置偏高'), msg('换更有张力的镜头')]
-              }
-            ], msg('保存并复制给 Agent'));
-            if (!ans) return;
-            await perform(async () => {
-              const res = await send('note', {
-                action: 'add', time: ctx.time, clip: ctx.clip, sourceTime: ctx.sourceTime,
-                box: ctx.box, text: ans.text.trim()
-              });
-              state = res;
-              focusedNoteId = res.note?.id ?? null;
-              pointMode = false;
-              rightTab = 'notes';
-              if (res.note) {
-                const copied = await copyToClipboard(formatNoteReference(res.note, project.title));
-                toast(copied ? msg('已保存批注并复制到剪贴板，可直接粘贴给 Agent') : msg('已保存批注，Agent 读取本作品时自动可见'));
-              }
-            });
-          }
-        });
-      } else {
-        currentPointOverlay = null;
-      }
     } else {
+      currentStage?.destroy();
+      currentStage = null;
       previewFrame.append(
         h('div', { class: 'vs-empty-stage' },
           icon('studio'),
@@ -964,6 +1118,7 @@ export async function editProject(project) {
 
     const centerStage = h('section', { class: 'vs-center-stage' },
       previewBar,
+      layerBar,
       previewStatusStrip,
       previewFrame,
       transport,
@@ -990,12 +1145,91 @@ export async function editProject(project) {
     const leftBody = h('div', { class: 'vs-pane-scroll' });
 
     if (leftTab === 'assets') {
+      let openAddMenu = null;
+      const closeAddMenu = () => {
+        if (openAddMenu) {
+          openAddMenu.cleanup();
+          openAddMenu = null;
+        }
+      };
+      const runAddAction = (a, act) => {
+        if (act.kind === 'set_key_bg') {
+          const targetClip = plan.clips[act.clipIndex];
+          const prevKey = targetClip?.fx?.key ?? { color: 'green', similarity: 0.14, blend: 0.08, despill: true };
+          const nextKey = { ...prevKey, background: a.id };
+          delete nextKey.backdrop;
+          const nextFx = { ...(targetClip?.fx ?? {}), key: nextKey };
+          selectedLayerKey = `backdrop:${act.clipIndex}`;
+          patch({
+            op: 'set',
+            clip: act.clipIndex + 1,
+            ...(targetClip?.fit === 'blur' ? { fit: 'pad' } : {}),
+            fx: nextFx
+          }, act.clipIndex);
+        } else if (act.kind === 'add_layer') {
+          patch({
+            op: 'layer_add',
+            layer: { assetId: a.id, start: act.start, end: act.end, x: 0.5, y: 0.5, scale: 0.45 }
+          }, act.clipIndex);
+        } else if (act.kind === 'set_picture') {
+          selectedLayerKey = `picture:${act.clipIndex}`;
+          patch({ op: 'set', clip: act.clipIndex + 1, picture: a.id }, act.clipIndex);
+        } else if (act.kind === 'insert_after') {
+          patch({ op: 'insert', id: a.id, to: act.to }, act.nextActive);
+        } else {
+          patch({ op: 'insert', id: a.id }, act.nextActive ?? n);
+        }
+      };
+      const showAddMenu = (btn, a) => {
+        const actions = assetAddActions({ asset: a, plan, layout, active });
+        if (!actions.length) {
+          toast(msg('主画面轨已锁定，请先解锁再添加素材'));
+          return;
+        }
+        if (actions.length === 1) {
+          runAddAction(a, actions[0]);
+          return;
+        }
+        const same = openAddMenu?.btn === btn;
+        closeAddMenu();
+        if (same) return;
+        const menu = h('div', { class: 'vs-add-menu', role: 'menu' }, actions.map(act =>
+          h('button', {
+            type: 'button',
+            role: 'menuitem',
+            class: 'vs-add-menu-item' + (act.primary ? ' is-primary' : ''),
+            text: act.label,
+            onclick: () => { closeAddMenu(); runAddAction(a, act); }
+          })
+        ));
+        document.body.append(menu);
+        const r = btn.getBoundingClientRect();
+        const mw = menu.offsetWidth || 190;
+        const mh = menu.offsetHeight || 160;
+        const left = Math.max(8, Math.min(window.innerWidth - mw - 8, r.left));
+        const top = (r.bottom + 4 + mh <= window.innerHeight - 8) ? (r.bottom + 4) : Math.max(8, r.top - mh - 4);
+        menu.style.left = `${Math.round(left)}px`;
+        menu.style.top = `${Math.round(top)}px`;
+        const onDocDown = ev => { if (!menu.contains(ev.target) && ev.target !== btn) closeAddMenu(); };
+        const onKey = ev => { if (ev.key === 'Escape') closeAddMenu(); };
+        window.addEventListener('pointerdown', onDocDown, true);
+        window.addEventListener('keydown', onKey, true);
+        openAddMenu = {
+          btn,
+          cleanup: () => {
+            window.removeEventListener('pointerdown', onDocDown, true);
+            window.removeEventListener('keydown', onKey, true);
+            menu.remove();
+          }
+        };
+      };
       leftBody.append(
         h('div', { class: 'vs-pane-actions' },
           h('button', { type: 'button', class: 'small', disabled: running, onclick: () => pick.click() }, icon('upload'), msg('导入素材')),
           h('button', { type: 'button', class: 'small', disabled: running, onclick: createMotionClip }, icon('spark'), msg('添加动效'))
         ),
         assets.length ? h('div', { class: 'vs-asset-list' }, assets.map(a => {
+          const usage = assetUsageSummary(plan, a.id);
           const card = h('div', {
             class: 'vs-asset-card' + (isAssetCardActive(a) ? ' is-active' : '')
           },
@@ -1008,11 +1242,21 @@ export async function editProject(project) {
                   : icon(a.webMotion ? 'code' : a.kind === 'video' ? 'final' : a.kind === 'audio' ? 'music' : 'captions')),
               h('span', { class: 'vs-asset-info' },
                 h('strong', { text: a.name }),
-                h('small', { text: a.duration ? sec(a.duration) + (a.width ? ` · ${a.width}×${a.height}` : '') : msg`${a.count ?? 0} 条字幕` })
+                h('small', { text: a.duration ? sec(a.duration) + (a.width ? ` · ${a.width}×${a.height}` : '') : msg`${a.count ?? 0} 条字幕` }),
+                h('span', { class: 'vs-asset-usage' },
+                  usage.used
+                    ? usage.badges.map(b => h('span', { class: 'vs-usage-pill is-used', text: b }))
+                    : h('span', { class: 'vs-usage-pill', text: msg('未用') })
+                )
               )
             ),
             ['video', 'image'].includes(a.kind)
-              ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('加入时间线'), disabled: running, text: '+', onclick: () => patch({ op: 'insert', id: a.id }, n) })
+              ? h('button', {
+                type: 'button', class: 'vs-icon-btn',
+                title: n ? msg`合并到第 ${active + 1} 段或加入时间线` : msg('加入时间线'),
+                disabled: running, text: '+',
+                onclick: e => showAddMenu(e.currentTarget, a)
+              })
               : (a.kind === 'audio'
                 ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为背景音乐'), disabled: running, text: msg('配乐'), onclick: () => patch({ op: 'settings', music: a.id }) })
                 : h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为字幕轨'), disabled: running, text: msg('选用'), onclick: () => patch({ op: 'settings', subtitle: a.id }) }))
@@ -1245,9 +1489,9 @@ export async function editProject(project) {
           }, !outputs.length || running)
         ),
         picture.panel,
-        lyrics,
-        batch || null
+        lyrics
       );
+      if (batch) leftBody.append(batch);
     }
 
     const leftPane = h('aside', { class: 'vs-left-pane', 'aria-label': msg('素材与动效') }, leftTabBar, leftBody);
@@ -1341,6 +1585,113 @@ export async function editProject(project) {
         }));
         const isVideo = a?.kind === 'video';
         const canSlipClip = Boolean(isVideo && !clipLocked && (a.duration - (clip.end - clip.start)) > 0.05);
+        const selLayer = selectedLayerObj && selectedLayerObj.key === selectedLayerKey && (selectedLayerObj.level > 1 || selectedLayerObj.level === 0) ? selectedLayerObj : null;
+        let selectedLayerCard = null;
+        if (selLayer) {
+          const closeSel = () => { selectedLayerKey = null; selectedLayerObj = null; currentStage?.setSelectedLayerKey(null); draw(); };
+          if (selLayer.kind === 'backdrop' && clip.fx?.key) {
+            const keyCfg = clip.fx.key;
+            const bgCandidates = assets.filter(x => ['video', 'image'].includes(x.kind) && x.id !== clip.id);
+            const updateKey = nextKey => {
+              const nextFx = { ...(clip.fx ?? {}), key: nextKey };
+              patch({ op: 'set', clip: active + 1, fx: nextFx }, active);
+            };
+            selectedLayerCard = h('div', { class: 'vs-selected-layer-card' },
+              h('div', { class: 'vs-selected-layer-head' },
+                h('strong', { text: selLayer.label }),
+                h('button', { type: 'button', class: 'vs-pop-close', text: '×', onclick: closeSel })
+              ),
+              bgCandidates.length ? wrap(msg('替换背景素材'), choose(
+                [['', msg('保持纯色背景')], ...bgCandidates.map(x => [x.id, x.name])],
+                keyCfg.background ?? '',
+                bgId => {
+                  const nextKey = { ...keyCfg };
+                  if (bgId) { nextKey.background = bgId; delete nextKey.backdrop; }
+                  else { delete nextKey.background; nextKey.backdrop = nextKey.backdrop || '#101828'; }
+                  updateKey(nextKey);
+                }
+              )) : null,
+              wrap(msg`抠像容差 · ${Math.round((keyCfg.similarity ?? 0.14) * 100)}%`, h('input', {
+                type: 'range', min: 5, max: 45, value: Math.round((keyCfg.similarity ?? 0.14) * 100), disabled: running || clipLocked,
+                onchange: e => updateKey({ ...keyCfg, similarity: Number(e.target.value) / 100 })
+              })),
+              h('div', { class: 'ed-bar' },
+                button(msg('取消抠像'), () => {
+                  selectedLayerKey = null; selectedLayerObj = null;
+                  const { key: _drop, ...restFx } = clip.fx ?? {};
+                  patch({ op: 'set', clip: active + 1, fx: Object.keys(restFx).length ? restFx : null }, active);
+                }, running || clipLocked, 'small danger')
+              )
+            );
+          } else if (selLayer.kind === 'picture' && clip.picture) {
+            selectedLayerCard = h('div', { class: 'vs-selected-layer-card' },
+              h('div', { class: 'vs-selected-layer-head' },
+                h('strong', { text: selLayer.label }),
+                h('button', { type: 'button', class: 'vs-pop-close', text: '×', onclick: closeSel })
+              ),
+              h('p', { class: 'muted small', text: msg('可在画面直接拖动配图或拖四角缩放，导出位置与预览一致。') }),
+              h('div', { class: 'ed-bar' },
+                clip.pictureRect ? button(msg('重置右上默认'), () => patch({ op: 'set', clip: active + 1, pictureRect: null }, active), running || clipLocked, 'small') : null,
+                button(msg('移除配图'), () => { selectedLayerKey = null; selectedLayerObj = null; patch({ op: 'set', clip: active + 1, picture: null }, active); }, running || clipLocked, 'small danger')
+              )
+            );
+          } else if (selLayer.kind === 'callout' && plan.callouts?.[selLayer.calloutIndex]) {
+            const cIdx = selLayer.calloutIndex;
+            const cItem = plan.callouts[cIdx];
+            const updateCallout = patchObj => {
+              const next = plan.callouts.map((x, i) => (i === cIdx ? { ...x, ...patchObj } : x));
+              patch({ op: 'settings', callouts: next });
+            };
+            selectedLayerCard = h('div', { class: 'vs-selected-layer-card' },
+              h('div', { class: 'vs-selected-layer-head' },
+                h('strong', { text: msg`选中弹卡 · ${cItem.title}` }),
+                h('button', { type: 'button', class: 'vs-pop-close', text: '×', onclick: closeSel })
+              ),
+              wrap(msg('标题'), h('input', { type: 'text', value: cItem.title, disabled: running, onchange: e => e.target.value.trim() && updateCallout({ title: e.target.value.trim() }) })),
+              wrap(msg('位置'), choose([['top_right', msg('右上角')], ['top_left', msg('左上角')], ['lower_third', msg('下三分之一')], ['center_card', msg('画面居中')]], cItem.anchor ?? 'top_right', anchor => updateCallout({ anchor }))),
+              h('div', { class: 'ed-bar' },
+                button(msg('删除弹卡'), () => {
+                  selectedLayerKey = null; selectedLayerObj = null;
+                  const next = plan.callouts.filter((_, i) => i !== cIdx);
+                  patch({ op: 'settings', callouts: next.length ? next : null });
+                }, running, 'small danger')
+              )
+            );
+          } else if (selLayer.kind === 'caption') {
+            selectedLayerCard = h('div', { class: 'vs-selected-layer-card' },
+              h('div', { class: 'vs-selected-layer-head' },
+                h('strong', { text: msg('选中字幕层') }),
+                h('button', { type: 'button', class: 'vs-pop-close', text: '×', onclick: closeSel })
+              ),
+              wrap(msg('垂直位置'), choose([['bottom', msg('画面底部')], ['lower_third', msg('下三分之一')], ['center', msg('画面居中')]], plan.captionStyle?.position ?? 'bottom', position => {
+                const base = plan.captionStyle && plan.captionStyle.preset !== 'none' ? plan.captionStyle : { preset: 'minimal_bar' };
+                patch({ op: 'settings', captionStyle: { ...base, position } });
+              })),
+              h('div', { class: 'ed-bar' },
+                button(msg('查看字幕文稿'), () => { leftTab = 'captions'; draw(); }, false, 'small'),
+                button(msg('更多字幕样式'), () => { rightTab = 'settings'; draw(); }, false, 'small')
+              )
+            );
+          } else if (selLayer.kind === 'layer') {
+            const ld = (plan.layers ?? []).find(x => x.id === selLayer.id);
+            if (ld) {
+              selectedLayerCard = h('div', { class: 'vs-selected-layer-card' },
+                h('div', { class: 'vs-selected-layer-head' },
+                  h('strong', { text: selLayer.label }),
+                  h('button', { type: 'button', class: 'vs-pop-close', text: '×', onclick: closeSel })
+                ),
+                wrap(msg`透明度 · ${Math.round((ld.opacity ?? 1) * 100)}%`, h('input', {
+                  type: 'range', min: 10, max: 100, value: Math.round((ld.opacity ?? 1) * 100), disabled: running,
+                  onchange: e => patch({ op: 'layer_update', id: ld.id, opacity: Number(e.target.value) / 100 })
+                })),
+                h('div', { class: 'ed-bar' },
+                  button(msg('删除叠层'), () => { selectedLayerKey = null; selectedLayerObj = null; patch({ op: 'layer_remove', id: ld.id }); }, running || Boolean(plan.lockedTrack), 'small danger')
+                )
+              );
+            }
+          }
+        }
+        if (selectedLayerCard) rightBody.append(selectedLayerCard);
         rightBody.append(
           h('div', { class: 'vs-insp-head' },
             h('strong', { text: msg`第 ${active + 1} 段 · ${a?.name || ''}` }),
@@ -1545,7 +1896,7 @@ export async function editProject(project) {
           const loc = [
             note.clip != null ? msg`片段 #${note.clip}` : null,
             formatClock(note.time),
-            note.box ? msg`框选 ${Math.round(note.box.w * 100)}%×${Math.round(note.box.h * 100)}%` : null
+            note.layer?.label ? note.layer.label : (note.box ? msg`框选 ${Math.round(note.box.w * 100)}%×${Math.round(note.box.h * 100)}%` : null)
           ].filter(Boolean).join(' · ');
           list.append(h('div', { class: 'vs-version-card vs-note-card' + (note.id === focusedNoteId ? ' is-active' : '') + (note.resolved ? ' is-resolved' : '') },
             h('div', { class: 'vs-version-head' },
@@ -1562,7 +1913,8 @@ export async function editProject(project) {
                 pauseMonitor();
                 draw();
               }, false, 'small'),
-              button(msg('复制给 Agent'), async () => {
+              !note.resolved ? button(msg('发给 Agent'), () => dispatchNoteToAgent(note), false, 'small primary') : null,
+              button(msg('复制'), async () => {
                 const ok = await copyToClipboard(formatNoteReference(note, project.title));
                 toast(ok ? msg('已复制结构化批注，直接粘贴到聊天即可') : msg('浏览器未允许写入剪贴板'));
               }, false, 'small'),
@@ -1635,6 +1987,11 @@ export async function editProject(project) {
     const workspace = h('div', { class: 'vs-workspace' }, leftPane, centerStage, rightPane);
     const dock = h('div', { class: 'vs-timeline-dock' }, currentTimeline.el);
     root.replaceChildren(header, workspace, dock);
+    if (keepLeftScroll && prevLeftScroll > 0) leftBody.scrollTop = prevLeftScroll;
+    if (keepRightScroll && prevRightScroll > 0) rightBody.scrollTop = prevRightScroll;
+    if (prevCenterScroll > 0) centerStage.scrollTop = prevCenterScroll;
+    drawnLeftTab = leftTab;
+    drawnRightTab = rightTab;
 
     if (running) timer = setTimeout(() => { if (root.isConnected) refresh(); }, 1200);
   }
