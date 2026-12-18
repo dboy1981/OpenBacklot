@@ -245,3 +245,67 @@ export function scriptPanel({state,url,send,change,open,onToggle,pause}){
   if(open)load();
   return panel;
 }
+
+// Shared by the specialty tab and the transcript tab. Drafts stay in this Studio.
+export function brandPanel({state,ui,send,perform,onState,captions=false,running}){
+  const plan=state.plan;
+  const box=h('details',{class:'ed-script ed-narration ed-brand',open:ui.open??false},
+    h('summary',{},captions?msg('智能字幕'):msg('品牌宣传片')));
+  box.ontoggle=()=>{ui.open=box.open};
+  const form=h('fieldset',{class:'vs-insp-form narration-editor',disabled:running});
+  box.append(form);
+  const field=(name,el)=>form.appendChild(h('label',{class:'narration-field'},name,el));
+  const inputs={};
+  function control(key,name,initial,options,tag='input'){
+    const el=options?h('select',{},options.map(([value,text])=>h('option',{value,text}))):h(tag,{});
+    el.value=ui[key]??initial;
+    el.oninput=()=>{ui[key]=el.value;ui.receipt=null;preview.replaceChildren();generate.disabled=true};
+    inputs[key]=el;field(name,el);return el;
+  }
+  const preview=h('div',{class:'small muted','aria-live':'polite'});
+  const generate=button(msg('生成宣传片'),async()=>{
+    if(!ui.receipt)return;
+    const replace=Boolean(plan.clips.length||plan.music||plan.subtitle||plan.narration||plan.layers?.length||plan.motionOverlays?.length||plan.sfxCues?.length||plan.callouts?.length);
+    if(replace&&!await confirmDialog(msg('替换当前编排'),msg('保留素材与已导出版本。可撤销本次替换。'),msg('替换当前编排'),{danger:true}))return;
+    await perform(async()=>{
+      const next=await send('promo',{...ui.receipt,action:'generate',replace});
+      ui.receipt=null;onState(next);
+    });
+  },true,'small primary');
+  if(captions){
+    const list=state.assets.filter(a=>a.kind==='subtitle');
+    if(!list.length){form.append(h('p',{text:msg('请先导入 SRT 或生成旁白。')}));return box}
+    const old=plan.captionStyle?.preset?.startsWith('brand_')?plan.captionStyle:{};
+    const source=control('source',msg('字幕来源'),plan.subtitle||plan.narration?.subtitleId||list[0].id,list.map(a=>[a.id,a.name]));
+    const preset=control('preset',msg('字幕样式'),old.preset??'brand_gold',[['brand_gold',msg('墨绿金')],['brand_ice',msg('深蓝青')],['brand_paper',msg('暖白纸')]]);
+    const position=control('position',msg('字幕位置'),old.position??'auto',[['auto',msg('自动避让')],['bottom',msg('底部安全区')],['top',msg('顶部')],['lower_third',msg('下三分之一')]]);
+    const words=control('words',msg('高亮词（留空自动选择）'),old.emphasisWords?.join('，')??'');
+    form.append(button(msg('应用智能字幕'),()=>perform(async()=>{
+      const captionStyle={preset:preset.value,position:position.value,avoid:old.avoid,emphasisWords:words.value.split(/[,，\n]/).map(w=>w.trim()).filter(Boolean)};
+      onState(await send('patch',{changes:[{op:'settings',subtitle:source.value,subtitleMode:source.value===plan.subtitle?plan.subtitleMode??'follow':'fixed',burnCaptions:true,captionStyle}]}));
+    }),false,'small primary'));
+    return box;
+  }
+  const images=state.assets.filter(a=>a.kind==='image');
+  control('brand',msg('品牌名称'),'');
+  control('text',msg('宣传片文案'),'',null,'textarea');
+  control('slogan',msg('品牌标语'),'');
+  control('look',msg('视觉风格'),'jade',[['jade',msg('墨绿金')],['pulse',msg('深蓝青')],['paper',msg('暖白纸')]]);
+  control('ratio',msg('画幅'),'16:9',['16:9','9:16','1:1'].map(k=>[k,k]));
+  control('logo',msg('品牌标志'),'',[['',msg('使用首字')],...images.map(a=>[a.id,a.name])]);
+  control('voice',msg('旁白'),'yes',[['yes',msg('本机配音')],['no',msg('仅字幕和音乐')]]);
+  if(images.length)control('pictures',msg('展示图片'),'all',[['all',msg('按素材顺序')],['none',msg('仅文字')],...images.map(a=>[a.id,a.name])]);
+  form.append(button(msg('预览编排'),async()=>{
+    const {brand,text,slogan,look,ratio,logo,voice,pictures}=inputs;
+    const spec={brand:brand.value,text:text.value,slogan:slogan.value,look:look.value,ratio:ratio.value,
+      ...(logo.value&&{logoId:logo.value}),speak:voice.value==='yes',images:images.filter(a=>a.id!==logo.value&&(pictures.value==='all'||pictures.value===a.id)).slice(0,40).map(a=>a.id)};
+    form.disabled=true;
+    try{
+      const {promo}=await send('promo',{...spec,action:'plan'});
+      preview.replaceChildren(h('strong',{text:seconds(promo.duration)+' · '+promo.music+' · '+promo.bpm+' BPM'}),
+        ...promo.shots.map((s,i)=>h('div',{text:(i+1)+' · '+seconds(s.start)+' – '+seconds(s.end)+'  '+s.title})));
+      ui.receipt=spec;generate.disabled=false;
+    }catch(e){showError(e)}finally{form.disabled=running}
+  }),preview,generate);
+  return box;
+}

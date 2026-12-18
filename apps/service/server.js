@@ -27,6 +27,7 @@ const staticFiles = {
   '/motion-composer.js': ['motion-composer.js', 'text/javascript; charset=utf-8'],
   '/motion-composer.css': ['motion-composer.css', 'text/css; charset=utf-8'],
   '/motion-preview.js': ['motion-preview.js', 'text/javascript; charset=utf-8'],
+  '/packages/media/brand-motion.js': ['../../packages/media/brand-motion.js', 'text/javascript; charset=utf-8'],
   '/packages/media/web-motion-templates.js': ['../../packages/media/web-motion-templates.js', 'text/javascript; charset=utf-8'],
   '/edit-motion-panel.js': ['edit-motion-panel.js', 'text/javascript; charset=utf-8'],
   '/edit-mv-ad.js': ['edit-mv-ad.js', 'text/javascript; charset=utf-8'],
@@ -37,6 +38,8 @@ const staticFiles = {
   '/edit-repair.js': ['edit-repair.js', 'text/javascript; charset=utf-8'],
   '/edit-tools.js': ['edit-tools.js', 'text/javascript; charset=utf-8'],
   '/stage-layer-model.js': ['stage-layer-model.js', 'text/javascript; charset=utf-8'],
+  '/brand-layout.js': ['../../packages/media/brand-layout.js', 'text/javascript; charset=utf-8'],
+  '/motion-monitor.js': ['motion-monitor.js', 'text/javascript; charset=utf-8'],
   '/stage-layers.js': ['stage-layers.js', 'text/javascript; charset=utf-8'],
   '/edit-project.js': ['edit-project.js', 'text/javascript; charset=utf-8'],
   '/studio-timeline.js': ['studio-timeline.js', 'text/javascript; charset=utf-8'],
@@ -563,6 +566,11 @@ export async function startService({
     }
     if(parts[0]==='projects' && parts[2]==='edit'){
       const projectId=parts[1];
+      if(req.method==='GET' && parts.length===5 && parts[4]==='motion.png'){
+        const png=await useCases.editMotionFrames({projectId,id:parts[3],revision:url.searchParams.get('revision'),block:url.searchParams.get('block')});
+        res.writeHead(200,{'content-type':'image/png','content-length':png.length,'cache-control':'private, no-store'});
+        return res.end(png);
+      }
       if(req.method==='GET' && parts.length===5 && parts[4]==='filmstrip.jpg'){
         return sendFile(req,res,await useCases.editFilmstrip({projectId,id:parts[3],count:url.searchParams.get('count')}));
       }

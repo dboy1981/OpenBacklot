@@ -64,23 +64,25 @@ function captionPainter(width,height){
   };
 }
 
-async function renderTrack({cues,width,height,workDir,chrome,signal}){
+async function renderTrack({cues,width,height,workDir,chrome,signal,painter=captionPainter,layout}){
   const page=await canvasSession(workDir,signal,chrome);
   const cache=new Map(),script=['ffconcat version 1.0'];
   try{
-    await page.evaluate('const paint=('+captionPainter.toString()+')('+JSON.stringify(width)+','+JSON.stringify(height)+');true');
+    await page.evaluate('const paint=('+painter.toString()+')('+JSON.stringify(width)+','+JSON.stringify(height)+');true');
     const frames=captionTimeline(cues);
     for(const [i,frame] of frames.entries()){
       signal?.throwIfAborted();
-      if(!cache.has(frame.text)){
-        const png=await page.evaluate('paint('+JSON.stringify(frame.text)+')');
+      const data=layout?layout({text:frame.text,start:frame.at/1000,end:(frames[i+1]?.at??frame.at)/1000}):frame.text;
+      const key=JSON.stringify(data);
+      if(!cache.has(key)){
+        const png=await page.evaluate('paint('+key+')');
         const name='caption-'+cache.size+'.png';
         fs.writeFileSync(path.join(workDir,name),Buffer.from(png,'base64'));
-        cache.set(frame.text,name);
+        cache.set(key,name);
       }
       // Only locally generated basenames enter the concat list. Millisecond
       // time bases prevent drift from rounding every cue to the PNG default.
-      script.push('file '+cache.get(frame.text),'option framerate 1000');
+      script.push('file '+cache.get(key),'option framerate 1000');
       if(frames[i+1])script.push('duration '+((frames[i+1].at-frame.at)/1000).toFixed(3));
     }
   }finally{await page.close()}

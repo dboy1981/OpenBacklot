@@ -2073,6 +2073,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     localScore: input => scores.run(input),
     scoreFile: input => scores.file(input),
     editFile: input=>edits.file(input),
+    editMotionFrames: input=>edits.motionFrames(input),
     editFilmstrip: input=>edits.filmstrip(input),
     uploadEdit: (input,caller,upload)=>edits.edit(input,caller,upload),
     async composeEpisode(input, caller) {
