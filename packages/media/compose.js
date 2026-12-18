@@ -8,6 +8,8 @@ import path from 'node:path';
 import { findChrome } from './headless-page.js';
 import { run, probe, measureLoudnormPass1, MediaError } from './tools.js';
 import { buildAnimaticMotionFilter, classifyAnimaticMove } from './animatic.js';
+import { TRANSITION_TYPES, EXTENDED_COLOR_GRADES } from './effects-library.js';
+import { buildLut3dFilter } from './lut-cube.js';
 import { STINGER_PRESETS, renderStingerWav, bgmToneFilter, bgmSpeedFilter, loadSamplePack } from './sound-bank.js';
 import { iso639_2 } from '../production/delivery-profiles.js';
 
@@ -128,15 +130,10 @@ export function usableSpan(ranges) {
   return { start: Math.round(start * 1000) / 1000, limit: Math.round((end - start) * 1000) / 1000 };
 }
 
-// 电影级统一调色预设（零模型费用，全片压制跨镜色差与 AI 塑料感）。
-export const COLOR_GRADES = Object.freeze({
-  none: '',
-  natural_film: 'eq=contrast=1.06:saturation=0.94:brightness=-0.01,colorbalance=rs=-0.02:bs=0.03:rh=0.02:bh=-0.02',
-  cold_noir: 'eq=contrast=1.12:saturation=0.80:brightness=-0.03,colorbalance=rs=-0.06:gs=-0.02:bs=0.07:rm=-0.02:bm=0.03',
-  warm_cinema: 'eq=contrast=1.07:saturation=0.98:brightness=0.01,colorbalance=rs=0.03:gs=0.01:bs=-0.04:rh=0.05:gh=0.02:bh=-0.04',
-  amber_teal: 'eq=contrast=1.10:saturation=0.95:brightness=-0.01,colorbalance=rs=-0.06:gs=0.02:bs=0.07:rh=0.07:gh=0.02:bh=-0.06',
-  desaturated_realism: 'eq=contrast=1.08:saturation=0.76:brightness=-0.02,colorbalance=rs=-0.01:bs=0.02',
-});
+// 电影级与商业广告统一调色预设（零模型费用，全片压制跨镜色差与 AI 塑料感）。
+export const COLOR_GRADES = Object.freeze(
+  Object.fromEntries(Object.entries(EXTENDED_COLOR_GRADES).map(([k, v]) => [k, v.filter]))
+);
 
 // 零素材合成环境音底（Room Tone）预设：用于兜住镜间外挂配音与原声切换的底噪断崖。
 export const ROOM_TONE_PRESETS = Object.freeze({
@@ -148,7 +145,7 @@ export const ROOM_TONE_PRESETS = Object.freeze({
   city_distant: { color: 'brown', filter: 'lowpass=f=600,highpass=f=50', defaultVolume: 0.06, label: '远处城市底噪' },
 });
 
-export const SCENE_TRANSITIONS = Object.freeze(['none', 'fadeblack', 'dissolve', 'fade', 'wipeleft', 'smoothleft', 'wipeup']);
+export const SCENE_TRANSITIONS = TRANSITION_TYPES;
 
 // Michel Chion 离画声源（Acousmêtre）空间化语音滤镜预设
 export const ACOUSMETRE_FILTERS = Object.freeze({
@@ -1376,7 +1373,7 @@ export async function postProcessEpisode({
   bgm = null, bgmVolume = 0.16, bgmEnvelopes = [], bgmSidechain = true, bgmSpeech = [], bgmWindow = null, bgmFadeIn = null,
   bgmSpeed = 1, bgmTone = 'none', sfxCues = [], sampleDir = null,
   loudnorm = false, burnSrt = null,
-  colorGradePreset = 'none', grainStrength = 0, vignette = false,
+  colorGradePreset = 'none', grainStrength = 0, vignette = false, lutFile = null, lutIntensity = 1.0,
   duration = null, manifestDigest = null, signal, step = 'postprocess', subtitleRenderer = null
 }) {
   const info = await probe(input, { step, signal });
@@ -1394,7 +1391,8 @@ export async function postProcessEpisode({
   const cues = burnSrt && fs.existsSync(burnSrt) ? parseSrtCues(fs.readFileSync(burnSrt, 'utf8')).slice(0, 120) : [];
   const needBurn = cues.length > 0;
   const gradeChain = buildColorGradeChain({ colorGradePreset, grainStrength, vignette });
-  const needGrade = Boolean(gradeChain);
+  const lutChain = lutFile && fs.existsSync(lutFile) ? buildLut3dFilter(lutFile, lutIntensity) : '';
+  const needGrade = Boolean(gradeChain || lutChain);
   // 纯静音轨道（如无声首帧 Animatic 预览）直接进 FFmpeg loudnorm 会产出 NaN 导致 AAC 编码失败，自动跳过响度均衡。
   const applyLoudnorm = Boolean(loudnorm) && (hasBgm || validSfxCues.length > 0 || (Boolean(info.audio) && await hasAudibleAudio(input, { step, signal })));
   if (!hasBgm && !validSfxCues.length && !applyLoudnorm && !needBurn && !needGrade) {
@@ -1427,7 +1425,15 @@ export async function postProcessEpisode({
     let audioMap = '0:a';
 
     if (needGrade) {
-      graph.push(`[0:v]${gradeChain}[vgrade]`);
+      let cur = '0:v';
+      if (gradeChain) {
+        const nextTag = lutChain ? 'vgrade_pre' : 'vgrade';
+        graph.push(`[${cur}]${gradeChain}[${nextTag}]`);
+        cur = nextTag;
+      }
+      if (lutChain) {
+        graph.push(`[${cur}]${lutChain}[vgrade]`);
+      }
       videoMap = '[vgrade]';
     }
 

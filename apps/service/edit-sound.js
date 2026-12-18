@@ -6,6 +6,7 @@ import {measureSource} from './video-tools.js';
 import {paceEvidence} from './edit-beats.js';
 import {run} from '../../packages/media/tools.js';
 import {clipTimes} from './edit-timeline.js';
+import {buildAtempoFilters,SPEED_MIN,SPEED_MAX} from '../../packages/media/speed-ramp.js';
 
 const ms=n=>Math.round(n*1000)/1000;
 const valid=(n,min,max)=>Number.isFinite(n)&&n>=min&&n<=max;
@@ -21,7 +22,7 @@ export function syncClips(clips,mode){
     const {start,end,speed}=clip;
     const a=anchor===undefined?{from:times[i].from,start,end,speed}:anchor;
     requireValid(valid(a.from,0,86400000)&&valid(a.start,0,86400)&&valid(a.end,a.start,86400)&&
-      valid(a.speed,.5,2),'片段的字幕时间映射无效');
+      valid(a.speed,SPEED_MIN,SPEED_MAX),'片段的字幕时间映射无效');
     return {...clip,anchor:{from:a.from,start:a.start,end:a.end,speed:a.speed}};
   });
 }
@@ -69,7 +70,8 @@ export function fadeFields(c,asset,duration){
   return {...(fadeIn&&{fadeIn:ms(fadeIn*scale)}),...(fadeOut&&{fadeOut:ms(fadeOut*scale)})};
 }
 export function audioChain(c,duration,effects=[],window,fromOrigin=false){
-  const filters=['asetpts=PTS-STARTPTS',...effects,...(c.speed===1?[]:['atempo='+c.speed]),'volume='+c.volume];
+  const tempo=c.speed===1?[]:buildAtempoFilters(c.speed);
+  const filters=['asetpts=PTS-STARTPTS',...effects,...tempo,'volume='+c.volume];
   if(fromOrigin)filters.push('atrim=start='+window.offset,'asetpts=PTS-STARTPTS');
   filters.push('apad=whole_dur='+duration,'atrim=duration='+duration);
   if(window?.offset)filters.push('asetpts=PTS+'+window.offset+'/TB');

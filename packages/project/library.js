@@ -10,7 +10,11 @@ export const LIBRARY_CATEGORIES = {
   voice: '音色样本',
   reference: '参考图/视频',
   style: '画风基准',
-  blueprint: '节奏蓝图'
+  blueprint: '节奏蓝图',
+  lut: '3D LUT 滤镜',
+  sticker: '动态贴纸 / 花字',
+  overlay_fx: '光效 / 粒子叠层',
+  fx_preset: '特效风格组合包'
 };
 
 const MEDIA_EXTS = new Map([

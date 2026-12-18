@@ -56,6 +56,8 @@ export const tools = [
       deliveryProfile: id,
       choice: { type: 'string', enum: ['ai', 'own', 'mixed', 'ask'] },
       mode: id,
+      specialty: { type: 'string', enum: ['comic', 'mv', 'ad', 'oral'] },
+      template: { type: 'string', enum: ['ecommerce', 'gaming_montage', 'vlog', 'trailer'] },
       episode,
       includeCatalogs: { type: 'boolean' },
       routing: { type: 'object', description: 'Read routing with includeCatalogs=true. set_routing: {scope:workspace|project, capability:image|video|voice|review|fallback|grantWorkspaceModels, value:route object or null to clear}. Only change grantWorkspaceModels (boolean) on explicit consent. Project scope needs projectId.' },

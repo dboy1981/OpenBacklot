@@ -5,6 +5,8 @@ import { msg } from './i18n.js';
 import { picturePanel } from './edit-picture.js';
 import { lyricsPanel } from './edit-lyrics.js';
 import { motionStudioPanel } from './edit-motion-panel.js';
+import { mvAdStudioPanel } from './edit-mv-ad.js';
+import { assetLibraryPanel } from './edit-asset-library.js';
 import { lyricStyles } from './lyric-motion.js';
 import { repairPanel, batchPanel } from './edit-repair.js';
 import { motionTemplateNames, openMotionComposer } from './motion-composer.js';
@@ -26,6 +28,9 @@ const label = o => o.lyrics
   : o.variant?.recut?.kind === 'hold' ? msg('延长') + o.variant.recut.action + ' · +' + sec(o.variant.recut.extra)
   : o.variant?.recut ? msg('返剪 · 第 ') + o.variant.recut.head + msg(' 版开头接第 ') + o.variant.recut.body + msg(' 版')
   : o.variant?.repair ? msg`第 ${o.variant.repair.clip} 段 · ` + (o.variant.repair.original ? msg('修复前') : msg('修复后')) + ' · V' + o.revision
+  : o.variant?.directed ? msg('AI 导演 · ') + (o.variant.directed.name || o.variant.directed.key) + ' · V' + o.revision
+  : o.variant?.mv ? msg('MV · ') + (o.variant.mv.name || o.variant.mv.key) + ' · V' + o.revision
+  : o.variant?.ad ? msg('买量 · ') + (o.variant.ad.name || o.variant.ad.key) + ' · V' + o.revision
   : o.variant?.story ? (o.variant.story.orders ? orderNames(o.variant.story.orders) : msg('自动粗剪')) + ' · ' + o.variant.story.steps.length + msg(' 段 · V') + o.revision
   : o.variant?.intent ? msg('按意图试剪 · V') + o.revision
   : o.variant?.polish ? styleNames[o.variant.polish.style] + ' · V' + o.revision
@@ -36,6 +41,44 @@ const label = o => o.lyrics
 
 const wrap = (name, el) => h('label', { class: 'ed-field' }, name, el);
 const musicFits = { loop: msg('从入点顺着放'), bars: msg('按小节循环'), ending: msg('原曲结尾落在片尾') };
+const editTransitions = [
+  ['none', msg('无转场')], ['fade', msg('叠化淡入')], ['fadeblack', msg('黑场过渡')], ['fadewhite', msg('闪白过渡')],
+  ['dissolve', msg('颗粒溶化')], ['zoomin', msg('缩放推进')], ['hblur', msg('动感模糊切换')],
+  ['slideleft', msg('向左推入')], ['slideright', msg('向右推入')], ['smoothleft', msg('向左滑动')], ['smoothright', msg('向右滑动')],
+  ['wipeleft', msg('向左擦除')], ['wiperight', msg('向右擦除')], ['wipeup', msg('向上擦除')], ['wipedown', msg('向下擦除')],
+  ['circleopen', msg('圆形展开')], ['circleclose', msg('圆形收拢')], ['radial', msg('旋转扫描')], ['pixelize', msg('像素化过渡')], ['diagtl', msg('斜向切入')]
+];
+const speedCurveOptions = [
+  ['none', msg('常速播放')], ['montage', msg('蒙太奇（快-慢-快）')], ['hero_time', msg('英雄时刻（极速+超级慢放）')],
+  ['bullet', msg('子弹时间')], ['jump_in', msg('冲刺入场')], ['jump_out', msg('加速收尾')],
+  ['flash_in', msg('闪切快进')], ['smooth_slow', msg('丝滑慢放')]
+];
+const cameraMotionOptions = [
+  ['none', msg('无运镜')], ['zoom_in', msg('缓推拉近')], ['zoom_out', msg('缓拉全景')],
+  ['pan_left', msg('向左横移')], ['pan_right', msg('向右横移')], ['punch_in', msg('冲击推近')],
+  ['ken_burns', msg('肯·伯恩斯推摇')], ['handheld_drift', msg('手持呼吸漂移')]
+];
+const vfxOptions = [
+  ['flash_white', msg('闪白冲击')], ['flash_black', msg('黑闪顿挫')], ['shake', msg('画面震动')],
+  ['impact_zoom', msg('冲击弹缩放')], ['glitch', msg('故障撕裂')], ['chromatic', msg('色差脉冲')],
+  ['blur_in', msg('虚焦入场')], ['blur_out', msg('虚焦退场')], ['blur_pulse', msg('动感模糊脉冲')],
+  ['vignette_pulse', msg('暗角聚焦')], ['retro_vhs', msg('复古 VHS 胶片')], ['letterbox', msg('电影宽银幕黑边')],
+  ['strobe', msg('节奏频闪')], ['bw_contrast', msg('高反差黑白')]
+];
+const vfxLabels = Object.fromEntries(vfxOptions);
+const gradeOptions = [
+  ['none', msg('原色')], ['cold_noir', msg('冷调悬疑')], ['natural_film', msg('自然电影')], ['warm_cinema', msg('暖色电影')],
+  ['vivid_ad', msg('高饱和广告')], ['teal_orange', msg('青橙电影大片')], ['cyber_neon', msg('赛博霓虹')],
+  ['vintage_film', msg('复古胶片')], ['high_key', msg('明亮通透')], ['amber_teal', msg('青橙质感')], ['desaturated_realism', msg('低饱和纪实')]
+];
+const blendOptions = [
+  ['normal', msg('正常叠加')], ['screen', msg('滤色（去黑提亮）')], ['multiply', msg('正片叠底')],
+  ['overlay', msg('叠加对比')], ['lighten', msg('变亮')], ['darken', msg('变暗')], ['addition', msg('线性减淡')]
+];
+const maskOptions = [
+  ['none', msg('无蒙版')], ['rect', msg('矩形裁切')], ['circle', msg('圆形蒙版')], ['ellipse', msg('椭圆蒙版')],
+  ['split_left', msg('左半屏分屏')], ['split_right', msg('右半屏分屏')], ['split_top', msg('上半屏分屏')], ['split_bottom', msg('下半屏分屏')]
+];
 
 function choose(items, value, onchange) {
   const node = h('select', { onchange: () => onchange(node.value) }, items.map(([id, text]) => h('option', { value: id, text })));
@@ -158,10 +201,24 @@ export async function editProject(project) {
   let state = await api(route);
   let selected = state.outputs.findLast(o => !o.variant && o.revision === state.revision)?.id ?? null;
   let previewMode = selected ? 'item' : 'timeline';
-  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {};
+  const specialty = ['mv', 'ad', 'oral'].includes(project.specialty) ? project.specialty : null;
+  const template = ['ecommerce', 'gaming_montage', 'vlog', 'trailer'].includes(project.template) ? project.template : null;
+  const specialUi = {
+    mode: (specialty === 'ad' || template === 'ecommerce') ? 'ad' : 'mv',
+    ...(template === 'gaming_montage' ? { mvPreset: 'cyber_edm', mvDensity: 'high' } : {}),
+    ...(template === 'ecommerce' ? { adTemplate: 'ecommerce_seed', adPlatform: 'douyin' } : {})
+  };
+  const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, libraryUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
-  let leftTab = 'assets', rightTab = 'clip';
+  let leftTab = (specialty === 'mv' || specialty === 'ad')
+    ? 'special'
+    : specialty === 'oral'
+      ? 'captions'
+      : template === 'trailer'
+        ? 'ai'
+        : 'assets';
+  let rightTab = 'clip';
   const panes = studioPanes(root, msg('素材栏'));
   let locked = false, timer, rafId = 0, lastTick = 0;
   let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
@@ -285,10 +342,24 @@ export async function editProject(project) {
       text: msg`来自《${state.sourceDrama.title}》第 ${state.sourceDrama.episode} 集 ↗`
     }) : null;
 
+    const badgeText = specialty === 'mv'
+      ? (template === 'gaming_montage' ? msg('🎮 游戏高光 · MV') : msg('🎵 音乐 MV'))
+      : specialty === 'ad'
+        ? (template === 'ecommerce' ? msg('🛍️ 电商种草 · 买量') : msg('🔥 买量广告'))
+        : specialty === 'oral'
+          ? msg('🎙️ 口播精剪')
+          : template === 'vlog'
+            ? msg('✈️ Vlog 胶片')
+            : template === 'trailer'
+              ? msg('🎞️ 预告片剪辑')
+              : null;
+    const specialtyBadge = badgeText ? h('span', { class: 'vs-source-pill', text: badgeText }) : null;
+
     const header = h('header', { class: 'vs-header' },
       h('div', { class: 'vs-header-left' },
         panes.button('left'),
         h('span', { class: 'vs-autosave' }, h('i', { class: 'vs-dot' }), msg`已保存 · V${revision}`),
+        specialtyBadge,
         sourceBadge
       ),
       h('div', { class: 'vs-header-center' },
@@ -836,8 +907,9 @@ export async function editProject(project) {
     const leftTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
       [
         ['assets', msg`素材 ${assets.length}`],
+        ['special', specialty === 'mv' ? msg('MV 专项') : specialty === 'ad' ? msg('买量专项') : msg('专项')],
         ['compositions', msg`动效`],
-        ['captions', msg('文稿')],
+        ['captions', specialty === 'oral' ? msg('口播文稿') : msg('文稿')],
         ['ai', msg('智能')]
       ].map(([id, text]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(leftTab === id),
@@ -880,6 +952,12 @@ export async function editProject(project) {
           return card;
         })) : h('div', { class: 'vs-pane-empty muted small', text: msg('支持拖入 MP4、MOV、WebM、图片、音频和 SRT 字幕。原文件不会被覆盖。') })
       );
+    } else if (leftTab === 'special') {
+      leftBody.append(mvAdStudioPanel({
+        state, send, perform, button, choose, wrap, running, ui: specialUi,
+        onState: next => { state = next; draw(); },
+        onOpenLyrics: () => { leftTab = 'ai'; draw(); }
+      }));
     } else if (leftTab === 'compositions') {
       const motionStudio = motionStudioPanel({
         state, send, patch, perform, button, choose, wrap, running, ui: motionUi,
@@ -890,6 +968,10 @@ export async function editProject(project) {
           button(msg('＋ 添加动效'), createMotionClip, running, 'small primary')
         ),
         h('p', { class: 'muted small', text: msg('选一个模板，改好文字，播放预览后加入时间线。') }),
+        assetLibraryPanel({
+          state, activeClip: active, send, perform, button, choose, wrap, running, ui: libraryUi,
+          onState: next => { state = next; draw(); }
+        }),
         motionStudio,
         motionAssets.length ? h('div', { class: 'vs-asset-list' }, motionAssets.map(a => {
           const card = h('div', {
@@ -1140,7 +1222,28 @@ export async function editProject(project) {
               fit => patch({ op: 'set', clip: active + 1, fit }))),
             clip.fit === 'crop' ? field(msg('左右焦点 0–1'), 'focusX', 0, 1, 0.05) : null,
             clip.fit === 'crop' ? field(msg('上下焦点 0–1'), 'focusY', 0, 1, 0.05) : null,
-            isVideo ? field(msg('播放速度 / 倍'), 'speed', 0.5, 2, 0.1) : null,
+            isVideo ? field(msg('播放速度 / 倍'), 'speed', 0.25, 4, 0.05) : null,
+            isVideo ? wrap(msg('曲线变速'), choose(speedCurveOptions, clip.speedCurve?.preset ?? 'none', v =>
+              patch({ op: 'set', clip: active + 1, speedCurve: v === 'none' ? null : { preset: v } }))) : null,
+            active > 0 ? wrap(msg('入场转场'), choose(editTransitions, clip.transitionIn?.type ?? 'none', v =>
+              patch({ op: 'set', clip: active + 1, transitionIn: v === 'none' ? null : { type: v, duration: clip.transitionIn?.duration ?? 0.35 } }))) : null,
+            active > 0 && clip.transitionIn?.type && clip.transitionIn.type !== 'none' ? wrap(msg('转场时长 / 秒'), h('input', {
+              type: 'number', min: 0.1, max: 2, step: 0.05, value: clip.transitionIn.duration ?? 0.35,
+              onchange: e => patch({ op: 'set', clip: active + 1, transitionIn: { type: clip.transitionIn.type, duration: e.target.valueAsNumber } })
+            })) : null,
+            wrap(msg('运镜关键帧'), choose(cameraMotionOptions, clip.cameraMotion ?? 'none', v =>
+              patch({ op: 'set', clip: active + 1, cameraMotion: v === 'none' ? null : v }))),
+            wrap(msg('添加视觉特效'), choose([['', msg('选择特效叠加…')], ...vfxOptions], '', v => {
+              if (!v) return;
+              const list = [...(clip.vfx ?? []), { type: v }];
+              patch({ op: 'set', clip: active + 1, vfx: list.slice(0, 6) });
+            })),
+            clip.vfx?.length ? h('div', { class: 'vs-chip-row' }, clip.vfx.map((fxItem, fi) =>
+              button((vfxLabels[fxItem.type] || fxItem.type) + ' ×', () => {
+                const next = clip.vfx.filter((_, idx) => idx !== fi);
+                patch({ op: 'set', clip: active + 1, vfx: next.length ? next : null });
+              }, running, 'small')
+            )) : null,
             a?.hasAudio ? field(msg('原声音量 / 倍'), 'volume', 0, 2, 0.1) : null,
             a?.hasAudio ? field(msg('声音淡入 / 秒'), 'fadeIn', 0, 30, 0.05) : null,
             a?.hasAudio ? field(msg('声音淡出 / 秒'), 'fadeOut', 0, 30, 0.05) : null,
@@ -1166,7 +1269,11 @@ export async function editProject(project) {
         plan[key], id => patch({ op: 'settings', [key]: id || null }));
       rightBody.append(h('fieldset', { class: 'vs-insp-form', disabled: running },
         wrap(msg('画幅比例'), choose([['auto', msg('随第一段方向')], ['16:9', msg('横屏 16:9')], ['9:16', msg('竖屏 9:16')], ['1:1', msg('方形 1:1')]], plan.ratio, v => patch({ op: 'settings', ratio: v }))),
-        wrap(msg('整体色调'), choose([['none', msg('原色')], ['cold_noir', msg('冷调悬疑')], ['natural_film', msg('自然电影')], ['warm_cinema', msg('暖色电影')]], plan.grade ?? 'none', grade => patch({ op: 'settings', grade }))),
+        wrap(msg('整体色调'), choose(gradeOptions, plan.grade ?? 'none', grade => patch({ op: 'settings', grade }))),
+        plan.lut?.id ? h('div', { class: 'vs-version-card' },
+          h('strong', { text: msg`3D LUT：${plan.lut.id} (${Math.round((plan.lut.intensity ?? 1) * 100)}%)` }),
+          button(msg('移除 LUT 滤镜'), () => patch({ op: 'settings', lut: null }), running, 'small')
+        ) : null,
         wrap(msg('背景音乐'), selectAsset('audio', 'music', msg('无配乐'))),
         plan.music ? wrap(msg('音乐音量 · ') + Math.round(plan.volume * 100) + '%', h('input', {
           type: 'range', min: 0, max: 100, value: Math.round(plan.volume * 100),
@@ -1183,6 +1290,34 @@ export async function editProject(project) {
             state = await send('patch', { changes: [{ op: 'settings', musicStart, musicFit }] });
           }
         }), running, 'small') : null,
+        plan.music && n ? button(msg('智能节拍卡点'), () => perform(async () => {
+          const { beatSync } = await send('beat_sync', { mode: 'full' });
+          if (!beatSync.changed) return toast(beatSync.notes.join('；') || msg('当前切点已贴合节拍'));
+          const detail = `${beatSync.bpm ? beatSync.bpm + ' BPM · ' : ''}${beatSync.notes.join('；')}`;
+          if (await confirmDialog(msg('应用音乐节拍卡点？'), detail, msg('应用卡点'))) {
+            state = await send('beat_sync', { mode: 'full', apply: true });
+            toast(msg('已应用节拍卡点与爆点特效'));
+          }
+        }), running, 'small') : null,
+        assets.some(a => a.kind === 'video' || a.kind === 'image') ? h('details', { class: 'ed-review' },
+          h('summary', { text: msg`多层画中画与叠层 (${(plan.layers || []).length})` }),
+          ...((plan.layers || []).map((ly, li) => {
+            const la = asset(ly.assetId);
+            return h('div', { class: 'vs-version-card' },
+              h('strong', { text: `${li + 1}. ${la?.name || ly.assetId.slice(0, 8)} (${sec(ly.start)}–${sec(ly.end)})` }),
+              h('div', { class: 'vs-insp-form' },
+                wrap(msg('混合模式'), choose(blendOptions, ly.blend ?? 'normal', blend => patch({ op: 'layer_update', id: ly.id, blend }))),
+                wrap(msg('形状蒙版'), choose(maskOptions, ly.mask?.shape ?? 'none', shape => patch({ op: 'layer_update', id: ly.id, mask: shape === 'none' ? null : { shape } }))),
+                button(msg('删除该叠层'), () => patch({ op: 'layer_remove', id: ly.id }), running, 'small')
+              )
+            );
+          })),
+          wrap(msg('新增叠加层'), choose([['', msg('选择视频或图片素材…')], ...assets.filter(a => a.kind === 'video' || a.kind === 'image').map(a => [a.id, a.name])], '', assetId => {
+            if (!assetId) return;
+            const total = Math.max(1, state.duration || 3);
+            patch({ op: 'layer_add', layer: { assetId, start: 0, end: Number(Math.min(total, 4).toFixed(2)), x: 0.78, y: 0.24, scale: 0.36, opacity: 1 } });
+          }))
+        ) : null,
         wrap(msg('字幕轨'), selectAsset('subtitle', 'subtitle', msg('无字幕'))),
         plan.subtitle ? wrap(msg('字幕时间模式'), choose([['follow', msg('跟随剪辑')], ['fixed', msg('固定时间')]], plan.subtitleMode ?? 'fixed', subtitleMode => patch({ op: 'settings', subtitleMode }))) : null,
         plan.subtitle ? h('label', { class: 'vs-check-row' },
