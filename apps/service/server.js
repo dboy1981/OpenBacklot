@@ -63,6 +63,10 @@ const staticFiles = {
   '/production-floor.js': ['production-floor.js', 'text/javascript; charset=utf-8'],
   '/plan-view.js': ['plan-view.js', 'text/javascript; charset=utf-8'],
   '/settings-view.js': ['settings-view.js', 'text/javascript; charset=utf-8'],
+  '/preset-drawer.js': ['preset-drawer.js', 'text/javascript; charset=utf-8'],
+  '/lineage-graph.js': ['lineage-graph.js', 'text/javascript; charset=utf-8'],
+  '/mention-picker.js': ['mention-picker.js', 'text/javascript; charset=utf-8'],
+  '/guide-mode.js': ['guide-mode.js', 'text/javascript; charset=utf-8'],
   '/delivery-view.js': ['delivery-view.js', 'text/javascript; charset=utf-8'],
   '/score-panel.js': ['score-panel.js', 'text/javascript; charset=utf-8'],
   '/director-view.js': ['director-view.js', 'text/javascript; charset=utf-8'],
@@ -408,6 +412,10 @@ export async function startService({
       if (who.kind !== 'user') throw new HttpError('FORBIDDEN', '仅工作台可查看宿主列表');
       return send(res, 200, { hosts: useCases.listHosts(), online: useCases.hostsOnline() });
     }
+    if (req.method === 'GET' && pathname === '/api/hosts/hub') {
+      if (who.kind !== 'user') throw new HttpError('FORBIDDEN', '仅工作台可查看 Agent 接入中心');
+      return send(res, 200, await useCases.hostHubSummary(who));
+    }
     if (pathname === '/api/shot-options' && req.method === 'POST')
       return send(res, 200, useCases.setShotOption(await readJson(req), who));
     if (pathname === '/api/routing') {
@@ -468,9 +476,51 @@ export async function startService({
     }
     if (pathname === '/api/kickoff/preflight' && req.method === 'GET') return send(res, 200, useCases.kickoffPreflight());
     if (pathname === '/api/templates' && req.method === 'GET') return send(res, 200, useCases.listTemplates());
+    if (pathname === '/api/presets' && req.method === 'GET') return send(res, 200, useCases.listCreativePresets({ category: url.searchParams.get('category') || null }));
+    if (pathname === '/api/adaptations' && req.method === 'GET') return send(res, 200, useCases.adaptListSources());
+    if (pathname === '/api/adaptations/analyze' && req.method === 'POST') return send(res, 200, await useCases.adaptAnalyze(await readJson(req), who));
+    if (pathname === '/api/projects/import-bundle' && req.method === 'POST') {
+      if (who.kind !== 'user') throw new HttpError('FORBIDDEN', '仅工作台可导入分享包');
+      return send(res, 200, useCases.importProjectBundle(await readJson(req), who));
+    }
     if (req.method === 'GET' && pathname === '/api/tasks') return send(res, 200, useCases.listTasks({ status: url.searchParams.get('status') ?? 'all' }, who));
 
     const parts = pathname.split('/').slice(2).map(decodeURIComponent); // after /api/
+    if (req.method === 'GET' && parts[0] === 'adaptations' && parts.length === 2) return send(res, 200, useCases.adaptGetSource({ sourceHash: parts[1] }));
+    if (req.method === 'POST' && parts[0] === 'adaptations' && parts[2] === 'draft' && parts.length === 3) {
+      return send(res, 200, useCases.adaptDraftRun({ ...(await readJson(req)), sourceHash: parts[1] }, who));
+    }
+    if (req.method === 'POST' && parts[0] === 'adaptations' && parts[2] === 'compile' && parts.length === 3) {
+      return send(res, 200, useCases.adaptCompileRun({ ...(await readJson(req)), sourceHash: parts[1] }, who));
+    }
+    if (req.method === 'POST' && parts[0] === 'projects' && parts[2] === 'stage' && parts[3] === 'blockout' && parts.length === 4) {
+      return send(res, 200, useCases.buildStageBlockout({ ...(await readJson(req)), projectId: parts[1] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'cost' && parts.length === 3) {
+      const ep = url.searchParams.get('episode');
+      return send(res, 200, useCases.projectCostSummary({ projectId: parts[1], episode: ep ? Number(ep) : null }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'episodes' && parts[4] === 'localize' && parts[5] === 'sheet' && parts.length === 6) {
+      const langs = url.searchParams.get('langs')?.split(',').map(s => s.trim()).filter(Boolean);
+      return send(res, 200, useCases.exportLocalizationSheet({ projectId: parts[1], episode: Number(parts[3]) || 1, targetLangs: langs?.length ? langs : undefined }));
+    }
+    if (req.method === 'POST' && parts[0] === 'projects' && parts[2] === 'episodes' && parts[4] === 'localize' && parts[5] === 'apply' && parts.length === 6) {
+      return send(res, 200, useCases.applyLocalizationPack({ ...(await readJson(req)), projectId: parts[1], episode: Number(parts[3]) || 1 }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'episodes' && parts[4] === 'lineage-graph' && parts.length === 5) {
+      return send(res, 200, useCases.projectLineageGraph({ projectId: parts[1], episode: Number(parts[3]) || 1 }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'share-bundle' && parts.length === 3) {
+      if (who.kind !== 'user') throw new HttpError('FORBIDDEN', '仅工作台可导出分享包');
+      const includeMedia = url.searchParams.get('media') !== '0';
+      const out = useCases.exportProjectBundle({ projectId: parts[1], includeMedia }, who);
+      res.writeHead(200, {
+        'content-type': 'application/zip',
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(out.filename)}`,
+        'cache-control': 'no-store'
+      });
+      return res.end(out.buffer);
+    }
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'score' && parts.length === 5) {
       const format = url.searchParams.get('format') ?? 'wav';
       return sendFile(req, res, await useCases.scoreFile({ projectId: parts[1], episode: parts[3], id: parts[4], format }));

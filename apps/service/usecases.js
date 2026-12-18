@@ -52,7 +52,16 @@ import { createUiBridge } from './ui-bridge.js';
 import { createTaskService, describeHost } from './task-service.js';
 import { createProjectStore } from './project-store.js';
 import { createKickoff } from './kickoff.js';
-import { listTemplates, getTemplate, templateMediaFile, saveTemplateFromProject, deleteTemplate, cloneTemplateMediaToProject } from './templates.js';
+import { listTemplates, getTemplate, templateMediaFile, saveTemplateFromProject, deleteTemplate, cloneTemplateMediaToProject, buildRemixTemplate } from './templates.js';
+import { exportShareBundle, importShareBundle } from '../../packages/project/share-bundle.js';
+import { listCreativePresets } from '../../packages/production/creative-presets.js';
+import { createAdaptationService } from './adaptation.js';
+import { buildProjectLineageGraph } from './lineage-graph.js';
+import { summarizeProjectCost } from '../../packages/production/cost-ledger.js';
+import { exportLocalizationSheet, applyLocalizationPack } from './localize.js';
+import { generateProjectBlockout } from '../../packages/production/stage-blockout.js';
+import { supportedPlatforms, formatHostConfig, runHostDoctor } from './host-cli.js';
+import { listBuiltInSkills, listMcpResourceTemplates } from './mcp-resources.js';
 import { fileURLToPath } from 'node:url';
 
 // The service code (a checkout, or the runtime bundled in a plugin). Works never live inside it.
@@ -538,6 +547,45 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     handle, describe, getRouting, setRouting, setGrant,
     savePreference: store.savePreference, content, plans, controlPlan: runner.control,
     claimSupplied: (project, caller) => media.claimSupplied(project, caller), workspace, now
+  });
+  const adaptation = createAdaptationService({
+    homeDir: workspace.home,
+    createProjectFromAdaptation(spec, caller) {
+      const created = store.createProject({ title: spec.title, path: spec.path, specialty: spec.specialty });
+      const projectId = created.projectId;
+      const project = handle(projectId);
+      const actor = caller?.actor ?? 'user:adaptation';
+      const applyCaller = caller?.kind === 'user' ? caller : { kind: 'user', actor, canApprove: true };
+      kickoff.applyKickoff({
+        projectId,
+        preset: spec.preset ?? 'managed_fast',
+        preferences: spec.preferences ?? [],
+        intake: {
+          originals: [{ name: spec.originalName, text: spec.originalText }],
+          outline: spec.outline,
+          assets: spec.assets
+        },
+        userConfirmation: `参考片拉片改编编译：${spec.title}`
+      }, applyCaller);
+      const outRev = content.getContent({ projectId, kind: 'outline' }).revisions.at(-1);
+      if (outRev && outRev.state === 'candidate') project.approve(outRev.id, { actor, note: '改编编译自动采纳大纲' });
+      const assetRev = content.getContent({ projectId, kind: 'assets' }).revisions.at(-1);
+      if (assetRev && assetRev.state === 'candidate') project.approve(assetRev.id, { actor, note: '改编编译自动采纳设定库' });
+      const epSub = content.submitContent({
+        projectId, kind: 'episode', episode: 1, value: spec.episode,
+        expectedBase: null, operationId: `adapt-ep1-${randomUUID().slice(0, 8)}`
+      }, applyCaller);
+      if (!epSub.autoApproved) project.approve(epSub.id, { actor, note: '改编编译自动采纳第 1 集剧本' });
+      const boardSub = content.submitContent({
+        projectId, kind: 'storyboard', episode: 1, value: spec.storyboard,
+        expectedBase: null, operationId: `adapt-sb1-${randomUUID().slice(0, 8)}`
+      }, applyCaller);
+      if (!boardSub.autoApproved) project.approve(boardSub.id, { actor, note: '改编编译自动采纳第 1 集分镜骨架' });
+      const metaDir = path.join(project.root, '.openbacklot');
+      fs.mkdirSync(metaDir, { recursive: true });
+      fs.writeFileSync(path.join(metaDir, 'adaptation-meta.json'), JSON.stringify(spec.adaptationMeta, null, 2) + '\n');
+      return { ...created, adaptationMeta: spec.adaptationMeta };
+    }
   });
   function approveAndClaim(args, caller, waiver = null) {
     const out = content.approveRevision(args, caller, waiver);
@@ -1093,18 +1141,33 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       return deleteTemplate(input.templateId, workspace.home);
     },
     remixProject(input, caller) {
-      userOnly(caller, '基于样板新建作品');
-      const tmpl = getTemplate(input.templateId, workspace.home);
-      if (!tmpl) throw new ProjectError('NOT_FOUND', '找不到该样板工程：' + input.templateId);
-      const hasMedia = Boolean(tmpl.dir && tmpl.mediaFiles && Object.keys(tmpl.mediaFiles).length > 0);
+      if (caller?.kind !== 'host') userOnly(caller, '基于样板新建作品');
+      const rawTmpl = getTemplate(input.templateId, workspace.home);
+      if (!rawTmpl) throw new ProjectError('NOT_FOUND', '找不到该样板工程：' + input.templateId);
+      const hasRemixOverrides = Boolean(
+        input.styleOverride || input.logline ||
+        (input.castOverrides && Object.keys(input.castOverrides).length) ||
+        (input.sceneOverrides && Object.keys(input.sceneOverrides).length)
+      );
+      const tmpl = hasRemixOverrides
+        ? buildRemixTemplate(rawTmpl, {
+          title: input.title,
+          logline: input.logline,
+          styleOverride: input.styleOverride,
+          castOverrides: input.castOverrides,
+          sceneOverrides: input.sceneOverrides
+        })
+        : rawTmpl;
+      const hasMedia = Boolean(tmpl.dir && tmpl.mediaFiles && Object.keys(tmpl.mediaFiles).length > 0 && !hasRemixOverrides);
       const mode = input.mode === 'style_only'
         ? 'style_only'
         : ((input.mode === 'full_media' || !input.mode) && hasMedia ? 'full_media' : 'full');
-      const created = store.createProject({ title: input.title || `${tmpl.title}（二创）`, path: input.path });
+      const created = store.createProject({ title: input.title || `${tmpl.title}（二创）`, path: input.path, specialty: input.specialty || tmpl.specialty });
       const projectId = created.projectId;
       const project = handle(projectId);
-      const actor = caller.actor ?? 'user:web';
-      const styleAssets = tmpl.assets.filter(a => a.type === 'style');
+      const actor = caller?.actor ?? 'user:web';
+      const applyCaller = caller?.kind === 'user' ? caller : { kind: 'user', actor, canApprove: true };
+      const styleAssets = (tmpl.assets ?? []).filter(a => a.type === 'style');
       const extraPrefs = mode === 'style_only'
         ? styleAssets.map(s => ({ stage: 'assets', rule: `画风基准：${s.description}`, condition: '' }))
         : [];
@@ -1119,15 +1182,17 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       kickoff.applyKickoff({
         projectId,
         preset: tmpl.preset,
-        preferences: [...tmpl.preferences, ...extraPrefs],
+        preferences: [...(tmpl.preferences ?? []), ...extraPrefs],
         intake,
         userConfirmation: `样板 Remix：${tmpl.title}（${mode}）`,
         draft: mode === 'style_only'
-      }, caller);
+      }, applyCaller);
       let mediaCount = 0;
       if (mode !== 'style_only') {
         const outRev = content.getContent({ projectId, kind: 'outline' }).revisions.at(-1);
         if (outRev && outRev.state === 'candidate') project.approve(outRev.id, { actor, note: '样板 Remix 导入大纲' });
+        const assetRev = content.getContent({ projectId, kind: 'assets' }).revisions.at(-1);
+        if (assetRev && assetRev.state === 'candidate') project.approve(assetRev.id, { actor, note: '样板 Remix 导入设定库' });
         const epMap = tmpl.episodes ?? { 1: { episode: tmpl.episode, blocking: tmpl.blocking, storyboard: tmpl.storyboard } };
         const epNos = Object.keys(epMap).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
         for (const epNo of epNos) {
@@ -1137,21 +1202,21 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
             const epSub = content.submitContent({
               projectId, kind: 'episode', episode: epNo, value: epData.episode,
               expectedBase: null, operationId: `remix-ep${epNo}-${randomUUID().slice(0, 8)}`
-            }, caller);
+            }, applyCaller);
             if (!epSub.autoApproved) project.approve(epSub.id, { actor, note: `样板 Remix 导入第 ${epNo} 集剧本` });
           }
           if (epData.blocking) {
             const blockSub = content.submitContent({
               projectId, kind: 'blocking', episode: epNo, value: epData.blocking,
               expectedBase: null, operationId: `remix-block${epNo}-${randomUUID().slice(0, 8)}`
-            }, caller);
+            }, applyCaller);
             if (!blockSub.autoApproved) project.approve(blockSub.id, { actor, note: `样板 Remix 导入第 ${epNo} 集全场统筹` });
           }
           if (epData.storyboard) {
             const boardSub = content.submitContent({
               projectId, kind: 'storyboard', episode: epNo, value: epData.storyboard,
               expectedBase: null, operationId: `remix-board${epNo}-${randomUUID().slice(0, 8)}`
-            }, caller);
+            }, applyCaller);
             if (!boardSub.autoApproved) project.approve(boardSub.id, { actor, note: `样板 Remix 导入第 ${epNo} 集分镜` });
           }
         }
@@ -1159,7 +1224,81 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           mediaCount = cloneTemplateMediaToProject({ tmpl, project, content, actor });
         }
       }
-      return { ...created, templateId: tmpl.id, templateTitle: tmpl.title, mode, mediaCount };
+      return { ...created, templateId: tmpl.id, templateTitle: tmpl.title, mode, mediaCount, remixed: hasRemixOverrides };
+    },
+    listCreativePresets: (input = {}) => listCreativePresets({ category: input?.category ?? null }),
+    exportProjectBundle(input, caller) {
+      const project = handle(input.projectId);
+      const res = exportShareBundle(project, {
+        includeMedia: input.includeMedia !== false,
+        ...(Number.isFinite(Number(input.maxMediaBytes)) ? { maxMediaBytes: Number(input.maxMediaBytes) } : {})
+      });
+      if (input.outputPath) {
+        const dest = path.resolve(String(input.outputPath));
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, res.buffer);
+        return { filename: res.filename, path: dest, summary: res.summary };
+      }
+      return res;
+    },
+    importProjectBundle(input, caller) {
+      let zipBuf = null;
+      if (Buffer.isBuffer(input.buffer)) zipBuf = input.buffer;
+      else if (typeof input.base64 === 'string' && input.base64.trim()) zipBuf = Buffer.from(input.base64.trim(), 'base64');
+      else if (typeof input.bundlePath === 'string' && input.bundlePath.trim()) {
+        const src = path.resolve(input.bundlePath.trim());
+        need(fs.existsSync(src) && fs.lstatSync(src).isFile(), '找不到指定的 .ob.zip 分享包文件');
+        zipBuf = fs.readFileSync(src);
+      }
+      need(zipBuf && zipBuf.length > 0, '请提供 .ob.zip 分享包（base64 或 bundlePath）');
+      const targetDir = input.path
+        ? path.resolve(String(input.path))
+        : path.join(workspace.projectsRoot(), `imported-${Date.now()}-${randomUUID().slice(0, 6)}`);
+      const imported = importShareBundle(zipBuf, targetDir, {
+        titleOverride: input.title ?? null,
+        actor: caller?.actor ?? 'user:bundle-import'
+      });
+      store.openProject({ path: imported.path });
+      return imported;
+    },
+    async adaptAnalyze(input) {
+      return adaptation.analyze(input);
+    },
+    adaptListSources() {
+      return adaptation.listSources();
+    },
+    adaptGetSource(input) {
+      return adaptation.getSource(input.sourceHash);
+    },
+    adaptDraftRun(input) {
+      return adaptation.draftRun(input);
+    },
+    adaptCompileRun(input, caller) {
+      return adaptation.compileRun(input, caller);
+    },
+    projectLineageGraph(input) {
+      const project = handle(input.projectId);
+      return buildProjectLineageGraph(project, { episode: input.episode ?? 1 });
+    },
+    projectCostSummary(input) {
+      const project = handle(input.projectId);
+      return summarizeProjectCost(project, { episode: input.episode ?? null, rates: input.rates ?? {} });
+    },
+    exportLocalizationSheet(input) {
+      const project = handle(input.projectId);
+      return exportLocalizationSheet(project, { episode: input.episode ?? 1, targetLangs: input.targetLangs });
+    },
+    applyLocalizationPack(input) {
+      const project = handle(input.projectId);
+      return applyLocalizationPack(project, { episode: input.episode ?? 1, lang: input.lang, translations: input.translations });
+    },
+    buildStageBlockout(input) {
+      const project = handle(input.projectId);
+      return generateProjectBlockout(project, {
+        name: input.name,
+        unit: input.unit,
+        primitives: input.primitives
+      }, { views: input.views });
     },
     listPreferences: (input, caller) => store.listPreferences(input, caller),
     preferenceSuggestions(input, caller) {
@@ -1175,6 +1314,18 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       if (input.action === 'list') return this.listProjects();
       if (input.action === 'open') return this.openProject(input, caller);
       if (input.action === 'create') return this.createProject(input, caller);
+      if (input.action === 'remix_template') return this.remixProject({ ...input, templateId: input.templateId ?? input.template }, caller);
+      if (input.action === 'export_bundle') {
+        const res = this.exportProjectBundle(input, caller);
+        return res.path ? res : { filename: res.filename, summary: res.summary, base64Bytes: res.buffer.length };
+      }
+      if (input.action === 'import_bundle') return this.importProjectBundle(input, caller);
+      if (input.action === 'presets') return this.listCreativePresets(input);
+      if (input.action === 'adapt_analyze') return this.adaptAnalyze(input, caller);
+      if (input.action === 'adapt_list') return input.sourceHash ? this.adaptGetSource(input) : this.adaptListSources();
+      if (input.action === 'adapt_draft') return this.adaptDraftRun(input, caller);
+      if (input.action === 'adapt_compile') return this.adaptCompileRun(input, caller);
+      if (input.action === 'cost_summary') return this.projectCostSummary(input);
       if (input.action === 'routing') return input.capability ? this.resolveRoute(input, caller) : this.getRouting(input);
       if (input.action === 'set_routing') {
         const delegated = delegatedCaller(caller, input, '修改媒体设置');
@@ -2267,8 +2418,8 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     },
     editStoryboard(input, caller) {
       const action = input.action ?? 'patch';
-      const fn = { patch: 'updateShot', batch_patch: 'batchPatchShots', prompt: 'setShotPrompts', expression: 'setShotExpression', create: 'createShots', delete: 'deleteShot', reorder: 'reorderShots' }[action];
-      need(fn, 'action 须为 patch / batch_patch / prompt / expression / create / delete / reorder');
+      const fn = { patch: 'updateShot', batch_patch: 'batchPatchShots', batch: 'batchStoryboardOps', prompt: 'setShotPrompts', expression: 'setShotExpression', create: 'createShots', delete: 'deleteShot', reorder: 'reorderShots' }[action];
+      need(fn, 'action 须为 patch / batch_patch / batch / prompt / expression / create / delete / reorder');
       const out = content[fn](input, caller);
       try {
         recordCheckpoint(handle(input.projectId), {
@@ -2530,6 +2681,33 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     recordDiscovery: tasks.recordDiscovery,
     reportHost: tasks.reportHost,
     listHosts: tasks.listHosts,
+    async hostHubSummary(caller) {
+      userOnly(caller, '查看 Agent 接入中心');
+      const doctor = await runHostDoctor({ workspace });
+      const platforms = Object.entries(supportedPlatforms()).map(([id, spec]) => {
+        const detected = doctor.detectedConfigs?.find(c => c.platform === id) ?? null;
+        return {
+          id,
+          title: spec.title,
+          format: spec.format,
+          detected: Boolean(detected?.exists),
+          configured: Boolean(detected?.configured),
+          setupCommand: id === 'stdio' ? 'openbacklot host config stdio' : `openbacklot host setup ${id}`,
+          snippet: formatHostConfig({ platform: id, token: '<OPENBACKLOT_TOKEN>' })
+        };
+      });
+      const skills = listBuiltInSkills().map(({ slug, uri, name, description }) => ({ slug, uri, name, description }));
+      return {
+        ok: doctor.ok,
+        runtime: doctor.runtime,
+        media: doctor.media,
+        hosts: tasks.listHosts(),
+        online: onlineHosts(),
+        platforms,
+        skills,
+        resourceTemplates: listMcpResourceTemplates()
+      };
+    },
     hostsOnline: onlineHosts,
     createTask: tasks.createTask,
     dispatchTask: tasks.dispatchTask,

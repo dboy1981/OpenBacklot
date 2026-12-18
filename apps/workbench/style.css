@@ -2561,3 +2561,25 @@ dialog.et-direction[open] {
   .library-search { width: 100%; }
   .library-search input[type="search"] { font-size: 16px; }
 }
+
+/* Lineage DAG viewer, @mention autocomplete, and read-only Guide Mode */
+.ob-lineage-scroll { overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--soft); }
+.ob-lineage-svg { display: block; min-width: 620px; width: 100%; height: auto; }
+.ob-lineage-edge { fill: none; stroke: var(--muted); stroke-width: 1.6; opacity: 0.55; transition: opacity 0.15s ease, stroke-width 0.15s ease; }
+.ob-lineage-edge.rel-tail_continuity { stroke: #f59e0b; stroke-dasharray: 5 3; }
+.ob-lineage-edge.is-active { stroke: var(--accent, #2563eb); stroke-width: 2.6; opacity: 1; }
+.ob-lineage-edge.is-dim { opacity: 0.14; }
+.ob-lineage-node { cursor: pointer; }
+.ob-lineage-node rect { fill: var(--bg); stroke: var(--line); stroke-width: 1.5; }
+.ob-lineage-node.is-ready rect { stroke: #16a34a; }
+.ob-lineage-node.is-selected rect { stroke: var(--accent, #2563eb); stroke-width: 2.5; }
+.ob-lineage-node.is-dim { opacity: 0.28; }
+.ob-lineage-title { fill: var(--text); font-size: 12px; font-weight: 600; }
+.ob-lineage-sub { fill: var(--muted); font-size: 10px; }
+
+.ob-mention-menu { position: absolute; z-index: 40; min-width: 220px; max-height: 220px; overflow: auto; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18); padding: 4px; display: grid; gap: 2px; }
+.ob-mention-item { text-align: left; background: transparent; border: 0; border-radius: 6px; padding: 6px 8px; cursor: pointer; color: var(--text); }
+.ob-mention-item.is-active, .ob-mention-item:hover { background: var(--soft); }
+
+.ob-guide-highlight { outline: 3px solid var(--accent, #2563eb); outline-offset: 4px; border-radius: var(--radius); }
+.ob-guide-card { position: fixed; right: 20px; bottom: 20px; z-index: 80; width: min(380px, calc(100vw - 32px)); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24); padding: 14px 16px; display: grid; gap: 8px; }
