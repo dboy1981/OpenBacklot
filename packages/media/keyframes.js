@@ -318,6 +318,38 @@ export function hasActiveTransform(resolved, base = DEFAULT_TRANSFORM) {
 }
 
 /**
+ * Compile animated scaling into a constant-resolution FFmpeg filter segment using zoompan.
+ * Avoids `scale=...:eval=frame` mid-stream frame-size changes, which FFmpeg 9+ rejects
+ * when feeding fixed-dimension filters like rotate, overlay, or crop.
+ */
+export function buildFixedZoomFilter(scalePts, { width, height, fps = 30, forcePad = false } = {}) {
+  const outW = Math.max(2, Math.round(Number(width) / 2) * 2);
+  const outH = Math.max(2, Math.round(Number(height) / 2) * 2);
+  const minScale = Math.min(...scalePts.map(p => p[1]));
+  const parts = [];
+  let zoomPts = scalePts;
+
+  if (minScale < 1 - 1e-4) {
+    const safeMin = Math.max(0.2, minScale);
+    const padMul = Math.min(5, 1 / safeMin);
+    const padW = Math.max(outW, Math.ceil((outW * padMul) / 2) * 2);
+    const padH = Math.max(outH, Math.ceil((outH * padMul) / 2) * 2);
+    const actualMul = Math.max(padW / outW, padH / outH);
+    parts.push(`pad=${padW}:${padH}:(ow-iw)/2:(oh-ih)/2:color=black@0`);
+    zoomPts = scalePts.map(([t, v]) => [t, round5(Math.max(1, v * actualMul))]);
+  } else if (forcePad) {
+    parts.push(`pad=${outW}:${outH}:(ow-iw)/2:(oh-ih)/2:color=black@0`);
+  }
+
+  const zoomExpr = buildPiecewiseExpr(zoomPts, 'it');
+  parts.push(
+    `zoompan=z='max(1,${zoomExpr})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${outW}x${outH}:fps=${fps}`,
+    'format=rgba'
+  );
+  return parts.join(',');
+}
+
+/**
  * Compile clip-level keyframe transform into a self-contained FFmpeg filtergraph segment.
  * Takes input pad `[inLabel]` (already normalized to width x height, fps=30, PTS from 0)
  * and outputs `[outLabel]` at exact `width x height` yuv420p.
@@ -348,14 +380,13 @@ export function compileClipKeyframeGraph({
   const hasOp = opPts.some(p => Math.abs(p[1] - 1) > 1e-4);
   const opVaries = Math.abs(Math.max(...opPts.map(p => p[1])) - Math.min(...opPts.map(p => p[1]))) > 1e-4;
 
-  const scaleExpr = buildPiecewiseExpr(scalePts, 't');
   const xExpr = buildPiecewiseExpr(xPts, 't');
   const yExpr = buildPiecewiseExpr(yPts, 't');
   const rotExpr = buildPiecewiseExpr(rotPts, 't');
 
   const fgChain = ['format=rgba'];
   if (hasScale) {
-    fgChain.push(`scale=w='max(2,trunc(iw*(${scaleExpr})/2)*2)':h='max(2,trunc(ih*(${scaleExpr})/2)*2)':eval=frame`);
+    fgChain.push(buildFixedZoomFilter(scalePts, { width, height, fps }));
   }
   if (hasRot) {
     fgChain.push(`rotate='(${rotExpr})*PI/180':fillcolor=black@0:ow=rotw(0):oh=roth(0)`);

@@ -227,13 +227,14 @@ export function compileClipVfxChain(vfxList, { width, height, duration }) {
       }
       case 'impact_zoom': {
         // Quick punch-in peak around 20% of window, then smooth settle back to 1.0
+        // Uses constant-size zoompan (not scale eval=frame + crop) for FFmpeg 9+ compatibility.
         const extra = round3(0.28 * intensity);
         const half = round3(win * 0.22);
         const rest = Math.max(0.02, round3(win - half));
-        const scaleExpr = `if(${between},1+${extra}*if(lt(t-${start},${half}),(t-${start})/${half},exp(-4.2*(t-${round3(start + half)})/${rest})),1)`;
+        const betweenIt = `between(it,${start},${end})`;
+        const scaleExpr = `if(${betweenIt},1+${extra}*if(lt(it-${start},${half}),(it-${start})/${half},exp(-4.2*(it-${round3(start + half)})/${rest})),1)`;
         filters.push(
-          `scale=w='max(${W},trunc(${W}*(${scaleExpr})/2)*2)':h='max(${H},trunc(${H}*(${scaleExpr})/2)*2)':eval=frame`,
-          `crop=${W}:${H}:'(iw-ow)/2':'(ih-oh)/2'`
+          `zoompan=z='max(1,${scaleExpr})':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=${W}x${H}:fps=30`
         );
         break;
       }
