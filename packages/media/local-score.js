@@ -1,8 +1,9 @@
 // Local instrumental scoring. A sixteenth-note sequencer drives a small bank of
-// synthesized instruments. All times are converted from the absolute beat grid
-// (never by accumulating rounded sample lengths). No external samples or tools.
+// synthesized instruments (with optional project CC0 WAV drum/stinger overrides).
+// All times are converted from the absolute beat grid (never by accumulating rounded sample lengths).
 import { open } from 'node:fs/promises';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
+import { synthesizeDrumMono, loadSamplePack } from './sound-bank.js';
 
 const RATE = 48000;
 const BLOCK = 16384;
@@ -182,6 +183,8 @@ function arrange({ duration, bpm, style, seed, cues }) {
     lastCue = t;
     const chord = harmony[style][Math.floor(t / (beat * 4)) % 8];
     note('wood', t, 0, .14, .145, .15, .29);
+    if (style === 'cinematic' || style === 'suspense') note('boom', t, 0, Math.min(.72, endHit - t), .155, 0, .38);
+    else if (style === 'electronic' || style === 'funk') note('whoosh', t, 0, Math.min(.26, endHit - t), .11, .2, .35);
     accent(t,.83,chord);
   }
   const home = harmony[style][0];
@@ -194,43 +197,24 @@ function arrange({ duration, bpm, style, seed, cues }) {
   return events.sort((a,b)=>a.at-b.at);
 }
 
+const DRUM_KINDS = new Set(['kick', 'snare', 'hat', 'open', 'wood', 'swell', 'riser', 'boom', 'whoosh']);
+
 // Build each note once per pitch. Note lengths and short releases live in the
 // sequencer, so held pads and repeated sixteenths share the same sample bank.
-function instrument({ kind, pitch }, count, seed, style) {
+function instrument({ kind, pitch }, count, seed, style, samplePack) {
+  if (DRUM_KINDS.has(kind)) return synthesizeDrumMono(kind, count, seed, style, samplePack);
   const x = new Float32Array(count);
   const rnd = random(seed + 3571 * pitch + kind.charCodeAt(0)*337);
   const frequency = TAU * hz(pitch);
-  const limit = style === 'lofi' ? .47 : .9;
   let lp = 0, hp = 0;
   for (let i=0; i<count; i++) {
     const t = i / RATE;
     const p = frequency * t;
     const n = rnd() * 2 - 1;
-    const air = n - lp;
     lp += (n - lp) * .48;
     hp += (lp - hp) * .05;
     const mid = lp - hp;
     switch (kind) {
-      case 'kick':
-        x[i] = tanh(1.58*sin(TAU*(49*t+2.1*(1-exp(-t*46))+.22*(1-exp(-t*450))))*exp(-t*10.8)) + .23*air*exp(-440*t);
-        break;
-      case 'snare': {
-        const clap = t < .028 ? exp(-(t % .009) * 195) : .43*exp(-(t-.028)*31);
-        x[i] = (.62*sin(TAU*(185*t+1.1*(1-exp(-50*t))))+.19*sin(335*TAU*t))*exp(-24*t)
-          + (mid*1.45+air*.42)*exp(-22*t)+.55*mid*clap;
-        break;
-      }
-      case 'hat':
-      case 'open':
-        x[i] = (air*limit+.34*mid+.13*sin(6279*TAU*t)+.11*sin(9043*TAU*t))*exp(-t*(kind==='open'?17:59));
-        break;
-      case 'wood':
-        x[i] = (sin(701*TAU*t+1.4*sin(341*TAU*t))+.35*mid)*exp(-45*t);
-        break;
-      case 'swell':
-      case 'riser':
-        x[i] = (air+.6*mid)*(kind==='swell' ? exp(-t*7.5) : (i/count)**2);
-        break;
       case 'bass': {
         const bend = p + frequency*.00084*(1-exp(-t*54));
         const signal = .93*sin(bend)+.42*sin(2*bend)*exp(-3*t)+.31*sin(3*bend)*exp(-5*t)
@@ -329,9 +313,10 @@ function space(style) {
 }
 
 /** Render one deterministic 48 kHz stereo PCM score into a new, caller-owned file. */
-export async function renderLocalScore({ file, duration, bpm, style, seed, cues = [], dialogue = [] }) {
+export async function renderLocalScore({ file, duration, bpm, style, seed, cues = [], dialogue = [], sampleDir = null }) {
   if (!Number.isFinite(duration) || duration < 1 || duration > 600 || !Number.isFinite(bpm) || bpm<50 || bpm>200 ||
       !Object.hasOwn(harmony,style) || !Number.isSafeInteger(seed) || seed<1) throw new RangeError('配乐时长、节奏、风格或种子无效');
+  const samplePack = sampleDir ? loadSamplePack(sampleDir) : null;
   const frames = samples(duration);
   const events = arrange({duration,bpm,style,seed,cues});
   const bank = new Map();
@@ -341,7 +326,7 @@ export async function renderLocalScore({ file, duration, bpm, style, seed, cues 
     if (!prior || prior.count < v.count) bank.set(v.key,v);
   }
   for (const [key,v] of bank) {
-    bank.set(key,instrument(v,v.count,seed,style));
+    bank.set(key,instrument(v,v.count,seed,style,samplePack));
     await yieldTurn();
   }
   const room = space(style);

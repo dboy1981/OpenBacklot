@@ -458,7 +458,8 @@ export async function startService({
 
     const parts = pathname.split('/').slice(2).map(decodeURIComponent); // after /api/
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'score' && parts.length === 5) {
-      return sendFile(req, res, useCases.scoreFile({ projectId: parts[1], episode: parts[3], id: parts[4] }));
+      const format = url.searchParams.get('format') ?? 'wav';
+      return sendFile(req, res, await useCases.scoreFile({ projectId: parts[1], episode: parts[3], id: parts[4], format }));
     }
     // Media files: streamed with Range so the browser can seek and play two takes side by side.
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'media' && parts[4] === 'file' && parts.length === 5) {

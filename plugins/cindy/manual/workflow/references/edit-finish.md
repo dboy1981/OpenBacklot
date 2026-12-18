@@ -16,6 +16,11 @@
     - 入点落在第一声之前时，混音不再做长淡入，第一拍保持原样；从曲子中间进仍有短淡入。
     - 换一首音乐后入点和方式回到默认。musicStart 须早于音乐结束前 1 秒。
 3. 建议只依据响度和节拍。副歌位置、歌词是否被切断、接点听感要试播 plan.joins 附近再决定。有人声的歌慎用 bars 和 ending。
+4. 配乐节奏/音色微调与切点音效打点（同样全本机完成，不联网）：
+    - 在 `settings` 中可追加 `musicSpeed`（0.75–1.25，如 `1.08` 动感微提速）和 `musicTone`（`none`、`bass_boost` 重低音、`club_punch` 动感鼓感、`warm_lofi` 复古暖调）；换曲时自动复位。
+    - 可设置 `sfxCues`（最多 60 条，设 `null` 清除），按成片秒数叠加本机 48 kHz 立体声转场/情绪音效：`boom`（低频重击）、`riser`（上升扫频）、`whoosh`（转场破空）、`hit`（卡点重音）、`pop`（弹卡提示）、`drop`（卡点切入），例：
+      `{"op":"patch","changes":[{"op":"settings","musicSpeed":1.08,"musicTone":"club_punch","sfxCues":[{"kind":"riser","at":1.2,"duration":1.0},{"kind":"boom","at":2.2,"volume":0.6}]}]}`
+    - 若作品 `00-音乐/采样包/` 放有同名 CC0 WAV 文件（如 `boom.wav`、`whoosh.wav`），会自动替换为该采样。
 
 ## 绿幕、蓝幕抠像
 

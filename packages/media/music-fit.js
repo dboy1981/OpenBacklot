@@ -6,6 +6,7 @@
 // 小节线来自 song-analysis 的节拍推断。推断不可靠时退回普通循环并写明原因，不硬接。
 import { run } from './tools.js';
 import { analyzeSong } from './song-analysis.js';
+import { bgmSpeedFilter, bgmToneFilter } from './sound-bank.js';
 
 export const MUSIC_FIT_VERSION = 2;
 export const MUSIC_FITS = Object.freeze(['loop', 'bars', 'ending']);
@@ -226,7 +227,7 @@ function endingSplice(song, barSec, { duration, target, start }) {
  * 按排好的区间渲染一条正好等于成片时长的配乐（48 kHz 立体声浮点 WAV，压得很满的原曲解码后略过 0 dB 的峰值不被削平）。
  * 接点两侧各借半个淡化长度，交叉点仍落在计划的时间上，总长不变。
  */
-export async function renderMusicBed(file, plan, output, { duration, target, signal } = {}) {
+export async function renderMusicBed(file, plan, output, { duration, target, speed = 1, tone = 'none', signal } = {}) {
   const segs = plan.segments;
   const fades = segs.slice(0, -1).map((s, i) => {
     const next = segs[i + 1];
@@ -245,7 +246,9 @@ export async function renderMusicBed(file, plan, output, { duration, target, sig
     graph.push(d ? `[${label}][s${i}]acrossfade=d=${d}:c1=qsin:c2=qsin[j${i}]` : `[${label}][s${i}]concat=n=2:v=0:a=1[j${i}]`);
     label = 'j' + i;
   }
-  graph.push(`[${label}]apad=whole_dur=${target.toFixed(4)},atrim=duration=${target.toFixed(4)}[out]`);
+  const fx = [bgmSpeedFilter(speed), bgmToneFilter(tone)].filter(Boolean);
+  const fxChain = fx.length ? fx.join(',') + ',' : '';
+  graph.push(`[${label}]${fxChain}apad=whole_dur=${target.toFixed(4)},atrim=duration=${target.toFixed(4)}[out]`);
   await run('ffmpeg', ['-y', '-v', 'error', '-i', file, '-filter_complex', graph.join(';'), '-map', '[out]',
     '-c:a', 'pcm_f32le', '-ar', '48000', '-ac', '2', output], { step: 'music_fit', signal, timeoutMs: 10 * 60_000 });
   return { fades };

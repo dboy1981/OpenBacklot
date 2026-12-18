@@ -3,6 +3,8 @@ import path from 'node:path';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
 import { renderLocalScore } from '../../packages/media/local-score.js';
+import { resolveProjectSampleDir } from '../../packages/media/sound-bank.js';
+import { run as runMedia } from '../../packages/media/tools.js';
 import { validateCutPlan, resolveTimelineClips } from '../../packages/production/cut-plan.js';
 import { readStoryboard } from './plan-storyboard.js';
 
@@ -127,6 +129,7 @@ export function selectedLocalScore(project, episode) {
 
 export function createScoreService({ handle, readCutPlan, now = Date.now }) {
   const busy = new Set();
+  const mp3Pending = new Map();
   function context(project, episode) {
     let board;
     try { board = readStoryboard(project, episode); }
@@ -151,11 +154,14 @@ export function createScoreService({ handle, readCutPlan, now = Date.now }) {
     const plan = context(project, episode);
     let index = readIndex(dir);
     function reply(itemId, current = plan) {
-      const items = index.items.map(({ id, name, style, bpm, duration, seed, created, beats, cueCount }) => ({
-        id, name, style, bpm, duration, seed, created, beats, cueCount,
-        url: '/api/projects/' + encodeURIComponent(projectId) + '/score/' + episode + '/' + id,
-        file: path.join(dir, id + '.wav')
-      }));
+      const items = index.items.map(({ id, name, style, bpm, duration, seed, created, beats, cueCount }) => {
+        const url = '/api/projects/' + encodeURIComponent(projectId) + '/score/' + episode + '/' + id;
+        return {
+          id, name, style, bpm, duration, seed, created, beats, cueCount,
+          url, mp3Url: url + '?format=mp3',
+          file: path.join(dir, id + '.wav')
+        };
+      });
       const selected = index.items.find(x => x.id === index.selectedId);
       return { projectId, episode, suggestion: current.suggestion, items, selectedId: index.selectedId,
         volume: index.volume ?? (current.suggestion.hasDialogue ? 0.34 : 0.8),
@@ -202,7 +208,8 @@ export function createScoreService({ handle, readCutPlan, now = Date.now }) {
     const cues = plan.cues.filter(t => t > 0 && t < duration);
     const dialogue = plan.dialogue.filter(d => d.start < duration).map(d => ({ ...d, end: Math.min(d.end, duration) }));
     try {
-      const result = await renderLocalScore({ file: tmp, duration, bpm, style, seed, cues, dialogue });
+      const sampleDir = resolveProjectSampleDir(project.root);
+      const result = await renderLocalScore({ file: tmp, duration, bpm, style, seed, cues, dialogue, sampleDir });
       const hash = createHash('sha256');
       for await (const chunk of fs.createReadStream(tmp)) hash.update(chunk);
       const current = context(project, episode);
@@ -223,9 +230,41 @@ export function createScoreService({ handle, readCutPlan, now = Date.now }) {
       fs.rmSync(tmp, { force: true });
     }
   }
-  function file({ projectId, episode, id }) {
+  async function mp3File(dir, wav) {
+    const target = wav.path.replace(/\.wav$/, '.mp3');
+    const wavStat = fs.lstatSync(wav.path);
+    const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (existing) {
+      need(existing.isFile() && !existing.isSymbolicLink() && existing.nlink === 1, '只能读取本集的配乐文件', 'FORBIDDEN');
+      if (existing.size > 0 && existing.mtimeMs >= wavStat.mtimeMs) {
+        return { path: target, size: existing.size, mime: 'audio/mpeg' };
+      }
+    }
+    let task = mp3Pending.get(target);
+    if (!task) {
+      task = (async () => {
+        const tmp = path.join(dir, '.' + path.basename(target) + '.' + randomUUID() + '.part.mp3');
+        try {
+          await runMedia('ffmpeg', ['-y', '-v', 'error', '-i', wav.path, '-vn', '-c:a', 'libmp3lame', '-q:a', '2', tmp], {
+            step: 'score_mp3', timeoutMs: 2 * 60_000
+          });
+          fs.renameSync(tmp, target);
+        } finally {
+          fs.rmSync(tmp, { force: true });
+        }
+      })().finally(() => mp3Pending.delete(target));
+      mp3Pending.set(target, task);
+    }
+    await task;
+    const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+    need(stat?.isFile() && !stat.isSymbolicLink() && stat.nlink === 1 && stat.size > 0, 'MP3 导出失败', 'CONFLICT');
+    return { path: target, size: stat.size, mime: 'audio/mpeg' };
+  }
+  function file({ projectId, episode, id, format = 'wav' }) {
+    need(format === 'wav' || format === 'mp3', '配乐下载格式仅支持 wav 或 mp3');
     const dir = directory(handle(projectId), episodeOf(episode));
-    return audioFile(dir, readIndex(dir).items.find(x => x.id === id));
+    const wav = audioFile(dir, readIndex(dir).items.find(x => x.id === id));
+    return format === 'mp3' ? mp3File(dir, wav) : wav;
   }
   function guideContext(project, episode) {
     if (!episode || readCutPlan(project, episode)?.bgmTracks?.length) return null;
