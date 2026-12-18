@@ -298,6 +298,11 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
       policySelect(msg('单镜自主出片上限'), [
         ['1', msg('1 次')], ['3', msg('3 次（默认）')], ['5', msg('5 次')], ['8', msg('8 次')], ['10', msg('10 次')]
       ], p.retryPolicy?.shotChances ?? 3, v => ({ retryPolicy: { shotChances: Number(v) } })),
+      policySelect(msg('开拍前试拍选镜策略'), [
+        ['none', msg('不试拍（直接全集）')],
+        ['smart', msg('智能试拍（自动挑高风险代表镜，推荐）')],
+        ['first', msg('先试拍第 1 镜')]
+      ], p.planDefaults?.sampleMode === 'custom' ? 'none' : (p.planDefaults?.sampleMode ?? 'none'), v => ({ planDefaults: { sampleMode: v } })),
       policySelect(msg('开拍前细粒度校准闸门'), [
         ['none', msg('零停顿全自动到底（筹备完直接开拍）')],
         ['visual_lock', msg('先出角色定妆照，看图确认 1 次再全自动拍视频（推荐）')],
@@ -485,6 +490,134 @@ export async function deleteDialog(p) {
     });
     document.body.append(dialog); dialog.showModal(); input.focus();
   });
+}
+
+function setChildren(el, ...nodes) {
+  if (typeof el.replaceChildren === 'function') {
+    el.replaceChildren(...nodes);
+  } else {
+    if (Array.isArray(el.children)) el.children.length = 0;
+    else el.textContent = '';
+    el.append?.(...nodes);
+  }
+}
+
+function fmtBytes(n) {
+  const bytes = Number(n) || 0;
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let val = bytes / 1024;
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) { val /= 1024; i++; }
+  return `${val >= 100 ? Math.round(val) : val.toFixed(1)} ${units[i]}`;
+}
+
+function projectStorageCard(pid) {
+  const card = h('section', { class: 'card flat stack', id: 'project-storage' });
+  let busy = false;
+  let data = null;
+
+  const paint = () => {
+    if (!data) {
+      setChildren(card,
+        h('h2', { text: msg('工程存储与缓存') }),
+        h('p', { class: 'muted small', text: msg('正在统计本作品占用空间…') })
+      );
+      return;
+    }
+    const safeBytes = (data.staging?.staleBytes ?? 0) + (data.cache?.bytes ?? 0);
+    const retiredBytes = data.retiredMedia?.bytes ?? 0;
+    const retiredCount = data.retiredMedia?.files ?? 0;
+    const runGc = async (opts, label) => {
+      if (busy) return;
+      if (opts.cleanRetiredMedia) {
+        const preview = await api(`/projects/${pid}/storage/gc`, { method: 'POST', body: { ...opts, dryRun: true } }).catch(err => { showError(err); return null; });
+        if (!preview) return;
+        if (!preview.freedFiles) { toast(msg('没有可回收的历史废弃候选')); return; }
+        const ok = await confirmDialog(
+          msg('深度清理历史废弃候选'),
+          msg`将释放约 ${fmtBytes(preview.freedBytes)}（${preview.freedFiles} 个文件），仅删除已被替代或退回且不再被任何时间线/成片引用的旧版本；原片、已采纳版本和当前候选均受保护。确认继续？`,
+          msg('确认清理'),
+          { danger: true }
+        );
+        if (!ok) return;
+      }
+      busy = true;
+      paint();
+      try {
+        const res = await api(`/projects/${pid}/storage/gc`, { method: 'POST', body: { ...opts, dryRun: false } });
+        if (res.after) data = res.after;
+        toast(res.freedFiles ? msg`${label}：已释放 ${fmtBytes(res.freedBytes)}（${res.freedFiles} 个文件）` : msg('没有可清理的文件'));
+      } catch (err) {
+        showError(err);
+      } finally {
+        busy = false;
+        paint();
+      }
+    };
+    const refresh = async () => {
+      if (busy) return;
+      busy = true;
+      paint();
+      try { data = await api(`/projects/${pid}/storage`); }
+      catch (err) { showError(err); }
+      finally { busy = false; paint(); }
+    };
+    setChildren(card,
+      h('div', { class: 'row between' },
+        h('h2', { text: msg('工程存储与缓存') }),
+        h('span', { class: 'muted small', text: msg`总计 ${fmtBytes(data.totalBytes)}` + (data.diskFreeBytes != null ? msg` · 磁盘剩余 ${fmtBytes(data.diskFreeBytes)}` : '') })),
+      h('dl', { class: 'machine-facts' },
+        h('dt', { text: msg('受保护核心资产') }),
+        h('dd', { text: msg`${fmtBytes(data.protected?.bytes)}（${data.protected?.files ?? 0} 个文件：原片、定稿、已采纳与当前候选）` }),
+        h('dt', { text: msg('可重建缓存') }),
+        h('dd', { text: msg`${fmtBytes(data.cache?.bytes)}（${data.cache?.files ?? 0} 个文件：抽帧、预览与审片缓存）` }),
+        h('dt', { text: msg('临时渲染目录') }),
+        h('dd', { text: msg`${fmtBytes(data.staging?.bytes)}（其中超期可清理 ${fmtBytes(data.staging?.staleBytes)}）` }),
+        h('dt', { text: msg('未引用废弃历史候选') }),
+        h('dd', { text: msg`${fmtBytes(retiredBytes)}（${retiredCount} 个文件）` })),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'small', disabled: busy, text: msg('重新盘点'), onclick: refresh }),
+        h('button', {
+          type: 'button', class: 'small primary', disabled: busy || safeBytes <= 0,
+          text: msg`清理缓存与超期临时文件（${fmtBytes(safeBytes)}）`,
+          onclick: () => runGc({ cleanStaleStaging: true, cleanCache: true, cleanRetiredMedia: false, minCacheAgeMs: 0 }, msg('清理缓存完成'))
+        }),
+        h('button', {
+          type: 'button', class: 'small danger', disabled: busy || retiredCount <= 0,
+          text: msg`清理废弃历史候选（${fmtBytes(retiredBytes)}）`,
+          onclick: () => runGc({ cleanStaleStaging: true, cleanCache: false, cleanRetiredMedia: true }, msg('深度清理完成'))
+        }))
+    );
+  };
+
+  paint();
+  api(`/projects/${pid}/storage`).then(res => { data = res; paint(); }).catch(() => {
+    setChildren(card, h('h2', { text: msg('工程存储与缓存') }), h('p', { class: 'muted small', text: msg('暂时无法读取存储统计。') }));
+  });
+  return card;
+}
+
+function workspaceStorageCard() {
+  const card = h('section', { class: 'card flat stack', id: 'workspace-storage' });
+  setChildren(card, h('h2', { text: msg('工作区存储概览') }), h('p', { class: 'muted small', text: msg('正在统计各作品空间占用…') }));
+  api('/workspace/storage').then(res => {
+    const top = (res.projects || []).slice(0, 6);
+    setChildren(card,
+      h('div', { class: 'row between' },
+        h('h2', { text: msg('工作区存储概览') }),
+        h('span', { class: 'muted small', text: msg`${res.projectCount} 部作品 · 共 ${fmtBytes(res.totalBytes)} · 可安全回收 ${fmtBytes(res.reclaimableBytes)}` })),
+      top.length
+        ? h('dl', { class: 'machine-facts' }, ...top.flatMap(p => [
+            h('dt', {}, h('a', { href: `#/p/${p.projectId}/settings?section=location`, text: p.title })),
+            h('dd', { text: msg`${fmtBytes(p.totalBytes)}（缓存与超期临时 ${fmtBytes(p.reclaimableBytes)}，废弃候选 ${fmtBytes(p.retiredMediaBytes)}）` })
+          ]))
+        : h('p', { class: 'muted small', text: msg('当前工作区还没有作品。') })
+    );
+  }).catch(() => {
+    setChildren(card, h('h2', { text: msg('工作区存储概览') }), h('p', { class: 'muted small', text: msg('暂时无法读取工作区存储统计。') }));
+  });
+  return card;
 }
 
 function projectLocationCard() {
@@ -987,7 +1120,7 @@ export async function projectSettingsTab() {
       ['shots', msg('镜头策略'), 'sliders', shotOptionsCard(data.projectId, data.shotOptions, data.automationOptions, data.autonomy, data.policies)],
       ['preferences', msg('创作偏好'), 'director', prefs],
       ['models', msg('模型与外发授权'), 'lock', models],
-      ['location', msg('作品位置'), 'folder', projectLocationCard()]
+      ['location', msg('作品位置与存储'), 'folder', [projectLocationCard(), projectStorageCard(pid)]]
     ]));
 }
 
@@ -1035,7 +1168,7 @@ export async function settingsView(r, frame) {
       settingsSections(msg('工作区工具设置'), [
         ['models', msg('工具与模型'), 'models', models],
         ['defaults', msg('新作品默认'), 'sliders', defaults],
-        ['local', msg('本机工具'), 'system', [localToolsRepairCard(tools), engineCard(status?.engines)]]
+        ['local', msg('本机工具'), 'system', [localToolsRepairCard(tools), engineCard(status?.engines), workspaceStorageCard()]]
       ]));
   }
   frame(r, [[msg('设置')], [r.page === 'hosts' ? msg('宿主与连接') : msg('Agent 与媒体工具')]], body);

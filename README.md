@@ -84,7 +84,7 @@ Choose **Full Auto** to let the agent work within your permissions and budget, o
 - **Track the shoot.** The shot strip shows jobs in progress, takes awaiting approval, problems and video orders per shot. Shots without footage use placeholders. Orders with unknown outcomes stay flagged for verification.
 - **Estimate the remaining work.** Ask how many shots are reusable, pending review or likely to need another generation. These are counts of video orders. Prices depend on your provider.
 - **Check continuity.** For a required action like releasing the ticket, the report identifies the take and time range where the action was seen. It distinguishes shots that show only the result from unreviewed footage. After rendering, it flags missing seconds and suggests where to extend the cut.
-- **Trace a change.** Compare revisions and review notes, including any missing reasons. Past fixes show whether a recut or reshoot worked and whether it took another video order. Model history shows counts for comparable shots. Small samples never trigger an automatic model switch.
+- **Trace a change.** Compare revisions and review notes, including any missing reasons. Past fixes show whether a recut or reshoot worked and whether it took another video order. Model history shows counts for comparable shots; anonymized pass counts also accumulate locally across workspace projects by shot risk to guide model routing on new works once enough samples exist. Small samples never trigger an automatic model switch.
 
 These summaries use existing orders and reviews. Turn off project suggestions under creative preferences to hide them.
 
@@ -106,7 +106,7 @@ Usable takes are reused. Suitable stills and reaction inserts get local camera m
 
 On **Projects**, choose **New project** to start with a story idea or **Import script** to use a script. Star a project to keep it in the sidebar. Open its cover to see the storyboard, or use **…** for production progress and Video Studio. Favorites and the grid or list preference stay in this browser. After you visit episode 1, the gallery can show an approved first frame in place of the built-in artwork.
 
-Switch among script, outline, direction and originals under **Story**. Use the episode number in the top bar to find or add episodes. The storyboard's **…** menu includes batch upload and animatic preview. On **Final cut**, use **Playback version** to select the version for playback, download and approval. Check a project's model and sharing permissions under **Project settings → Models and sharing permissions**.
+Switch among script, outline, direction and originals under **Story**. Use the episode number in the top bar to find or add episodes. The storyboard's **…** menu includes batch upload and animatic preview. On **Final cut**, use **Playback version** to select the version for playback, download and approval. Under **Project settings**, you can enable smart sample shot selection (automatically picking the highest-risk independent shot to verify before batch generation), review **Models and sharing permissions**, and inspect or safely clean rebuildable caches, stale staging directories, and unreferenced retired candidates while keeping originals and approved takes protected.
 
 Inside Video Studio, **Projects** opens the project switcher. Collapse either side panel independently, or use **Focus mode** on the monitor to hide both until you exit focus mode.
 

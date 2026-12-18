@@ -15,6 +15,7 @@ import { detectMedia } from '../../packages/production/media-format.js';
 import { capabilities, cleanChoice, cleanMcpCapabilities, cleanMcpServer, DEFAULT_FALLBACK, openRouting, resolve, videoFamilyScope } from './routing.js';
 import { ratioStringOf } from '../../packages/project/policies.js';
 import { detectVideoModelFamily } from '../../packages/production/model-prompt.js';
+import { classifyShotRisk, MODEL_FAMILY_PROFILES } from '../../packages/production/model-routing-matrix.js';
 import { createContent, KIND_LABEL } from './content.js';
 import { storyboardReviewFields } from './result-cards.js';
 import { createMedia } from './media.js';
@@ -39,6 +40,13 @@ import { scoreCandidateMurch } from '../../packages/production/review-kit.js';
 import { createPlanRunner } from './plan-runner.js';
 import { createPlans } from './plans.js';
 import { analyzeContentImpact } from './change-impact.js';
+import {
+  inspectProjectStorage as scanProjectStorage,
+  runProjectStorageGC,
+  autoSweepProjectStorage,
+  inspectWorkspaceStorage as scanWorkspaceStorage,
+  publicStorageSummary
+} from './storage-gc.js';
 import { createUiBridge } from './ui-bridge.js';
 import { createTaskService, describeHost } from './task-service.js';
 import { createProjectStore } from './project-store.js';
@@ -316,6 +324,35 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       });
     } catch {}
   };
+  const recordWorkspaceModelOutcomeFromMedia = (project, m, passed) => {
+    try {
+      if (!m || typeof passed !== 'boolean' || typeof workspace.recordModelOutcome !== 'function') return;
+      if (String(m.source ?? '').startsWith('local')) return;
+      const slot = parseSlot(m.slot);
+      if (!slot || slot.scope !== 'shot' || slot.use !== 'video') return;
+      const order = m.generation ? project.media.generation(m.generation) : null;
+      if (!order?.jobId) return;
+      const model = order.reportedModel || m.inputs?.reportedModel || null;
+      if (!model) return;
+      const family = detectVideoModelFamily({ route: { modelId: model } });
+      if (!family || !MODEL_FAMILY_PROFILES[family]) return;
+      let shot = null;
+      try {
+        const board = readStoryboard(project, slot.episode, m.inputs?.planId ?? null, { content });
+        shot = board?.shots?.find(s => s.id === slot.shotId) ?? null;
+      } catch {}
+      const r = order.route ?? {};
+      const orderKey = JSON.stringify([r.provider ?? r.server ?? r.host ?? r.method ?? null, order.jobId]);
+      workspace.recordModelOutcome({
+        key: `${project.manifest.projectId}:${orderKey}`,
+        projectId: project.manifest.projectId,
+        family,
+        shotRisk: classifyShotRisk(shot ?? {}),
+        passed,
+        at: new Date(now()).toISOString()
+      });
+    } catch {}
+  };
   const mergedMediaHooks = {
     ...mediaHooks,
     onAssetMediaAccepted: (project, info) => {
@@ -324,6 +361,9 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     },
     onUserMediaDecision: (project, info) => {
       recordWorkspaceTrustFromDecision(project, info);
+      if (info?.verdict === 'accepted' || info?.verdict === 'rejected') {
+        recordWorkspaceModelOutcomeFromMedia(project, info.media, info.verdict === 'accepted');
+      }
       mediaHooks.onUserMediaDecision?.(project, info);
     }
   };
@@ -332,6 +372,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     comicStatus: (input, caller) => plans.planStatus(input, caller, { readOnly: true }),
     matchingPreferences: store.matchingPreferences, guardReserve: (...args) => plans.guardReserve(...args),
     hooks: mergedMediaHooks, runtimeContext, perception:routing.perception,
+    workspaceModelOutcomes: projectId => workspace.modelOutcomeStats?.({ excludeProjectId: projectId }) ?? [],
     videoScopeFor: (project, resolved) => videoFamilyScope({
       resolved, catalogs: routing.catalogs(), mcpCatalogs: routing.mcpCatalogs(), grants: project.grants(),
       localOnly: project.policy('kickoff')?.localOnly === true,
@@ -457,6 +498,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         ]
       },
       defaultKickoff: workspace.defaultKickoff?.() ?? null,
+      workspaceModelOutcomes: workspace.modelOutcomeStats?.() ?? [],
       tools: inspectToolsRepair({ workspace, refresh: false }),
       hosts: liveHosts().map(describeHost),
       hostsOnline: onlineHosts(),
@@ -1917,6 +1959,9 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       try {
         const project = handle(input.projectId);
         const m = result.media ?? null;
+        if (m && (result.review?.outcome === 'pass' || result.review?.outcome === 'fail')) {
+          recordWorkspaceModelOutcomeFromMedia(project, m, result.review.outcome === 'pass');
+        }
         const parsed = m?.slot ? parseSlot(m.slot) : null;
         const ep = parsed?.episode ?? input.episode ?? null;
         const seq = m?.inputs?.seq ?? null;
@@ -2055,6 +2100,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           mediaId: out.media?.id ?? null,
           summary: `第 ${input.episode} 集 · 合成${out.render?.state ?? 'done'}`
         }, caller);
+        autoSweepProjectStorage(project);
       } catch {}
       return out;
     },
@@ -2751,6 +2797,29 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         projectId: project.manifest.projectId,
         ...resolveFor(project, input.capability, { override: input.override ?? null, caller, taskId: input.taskId ?? null, snapshot })
       };
+    },
+    inspectProjectStorage(input) {
+      const project = handle(input.projectId);
+      return publicStorageSummary(scanProjectStorage(project));
+    },
+    cleanProjectStorage(input = {}, caller) {
+      const dryRun = input.dryRun !== false;
+      if (!dryRun) userOnly(caller, '清理工程存储与缓存');
+      const project = handle(input.projectId);
+      return runProjectStorageGC(project, {
+        dryRun,
+        cleanStaleStaging: input.cleanStaleStaging !== false,
+        cleanCache: input.cleanCache === true,
+        enforceCacheQuota: input.enforceCacheQuota !== false,
+        cleanRetiredMedia: input.cleanRetiredMedia === true,
+        ...(Number.isFinite(Number(input.cacheQuotaBytes)) && Number(input.cacheQuotaBytes) >= 0 ? { cacheQuotaBytes: Number(input.cacheQuotaBytes) } : {}),
+        ...(Number.isFinite(Number(input.staleStagingAgeMs)) && Number(input.staleStagingAgeMs) >= 0 ? { staleStagingAgeMs: Number(input.staleStagingAgeMs) } : {}),
+        ...(Number.isFinite(Number(input.minCacheAgeMs)) && Number(input.minCacheAgeMs) >= 0 ? { minCacheAgeMs: Number(input.minCacheAgeMs) } : {}),
+        caller
+      });
+    },
+    inspectWorkspaceStorage() {
+      return scanWorkspaceStorage(workspace, id => handle(id));
     },
     abortRunnerWaiters() { runner.close(); },
     close() { engines.close(); edits.close(); avatars.close(); oralEditor.close(); runner.close(); for (const project of handles.values()) project.close(); handles.clear(); routing.close(); }
