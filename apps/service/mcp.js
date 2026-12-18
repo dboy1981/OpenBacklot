@@ -56,6 +56,8 @@ export const tools = [
       deliveryProfile: id,
       choice: { type: 'string', enum: ['ai', 'own', 'mixed', 'ask'] },
       mode: id,
+      specialty: { type: 'string', enum: ['comic', 'mv', 'ad', 'oral'] },
+      template: { type: 'string', enum: ['ecommerce', 'gaming_montage', 'vlog', 'trailer'] },
       episode,
       includeCatalogs: { type: 'boolean' },
       routing: { type: 'object', description: 'Read routing with includeCatalogs=true. set_routing: {scope:workspace|project, capability:image|video|voice|review|fallback|grantWorkspaceModels, value:route object or null to clear}. Only change grantWorkspaceModels (boolean) on explicit consent. Project scope needs projectId.' },
@@ -378,7 +380,7 @@ export const tools = [
   },
   {
     name: 'compose_episode', useCase: 'composeEpisode',
-    description: 'edit cutPlan: auto+brief, read(jobId,waitMs), find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). score: music, select id+expectedSelectedId. Compose/verify/export. Direct interactive timeline editing to open_workbench.',
+    description: 'edit cutPlan: auto+brief, read(jobId,waitMs), patch(slip/retime/locked), loudness, note, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). score: music, select id+expectedSelectedId. Compose/verify/export. Direct interactive timeline editing to open_workbench.',
     inputSchema: read({
       action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit'] },
       includeDetails:{ type:'boolean' },

@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { canvasSession, findChrome } from './headless-page.js';
+import { canvasSession, cleanupTempDir, findChrome } from './headless-page.js';
 import { locate, MediaError } from './tools.js';
 import { overlayFrameKey, paintCaptionOverlay } from './caption-motion.js';
 
@@ -134,7 +134,7 @@ export async function applyCaptionOverlayToVideo({
     fs.renameSync(part, output);
   } finally {
     if (stream) await stream.close().catch(() => {});
-    fs.rmSync(part, { force: true });
-    fs.rmSync(temp, { recursive: true, force: true });
+    try { fs.rmSync(part, { force: true }); } catch {}
+    cleanupTempDir(temp);
   }
 }

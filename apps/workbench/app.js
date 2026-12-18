@@ -118,7 +118,7 @@ function sidebar(r) {
     h('span', { class: 'sb-label', text: label }),
     count != null ? h('span', { class: 'count' + (countTone ? ' ' + countTone : ''), text: String(count) }) : null);
   const groups = [];
-  const favorites = S.projects.filter(p => p.mode !== 'edit' && p.available && isFavorite(p.projectId));
+  const favorites = S.projects.filter(p => p.available && isFavorite(p.projectId));
   if (r.view === 'project' && S.project) {
     const pid = S.project.projectId;
     const badges = S.project.tabBadges ?? {};
@@ -146,12 +146,12 @@ function sidebar(r) {
       link('#/settings/routing', msg('工具与宿主'), 'models', false)));
   } else {
     groups.push(h('div', { class: 'sb-group' }, h('div', { class: 'sb-group-label', text: msg('工作台') }),
-      link('#/', msg('剧集作品'), 'home', r.view === 'home'),
+      link('#/', msg('全部作品'), 'home', r.view === 'home'),
       link('#/studio', msg('视频 Studio'), 'studio', r.view === 'studio'),
       link('#/library', msg('全局资源库'), 'assets', r.view === 'library')));
     if (favorites.length) groups.push(h('div', { class: 'sb-group sb-favorites' },
       h('div', { class: 'sb-group-label', text: msg('已收藏') }),
-      favorites.map(p => link(`#/p/${encodeURIComponent(p.projectId)}/board/1`, p.title, 'star', false))));
+      favorites.map(p => link(p.mode === 'edit' ? `#/studio/edit/${encodeURIComponent(p.projectId)}` : `#/p/${encodeURIComponent(p.projectId)}/board/1`, p.title, 'star', false))));
     groups.push(h('div', { class: 'sb-group sb-config' }, h('div', { class: 'sb-group-label', text: msg('设置') }),
       link('#/settings/routing', msg('Agent 与媒体工具'), 'models', r.view === 'settings' && r.page === 'routing'),
       link('#/settings/hosts', msg('宿主与连接'), 'agents', r.view === 'settings' && r.page === 'hosts')));
@@ -355,22 +355,77 @@ async function runAnimaticPreview(episode = 1, buttonEl = null) {
   try { await run(); } catch (error) { showError(error); }
 }
 
+function editProjectPayload(kind, title) {
+  if (kind?.startsWith('tpl:')) return { mode: 'edit', title, template: kind.slice(4) };
+  return { mode: 'edit', title, ...(kind && kind !== 'edit' ? { specialty: kind } : {}) };
+}
+
+async function createSpecialtyDialog(defaultKind = 'mv') {
+  const form = await formDialog(msg('新建专项剪辑 / 行业模板工程'), [
+    { name: 'kind', label: msg('工程分类 / 模板'), type: 'select', value: defaultKind, options: [
+      ['mv', msg('🎵 音乐 MV 专项（歌曲结构卡点 + 流派特效 + 歌词）')],
+      ['ad', msg('🔥 买量广告工坊（前 3 秒钩子 + 渠道体检 + A/B 裂变）')],
+      ['oral', msg('🎙️ 口播精剪工坊（Whisper 转写 + 删气口重录 + 荧光字幕）')],
+      ['edit', msg('✂️ 自由剪辑工程（通用多轨剪辑 + 开放资源库）')],
+      ['tpl:ecommerce', msg('🛍️ 电商带货 / 产品种草（买量模板 · 卖点卡 + 促单）')],
+      ['tpl:gaming_montage', msg('🎮 游戏高光 / 混剪（MV 模板 · 赛博电音高密度卡点）')],
+      ['tpl:vlog', msg('✈️ Vlog / 旅行生活记录（自由剪辑 · 电影胶片调色）')],
+      ['tpl:trailer', msg('🎞️ 预告片 / 影视解说（自由剪辑 · 冷调宽银幕 + 叙事粗剪）')]
+    ] },
+    { name: 'title', label: msg('工程名称'), required: true, placeholder: msg('例如：霓虹电音 MV / 游戏买量 15s / 口播干货第 1 期') }
+  ], msg('创建并进入专项工坊'));
+  if (!form?.title?.trim()) return;
+  try {
+    const created = await api('/projects/create', { method: 'POST', body: editProjectPayload(form.kind, form.title.trim()) });
+    toast(msg`已创建《${created.title}》`);
+    go(`#/studio/edit/${encodeURIComponent(created.projectId)}`);
+  } catch (error) { showError(error); }
+}
+
 async function quickStartDialog() {
   const form = await formDialog(msg('新建作品'), [
-    { name: 'prompt', label: msg('故事灵感'), type: 'textarea', required: true, placeholder: msg('例如：雨夜末班电车，售票员捡到一张明天日期的车票，拍一集一分钟悬疑短剧') },
-    { name: 'title', label: msg('片名'), placeholder: msg('留空自动起名') },
-    { name: 'preset', label: msg('协作节奏'), type: 'select', value: '', options: [
+    { name: 'kind', label: msg('作品分类 / 模板'), type: 'select', value: 'drama', options: [
+      ['drama', msg('🎬 短剧作品（剧本 / 分镜 / AI 出片）')],
+      ['comic', msg('📖 漫剧作品（2.5D 动态漫 / 漫画分镜 / 配音气泡）')],
+      ['mv', msg('🎵 音乐 MV 专项（直接进入 MV 工坊）')],
+      ['ad', msg('🔥 买量广告工坊（直接进入买量裂变）')],
+      ['oral', msg('🎙️ 口播精剪工坊（直接进入文稿精剪）')],
+      ['edit', msg('✂️ 自由剪辑工程（直接进入视频 Studio）')],
+      ['tpl:ecommerce', msg('🛍️ 电商带货 / 产品种草（买量模板）')],
+      ['tpl:gaming_montage', msg('🎮 游戏高光 / 混剪（MV 卡点模板）')],
+      ['tpl:vlog', msg('✈️ Vlog / 旅行记录（电影胶片模板）')],
+      ['tpl:trailer', msg('🎞️ 预告片 / 影视解说（悬疑叙事模板）')]
+    ] },
+    { name: 'title', label: msg('作品名称'), placeholder: msg('剪辑/专项必填；短剧/漫剧可留空自动起名') },
+    { name: 'prompt', label: msg('故事灵感（短剧/漫剧必填；剪辑专项可留空）'), type: 'textarea', placeholder: msg('例如：雨夜末班电车，售票员捡到一张明天日期的车票，拍一集一分钟悬疑短剧') },
+    { name: 'preset', label: msg('短剧 / 漫剧协作节奏'), type: 'select', value: '', options: [
       ['', msg('沿用工作区默认协作与授权设置')],
       ['one_click_auto', msg('全自动导演：0 中途确认，整片盲看后直出成片')],
       ['managed_fast', msg('联合导演（推荐）：仅开拍前 1 次定调，之后自动出片')],
       ['precision_control', msg('专业制作：每一步文字稿和每一镜均由我采纳')]
     ] }
   ], msg('创建并开始制作'));
-  if (!form?.prompt?.trim()) return;
+  if (!form) return;
+  if (form.kind && form.kind !== 'drama' && form.kind !== 'comic') {
+    const title = form.title?.trim() || form.prompt?.trim().slice(0, 32);
+    if (!title) { showError(new Error(msg('请填写工程名称'))); return; }
+    try {
+      const created = await api('/projects/create', { method: 'POST', body: editProjectPayload(form.kind, title) });
+      toast(msg`已创建《${created.title}》`);
+      go(`#/studio/edit/${encodeURIComponent(created.projectId)}`);
+    } catch (error) { showError(error); }
+    return;
+  }
+  if (!form.prompt?.trim()) { showError(new Error(msg('新建短剧或漫剧请填写故事灵感'))); return; }
   try {
     const res = await api('/projects/quick-create', {
       method: 'POST',
-      body: { prompt: form.prompt.trim(), ...(form.title.trim() ? { title: form.title.trim() } : {}), ...(form.preset ? { preset: form.preset } : {}) }
+      body: {
+        prompt: form.prompt.trim(),
+        ...(form.title.trim() ? { title: form.title.trim() } : {}),
+        ...(form.kind === 'comic' ? { specialty: 'comic' } : {}),
+        ...(form.preset ? { preset: form.preset } : {})
+      }
     });
     toast(msg`已极速创建《${res.title}》`);
     go(`#/p/${res.projectId}/plan`);
@@ -382,7 +437,7 @@ function openPalette() {
   $('dialog.command-palette')?.remove();
   const items = [
     [msg('快捷操作'), msg('新建作品…'), 'action:quick_create'],
-    [msg('导航'), msg('剧集作品'), '#/'],
+    [msg('导航'), msg('全部作品'), '#/'],
     [msg('导航'), msg('视频 Studio'), '#/studio'],
     [msg('导航'), msg('全局资源库'), '#/library'],
     [msg('导航'), msg('Agent 与媒体工具'), '#/settings/routing'],
@@ -1034,16 +1089,17 @@ async function homeView(r, quiet = false) {
       go(`#/p/${p.projectId}/kickoff`);
     } catch (error) { showError(error); }
   };
-  const projectsSection = projectGallery(dramaData, {
+  const projectsSection = projectGallery(data, {
     onTemplate: saveTemplateDialog, onMove: moveDialog, onDelete: deleteDialog,
     onOpen: openProjectDialog, onFavorite: refreshSidebar
   });
   const actions = h('div', { class: 'home-actions' },
     h('button', { type: 'button', class: 'quiet', title: msg('打开本地作品'), onclick: openProjectDialog }, icon('folder'), msg('打开本地作品')),
     h('button', { type: 'button', class: 'quiet', onclick: createImportDialog }, icon('upload'), msg('导入剧本')),
+    h('button', { type: 'button', class: 'quiet', onclick: () => createSpecialtyDialog('mv') }, icon('studio'), msg('新建专项 / 模板')),
     h('button', { type: 'button', class: 'primary', onclick: quickStartDialog }, icon('plus'), msg('新建作品')));
   frame(r, [[msg('工作台')]], h('div', { class: 'home' },
-    h('header', { class: 'home-head' }, h('h1', { text: msg('剧集作品') }), actions),
+    h('header', { class: 'home-head' }, h('h1', { text: msg('全部作品') }), actions),
     pending ? h('details', { class: 'home-pending', 'data-keep': 'pending-tasks' },
       h('summary', {}, icon('production'), msg('在途与待处理'), h('span', { class: 'home-count', text: String(tasks.length) }), icon('chevron')), pending) : null,
     projectsSection, templatesSection, rootCard));

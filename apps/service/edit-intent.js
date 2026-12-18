@@ -12,7 +12,41 @@ import {polishPlans} from './edit-decisions.js';
 const need=(ok,msg,code='INVALID')=>{if(!ok)throw new ProjectError(code,msg)};
 const round=n=>Math.round(n*1000)/1000;
 const seconds=plan=>clipTimes(plan.clips).at(-1)?.to??0;
-const grades={cold_noir:'冷调、降低饱和度并增加对比',warm_cinema:'暖色电影调色',natural_film:'自然电影调色',none:'恢复原色'};
+const grades={
+  cold_noir:'冷调、降低饱和度并增加对比',
+  warm_cinema:'暖色电影调色',
+  natural_film:'自然电影调色',
+  vivid_ad:'高饱和广告质感调色',
+  teal_orange:'青橙电影大片调色',
+  cyber_neon:'赛博霓虹调色',
+  vintage_film:'复古胶片调色',
+  high_key:'明亮通透商业调色',
+  none:'恢复原色'
+};
+const transitionLabels={
+  zoomin:'缩放推进转场',
+  fadewhite:'闪白转场',
+  fadeblack:'黑场转场',
+  dissolve:'溶化叠化转场',
+  slideleft:'向左推入转场',
+  hblur:'动感模糊转场'
+};
+const vfxLabels={
+  flash_white:'闪白冲击',
+  shake:'画面震动',
+  impact_zoom:'冲击弹缩放',
+  glitch:'故障撕裂',
+  retro_vhs:'复古 VHS 胶片',
+  letterbox:'电影宽银幕黑边',
+  strobe:'节奏频闪',
+  bw_contrast:'高反差黑白'
+};
+const curveLabels={
+  hero_time:'英雄时刻曲线变速',
+  montage:'蒙太奇曲线变速',
+  bullet:'子弹时间慢放',
+  smooth_slow:'丝滑慢放'
+};
 const digits={'一':1,'两':2,'二':2,'三':3,'四':4,'五':5};
 
 export function parseIntent(brief){
@@ -35,7 +69,34 @@ export function parseIntent(brief){
     if(/悬疑|冷峻|冷调|冷色/.test(text)){looks.add('cold_noir');known=true}
     if(/温暖|暖色|温馨|暖调/.test(text)){looks.add('warm_cinema');known=true}
     if(/自然电影|自然调色/.test(text)){looks.add('natural_film');known=true}
+    if(/高饱和|广告质感|广告色调|买量色调/.test(text)){looks.add('vivid_ad');known=true}
+    if(/青橙|大片色调|好莱坞/.test(text)){looks.add('teal_orange');known=true}
+    if(/赛博|霓虹/.test(text)){looks.add('cyber_neon');known=true}
+    if(/复古胶片|胶片色调|怀旧色调/.test(text)){looks.add('vintage_film');known=true}
+    if(/明亮通透|高亮清新/.test(text)){looks.add('high_key');known=true}
     if(/恢复原色|取消调色/.test(text)){looks.add('none');known=true}
+    if(/闪白转场/.test(text))use('transition','fadewhite');
+    else if(/黑场转场|暗场转场/.test(text))use('transition','fadeblack');
+    else if(/缩放转场|推进转场|拉近转场/.test(text))use('transition','zoomin');
+    else if(/滑动转场|推入转场/.test(text))use('transition','slideleft');
+    else if(/模糊转场|动感转场/.test(text))use('transition','hblur');
+    else if(/溶化转场|叠化转场|加转场|平滑转场/.test(text))use('transition','dissolve');
+    const vfxSet=rules.vfx??[];
+    if(/闪白(?:冲击|特效)?(?!转场)/.test(text)){vfxSet.push('flash_white');use('vfx',vfxSet)}
+    if(/震动|抖动|打击感/.test(text)){vfxSet.push('shake');use('vfx',vfxSet)}
+    if(/冲击缩放|弹跳缩放/.test(text)){vfxSet.push('impact_zoom');use('vfx',vfxSet)}
+    if(/故障风|故障撕裂|glitch/i.test(text)){vfxSet.push('glitch');use('vfx',vfxSet)}
+    if(/复古\s*vhs|vhs\s*特效/i.test(text)){vfxSet.push('retro_vhs');use('vfx',vfxSet)}
+    if(/电影黑边|宽银幕黑边|加黑边/.test(text)){vfxSet.push('letterbox');use('vfx',vfxSet)}
+    if(/频闪/.test(text)){vfxSet.push('strobe');use('vfx',vfxSet)}
+    if(/高反差黑白|黑白冲击/.test(text)){vfxSet.push('bw_contrast');use('vfx',vfxSet)}
+    if(/英雄时刻|超级慢动作|曲线变速/.test(text))use('speedCurve','hero_time');
+    else if(/蒙太奇变速|快慢快/.test(text))use('speedCurve','montage');
+    else if(/子弹时间/.test(text))use('speedCurve','bullet');
+    else if(/丝滑慢放|高潮慢放/.test(text))use('speedCurve','smooth_slow');
+    if(/冲击推近|推近运镜/.test(text))use('cameraMotion','punch_in');
+    else if(/缓推|拉近镜头|运镜推进/.test(text))use('cameraMotion','zoom_in');
+    else if(/肯伯恩斯|缓慢推摇/.test(text))use('cameraMotion','ken_burns');
     if(/紧凑|快节奏|利落|缩短停顿|去掉停顿|删停顿/.test(text))use('brisk');
     if(/舒缓|慢节奏|多留白/.test(text))use('keep');
     if(/竖屏|9:16/.test(text))use('vertical');
@@ -213,6 +274,37 @@ export async function intentPlan(p,s,spec,raw,visual,file,validate){
     if(choice){
       plan=choice.plan;changes.push('避开已标注对白，缩短静音 '+choice.polish.shortened+' 秒');
     }else notes.push('没有可安全缩短的内部停顿');
+  }
+  if(rules.transition&&plan.clips.length>1){
+    for(let i=1;i<plan.clips.length;i++)plan.clips[i]={...plan.clips[i],transitionIn:{type:rules.transition,duration:.35}};
+    changes.push('在相邻镜头间加入'+transitionLabels[rules.transition]);
+  }else if(rules.transition){
+    notes.push('当前仅 1 段画面，无法添加段间转场');
+  }
+  if(rules.vfx?.length){
+    const uniq=[...new Set(rules.vfx)];
+    const fullClipTypes=new Set(['retro_vhs','letterbox','bw_contrast']);
+    for(const [i,c] of plan.clips.entries()){
+      const add=uniq.filter(t=>fullClipTypes.has(t)||i===0);
+      if(!add.length)continue;
+      const existing=Array.isArray(c.vfx)?c.vfx.slice():[];
+      for(const t of add){
+        if(existing.length<6&&!existing.some(e=>e.type===t))existing.push({type:t});
+      }
+      plan.clips[i]={...c,vfx:existing};
+    }
+    changes.push('叠加视觉特效：'+uniq.map(t=>vfxLabels[t]).join('、'));
+  }
+  if(rules.speedCurve){
+    const targetIdx=plan.clips.findIndex(c=>c.end-c.start>=1.2);
+    if(targetIdx>=0){
+      plan.clips[targetIdx]={...plan.clips[targetIdx],speedCurve:{preset:rules.speedCurve}};
+      changes.push('第 '+(targetIdx+1)+' 段应用'+curveLabels[rules.speedCurve]);
+    }else notes.push('片段过短，暂不应用曲线变速');
+  }
+  if(rules.cameraMotion){
+    plan.clips[0]={...plan.clips[0],cameraMotion:rules.cameraMotion};
+    changes.push('开场片段应用运镜关键帧（'+rules.cameraMotion+'）');
   }
   plan=validate(plan);
   const duration=seconds(plan);

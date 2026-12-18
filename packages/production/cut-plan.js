@@ -223,7 +223,7 @@ export function validateCutPlan(raw, { episode = null } = {}) {
           kind: c.kind,
           at: Number(Math.max(0, num(c.at, 0)).toFixed(3)),
           duration: Number(clamp(num(c.duration, 1.2), 0.2, 12).toFixed(3)),
-          volume: Number(clamp(num(c.volume, PSYCHOACOUSTIC_CUES[c.kind].defaultVolume), 0.01, 0.35).toFixed(4)),
+          volume: Number(clamp(num(c.volume, PSYCHOACOUSTIC_CUES[c.kind].defaultVolume), 0.01, 0.65).toFixed(4)),
           ...(c.seq != null ? { seq: Number(c.seq) } : {})
         }))
         .slice(0, 24)

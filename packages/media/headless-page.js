@@ -236,3 +236,18 @@ export async function pageSession(dir, { width, height, transparent = false, sig
     throw e;
   }
 }
+
+// Safely remove a temporary directory that held a headless Chrome --user-data-dir.
+// Helper subprocesses (crashpad/utility) can flush files for tens of milliseconds after the main
+// browser exits, which otherwise throws ENOTEMPTY inside finally blocks and masks completed renders.
+export function cleanupTempDir(dir) {
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 80 });
+  } catch {
+    const retry = setTimeout(() => {
+      try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 120 }); } catch {}
+    }, 300);
+    retry.unref?.();
+  }
+}

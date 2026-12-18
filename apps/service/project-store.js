@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { createProject, openProject, ProjectError } from '../../packages/project/index.js';
+import { createProject, openProject, ProjectError, PROJECT_SPECIALTIES, EDIT_SPECIALTIES, PROJECT_TEMPLATES } from '../../packages/project/index.js';
 import { feedbackSuggestions, promotionSuggestions } from '../../packages/project/preference-suggestions.js';
 import { preferenceStage, preferenceStages } from '../../packages/project/preferences.js';
 import { ruleKey } from './feedback-learning.js';
@@ -80,6 +80,8 @@ export function createProjectStore({
       return workspace.projects()
         .map(p => ({
           projectId: p.id, title: p.title, path: p.path, opened: p.opened, ...(p.mode==='edit' && {mode:p.mode}),
+          ...((p.mode==='edit' ? EDIT_SPECIALTIES.includes(p.specialty) : p.specialty==='comic') && {specialty:p.specialty}),
+          ...(p.mode==='edit' && PROJECT_TEMPLATES.includes(p.template) && {template:p.template}),
           lastActiveAt: p.lastActiveAt ?? p.opened ?? null,
           ...(p.checkpointSummary ? { checkpointSummary: p.checkpointSummary } : {}),
           ...(p.checkpointSource ? { checkpointSource: p.checkpointSource } : {}),
@@ -102,7 +104,16 @@ export function createProjectStore({
       }
       need(fs.existsSync(path.dirname(dir)), '父目录不存在：' + path.dirname(dir));
       if (fs.existsSync(dir)) throw new ProjectError('CONFLICT', '这个文件夹已存在，请换一个新文件夹名：' + dir, { path: dir });
-      createProject(dir, title, input.mode);
+      let specialty = input.specialty == null || input.specialty === '' ? undefined : String(input.specialty);
+      need(specialty === undefined || PROJECT_SPECIALTIES.includes(specialty), 'specialty 须为 comic、mv、ad 或 oral');
+      const template = input.template == null || input.template === '' ? undefined : String(input.template);
+      need(template === undefined || PROJECT_TEMPLATES.includes(template), 'template 须为 ecommerce、gaming_montage、vlog 或 trailer');
+      if (!specialty && template === 'ecommerce') specialty = 'ad';
+      else if (!specialty && template === 'gaming_montage') specialty = 'mv';
+      const isEdit = input.mode === 'edit' || EDIT_SPECIALTIES.includes(specialty) || Boolean(template);
+      need(!(isEdit && specialty === 'comic'), '漫剧作品（specialty=comic）不能与纯剪辑模式或剪辑模板混用');
+      const mode = isEdit ? 'edit' : input.mode;
+      createProject(dir, title, mode, specialty, template);
       return { ...register(openProject(dir, { now })), location: chosen ? 'chosen' : 'default', projectsRoot: workspace.projectsRoot() };
     },
     listPreferences(input, caller) {
