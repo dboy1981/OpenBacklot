@@ -495,6 +495,26 @@ export async function startService({
     if (req.method === 'GET' && parts[0] === 'templates' && parts[2] === 'media' && parts.length === 4) {
       return sendFile(req, res, useCases.templateMediaFile({ templateId: parts[1], fileKey: parts[3] }));
     }
+    if (req.method === 'GET' && parts[0] === 'templates' && parts[2] === 'export-pack' && parts.length === 3) {
+      const pkg = useCases.exportProjectPack({ templateId: parts[1], includeMedia: url.searchParams.get('includeMedia') !== '0' });
+      res.writeHead(200, {
+        'content-type': 'application/zip',
+        'content-length': pkg.bytes.length,
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(pkg.filename)}`,
+        'cache-control': 'no-store'
+      });
+      return res.end(pkg.bytes);
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'export-pack' && parts.length === 3) {
+      const pkg = useCases.exportProjectPack({ projectId: parts[1], includeMedia: url.searchParams.get('includeMedia') !== '0' });
+      res.writeHead(200, {
+        'content-type': 'application/zip',
+        'content-length': pkg.bytes.length,
+        'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(pkg.filename)}`,
+        'cache-control': 'no-store'
+      });
+      return res.end(pkg.bytes);
+    }
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'assets' && parts[3] === 'export' && parts.length === 4) {
       const file = useCases.exportAssetLibrary({ projectId: parts[1], revisionId: url.searchParams.get('revision'), format: url.searchParams.get('format') });
       res.writeHead(200, {
@@ -519,6 +539,23 @@ export async function startService({
         'cache-control': 'no-store'
       });
       return res.end(pkg.bytes);
+    }
+    if (req.method === 'GET' && parts[0] === 'library' && parts[1] === 'packs' && parts.length === 2) {
+      return send(res, 200, useCases.listAssetPacks());
+    }
+    if (req.method === 'POST' && parts[0] === 'library' && parts[1] === 'packs' && parts[2] === 'import-raw' && parts.length === 3) {
+      const buffer = await readRaw(req);
+      return send(res, 200, useCases.importAssetPack({ buffer }, who));
+    }
+    if (req.method === 'POST' && parts[0] === 'templates' && parts[1] === 'import-pack-raw' && parts.length === 2) {
+      const buffer = await readRaw(req);
+      const sp = url.searchParams;
+      return send(res, 200, useCases.importProjectPack({
+        buffer,
+        ...(sp.get('templateId') ? { templateId: sp.get('templateId') } : {}),
+        ...(sp.get('title') ? { title: sp.get('title') } : {}),
+        remixNow: sp.get('remixNow') === '1'
+      }, who));
     }
     if (req.method === 'GET' && parts[0] === 'library' && parts[1] === 'items' && parts[3] === 'file' && parts.length === 4) {
       return sendFile(req, res, useCases.libraryItemFile({ itemId: parts[2] }));
@@ -573,7 +610,8 @@ export async function startService({
       }, who));
     }
     const uploading = req.method === 'POST' && (
-      (parts[0] === 'library' && parts[1] === 'items') ||
+      (parts[0] === 'library' && (parts[1] === 'items' || (parts[1] === 'packs' && parts[2] === 'import'))) ||
+      (parts[0] === 'templates' && parts[1] === 'import-pack') ||
       (parts[0] === 'projects' && (
         (parts[2] === 'media' && (parts[3] === 'attach' || parts[3] === 'unpack-zip' || parts[4] === 'notes' || parts[4] === 'mask-track' || parts[4] === 'mask')) ||
         (parts[2] === 'episodes' && parts[6] === 'stage') ||
@@ -588,9 +626,22 @@ export async function startService({
       if (parts.length === 4 && parts[1] === 'items' && parts[3] === 'delete' && req.method === 'POST') return call('removeLibraryItem', { itemId: parts[2] });
       if (parts.length === 2 && parts[1] === 'mounts' && req.method === 'POST') return call('addLibraryMount', body);
       if (parts.length === 4 && parts[1] === 'mounts' && parts[3] === 'delete' && req.method === 'POST') return call('removeLibraryMount', { mountId: parts[2] });
+      if (parts.length === 3 && parts[1] === 'packs' && parts[2] === 'import' && req.method === 'POST') return call('importAssetPack', body);
+      if (parts.length === 4 && parts[1] === 'packs' && parts[3] === 'delete' && req.method === 'POST') return call('removeAssetPack', { packId: parts[2], removeMedia: Boolean(body.removeMedia) });
+      if (parts.length === 3 && parts[1] === 'packs' && parts[2] === 'export' && req.method === 'POST') {
+        const pkg = useCases.exportAssetPack(body, who);
+        res.writeHead(200, {
+          'content-type': 'application/zip',
+          'content-length': pkg.bytes.length,
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(pkg.filename)}`,
+          'cache-control': 'no-store'
+        });
+        return res.end(pkg.bytes);
+      }
     }
     if (parts[0] === 'templates') {
       if (parts.length === 2 && parts[1] === 'from-project' && req.method === 'POST') return call('saveProjectAsTemplate', body);
+      if (parts.length === 2 && parts[1] === 'import-pack' && req.method === 'POST') return call('importProjectPack', body);
       if (parts.length === 3 && parts[2] === 'delete' && req.method === 'POST') return call('deleteTemplate', { templateId: parts[1] });
     }
 

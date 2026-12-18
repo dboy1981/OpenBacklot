@@ -189,6 +189,28 @@ Replace `claude-code` with `codex`, `cursor`, `opencode`, `openclaw`, `hermes`, 
 
 For other stdio clients, run `node bin/openbacklot.js host add my-agent`. The terminal shows the credential once. Save it in the client’s local configuration using the printed instructions.
 
+## Genre Skills, Asset Packs, and Remixable Project Packs
+
+OpenBacklot supports declarative, zero-code-execution sharing across three layers:
+
+- **Genre craft Skills**: Alongside the setup skill (`openbacklot`), three focused production skills teach agents genre pacing, framing, and review craft without overriding live MCP schemas:
+  - `openbacklot-vertical-suspense` (9:16 vertical suspense micro-dramas)
+  - `openbacklot-oral-cut` (talking-head pruning, B-roll pacing, and captions)
+  - `openbacklot-lyric-mv` (beat-synced music videos and lyric motion)
+  ```sh
+  npx skills add dboy1981/OpenBacklot --skill openbacklot-vertical-suspense
+  ```
+- **Local Asset Packs (`.obpack.zip`)**: Bundle audio/image/video media, sandboxed HTML motion templates (usable via `template: "pack:<id>"` under strict offline CSP), `Blueprint.md` rhythm blueprints, and caption style presets. Import from **Media library → Import asset pack**, MCP `manage_project(action="asset_packs")`, or CLI:
+  ```sh
+  node bin/openbacklot.js pack import ./my-pack.obpack.zip
+  node bin/openbacklot.js pack list
+  ```
+- **Sanitized Project Packs (`.obproj.zip`)**: Export any drama project or sample as a portable archive with credentials, grants, routing, and local paths stripped, then import it into the home **Sample dramas** gallery for preview or one-click Remix:
+  ```sh
+  node bin/openbacklot.js example export ~/OpenBacklot/LastTram ./last-tram.obproj.zip
+  node bin/openbacklot.js example import ./last-tram.obproj.zip
+  ```
+
 ## Media tools and project files
 
 - **Rendering** requires FFmpeg and ffprobe. Check for both with `node bin/openbacklot.js host doctor`. If FFmpeg lacks its subtitles filter, OB renders the entire SRT track in a single isolated Chrome or Chromium session and reuses repeated captions. Lyric effects can also use this browser.

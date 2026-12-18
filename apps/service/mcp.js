@@ -45,9 +45,9 @@ export const tools = [
   },
   {
     name: 'manage_project', useCase: 'manageProject',
-    description: 'Projects & settings. create(title,mode=edit) for standalone cuts. create(prompt,mode=trial) for single-shot drafts. Read routing before set_routing. repair_tools: inspect/rescan, or set_path(customPath)/install(method=auto) with userConfirmation + operationId.',
+    description: 'Projects & settings. create(title,mode=edit) for standalone cuts. create(prompt,mode=trial) for single-shot drafts. asset_packs(mode=list|import|remove) for local Asset Packs. project_pack(mode=list|export|import|remix) for sanitized Example/Remix packs. Read routing before set_routing. repair_tools: inspect/rescan, or set_path(customPath)/install(method=auto) with userConfirmation + operationId.',
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song'] },
+      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song', 'asset_packs', 'project_pack'] },
       projectId,
       path: id,
       title: id,

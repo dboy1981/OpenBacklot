@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
+import { resolveLibraryMotionTemplate } from '../../packages/project/asset-pack.js';
 import { renderWebMotion, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
 import { probe, run } from '../../packages/media/tools.js';
 
@@ -69,16 +70,25 @@ export function normalizeMotionOverlays(raw) {
   });
 }
 
-export function validateMotionSpec(spec) {
+export function validateMotionSpec(spec, { homeDir = null } = {}) {
   need(spec && typeof spec === 'object' && !Array.isArray(spec), '动效参数须为对象');
-  const template = spec.template || 'kinetic_title';
-  need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / '));
-  if (template === 'custom_html') {
-    need(typeof spec.html === 'string' && spec.html.trim().length > 0 && spec.html.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
+  const rawTemplate = spec.template || 'kinetic_title';
+  let template = rawTemplate;
+  let packTemplate = null;
+  let resolvedHtml = spec.html;
+  if (typeof rawTemplate === 'string' && rawTemplate.startsWith('pack:')) {
+    packTemplate = resolveLibraryMotionTemplate(homeDir, rawTemplate);
+    need(packTemplate, `找不到已安装的资源包动效模板：${rawTemplate}`, 'NOT_FOUND');
+    template = 'custom_html';
+    resolvedHtml = packTemplate.html;
   }
-  const theme = spec.theme || 'midnight';
+  need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / ') + ' 或已安装的 pack:<id>');
+  if (template === 'custom_html') {
+    need(typeof resolvedHtml === 'string' && resolvedHtml.trim().length > 0 && resolvedHtml.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
+  }
+  const theme = spec.theme || packTemplate?.theme || 'midnight';
   need(Object.hasOwn(WEB_MOTION_THEMES, theme), '视觉主题须为 ' + Object.keys(WEB_MOTION_THEMES).join(' / '));
-  const duration = Number(spec.duration ?? 3);
+  const duration = Number(spec.duration ?? packTemplate?.defaultDuration ?? 3);
   need(Number.isFinite(duration) && duration >= 1 && duration <= 30, '动效时长须为 1–30 秒');
   const engine = spec.engine || 'auto';
   need(['auto', 'builtin', 'chrome'].includes(engine), 'engine 须为 auto、builtin 或 chrome');
@@ -86,6 +96,7 @@ export function validateMotionSpec(spec) {
   const previewFrames = spec.previewFrames != null ? Math.max(1, Math.min(8, Math.round(Number(spec.previewFrames) || 5))) : undefined;
   return {
     template,
+    ...(packTemplate && { packTemplate: packTemplate.ref }),
     theme,
     duration: round(duration),
     engine,
@@ -103,7 +114,7 @@ export function validateMotionSpec(spec) {
     ...(assetRefs && { assets: assetRefs }),
     ...(previewFrames != null && { previewFrames }),
     ...(spec.mode && { mode: spec.mode === 'preview' ? 'preview' : 'final' }),
-    ...(template === 'custom_html' && { html: spec.html })
+    ...(template === 'custom_html' && { html: resolvedHtml })
   };
 }
 
@@ -157,7 +168,7 @@ export async function applyMotionOverlaysToVideo({
   }
 }
 
-export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal }) {
+export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal, homeDir = null }) {
   const action = spec.action || 'add';
   need(['add', 'update', 'remove'].includes(action), 'motion.action 须为 add、update 或 remove');
   const placement = spec.placement || 'clip';
@@ -203,7 +214,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     }
   }
 
-  const normalized = validateMotionSpec(mergedSpec);
+  const normalized = validateMotionSpec(mergedSpec, { homeDir });
   const ratio = s.plan.ratio === 'auto'
     ? (s.plan.clips.length
       ? (() => {

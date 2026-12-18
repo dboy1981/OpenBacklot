@@ -11,6 +11,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { openProject, ProjectError, parseSlot, shotSlot, assetSlot, contentTarget, createGlobalLibrary } from '../../packages/project/index.js';
+import { createAssetPackStore } from '../../packages/project/asset-pack.js';
+import { exportProjectPack as buildProjectPack, exportTemplatePack as buildTemplatePack, importProjectPack as unpackProjectPack } from '../../packages/project/project-pack.js';
 import { detectMedia } from '../../packages/production/media-format.js';
 import { capabilities, cleanChoice, cleanMcpCapabilities, cleanMcpServer, DEFAULT_FALLBACK, openRouting, resolve, videoFamilyScope } from './routing.js';
 import { ratioStringOf } from '../../packages/project/policies.js';
@@ -43,7 +45,7 @@ import { createUiBridge } from './ui-bridge.js';
 import { createTaskService, describeHost } from './task-service.js';
 import { createProjectStore } from './project-store.js';
 import { createKickoff } from './kickoff.js';
-import { listTemplates, getTemplate, templateMediaFile, saveTemplateFromProject, deleteTemplate, cloneTemplateMediaToProject } from './templates.js';
+import { listTemplates, getTemplate, templateMediaFile, saveTemplateFromProject, deleteTemplate, cloneTemplateMediaToProject, summarizeTemplate } from './templates.js';
 import { fileURLToPath } from 'node:url';
 
 // The service code (a checkout, or the runtime bundled in a plugin). Works never live inside it.
@@ -200,6 +202,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     folderName, freeChild, inside, need, userOnly, now
   });
   const library = createGlobalLibrary(workspace.home, ProjectError);
+  const assetPacks = createAssetPackStore({ homeDir: workspace.home, library, ProjectError });
 
   function deriveTitleFromPrompt(prompt) {
     let clean = String(prompt || '').trim().split(/[\n。！？!?；;]/)[0] || '';
@@ -326,7 +329,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     }
   };
   const media = createMedia({
-    handle: id => handle(id), resolveFor, content, now, staleReserveMs,
+    handle: id => handle(id), resolveFor, content, homeDir: workspace.home, now, staleReserveMs,
     comicStatus: (input, caller) => plans.planStatus(input, caller, { readOnly: true }),
     matchingPreferences: store.matchingPreferences, guardReserve: (...args) => plans.guardReserve(...args),
     hooks: mergedMediaHooks, runtimeContext, perception:routing.perception,
@@ -1047,6 +1050,48 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       userOnly(caller, '删除自定义样板');
       return deleteTemplate(input.templateId, workspace.home);
     },
+    exportProjectPack(input = {}) {
+      if (input.templateId) {
+        const tmpl = getTemplate(input.templateId, workspace.home);
+        if (!tmpl) throw new ProjectError('NOT_FOUND', '找不到该样板工程：' + input.templateId);
+        return buildTemplatePack({ tmpl, includeMedia: input.includeMedia !== false });
+      }
+      const project = handle(input.projectId);
+      return buildProjectPack({
+        project,
+        templateId: input.id || null,
+        title: input.title || null,
+        genre: input.genre || null,
+        durationText: input.durationText || null,
+        logline: input.logline || null,
+        tags: input.tags || null,
+        includeMedia: input.includeMedia !== false
+      });
+    },
+    importProjectPack(input = {}, caller) {
+      userOnly(caller, '导入工程包');
+      const zipBytes = Buffer.isBuffer(input.buffer)
+        ? input.buffer
+        : (typeof input.base64 === 'string' && input.base64 ? Buffer.from(input.base64, 'base64') : null);
+      const imported = unpackProjectPack({
+        zipBytes,
+        filePath: typeof input.path === 'string' ? input.path : null,
+        homeDir: workspace.home,
+        templateId: input.templateId || null,
+        title: input.title || null
+      });
+      const template = summarizeTemplate(imported.record);
+      if (input.remixNow) {
+        const remixed = this.remixProject({
+          templateId: imported.id,
+          title: input.projectTitle || input.title || `${template.title}（二创）`,
+          ...(input.destPath ? { path: input.destPath } : {}),
+          mode: input.remixMode || (imported.importedMediaCount > 0 ? 'full_media' : 'full')
+        }, caller);
+        return { template, manifest: imported.manifest, importedMediaCount: imported.importedMediaCount, project: remixed };
+      }
+      return { template, manifest: imported.manifest, importedMediaCount: imported.importedMediaCount };
+    },
     remixProject(input, caller) {
       userOnly(caller, '基于样板新建作品');
       const tmpl = getTemplate(input.templateId, workspace.home);
@@ -1326,7 +1371,70 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         }, caller);
         return { projectId: project.manifest.projectId, checkpoint: cp };
       }
-      throw new ProjectError('INVALID', 'action 须为 move、delete、remember_preference、grant_routing、set_own_assets、set_autonomy、confirm_suggestions、kickoff_inspect、kickoff_apply、inherit_assets 或 set_checkpoint');
+      if (input.action === 'asset_packs') {
+        const op = input.mode || 'list';
+        if (op === 'list') return this.listAssetPacks();
+        if (op === 'import') {
+          const delegated = delegatedCaller(caller, input, '导入本地资源包');
+          need(typeof input.path === 'string' && input.path.trim(), '导入资源包请提供本机 .obpack.zip 或文件夹绝对路径 path');
+          return this.importAssetPack({ path: input.path.trim() }, delegated);
+        }
+        if (op === 'remove') {
+          const delegated = delegatedCaller(caller, input, '移除本地资源包');
+          const packId = input.packId || input.id || input.options?.packId;
+          need(typeof packId === 'string' && packId.trim(), '移除资源包请提供 packId');
+          return this.removeAssetPack({ packId: packId.trim(), removeMedia: Boolean(input.removeMedia) }, delegated);
+        }
+        throw new ProjectError('INVALID', 'asset_packs.mode 须为 list、import 或 remove');
+      }
+      if (input.action === 'project_pack') {
+        const op = input.mode || 'list';
+        if (op === 'list') return this.listTemplates();
+        if (op === 'export') {
+          const pkg = this.exportProjectPack({
+            projectId: input.projectId,
+            templateId: input.templateId || input.options?.templateId,
+            title: input.title,
+            includeMedia: input.includeMedia !== false
+          });
+          let savedPath = null;
+          if (typeof input.path === 'string' && input.path.trim()) {
+            need(path.isAbsolute(input.path.trim()), '导出路径须为绝对路径');
+            savedPath = input.path.trim();
+          } else {
+            const exportsDir = path.join(store.getWorkspace().projectsRoot, 'exports');
+            fs.mkdirSync(exportsDir, { recursive: true });
+            savedPath = path.join(exportsDir, pkg.filename);
+          }
+          fs.mkdirSync(path.dirname(savedPath), { recursive: true });
+          fs.writeFileSync(savedPath, pkg.bytes);
+          return { path: savedPath, filename: pkg.filename, size: pkg.bytes.length, manifest: pkg.manifest };
+        }
+        if (op === 'import') {
+          const delegated = delegatedCaller(caller, input, '导入工程包');
+          need(typeof input.path === 'string' && input.path.trim(), '导入工程包请提供 .obproj.zip 绝对路径 path');
+          return this.importProjectPack({
+            path: input.path.trim(),
+            templateId: input.templateId || input.options?.templateId,
+            title: input.title,
+            remixNow: Boolean(input.remixNow || input.options?.remixNow),
+            remixMode: input.remixMode || input.options?.remixMode
+          }, delegated);
+        }
+        if (op === 'remix') {
+          const delegated = delegatedCaller(caller, input, '基于样板新建作品');
+          const templateId = input.templateId || input.options?.templateId;
+          need(typeof templateId === 'string' && templateId.trim(), '请提供样板 templateId');
+          return this.remixProject({
+            templateId: templateId.trim(),
+            title: input.title,
+            path: input.path,
+            mode: input.remixMode || input.options?.remixMode
+          }, delegated);
+        }
+        throw new ProjectError('INVALID', 'project_pack.mode 须为 list、export、import 或 remix');
+      }
+      throw new ProjectError('INVALID', 'action 须为 move、delete、remember_preference、grant_routing、set_own_assets、set_autonomy、confirm_suggestions、kickoff_inspect、kickoff_apply、inherit_assets、set_checkpoint、asset_packs 或 project_pack');
     },
     getWorkspace: () => store.getWorkspace(),
     setProjectsRoot: (input, caller) => store.setProjectsRoot(input, caller),
@@ -2570,6 +2678,26 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     removeLibraryMount(input, caller) {
       userOnly(caller, '取消挂载外部文件夹');
       return library.removeMount(input.mountId);
+    },
+    listAssetPacks: () => assetPacks.list(),
+    importAssetPack(input = {}, caller) {
+      userOnly(caller, '导入本地资源包');
+      const zipBytes = Buffer.isBuffer(input.buffer)
+        ? input.buffer
+        : (typeof input.base64 === 'string' && input.base64 ? Buffer.from(input.base64, 'base64') : null);
+      return assetPacks.importPack({
+        zipBytes,
+        filePath: typeof input.path === 'string' ? input.path : null,
+        dirPath: typeof input.dirPath === 'string' ? input.dirPath : null
+      });
+    },
+    exportAssetPack(input = {}, caller) {
+      userOnly(caller, '导出资源包');
+      return assetPacks.exportPack(input);
+    },
+    removeAssetPack(input = {}, caller) {
+      userOnly(caller, '移除本地资源包');
+      return assetPacks.removePack(input.packId, { removeMedia: Boolean(input.removeMedia) });
     },
     importFromLibrary(input, caller) {
       userOnly(caller, '从全局资源库导入素材');

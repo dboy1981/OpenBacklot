@@ -4,7 +4,7 @@ import { msg } from './i18n.js';
 // 无框架；全部节点由 h() 生成，事件用 addEventListener，不写行内脚本与行内样式（CSP）。
 
 import {
-  $, S, h, icon, preferences, languageButton, api, opId, fileBase64, short, when, toast, clickable, showError, act,
+  $, S, h, icon, preferences, languageButton, api, apiRaw, opId, fileBase64, short, when, toast, clickable, showError, act,
   KIND, PRIMARY_TABS, TABS, STATE, SOURCE, USE_LABEL, WAIT_TONE, scopeLabel, textOf, route, go, mediaUrl,
   confirmDialog, formDialog, heading, moreMenu, checksBar, warningGroups, boardFixInstructions,
   modKey, pathJoin, copyText, fieldLabel, formatContextMention
@@ -875,6 +875,7 @@ async function homeView(r, quiet = false) {
         h('div', { class: 'row between' },
           h('div', {}, h('small', { class: 'muted', text: `${t.genre} · ${t.durationText}` }), h('h2', { text: msg`样板《${t.title}》` })),
           h('div', { class: 'row' },
+            h('a', { class: 'small button', href: `/api/templates/${encodeURIComponent(t.id)}/export-pack`, download: `${t.id}.obproj.zip`, text: msg('导出工程包') }),
             h('button', { class: 'small primary', text: msg('一键 Remix'), onclick: () => { dlg.close(); remixTemplate(t); } }),
             h('button', { class: 'small', text: msg('关闭'), onclick: () => dlg.close() }))),
         h('p', { text: t.logline }),
@@ -961,8 +962,31 @@ async function homeView(r, quiet = false) {
       render(r);
     } catch (error) { showError(error); }
   };
+  const importProjectPackDialog = async () => {
+    const form = await formDialog(msg('导入工程包（.obproj.zip）'), [
+      { name: 'file', label: msg('选择脱敏工程包文件（.obproj.zip / .zip）'), type: 'file', accept: '.zip,application/zip', required: true },
+      { name: 'title', label: msg('导入后展示名称（留空沿用包内标题）') },
+      { name: 'remixNow', label: msg('导入方式'), type: 'select', value: '0', options: [['0', msg('存为本地样板，稍后预览或 Remix')], ['1', msg('导入并立即创建二创作品')]] }
+    ], msg('导入工程包'));
+    if (!form?.file) return;
+    try {
+      const qs = new URLSearchParams();
+      if (form.title.trim()) qs.set('title', form.title.trim());
+      if (form.remixNow === '1') qs.set('remixNow', '1');
+      const res = await apiRaw('/templates/import-pack-raw' + (qs.toString() ? '?' + qs.toString() : ''), form.file, 'application/zip');
+      if (res.project?.projectId) {
+        toast(msg`已导入工程包并创建作品《${res.project.title || res.template.title}》`);
+        go(`#/p/${res.project.projectId}/plan`);
+      } else {
+        toast(msg`已导入工程包《${res.template.title}》`);
+        render(r);
+      }
+    } catch (error) { showError(error); }
+  };
   const templatesSection = tmpls.templates?.length ? h('section', { class: 'home-section' },
-    h('div', { class: 'home-section-head' }, h('h2', { text: msg('短剧样板') })),
+    h('div', { class: 'home-section-head' },
+      h('h2', { text: msg('短剧样板') }),
+      h('button', { class: 'small quiet', text: msg('导入工程包'), onclick: importProjectPackDialog })),
     h('div', { class: 'template-grid' }, tmpls.templates.map(template => {
       // Only translate the built-in catalog descriptions, never a user's remix or script.
       const t = !template.custom && ['last-tram', 'next-door'].includes(template.id)
@@ -980,6 +1004,7 @@ async function homeView(r, quiet = false) {
           h('div', { class: 'row template-actions' },
             h('button', { class: 'small', text: msg('预览'), title: t.hasMedia ? msg('预览成片与素材') : msg('预览剧本与分镜'), onclick: preview }),
             h('button', { class: 'small remix', text: msg('一键 Remix'), onclick: () => remixTemplate(t) }),
+            h('a', { class: 'small button', href: `/api/templates/${encodeURIComponent(t.id)}/export-pack`, download: `${t.id}.obproj.zip`, text: msg('导出包') }),
             t.custom ? h('button', { class: 'small danger', text: msg('删除样板'), onclick: () => removeCustomTemplate(t) }) : null)));
     }))) : null;
   const openProjectDialog = async () => {
@@ -2096,7 +2121,10 @@ async function libraryView(r) {
     const qs = new URLSearchParams();
     if (activeCat) qs.set('category', activeCat);
     if (query.trim()) qs.set('q', query.trim());
-    const data = await api('/library' + (qs.toString() ? '?' + qs.toString() : ''));
+    const [data, packData] = await Promise.all([
+      api('/library' + (qs.toString() ? '?' + qs.toString() : '')),
+      api('/library/packs').catch(() => ({ packs: [], motionTemplates: [], captionStyles: [] }))
+    ]);
     if (ticket !== generation) return;
     const cats = libraryCategories(data.categories);
     const searchInput = h('input', { type: 'search', value: query, placeholder: msg('搜索名称或标签'), 'aria-label': msg('搜索资源') });
@@ -2145,8 +2173,35 @@ async function libraryView(r) {
       await paint();
     } });
 
+    const importPackBtn = h('button', { class: 'quiet', text: msg('导入资源包'), onclick: async () => {
+      const form = await formDialog(msg('导入本地资源包（.obpack.zip）'), [
+        { name: 'file', label: msg('选择资源包文件（含 manifest.json 的 .obpack.zip / .zip）'), type: 'file', accept: '.zip,application/zip', required: true }
+      ], msg('导入资源包'));
+      if (!form?.file) return;
+      const res = await apiRaw('/library/packs/import-raw', form.file, 'application/zip');
+      const c = res.imported ?? {};
+      toast(msg`已导入资源包《${res.pack?.name || res.pack?.id}》（素材 ${c.media || 0} · 动效 ${c.motionTemplates || 0} · 蓝图 ${c.blueprints || 0} · 字幕样式 ${c.captionStyles || 0}）`);
+      await paint();
+    } });
+
     uploadBtn.prepend(icon('upload'));
     mountBtn.prepend(icon('folder'));
+    importPackBtn.prepend(icon('layers'));
+    const packs = packData.packs ?? [];
+    const packsCard = packs.length ? h('details', { class: 'library-mounts', open: true },
+      h('summary', {}, icon('layers'), msg('已安装资源包'), h('span', { class: 'home-count', text: String(packs.length) })),
+      packs.map(pk => {
+        const c = pk.counts ?? {};
+        const mtRefs = (pk.motionTemplates ?? []).map(m => `pack:${m.id}`).join(', ');
+        return h('div', { class: 'row between small' },
+          h('span', { text: `${pk.name}（v${pk.version || '1.0.0'}） · 素材 ${c.media || 0} · 动效 ${c.motionTemplates || 0} · 蓝图 ${c.blueprints || 0} · 字幕样式 ${c.captionStyles || 0}${mtRefs ? ' · ' + mtRefs : ''}` }),
+          h('button', { class: 'small danger', text: msg('移除资源包'), onclick: async () => {
+            if (!await confirmDialog(msg('移除本地资源包'), pk.name, msg('移除'), { danger: true })) return;
+            await api(`/library/packs/${encodeURIComponent(pk.id)}/delete`, { method: 'POST', body: { removeMedia: true } });
+            toast(msg('已移除资源包'));
+            await paint();
+          } }));
+      })) : null;
     const mountsCard = data.mounts?.length ? h('details', { class: 'library-mounts' },
       h('summary', {}, icon('folder'), msg('已挂载的文件夹'), h('span', { class: 'home-count', text: String(data.mounts.length) })),
       data.mounts.map(m => h('div', { class: 'row between small' },
@@ -2184,9 +2239,10 @@ async function libraryView(r) {
       } }) : h('p', { text: msg('上传图片、音频或视频，也可以只读挂载本机或 NAS 文件夹。') }));
 
     root.replaceChildren(...[
-      heading(msg('全局资源库'), null, mountBtn, uploadBtn),
+      heading(msg('全局资源库'), null, importPackBtn, mountBtn, uploadBtn),
       h('div', { class: 'library-tools' },
         h('div', { class: 'library-categories', role: 'group', 'aria-label': msg('素材类别') }, catButtons), search),
+      packsCard,
       mountsCard,
       itemsGrid
     ].filter(Boolean));

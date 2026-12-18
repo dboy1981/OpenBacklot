@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import {
   ProjectError, contentTarget, shotSlot, assetSlot, episodeSlot, parseSlot
 } from '../../packages/project/index.js';
+import { sanitizePolicies, sanitizeMetadata } from '../../packages/project/project-pack.js';
 import { shotInputs } from '../../packages/production/shot-inputs.js';
 import { fingerprint } from '../../packages/production/frame-verdict.js';
 
@@ -400,7 +401,7 @@ function readCustomTemplates(homeDir) {
 
 const mediaUrlFor = (id, key) => `/api/templates/${encodeURIComponent(id)}/media/${encodeURIComponent(key)}`;
 
-function summarizeTemplate(t) {
+export function summarizeTemplate(t) {
   const mediaFiles = t.mediaFiles ?? {};
   const mediaKeys = Object.keys(mediaFiles);
   const findKey = predicate => mediaKeys.find(k => predicate(mediaFiles[k], k)) ?? null;
@@ -626,15 +627,15 @@ export function saveTemplateFromProject({ project, homeDir, templateId = null, t
       ext: ext.replace(/^\./, '') || chosen.ext,
       mime: chosen.mime,
       accepted: Boolean(s.accepted && chosen.id === s.accepted),
-      inputs: chosen.inputs ?? null,
+      inputs: sanitizeMetadata(chosen.inputs),
       relPath,
       sidecarPath
     };
   }
 
   const totalSec = (ep1.storyboard.shots ?? []).reduce((n, s) => n + (Number(s.duration) || 0), 0);
-  const policies = project.policies();
-  const shotOptions = project.shotOptions();
+  const policies = sanitizePolicies(project.policies());
+  const shotOptions = sanitizeMetadata(project.shotOptions()) || {};
   const preferences = project.preferences.list().filter(p => p.enabled).map(({ stage, rule, condition }) => ({ stage, rule, condition }));
 
   const record = {

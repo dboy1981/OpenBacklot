@@ -40,6 +40,7 @@ import {renderWebMotion,WEB_MOTION_TEMPLATES,WEB_MOTION_THEMES} from '../../pack
 import {normalizeCaptionStyle,normalizeCallouts,estimateWordsFromCues,markEmphasisWords} from '../../packages/media/caption-motion.js';
 import {applyCaptionOverlayToVideo} from '../../packages/media/overlay-render.js';
 import {normalizeMotionOverlays,applyMotionOverlaysToVideo,runEditMotion} from './edit-motion.js';
+import {resolveLibraryMotionTemplate} from '../../packages/project/asset-pack.js';
 import {musicReport,musicMeasure} from './edit-music.js';
 import {keyReport} from './edit-key.js';
 import {buildBundle} from './edit-bundle.js';
@@ -809,7 +810,8 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
               return existing;
             },
             commit:plan=>commit(p,s,plan),
-            seconds
+            seconds,
+            homeDir:home
           });
           return {...view(s),motion};
         }else if(op==='bundle'){
@@ -870,19 +872,28 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
             throw error;
           }
         }else if(op==='webMotion'){
-          const template=String(spec.template||'title_card');
+          const rawTemplate=String(spec.template||'title_card');
+          let template=rawTemplate;
+          let packTemplate=null;
+          let resolvedHtml=spec.html;
+          if(rawTemplate.startsWith('pack:')){
+            packTemplate=resolveLibraryMotionTemplate(home,rawTemplate);
+            need(packTemplate,`找不到已安装的资源包动效模板：${rawTemplate}`,'NOT_FOUND');
+            template='custom_html';
+            resolvedHtml=packTemplate.html;
+          }
           need(WEB_MOTION_TEMPLATES.includes(template),'未知的 HTML 动效模板');
-          const theme=String(spec.theme||'midnight');
+          const theme=String(spec.theme||packTemplate?.theme||'midnight');
           need(Object.hasOwn(WEB_MOTION_THEMES,theme),'未知的动效配色主题');
-          const duration=Math.min(15,Math.max(1,Number(spec.duration)||3));
+          const duration=Math.min(15,Math.max(1,Number(spec.duration??packTemplate?.defaultDuration)||3));
           const refVisual=s.assets.find(a=>a.kind==='video'||a.kind==='image');
           const defaultAspect=s.plan.ratio==='9:16'?'portrait':s.plan.ratio==='1:1'?'square':s.plan.ratio==='16:9'?'landscape':
             (refVisual&&refVisual.height>refVisual.width?'portrait':'landscape');
           const aspectRatio=['portrait','landscape','square'].includes(spec.aspectRatio)?spec.aspectRatio:defaultAspect;
           const title=String(spec.title??'').trim().slice(0,120)||(template==='countdown'?'倒计时':'OpenBacklot');
           const subtitle=String(spec.subtitle??'').trim().slice(0,240);
-          const html=template==='custom_html'?String(spec.html??''):undefined;
-          if(template==='custom_html')need(html&&html.trim().length<=60000,'自定义 HTML 内容不能为空且不超过 60KB');
+          const html=template==='custom_html'?String(resolvedHtml??''):undefined;
+          if(template==='custom_html')need(html&&html.trim().length<=200000,'自定义 HTML 内容不能为空且不超过 200KB');
           const lines=Array.isArray(spec.lines)?spec.lines.slice(0,8):undefined;
           const tmpOut=path.join(folder(p,'动效'),randomUUID()+'.mp4');
           try{

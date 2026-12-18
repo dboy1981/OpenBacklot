@@ -17,6 +17,9 @@ openbacklot host config <平台>          生成对应平台 MCP 配置模板（
 openbacklot host setup <平台> [选项]    签发凭据并写入平台配置（--config/--rotate/--dry-run）
 openbacklot host doctor [--json]        检查 Node、sqlite、媒体工具、Cindy 插件与宿主接入状态
 openbacklot host list | revoke <宿主名>
+openbacklot pack list | import <资源包路径> | remove <packId>   管理本地资源包（.obpack.zip 或目录）
+openbacklot example export <作品目录> <输出.obproj.zip> [--no-media]  导出脱敏工程包
+openbacklot example import <工程包.obproj.zip> [--id <样板ID>]       导入工程包为可 Remix 样板
 
 环境变量 OPENBACKLOT_HOME 可指定工作区设置目录，默认 ~/.openbacklot。`;
 
@@ -143,6 +146,43 @@ async function main(argv) {
     }
     if (action === 'list') return workspace.hosts();
     if (action === 'revoke' && name) return `已撤销 ${workspace.revokeHost(name)} 份凭据：${name}`;
+    throw Error(usage);
+  }
+
+  if (command === 'pack') {
+    const workspace = openWorkspace();
+    const { ProjectError, createGlobalLibrary } = await import('../packages/project/index.js');
+    const { createAssetPackStore } = await import('../packages/project/asset-pack.js');
+    const library = createGlobalLibrary(workspace.home, ProjectError);
+    const store = createAssetPackStore({ homeDir: workspace.home, library, ProjectError });
+    const [action, target, ...flags] = rest;
+    if (action === 'list') return store.list();
+    if (action === 'import' && target) return store.importPack({ filePath: path.resolve(target) });
+    if (action === 'remove' && target) return store.removePack(target, { removeMedia: flags.includes('--remove-media') });
+    throw Error(usage);
+  }
+
+  if (command === 'example') {
+    const workspace = openWorkspace();
+    const { exportProjectPack, importProjectPack } = await import('../packages/project/project-pack.js');
+    const [action, first, second, ...flags] = rest;
+    if (action === 'export' && first && second) {
+      const project = openProject(path.resolve(first));
+      try {
+        const includeMedia = !rest.includes('--no-media');
+        const pkg = exportProjectPack({ project, includeMedia });
+        const outPath = path.resolve(second);
+        fs.mkdirSync(path.dirname(outPath), { recursive: true });
+        fs.writeFileSync(outPath, pkg.bytes);
+        return { path: outPath, filename: pkg.filename, size: pkg.bytes.length, manifest: pkg.manifest };
+      } finally { project.close(); }
+    }
+    if (action === 'import' && first) {
+      const idIdx = rest.indexOf('--id');
+      const templateId = idIdx >= 0 && rest[idIdx + 1] ? rest[idIdx + 1] : null;
+      const imported = importProjectPack({ filePath: path.resolve(first), homeDir: workspace.home, templateId });
+      return { id: imported.id, title: imported.record.title, importedMediaCount: imported.importedMediaCount, manifest: imported.manifest };
+    }
     throw Error(usage);
   }
 

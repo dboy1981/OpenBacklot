@@ -40,6 +40,7 @@ import { recommendModelRoute } from '../../packages/production/model-routing-mat
 import { classifySingleShotTier } from '../../packages/production/shot-tier-compiler.js';
 import { syncPromptImageTags, stripPromptImageTags, videoRequestText, withoutSubmissionMark } from '../../packages/production/shot-prompt-template.js';
 import { renderWebMotion as renderWebMotionVideo, WEB_MOTION_TEMPLATES } from '../../packages/media/web-motion.js';
+import { resolveLibraryMotionTemplate } from '../../packages/project/asset-pack.js';
 import { normalizeAssetRefs } from './edit-motion.js';
 import { renderStatic25D } from '../../packages/media/static-25d.js';
 import { remuxSubtitles } from '../../packages/media/compose.js';
@@ -128,7 +129,7 @@ export function allowedRoots(project) {
 // A failure reason claiming that nothing was ordered.
 const NOT_ORDERED_CLAIM = /未(调用|下单|提交|产生|执行)|没有(下单|提交|调用)|尚未(下单|提交)|not (submitted|ordered|invoked)|no (job|order)/i;
 
-export function createMedia({ handle, resolveFor, content, now = () => Date.now(), staleReserveMs = 10 * 60_000, guardReserve = null, comicStatus = null, matchingPreferences = () => [], hooks = {}, runtimeContext = null, perception = null, videoScopeFor = null }) {
+export function createMedia({ handle, resolveFor, content, homeDir = null, now = () => Date.now(), staleReserveMs = 10 * 60_000, guardReserve = null, comicStatus = null, matchingPreferences = () => [], hooks = {}, runtimeContext = null, perception = null, videoScopeFor = null }) {
   const pilotTrim = createPilotTrimmer();
   const prepareVideo = createDirectorCache(now);
   const storyboard = (project, episode, planId) => readStoryboard(project, episode, planId, { content });
@@ -2274,8 +2275,18 @@ export function createMedia({ handle, resolveFor, content, now = () => Date.now(
         merged.assets = { ...baseSpec.assets, primary: String(input.assetId) };
       }
       if (merged.html === undefined && baseHtml != null) merged.html = baseHtml;
-      const template = merged.template || (isOverlay ? 'lower_third_callout' : 'title_card');
-      need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / '));
+      const rawTemplate = merged.template || (isOverlay ? 'lower_third_callout' : 'title_card');
+      let template = rawTemplate;
+      let packTemplate = null;
+      if (typeof rawTemplate === 'string' && rawTemplate.startsWith('pack:')) {
+        packTemplate = resolveLibraryMotionTemplate(homeDir, rawTemplate);
+        if (!packTemplate) throw new ProjectError('NOT_FOUND', `找不到已安装的资源包动效模板：${rawTemplate}`);
+        template = 'custom_html';
+        merged.html = packTemplate.html;
+        if (!merged.theme && packTemplate.theme) merged.theme = packTemplate.theme;
+        if (merged.duration == null && packTemplate.defaultDuration) merged.duration = packTemplate.defaultDuration;
+      }
+      need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / ') + ' 或已安装的 pack:<id>');
       if (template === 'custom_html') {
         need(typeof merged.html === 'string' && merged.html.trim().length > 0 && merged.html.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
       }

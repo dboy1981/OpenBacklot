@@ -252,6 +252,28 @@ Agent 会查找两版原片里标过的片段，核对手的位置和视线。�
 
 </details>
 
+## 片种 Skills、本地资源包与可 Remix 工程包
+
+OB 用纯文件、零代码执行的方式沉淀可复用创作资产，不用改核心代码就能扩展片种与素材：
+
+- **片种创作 Skills**：除接入引导 Skill 外，仓库还提供 3 个可直接按需安装的片种工艺 Skill（仅补充叙事、节奏与审片方法，不覆盖 OB 实时 MCP 协议）：
+  - `openbacklot-vertical-suspense`（竖屏悬疑反转短剧）
+  - `openbacklot-oral-cut`（口播精剪与配图成片）
+  - `openbacklot-lyric-mv`（歌词卡点与情绪 MV）
+  ```sh
+  npx skills add dboy1981/OpenBacklot --skill openbacklot-vertical-suspense
+  ```
+- **本地资源包（`.obpack.zip`）**：统一打包音效/配乐/参考图、离线沙箱 HTML 动效模板（安装后可直接传 `template: "pack:<id>"`）、`Blueprint.md` 节奏蓝图与字幕样式预设。可在工作台「全局资源库 → 导入资源包」、MCP `manage_project(action="asset_packs")` 或 CLI 导入：
+  ```sh
+  node bin/openbacklot.js pack import ./my-pack.obpack.zip
+  node bin/openbacklot.js pack list
+  ```
+- **可分享/Remix 工程包（`.obproj.zip`）**：一键把短剧作品或样板导出为脱敏工程包（自动剥离凭据、授权记录、模型路由和本机绝对路径），导入后自动进入首页「短剧样板」预览或一键 Remix：
+  ```sh
+  node bin/openbacklot.js example export ~/OpenBacklot/末班车 ./last-tram.obproj.zip
+  node bin/openbacklot.js example import ./last-tram.obproj.zip
+  ```
+
 ## 文件、模型与授权
 
 每部作品默认保存在 `~/OpenBacklot/` 下的独立文件夹。备份时连同隐藏的 `.openbacklot/` 一起复制，保留版本、任务和审核记录。

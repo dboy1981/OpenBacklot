@@ -118,7 +118,9 @@
               "set_checkpoint",
               "move",
               "delete",
-              "analyze_song"
+              "analyze_song",
+              "asset_packs",
+              "project_pack"
             ]
           },
           "projectId": {
