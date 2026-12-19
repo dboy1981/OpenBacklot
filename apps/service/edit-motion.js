@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
 import { resolveLibraryMotionTemplate } from '../../packages/project/asset-pack.js';
 import { renderWebMotion, renderWebMotionFrame, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
+import { normalizeStageSpec } from '../../packages/media/knowledge-stage.js';
 import { extractMotionAudioProfile } from '../../packages/media/song-analysis.js';
 import { probe, run } from '../../packages/media/tools.js';
 
@@ -144,6 +145,7 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
     ...(Array.isArray(spec.beats) && { beats: spec.beats.filter(Number.isFinite).slice(0, 32) }),
     ...(Array.isArray(spec.metrics) && { metrics: spec.metrics.slice(0, 4) }),
     ...(spec.highlight && typeof spec.highlight === 'object' && { highlight: spec.highlight }),
+    ...(spec.stage && typeof spec.stage === 'object' && !Array.isArray(spec.stage) && { stage: normalizeStageSpec(spec.stage) }),
     ...(spec.startSeconds != null && { startSeconds: Number(spec.startSeconds) }),
     ...(spec.assetId && { assetId: String(spec.assetId) }),
     ...(assetRefs && { assets: assetRefs }),
@@ -441,7 +443,10 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
           ...prev.spec,
           start: prev.start,
           end: prev.end,
-          ...spec
+          ...spec,
+          ...(prev.spec.stage && spec.stage && typeof spec.stage === 'object' && !Array.isArray(spec.stage)
+            ? { stage: { ...prev.spec.stage, ...spec.stage } }
+            : {})
         };
       }
     } else {

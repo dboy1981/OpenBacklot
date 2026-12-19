@@ -2,6 +2,7 @@
 // Every built-in template implements window.__obRender(t, meta); custom_html also supports standard CSS @keyframes / WAAPI.
 
 import {brandHtml,BRAND_TEMPLATES} from './brand-motion.js';
+import {knowledgeStageHtml} from './knowledge-stage.js';
 export const WEB_MOTION_TEMPLATES = [
   ...BRAND_TEMPLATES,
   'title_card',
@@ -12,6 +13,7 @@ export const WEB_MOTION_TEMPLATES = [
   'feature_showcase',
   'metric_counter',
   'lower_third_callout',
+  'knowledge_stage',
   'custom_html'
 ];
 
@@ -350,8 +352,9 @@ export function buildWebMotionHtml(spec = {}, format = { width: 1080, height: 19
     return spec.html;
   }
   const theme = WEB_MOTION_THEMES[spec.theme] ?? WEB_MOTION_THEMES.midnight;
+  if (spec.template === 'knowledge_stage') return knowledgeStageHtml(spec, format, theme);
   const tpl = WEB_MOTION_TEMPLATES.includes(spec.template) ? spec.template : 'title_card';
-  const transparent = Boolean(spec.transparent ?? (tpl === 'lower_third_callout'));
+  const transparent = Boolean(spec.transparent ?? (tpl === 'lower_third_callout' || tpl === 'knowledge_stage'));
   const title = escapeHtml(spec.title || 'OpenBacklot');
   const subtitle = escapeHtml(spec.subtitle || '');
   const lines = Array.isArray(spec.lines) ? spec.lines : [];

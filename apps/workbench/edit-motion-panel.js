@@ -63,6 +63,7 @@ const MOTION_TEMPLATE_OPTIONS = [
   ['metric_counter', msg('数据滚动对比卡（metric_counter）')],
   ['chat_bubble', msg('手机聊天气泡（chat_bubble）')],
   ['lower_third_callout', msg('透明角标 / 头衔条（lower_third_callout）')],
+  ['knowledge_stage', msg('科普分屏展台（knowledge_stage）')],
   ['countdown', msg('倒计时脉冲环（countdown）')],
   ['custom_html', msg('自定义 HTML 动效（custom_html）')]
 ];
