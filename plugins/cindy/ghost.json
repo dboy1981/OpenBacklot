@@ -858,9 +858,6 @@
           "includePrevizKit": {
             "type": "boolean"
           },
-          "includePrevizSource": {
-            "type": "boolean"
-          },
           "includeMotionSource": {
             "type": "boolean"
           },
@@ -1278,8 +1275,7 @@
             "type": "array",
             "items": {
               "type": "string"
-            },
-            "maxItems": 12
+            }
           },
           "offsetSeconds": {
             "type": "number"
@@ -1401,8 +1397,7 @@
                   "type": "string"
                 }
               }
-            },
-            "maxItems": 6
+            }
           },
           "aestheticScores": {
             "type": "object"
@@ -1480,7 +1475,6 @@
           },
           "score": {
             "type": "object",
-            "additionalProperties": false,
             "required": [
               "mode"
             ],

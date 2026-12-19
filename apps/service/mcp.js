@@ -320,7 +320,6 @@ export const tools = [
       shot: SHOT,
       assetsRevisionId: ASSETS_REVISION,
       includePrevizKit: bool('Include 3D/blockout previz kit metadata when available.'),
-      includePrevizSource: bool('Include persisted previz source files or descriptors.'),
       includeMotionSource: bool('Include persisted Web Motion HTML and spec source for a motion shot.'),
       motionMediaId: str('Specific Web Motion media ID whose persisted source to return.')
     }, ['scope'])
