@@ -14,7 +14,7 @@ import { scriptPanel, narrationPanel, brandPanel } from './edit-script.js';
 import { createStudioTimeline, buildClipLayout, findClipForAsset, formatClock, studioPanes, studioIcon } from './studio-timeline.js';
 import { formatNoteReference, copyClipAttrs, openSlipDialog, openRetimeDialog, openPasteAttrsDialog } from './edit-tools.js';
 import { createLayeredStage } from './stage-layers.js';
-import { assetUsageSummary, assetAddActions } from './stage-layer-model.js';
+import { assetUsageSummary, assetAddActions, filterAssets } from './stage-layer-model.js';
 import { h, api, apiRaw, icon, showError, toast, formDialog, confirmDialog } from './dom.js';
 
 const kinds = { video: msg('视频'), image: msg('图片'), audio: msg('音频'), subtitle: msg('字幕') };
@@ -223,6 +223,7 @@ export async function editProject(project) {
         ? 'ai'
         : 'assets';
   let rightTab = 'clip';
+  let assetFilter = 'all';
   const panes = studioPanes(root, msg('素材栏'));
   let locked = false, timer, rafId = 0, lastTick = 0;
   let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
@@ -306,10 +307,10 @@ export async function editProject(project) {
     finally {
       if (before !== state.revision) {
         active = Math.max(0, Math.min(active, state.plan.clips.length - 1));
-        if (previewMode === 'item' && selected && !state.assets.some(a => a.id === selected) && !state.outputs.some(o => o.id === selected)) {
-          previewMode = 'timeline';
-          selected = null;
-        }
+      }
+      if (previewMode === 'item' && selected && !state.assets.some(a => a.id === selected) && !state.outputs.some(o => o.id === selected)) {
+        previewMode = 'timeline';
+        selected = null;
       }
       locked = false;
       root.removeAttribute('aria-busy');
@@ -1287,25 +1288,89 @@ export async function editProject(project) {
           }
         };
       };
+      const { items: filteredAssets, counts: assetCounts } = filterAssets(assets, plan, {
+        filter: assetFilter,
+        lyrics: state.lyrics
+      });
+      const historyOnlySet = new Set(state.historyOnlyAssetIds ?? []);
+      const removeSingleUnused = async (a, dup) => {
+        const displayName = dup?.isDuplicateName ? `${a.name} (${dup.versionTag})` : a.name;
+        const inHistory = historyOnlySet.has(a.id);
+        const body = inHistory
+          ? msg`将从本工程移除未用素材「${displayName}」。该素材被早期撤销记录引用，移除后将同步清理依赖它的历史快照；当前时间线、已导出成片与项目外的原文件不受影响。`
+          : msg`将从本工程移除未用素材「${displayName}」。当前时间线、已导出成片与项目外的原文件不受影响。`;
+        const ok = await confirmDialog(msg('移除未用素材'), body, msg('确认移除'), { danger: true });
+        if (!ok) return;
+        await perform(async () => {
+          const out = await send('remove_assets', { ids: [a.id], pruneHistory: inHistory });
+          state = out;
+          if (out.removed?.length) toast(msg`已移除 ${out.removed.length} 份未用素材`);
+        });
+      };
+      const pruneAllUnused = async () => {
+        const unusedCount = assetCounts.unused;
+        if (!unusedCount) return;
+        const histCount = assets.filter(a => !assetUsageSummary(plan, a.id, state.lyrics).used && historyOnlySet.has(a.id)).length;
+        const body = histCount
+          ? msg`将从本工程移除 ${unusedCount} 份未用素材（其中 ${histCount} 份被早期撤销记录引用，移除后将同步清理依赖它们的历史快照）。当前时间线、已导出成片与项目外的原文件不受影响。`
+          : msg`将从本工程移除 ${unusedCount} 份未用素材。当前时间线、已导出成片与项目外的原文件不受影响。`;
+        const ok = await confirmDialog(msg('清理未用素材'), body, msg('确认移除'), { danger: true });
+        if (!ok) return;
+        await perform(async () => {
+          const out = await send('remove_assets', { unused: true, pruneHistory: histCount > 0 });
+          state = out;
+          if (assetFilter === 'unused') assetFilter = 'all';
+          if (out.removed?.length) toast(msg`已移除 ${out.removed.length} 份未用素材`);
+        });
+      };
       leftBody.append(
         h('div', { class: 'vs-pane-actions' },
           h('button', { type: 'button', class: 'small', disabled: running, onclick: () => pick.click() }, icon('upload'), msg('导入素材')),
-          h('button', { type: 'button', class: 'small', disabled: running, onclick: createMotionClip }, icon('spark'), msg('添加动效'))
+          h('button', { type: 'button', class: 'small', disabled: running, onclick: createMotionClip }, icon('spark'), msg('添加动效')),
+          assetCounts.unused > 0 ? h('button', {
+            type: 'button', class: 'small quiet', disabled: running,
+            title: msg('移除当前未使用的旧版本或闲置素材'),
+            text: msg`清理未用 (${assetCounts.unused})`,
+            onclick: pruneAllUnused
+          }) : null
         ),
-        assets.length ? h('div', { class: 'vs-asset-list' }, assets.map(a => {
-          const usage = assetUsageSummary(plan, a.id);
+        assets.length ? h('div', { class: 'vs-asset-filter', role: 'group', 'aria-label': msg('素材筛选') },
+          [
+            ['all', msg`全部 ${assetCounts.all}`],
+            ['used', msg`已用 ${assetCounts.used}`],
+            ['unused', msg`未用 ${assetCounts.unused}`]
+          ].map(([key, labelText]) => h('button', {
+            type: 'button',
+            class: 'vs-filter-pill' + (assetFilter === key ? ' is-active' : ''),
+            'aria-pressed': String(assetFilter === key),
+            text: labelText,
+            onclick: () => { assetFilter = key; draw(); }
+          }))
+        ) : null,
+        assets.length ? (filteredAssets.length ? h('div', { class: 'vs-asset-list' }, filteredAssets.map(({ asset: a, usage, dup }) => {
+          const cardTitle = dup?.isDuplicateName
+            ? `${a.name} · ${msg`同名素材第 ${dup.versionIndex} 版（共 ${dup.versionTotal} 版）`} (#${a.id.slice(0, 8)})`
+            : a.name;
           const card = h('div', {
             class: 'vs-asset-card' + (isAssetCardActive(a) ? ' is-active' : '')
           },
             h('button', {
               type: 'button', class: 'vs-asset-main', disabled: a.kind === 'subtitle',
+              title: cardTitle,
               onclick: () => selectAssetItem(a.id)
             },
               h('span', { class: 'vs-asset-kind', title: a.webMotion ? msg('动效') : kinds[a.kind] },
                 a.kind === 'image' ? h('img', { loading: 'lazy', src: url(a.id), alt: '' })
                   : icon(a.webMotion ? 'code' : a.kind === 'video' ? 'final' : a.kind === 'audio' ? 'music' : 'captions')),
               h('span', { class: 'vs-asset-info' },
-                h('strong', { text: a.name }),
+                h('span', { class: 'vs-asset-title' },
+                  h('strong', { text: a.name }),
+                  dup?.isDuplicateName ? h('span', {
+                    class: 'vs-version-pill' + (dup.isLatestVersion ? ' is-latest' : ''),
+                    title: msg`同名素材第 ${dup.versionIndex} 版（共 ${dup.versionTotal} 版）`,
+                    text: dup.versionTag
+                  }) : null
+                ),
                 h('small', { text: a.duration ? sec(a.duration) + (a.width ? ` · ${a.width}×${a.height}` : '') : msg`${a.count ?? 0} 条字幕` }),
                 h('span', { class: 'vs-asset-usage' },
                   usage.used
@@ -1314,19 +1379,31 @@ export async function editProject(project) {
                 )
               )
             ),
-            ['video', 'image'].includes(a.kind)
-              ? h('button', {
-                type: 'button', class: 'vs-icon-btn',
-                title: n ? msg`合并到第 ${active + 1} 段或加入时间线` : msg('加入时间线'),
-                disabled: running, text: '+',
-                onclick: e => showAddMenu(e.currentTarget, a)
-              })
-              : (a.kind === 'audio'
-                ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为背景音乐'), disabled: running, text: msg('配乐'), onclick: () => patch({ op: 'settings', music: a.id }) })
-                : h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为字幕轨'), disabled: running, text: msg('选用'), onclick: () => patch({ op: 'settings', subtitle: a.id }) }))
+            h('span', { class: 'vs-asset-card-actions' },
+              ['video', 'image'].includes(a.kind)
+                ? h('button', {
+                  type: 'button', class: 'vs-icon-btn',
+                  title: n ? msg`合并到第 ${active + 1} 段或加入时间线` : msg('加入时间线'),
+                  disabled: running, text: '+',
+                  onclick: e => showAddMenu(e.currentTarget, a)
+                })
+                : (a.kind === 'audio'
+                  ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为背景音乐'), disabled: running, text: msg('配乐'), onclick: () => patch({ op: 'settings', music: a.id }) })
+                  : h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为字幕轨'), disabled: running, text: msg('选用'), onclick: () => patch({ op: 'settings', subtitle: a.id }) })),
+              !usage.used ? h('button', {
+                type: 'button', class: 'vs-icon-btn is-danger',
+                title: msg('移除未用素材'),
+                'aria-label': msg('移除未用素材'),
+                disabled: running,
+                onclick: () => removeSingleUnused(a, dup)
+              }, icon('close')) : null
+            )
           );
           assetCardEls.set(a.id, card);
           return card;
+        })) : h('div', {
+          class: 'vs-pane-empty muted small',
+          text: assetFilter === 'used' ? msg('当前没有已使用的素材') : msg('当前没有未使用的素材')
         })) : h('div', { class: 'vs-pane-empty muted small', text: msg('支持拖入 MP4、MOV、WebM、图片、音频和 SRT 字幕。原文件不会被覆盖。') })
       );
     } else if (leftTab === 'special') {

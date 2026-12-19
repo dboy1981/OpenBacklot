@@ -193,6 +193,46 @@ function validate(plan,assets){
   return {clips:syncClips(clips,subtitleMode),...(narration&&{narration}),...(plan.lockedTrack&&{lockedTrack:true}),...(grade!=='none'&&{grade}),...(lut&&{lut}),...(ducking!=='auto'&&{ducking}),music,...(musicStart&&{musicStart}),...(musicFit!=='loop'&&{musicFit}),...(speedSaved&&{musicSpeed:speedSaved}),...(musicTone!=='none'&&{musicTone}),...(sfxCues.length&&{sfxCues}),subtitle,volume,ratio,...(subtitle&&{subtitleMode,...(plan.burnCaptions===false&&{burnCaptions:false})}),...(captionStyle&&captionStyle.preset!=='none'&&{captionStyle}),...(callouts.length&&{callouts}),...(motionOverlays.length&&{motionOverlays}),...(layers.length&&{layers})};
 }
 const seconds=plan=>round(clipTimes(plan.clips).at(-1)?.to??0);
+function planAssetIds(plan,out=new Set()){
+  if(!plan||typeof plan!=='object')return out;
+  for(const c of plan.clips??[]){
+    if(c?.id)out.add(c.id);
+    if(c?.picture)out.add(c.picture);
+    if(c?.fx?.key?.background)out.add(c.fx.key.background);
+    if(c?.fx?.match)out.add(c.fx.match);
+    for(const o of c?.visualOverrides??[]){
+      if(o?.id)out.add(o.id);
+      if(o?.fx?.key?.background)out.add(o.fx.key.background);
+      if(o?.fx?.match)out.add(o.fx.match);
+    }
+  }
+  for(const l of plan.layers??[])if(l?.assetId)out.add(l.assetId);
+  if(plan.music)out.add(plan.music);
+  if(plan.subtitle)out.add(plan.subtitle);
+  if(plan.narration?.assetId)out.add(plan.narration.assetId);
+  if(plan.narration?.subtitleId)out.add(plan.narration.subtitleId);
+  return out;
+}
+function planUsesAny(plan,ids){
+  if(!ids.size)return false;
+  for(const id of planAssetIds(plan))if(ids.has(id))return true;
+  return false;
+}
+function activeAssetIds(s){
+  const out=planAssetIds(s.plan);
+  for(const t of Object.values(s.lyricTracks??{})){
+    if(t?.audio)out.add(t.audio);
+    if(t?.scan?.background)out.add(t.scan.background);
+  }
+  if(s.picturePreview?.revision===s.revision)planAssetIds(s.picturePreview.candidate,out);
+  return out;
+}
+function historyAssetIds(s){
+  const out=new Set();
+  for(const h of s.history??[])planAssetIds(h?.plan,out);
+  for(const plan of Object.values(s.drafts??{}))planAssetIds(plan,out);
+  return out;
+}
 function commit(p,s,plan,travel=false){
   const next=validate(plan,s.assets);
   if(!travel){
@@ -681,7 +721,10 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
     if(lyricTracks)state.lyrics=trackList(s);
     if(qcBatch)state.qcBatch=batchPage(qcBatch,job?.kind==='batch_qc'&&job.state==='running');
     const nav=navigation(s);
+    const activeIds=activeAssetIds(s),histIds=historyAssetIds(s);
+    const historyOnlyAssetIds=s.assets.filter(a=>!activeIds.has(a.id)&&histIds.has(a.id)).map(a=>a.id);
     return {...state,canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,assets:s.assets.map(({digest,...a})=>a),duration:seconds(s.plan),
+      ...(historyOnlyAssetIds.length&&{historyOnlyAssetIds}),
       history:s.history.map(h=>h.revision),...(job&&{job:{id:job.id,kind:job.kind,...(job.multiStory&&{multiStory:true}),results:job.results,recommended:job.recommended,reason:job.reason,state:job.state,step:job.step,error:job.error,errorCode:job.errorCode}})};
   };
   const filmstripTasks=new Map();
@@ -1355,6 +1398,65 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
             for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
             throw error;
           }
+        }else if(op==='remove_assets'){
+          need(Object.keys(spec).every(k=>['op','ids','unused','pruneHistory'].includes(k)),'移除素材仅支持 ids、unused 和 pruneHistory 参数');
+          need((spec.unused===true)!==Array.isArray(spec.ids),'请通过 ids 指定待移除素材，或使用 unused:true 清理未用素材');
+          need(spec.pruneHistory===undefined||typeof spec.pruneHistory==='boolean','pruneHistory 须为布尔值');
+          const pruneHistory=spec.pruneHistory===true;
+          const activeIds=activeAssetIds(s);
+          let targets;
+          if(Array.isArray(spec.ids)){
+            need(spec.ids.length>=1&&spec.ids.length<=500&&spec.ids.every(id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id)),'请提供 1–500 个有效素材编号');
+            const uniq=[...new Set(spec.ids)];
+            targets=uniq.map(id=>{
+              const a=s.assets.find(x=>x.id===id);
+              need(a,'找不到指定的素材','NOT_FOUND');
+              need(!activeIds.has(a.id),'当前时间线、歌词或试剪正在使用所选素材，请先移出后再移除','CONFLICT');
+              return a;
+            });
+          }else{
+            targets=s.assets.filter(a=>!activeIds.has(a.id));
+          }
+          const histIds=historyAssetIds(s);
+          let skippedInHistory=[];
+          if(!pruneHistory){
+            if(Array.isArray(spec.ids)){
+              need(targets.every(a=>!histIds.has(a.id)),'所选素材被早期撤销或候选记录引用，确认后可传 pruneHistory:true 一并清理对应历史快照','CONFLICT');
+            }else{
+              skippedInHistory=targets.filter(a=>histIds.has(a.id)).map(a=>a.id);
+              targets=targets.filter(a=>!histIds.has(a.id));
+            }
+          }
+          if(!targets.length)return {...view(s),removed:[],prunedHistoryCount:0,...(skippedInHistory.length&&{skippedInHistory})};
+          const removeSet=new Set(targets.map(a=>a.id));
+          const nav=navigation(s);
+          const beforeHistory=s.history.length;
+          s.assets=s.assets.filter(a=>!removeSet.has(a.id));
+          s.history=s.history.filter(h=>!planUsesAny(h.plan,removeSet));
+          const prunedHistoryCount=beforeHistory-s.history.length;
+          if(prunedHistoryCount){
+            const keptRevs=new Set(s.history.map(h=>h.revision));
+            const cleanStack=list=>{
+              const out=[];
+              for(const r of list)if((r===0||keptRevs.has(r))&&out.at(-1)!==r)out.push(r);
+              return out;
+            };
+            s.navigation={undo:cleanStack(nav.undo),redo:cleanStack(nav.redo)};
+          }
+          if(s.drafts){
+            for(const [id,draftPlan] of Object.entries(s.drafts)){
+              if(planUsesAny(draftPlan,removeSet))delete s.drafts[id];
+            }
+          }
+          validate(s.plan,s.assets);
+          persist(p,s);
+          const dir=folder(p,'素材');
+          for(const a of targets){
+            if(/^[a-f0-9-]{36}$/.test(a.id)&&(Object.hasOwn(MEDIA_TYPES,a.ext)||a.ext==='.srt')){
+              fs.rmSync(path.join(dir,a.id+a.ext),{force:true});
+            }
+          }
+          return {...view(s),removed:targets.map(a=>a.id),prunedHistoryCount,...(skippedInHistory.length&&{skippedInHistory})};
         }else if(op==='webMotion'){
           const template=String(spec.template||'title_card');
           need(WEB_MOTION_TEMPLATES.includes(template),'未知的 HTML 动效模板');
