@@ -690,6 +690,28 @@ dialog.vs-projects-drawer {
 .vs-stage-key-solid { position: absolute; inset: 0; z-index: 0; }
 .vs-stage-key-bg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 0; pointer-events: none; }
 .vs-stage-key-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+.vs-asset-filter { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.vs-filter-pill {
+  flex: 1 1 auto; min-height: 26px; padding: 2px 7px; border-radius: 6px;
+  border: 1px solid var(--line); background: transparent; color: var(--muted);
+  font-size: 11.5px; line-height: 1.3; box-shadow: none;
+}
+.vs-filter-pill:hover { background: var(--soft); color: var(--text); }
+.vs-filter-pill.is-active {
+  background: var(--accent-soft); color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent); font-weight: 600;
+}
+.vs-asset-title { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.vs-asset-title strong { min-width: 0; }
+.vs-version-pill {
+  flex: none; font: 600 10px/1.3 ui-monospace, monospace; padding: 1px 5px; border-radius: 4px;
+  background: var(--soft); color: var(--muted); border: 1px solid var(--line-strong);
+}
+.vs-version-pill.is-latest {
+  background: var(--accent-soft); color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+}
+.vs-asset-card-actions { display: inline-flex; align-items: center; gap: 2px; flex: none; }
 .vs-asset-usage { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 2px; }
 .vs-usage-pill {
   font-size: 10px; line-height: 1.3; padding: 1px 5px; border-radius: 4px;

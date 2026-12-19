@@ -52,18 +52,24 @@ export function applyChromaKeyRgba(data, { color = 'green', similarity = 0.14, b
   }
 }
 
-export function assetUsageSummary(plan, assetId) {
+export function assetUsageSummary(plan, assetId, lyrics = null) {
   const clips = plan?.clips ?? [];
   const mainIdx = [];
   const bgIdx = [];
   const pipIdx = [];
   const ovIdx = [];
+  const matchIdx = [];
   clips.forEach((c, i) => {
     const n = i + 1;
     if (c.id === assetId) mainIdx.push(n);
     if (c.fx?.key?.background === assetId) bgIdx.push(n);
+    if (c.fx?.match === assetId) matchIdx.push(n);
     if (c.picture === assetId) pipIdx.push(n);
-    if (Array.isArray(c.visualOverrides) && c.visualOverrides.some(o => o?.id === assetId)) ovIdx.push(n);
+    if (Array.isArray(c.visualOverrides)) {
+      if (c.visualOverrides.some(o => o?.id === assetId)) ovIdx.push(n);
+      if (c.visualOverrides.some(o => o?.fx?.key?.background === assetId) && !bgIdx.includes(n)) bgIdx.push(n);
+      if (c.visualOverrides.some(o => o?.fx?.match === assetId) && !matchIdx.includes(n)) matchIdx.push(n);
+    }
   });
   const layerCount = (plan?.layers ?? []).filter(l => l.assetId === assetId).length;
   const badges = [];
@@ -77,10 +83,67 @@ export function assetUsageSummary(plan, assetId) {
   fmtList('抠像背景', bgIdx);
   fmtList('画中画', pipIdx);
   fmtList('换画', ovIdx);
+  fmtList('配色参考', matchIdx);
   if (layerCount) badges.push(layerCount === 1 ? '叠层' : `叠层 ×${layerCount}`);
   if (plan?.music === assetId) badges.push('配乐中');
   if (plan?.subtitle === assetId) badges.push('字幕轨');
+  if (plan?.narration?.assetId === assetId) badges.push('旁白轨');
+  if (plan?.narration?.subtitleId === assetId) badges.push('旁白字幕');
+  if (Array.isArray(lyrics) && lyrics.some(t => t?.audio === assetId)) badges.push('歌词音轨');
   return { used: badges.length > 0, badges };
+}
+
+export function annotateDuplicateAssets(assets = []) {
+  const totals = new Map();
+  for (const a of assets) {
+    const key = String(a?.name ?? '').trim();
+    if (!key) continue;
+    totals.set(key, (totals.get(key) ?? 0) + 1);
+  }
+  const seen = new Map();
+  const map = new Map();
+  for (const a of assets) {
+    const key = String(a?.name ?? '').trim();
+    const total = key ? (totals.get(key) ?? 1) : 1;
+    if (total > 1) {
+      const idx = (seen.get(key) ?? 0) + 1;
+      seen.set(key, idx);
+      map.set(a.id, {
+        versionIndex: idx,
+        versionTotal: total,
+        versionTag: `v${idx}`,
+        isDuplicateName: true,
+        isLatestVersion: idx === total
+      });
+    } else {
+      map.set(a.id, {
+        versionIndex: null,
+        versionTotal: 1,
+        versionTag: '',
+        isDuplicateName: false,
+        isLatestVersion: true
+      });
+    }
+  }
+  return map;
+}
+
+export function filterAssets(assets = [], plan, { filter = 'all', lyrics = null } = {}) {
+  const dupMap = annotateDuplicateAssets(assets);
+  const all = assets.map(asset => ({
+    asset,
+    usage: assetUsageSummary(plan, asset.id, lyrics),
+    dup: dupMap.get(asset.id)
+  }));
+  let used = 0;
+  for (const item of all) if (item.usage.used) used++;
+  const unused = all.length - used;
+  const items = filter === 'used'
+    ? all.filter(item => item.usage.used)
+    : filter === 'unused'
+      ? all.filter(item => !item.usage.used)
+      : all;
+  return { items, counts: { all: all.length, used, unused }, dupMap };
 }
 
 export function assetAddActions({ asset, plan, layout, active = 0 }) {

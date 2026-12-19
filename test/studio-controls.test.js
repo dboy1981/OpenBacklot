@@ -430,6 +430,118 @@ test('短剧 Studio 切换镜头与拖动进度条时，底部时间轴同步跳
   }
 });
 
+test('Studio 素材栏展示同名版本 v1/v2、支持按已用/未用筛选，并可确认清理未用素材', async t => {
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir = mkdtempSync(join(tmpdir(), 'ob-studio-asset-dedup-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const page = await pageSession(dir, { width: 1280, height: 820 });
+  try {
+    await page.setHtml(`<!doctype html>${importMapTag('edit-project.js')}<style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
+    const result = await page.evaluate(`(async () => {
+      const state = {
+        projectId: 'p-dup',
+        mode: 'edit',
+        revision: 5,
+        assets: [
+          { id: '11111111-1111-1111-1111-111111111111', kind: 'video', name: '06-时间线.mp4', duration: 6, width: 1920, height: 1080, hasAudio: false },
+          { id: '22222222-2222-2222-2222-222222222222', kind: 'video', name: '06-时间线.mp4', duration: 6, width: 1920, height: 1080, hasAudio: false },
+          { id: '33333333-3333-3333-3333-333333333333', kind: 'audio', name: '旁白.wav', duration: 6, hasAudio: true }
+        ],
+        historyOnlyAssetIds: ['11111111-1111-1111-1111-111111111111'],
+        plan: {
+          clips: [{ id: '22222222-2222-2222-2222-222222222222', start: 0, end: 6, speed: 1, volume: 1 }],
+          narration: { assetId: '33333333-3333-3333-3333-333333333333', subtitleId: '44444444-4444-4444-4444-444444444444', enabled: true, volume: 1, duckDb: 8, cues: [] },
+          ratio: '16:9',
+          music: null,
+          volume: 0.18,
+          subtitle: null
+        },
+        outputs: [],
+        history: [1, 2, 3, 4, 5],
+        canUndo: true,
+        canRedo: false
+      };
+      const calls = [];
+      window.fetch = async (url, init = {}) => {
+        const s = String(url);
+        if (s.endsWith('/api/projects/p-dup/edit') && (!init.method || init.method === 'GET')) {
+          return new Response(JSON.stringify(state), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        if (s.endsWith('/api/projects/p-dup/edit') && init.method === 'POST') {
+          const body = JSON.parse(init.body);
+          calls.push(body);
+          if (body.cutPlan?.op === 'remove_assets') {
+            state.assets = state.assets.filter(a => a.id !== '11111111-1111-1111-1111-111111111111');
+            state.historyOnlyAssetIds = [];
+            return new Response(JSON.stringify({ ...state, removed: ['11111111-1111-1111-1111-111111111111'], prunedHistoryCount: 2 }), {
+              status: 200, headers: { 'content-type': 'application/json' }
+            });
+          }
+          return new Response(JSON.stringify(state), { status: 200, headers: { 'content-type': 'application/json' } });
+        }
+        return new Response(JSON.stringify({}), { status: 200, headers: { 'content-type': 'application/json' } });
+      };
+
+      const { editProject } = await import('${moduleSpec('edit-project.js')}');
+      const root = await editProject({ projectId: 'p-dup', title: '重复素材测试', mode: 'edit' });
+      document.getElementById('mount').append(root);
+      await new Promise(r => setTimeout(r, 30));
+
+      const cardsSnap = () => [...root.querySelectorAll('.vs-asset-card')].map(el => ({
+        name: el.querySelector('.vs-asset-title strong')?.textContent,
+        ver: el.querySelector('.vs-version-pill')?.textContent || '',
+        latest: el.querySelector('.vs-version-pill')?.classList.contains('is-latest') || false,
+        badges: [...el.querySelectorAll('.vs-usage-pill')].map(p => p.textContent),
+        canRemove: Boolean(el.querySelector('.vs-icon-btn.is-danger'))
+      }));
+
+      const initial = cardsSnap();
+      const filterTexts = [...root.querySelectorAll('.vs-filter-pill')].map(b => b.textContent);
+
+      // Filter to unused
+      root.querySelectorAll('.vs-filter-pill')[2].click();
+      await new Promise(r => setTimeout(r, 10));
+      const unusedOnly = cardsSnap();
+
+      // Filter to used
+      root.querySelectorAll('.vs-filter-pill')[1].click();
+      await new Promise(r => setTimeout(r, 10));
+      const usedOnly = cardsSnap();
+
+      // Click bulk clean unused button, check confirmation text, and confirm
+      const cleanBtn = [...root.querySelectorAll('.vs-pane-actions button')].find(b => b.textContent.includes('清理未用'));
+      cleanBtn.click();
+      await new Promise(r => setTimeout(r, 20));
+      const dialog = document.querySelector('dialog[open]');
+      const dialogText = dialog?.textContent || '';
+      dialog?.querySelector('button[value="ok"]')?.click();
+      await new Promise(r => setTimeout(r, 40));
+
+      const afterClean = cardsSnap();
+      const cleanBtnAfter = [...root.querySelectorAll('.vs-pane-actions button')].some(b => b.textContent.includes('清理未用'));
+      return { initial, filterTexts, unusedOnly, usedOnly, dialogText, calls, afterClean, cleanBtnAfter };
+    })()`, { awaitPromise: true });
+
+    assert.deepEqual(result.filterTexts, ['全部 3', '已用 2', '未用 1']);
+    assert.deepEqual(result.initial, [
+      { name: '06-时间线.mp4', ver: 'v1', latest: false, badges: ['未用'], canRemove: true },
+      { name: '06-时间线.mp4', ver: 'v2', latest: true, badges: ['主画面 · 第 1 段'], canRemove: false },
+      { name: '旁白.wav', ver: '', latest: false, badges: ['旁白轨'], canRemove: false }
+    ]);
+    assert.equal(result.unusedOnly.length, 1);
+    assert.equal(result.unusedOnly[0].ver, 'v1');
+    assert.equal(result.usedOnly.length, 2);
+    assert.match(result.dialogText, /早期撤销记录/);
+    assert.equal(result.calls.length, 1);
+    assert.deepEqual(result.calls[0].cutPlan, { op: 'remove_assets', unused: true, pruneHistory: true });
+    assert.equal(result.afterClean.length, 2);
+    assert.equal(result.afterClean[0].ver, '');
+    assert.equal(result.cleanBtnAfter, false);
+  } finally {
+    await page.close();
+  }
+});
+
 test('V1 画面按片段入出点时间抽帧绘制多帧胶片条，不再所有格重复第一帧', async t => {
   if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
   const dir = mkdtempSync(join(tmpdir(), 'ob-studio-filmstrip-'));
