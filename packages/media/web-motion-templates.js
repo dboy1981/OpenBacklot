@@ -60,23 +60,261 @@ const escapeHtml = s => String(s ?? '')
 const safeJson = obj => JSON.stringify(obj ?? null).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
 
 /**
- * Inject CSP sandbox meta + deterministic time controller (window.__obStep) into any HTML document.
+ * Inject CSP sandbox meta + deterministic time controller (window.__obStep)
+ * + zero-dependency window.ob motion SDK (interpolate, spring, segment, fitText, delayRender, audioLevel)
+ * into any HTML document.
  * Works for both built-in templates (window.__obRender) and arbitrary custom_html using CSS @keyframes / WAAPI.
  */
-export function wrapMotionDocument(html, { meta, assets = {}, transparent = false } = {}) {
+export function wrapMotionDocument(html, { meta, assets = {}, audio = null, transparent = false } = {}) {
+  const fullMeta = {
+    fps: 30,
+    duration: 3,
+    startSeconds: 0,
+    localTime: 0,
+    frame: 0,
+    ...meta,
+    totalFrames: Math.max(1, Math.round((meta?.duration || 3) * (meta?.fps || 30)))
+  };
   const bootstrap = `${STRICT_CSP_META}<script>
 (function(){
-  window.__obMeta = ${safeJson(meta)};
+  window.__obMeta = ${safeJson(fullMeta)};
   window.__obAssets = ${safeJson(assets)};
+  window.__obAudio = ${safeJson(audio)};
   const start = window.__obMeta?.startSeconds || 0;
   let __nowMs = start * 1000;
   try { performance.now = () => __nowMs; } catch {}
+
+  const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+  const cubicBezier = (x1, y1, x2, y2) => t => {
+    const u = clamp(Number(t) || 0, 0, 1);
+    if (u === 0 || u === 1) return u;
+    const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+    const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+    const sampleX = s => ((ax * s + bx) * s + cx) * s;
+    const sampleY = s => ((ay * s + by) * s + cy) * s;
+    const sampleDX = s => (3 * ax * s + 2 * bx) * s + cx;
+    let s = u;
+    for (let i = 0; i < 6; i++) {
+      const dx = sampleDX(s);
+      if (Math.abs(dx) < 1e-6) break;
+      s -= (sampleX(s) - u) / dx;
+    }
+    s = clamp(s, 0, 1);
+    return sampleY(s);
+  };
+  const easeMap = Object.freeze({
+    linear: p => clamp(p, 0, 1),
+    easeIn: p => { const x = clamp(p, 0, 1); return x * x * x; },
+    easeOut: p => { const x = clamp(p, 0, 1); return 1 - Math.pow(1 - x, 3); },
+    easeInOut: p => { const x = clamp(p, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; },
+    easeBack: p => { const c1 = 1.70158, c3 = c1 + 1, x = clamp(p, 0, 1); return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); },
+    cubicBezier
+  });
+
+  function interpolate(input, inputRange, outputRange, opts = {}) {
+    if (!Array.isArray(inputRange) || !Array.isArray(outputRange) || inputRange.length < 2 || inputRange.length !== outputRange.length) {
+      throw new Error('ob.interpolate requires inputRange and outputRange of equal length >= 2');
+    }
+    const v = Number(input);
+    const n = inputRange.length;
+    const exL = opts.extrapolateLeft ?? opts.extrapolate ?? 'clamp';
+    const exR = opts.extrapolateRight ?? opts.extrapolate ?? 'clamp';
+    const easeFn = typeof opts.easing === 'function' ? opts.easing : (typeof opts.easing === 'string' && easeMap[opts.easing] ? easeMap[opts.easing] : null);
+    let i = 0;
+    if (v <= inputRange[0]) {
+      if (exL === 'clamp') return outputRange[0];
+      if (exL === 'identity') return v;
+      i = 0;
+    } else if (v >= inputRange[n - 1]) {
+      if (exR === 'clamp') return outputRange[n - 1];
+      if (exR === 'identity') return v;
+      i = n - 2;
+    } else {
+      for (let k = 0; k < n - 1; k++) {
+        if (v >= inputRange[k] && v <= inputRange[k + 1]) { i = k; break; }
+      }
+    }
+    const inMin = inputRange[i], inMax = inputRange[i + 1];
+    const outMin = outputRange[i], outMax = outputRange[i + 1];
+    if (inMax === inMin) return outMax;
+    let progress = (v - inMin) / (inMax - inMin);
+    if (easeFn && progress >= 0 && progress <= 1) progress = easeFn(progress);
+    return outMin + progress * (outMax - outMin);
+  }
+
+  function spring(params = {}) {
+    const fps = Number(params.fps) || window.__obMeta?.fps || 30;
+    const rawT = params.t != null ? Number(params.t) : (Number(params.frame) || 0) / fps;
+    const delay = Number(params.delay) || 0;
+    const dt0 = rawT - delay;
+    if (dt0 <= 0) return 0;
+    const cfg = params.config || {};
+    const mass = Math.max(0.05, Number(cfg.mass ?? 1));
+    const stiffness = Math.max(1, Number(cfg.stiffness ?? 120));
+    const damping = Math.max(0.1, Number(cfg.damping ?? 14));
+    const overshootClamping = Boolean(cfg.overshootClamping);
+    const omega0 = Math.sqrt(stiffness / mass);
+    const zeta = damping / (2 * Math.sqrt(stiffness * mass));
+    let dt = dt0;
+    if (params.durationInSec > 0) {
+      const refSettle = Math.max(0.35, 4.6 / Math.max(0.2, zeta * omega0));
+      dt = dt0 * (refSettle / params.durationInSec);
+    }
+    let val;
+    if (zeta < 1 - 1e-6) {
+      const wd = omega0 * Math.sqrt(1 - zeta * zeta);
+      val = 1 - Math.exp(-zeta * omega0 * dt) * (Math.cos(wd * dt) + (zeta * omega0 / wd) * Math.sin(wd * dt));
+    } else if (Math.abs(zeta - 1) <= 1e-6) {
+      val = 1 - Math.exp(-omega0 * dt) * (1 + omega0 * dt);
+    } else {
+      const sq = Math.sqrt(zeta * zeta - 1);
+      const r1 = -omega0 * (zeta - sq);
+      const r2 = -omega0 * (zeta + sq);
+      val = 1 - (r2 * Math.exp(r1 * dt) - r1 * Math.exp(r2 * dt)) / (r2 - r1);
+    }
+    if (overshootClamping) val = clamp(val, 0, 1);
+    return Math.abs(1 - val) < 1e-4 && dt > 0.25 ? 1 : val;
+  }
+
+  function segment(t, from, duration) {
+    const startSec = Number(from) || 0;
+    const dur = Math.max(1e-6, Number(duration) || 1e-6);
+    const localTime = Number(t) - startSec;
+    return {
+      active: localTime >= 0 && localTime < dur,
+      localTime,
+      progress: clamp(localTime / dur, 0, 1)
+    };
+  }
+
+  let __measureCtx = null;
+  function getMeasureCtx() {
+    if (!__measureCtx) {
+      const c = document.createElement('canvas');
+      __measureCtx = c.getContext('2d');
+    }
+    return __measureCtx;
+  }
+
+  function measureText(text, font) {
+    const ctx = getMeasureCtx();
+    if (font) ctx.font = font;
+    const m = ctx.measureText(String(text ?? ''));
+    const ascent = m.actualBoundingBoxAscent || 0;
+    const descent = m.actualBoundingBoxDescent || 0;
+    return { width: m.width, height: ascent + descent, ascent, descent };
+  }
+
+  function fitText(text, opts = {}) {
+    const str = String(text ?? '');
+    const maxWidth = Math.max(1, Number(opts.maxWidth) || (window.__obMeta?.width || 1080) * 0.85);
+    const maxFontSize = Math.max(1, Number(opts.maxFontSize) || 120);
+    const minFontSize = Math.max(1, Math.min(maxFontSize, Number(opts.minFontSize) || 14));
+    const weight = opts.fontWeight ?? 700;
+    const family = opts.fontFamily || '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
+    if (!str.trim()) return maxFontSize;
+    const base = measureText(str, weight + ' ' + maxFontSize + 'px ' + family).width;
+    if (base <= maxWidth || base <= 0) return maxFontSize;
+    const scaled = Math.floor(maxFontSize * (maxWidth / base));
+    return clamp(scaled, minFontSize, maxFontSize);
+  }
+
+  function sampleAudioArray(arr, sampleRateHz, t) {
+    if (!Array.isArray(arr) || !arr.length) return 0;
+    const idx = clamp((Number(t) || 0) * (Number(sampleRateHz) || 30), 0, arr.length - 1);
+    const lo = Math.floor(idx), hi = Math.min(arr.length - 1, lo + 1);
+    const frac = idx - lo;
+    return (arr[lo] || 0) * (1 - frac) + (arr[hi] || 0) * frac;
+  }
+
+  function audioLevel(t) {
+    const a = window.__obAudio;
+    if (!a) return 0;
+    return sampleAudioArray(a.rms, a.sampleRateHz || a.fps || 30, t);
+  }
+
+  function audioPeak(t) {
+    const a = window.__obAudio;
+    if (!a) return 0;
+    return sampleAudioArray(a.peak || a.rms, a.sampleRateHz || a.fps || 30, t);
+  }
+
+  function isBeat(t, windowSec = 0.08) {
+    const beats = window.__obAudio?.beats;
+    if (!Array.isArray(beats) || !beats.length) return false;
+    const half = Math.max(0.01, Number(windowSec) || 0.08);
+    const sec = Number(t) || 0;
+    for (let i = 0; i < beats.length; i++) {
+      if (Math.abs(beats[i] - sec) <= half) return true;
+      if (beats[i] > sec + half) break;
+    }
+    return false;
+  }
+
+  let __handleSeq = 0;
+  const __pendingHandles = new Map();
+  const __timedOutHandles = [];
+  function delayRender(label = 'asset', timeoutMs = 15000) {
+    const id = ++__handleSeq;
+    const tag = String(label || 'asset').slice(0, 120);
+    let resolveFn;
+    const promise = new Promise(resolve => { resolveFn = resolve; });
+    const ms = Math.max(50, Math.min(25000, Number(timeoutMs) || 15000));
+    const timer = setTimeout(() => {
+      if (!__pendingHandles.has(id)) return;
+      __pendingHandles.delete(id);
+      __timedOutHandles.push(tag);
+      resolveFn();
+    }, ms);
+    __pendingHandles.set(id, { tag, timer, promise, resolve: resolveFn });
+    return id;
+  }
+
+  function continueRender(id) {
+    const entry = __pendingHandles.get(id);
+    if (!entry) return false;
+    clearTimeout(entry.timer);
+    __pendingHandles.delete(id);
+    entry.resolve();
+    return true;
+  }
+
+  window.__obWaitReady = async function() {
+    let guard = 0;
+    while (__pendingHandles.size > 0 && guard < 16) {
+      guard++;
+      const list = Array.from(__pendingHandles.values()).map(v => v.promise);
+      await Promise.all(list);
+      await new Promise(r => setTimeout(r, 0));
+    }
+    return { delayedHandles: __timedOutHandles.slice(0, 20) };
+  };
+
+  window.ob = Object.freeze({
+    clamp,
+    ease: easeMap,
+    interpolate,
+    spring,
+    segment,
+    measureText,
+    fitText,
+    audioLevel,
+    audioPeak,
+    isBeat,
+    delayRender,
+    continueRender
+  });
+
   window.__obStep = async function(t, localTime = t - start) {
     __nowMs = t * 1000;
+    const fps = window.__obMeta?.fps || 30;
+    const frame = Math.round(localTime * fps);
     window.__obMeta.localTime = localTime;
+    window.__obMeta.frame = frame;
     const root = document.documentElement;
     if (root) {
       root.style.setProperty('--ob-t', String(t));
+      root.style.setProperty('--ob-frame', String(frame));
       root.style.setProperty('--ob-progress', String(window.__obMeta?.duration ? Math.min(1, Math.max(0, localTime / window.__obMeta.duration)) : 0));
     }
     if (typeof window.__obRender === 'function') {

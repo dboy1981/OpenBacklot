@@ -851,3 +851,63 @@ export async function renderBeatCheck(file, tl, output, { signal, songVolume = 0
     fs.rmSync(dir, { recursive: true, force: true });
   }
 }
+
+/**
+ * Extract lightweight frame-aligned audio amplitude (rms/peak) and beat timestamps
+ * for deterministic Web Motion injection (window.__obAudio / window.ob.audioLevel).
+ */
+export async function extractMotionAudioProfile(file, {
+  fps = 30, duration = 3, startSeconds = 0, sampleRate = SR, signal
+} = {}) {
+  const rate = Math.max(12, Math.min(60, Math.round(Number(fps) || 30)));
+  const dur = Math.max(0.2, Math.min(60, Number(duration) || 3));
+  const start = Math.max(0, Number(startSeconds) || 0);
+  const args = ['-v', 'error', '-nostdin'];
+  if (start > 0) args.push('-ss', start.toFixed(3));
+  args.push('-t', dur.toFixed(3), '-i', file, '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 'f32le', '-');
+  const { stdout } = await run('ffmpeg', args, { step: 'motion_audio_profile', signal, timeoutMs: 60_000 });
+  const buf = Buffer.from(stdout);
+  const samples = Float32Array.from(new Float32Array(buf.buffer, buf.byteOffset, Math.floor(buf.length / 4)));
+  const frames = Math.max(1, Math.round(dur * rate));
+  const rawRms = new Float32Array(frames);
+  const rawPeak = new Float32Array(frames);
+  const winSize = Math.max(1, Math.floor(sampleRate / rate));
+  let maxRms = 0;
+  let maxPeak = 0;
+  for (let f = 0; f < frames; f++) {
+    const s0 = Math.min(samples.length, Math.floor((f * sampleRate) / rate));
+    const s1 = Math.min(samples.length, s0 + winSize);
+    let sumSq = 0;
+    let peak = 0;
+    for (let i = s0; i < s1; i++) {
+      const v = Math.abs(samples[i]);
+      sumSq += v * v;
+      if (v > peak) peak = v;
+    }
+    const count = Math.max(1, s1 - s0);
+    const valRms = Math.sqrt(sumSq / count);
+    rawRms[f] = valRms;
+    rawPeak[f] = peak;
+    if (valRms > maxRms) maxRms = valRms;
+    if (peak > maxPeak) maxPeak = peak;
+  }
+  const rmsScale = maxRms > 1e-5 ? maxRms : 1;
+  const peakScale = maxPeak > 1e-5 ? maxPeak : 1;
+  const rms = Array.from(rawRms, v => r3(clamp(v / rmsScale, 0, 1)));
+  const peak = Array.from(rawPeak, v => r3(clamp(v / peakScale, 0, 1)));
+
+  let bpm = null;
+  let beats = [];
+  if (samples.length >= N_FFT) {
+    try {
+      const feats = spectralFeatures(samples, sampleRate);
+      const tempo = estimateTempo(feats.onset, feats.fps);
+      bpm = r2(tempo.bpm);
+      const beatFrames = trackBeats(feats.onset, feats.fps, tempo.bpm);
+      beats = beatFrames
+        .map(bf => r3(Math.max(0, bf / feats.fps + ONSET_LATENCY)))
+        .filter(sec => sec >= 0 && sec <= dur);
+    } catch {}
+  }
+  return { sampleRateHz: rate, duration: r3(dur), bpm, rms, peak, beats };
+}

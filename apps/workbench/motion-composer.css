@@ -32,7 +32,23 @@ dialog.motion-composer[open] {
 .mc-transport { justify-content: space-between; gap: 5px; padding: 4px 0 10px; }
 .mc-transport .mc-quiet { margin-left: -6px; color: var(--text); }
 .mc-meta, .mc-note { font-size: 12px; color: var(--muted); line-height: 1.5; }
-.mc-gallery, .mc-palette { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.mc-gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 7px; }
+.mc-palette { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.mc-more { margin-top: 8px; }
+.mc-more-sum { cursor: pointer; font-size: 12px; color: var(--muted); user-select: none; padding: 3px 2px; }
+.mc-more-sum:hover { color: var(--text); }
+.mc-more-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.mc-choice-group { display: flex; flex-wrap: wrap; gap: 6px; }
+.motion-composer .mc-choice-btn {
+  height: auto; min-height: 30px; padding: 4px 10px; border-radius: 7px;
+  background: var(--soft); border: 1px solid transparent; box-shadow: none;
+  color: var(--muted); font-size: 12px; font-weight: 500;
+}
+.motion-composer .mc-choice-btn:hover { border-color: var(--line-strong); color: var(--text); }
+.mc-code-preview { display: grid; gap: 8px; padding: 10px; border-radius: 10px; background: var(--soft); }
+.mc-code-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mc-code-bar input[type=number] { width: 64px; min-height: 30px; padding: 4px 6px; text-align: center; }
+.mc-code-screen { max-height: 200px; }
 .motion-composer :is(.mc-preset, .mc-swatch) {
   height: auto; min-width: 0; min-height: 0; gap: 5px; padding: 7px 1px; line-height: 1.4;
   background: var(--soft); border: 1px solid transparent; box-shadow: none; color: var(--muted); font-weight: 500; font-size: 12px;
@@ -58,6 +74,8 @@ dialog.motion-composer[open] {
 .mc-amber_noir { background: #f5a325; }
 .mc-crimson_alert { background: #ed515e; }
 .mc-clean_paper { background: #f4f1ea; }
+.mc-apple_light { background: #2563eb; }
+.mc-terminal_dark { background: #22c55e; }
 .mc-time { font-size: 12.5px; color: var(--muted); }
 .mc-time input[type=range] { flex: 1; min-width: 0; height: 30px; margin: 0 4px; padding: 0; accent-color: var(--accent); }
 .mc-time input[type=number] { width: 65px; min-width: 0; padding-inline: 7px 3px; text-align: center; font-variant-numeric: tabular-nums; }

@@ -27,6 +27,7 @@ const staticFiles = {
   '/motion-composer.js': ['motion-composer.js', 'text/javascript; charset=utf-8'],
   '/motion-composer.css': ['motion-composer.css', 'text/css; charset=utf-8'],
   '/motion-preview.js': ['motion-preview.js', 'text/javascript; charset=utf-8'],
+  '/web-motion-schema.js': ['../../packages/media/web-motion-schema.js', 'text/javascript; charset=utf-8'],
   '/packages/media/brand-motion.js': ['../../packages/media/brand-motion.js', 'text/javascript; charset=utf-8'],
   '/packages/media/web-motion-templates.js': ['../../packages/media/web-motion-templates.js', 'text/javascript; charset=utf-8'],
   '/edit-motion-panel.js': ['edit-motion-panel.js', 'text/javascript; charset=utf-8'],
