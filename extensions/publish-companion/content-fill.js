@@ -172,6 +172,26 @@
     } catch {}
   }
 
+  async function ensureUploadWidgetReady(adapter, kind) {
+    const selectors = kind === 'video' ? adapter.videoInputSelectors : adapter.coverInputSelectors;
+    let inputEl = A.findFileInput(kind, selectors, document);
+    if (inputEl || kind !== 'video' || !adapter.openUploadModal) return inputEl;
+
+    const ui = ensureHud();
+    ui.set(null, '打开上传窗口', '', '正在自动点击「上传视频」以弹出上传窗口…');
+    const triggerRes = adapter.openUploadModal(document);
+    if (triggerRes === 'opened_menu') {
+      await new Promise(r => setTimeout(r, 450));
+      adapter.openUploadModal(document);
+    }
+    for (let i = 0; i < 10; i++) {
+      await new Promise(r => setTimeout(r, 450));
+      inputEl = A.findFileInput(kind, selectors, document);
+      if (inputEl) return inputEl;
+    }
+    return null;
+  }
+
   async function injectMedia(kind, manual = false) {
     if (!currentJob) return false;
     const adapter = A.getAdapter(currentJob.platform);
@@ -182,8 +202,13 @@
     }
 
     const selectors = kind === 'video' ? adapter.videoInputSelectors : adapter.coverInputSelectors;
-    const inputEl = A.findFileInput(kind, selectors, document);
-    const dropZone = !inputEl && kind === 'video' ? A.findFirstVisible(adapter.dropZoneSelectors, document) : null;
+    let inputEl = A.findFileInput(kind, selectors, document);
+    if (!inputEl && kind === 'video') {
+      inputEl = await ensureUploadWidgetReady(adapter, 'video');
+    }
+    const dropZone = !inputEl && kind === 'video' && adapter.dropZoneSelectors?.length
+      ? A.findFirstVisible(adapter.dropZoneSelectors, document)
+      : null;
     if (!inputEl && !dropZone) {
       if (manual) {
         ui.set(
@@ -191,8 +216,8 @@
           kind === 'cover' ? '等待封面弹窗' : '未找到上传框',
           'warn',
           kind === 'cover'
-            ? '请先在页面点击「选择封面 → 上传封面」打开上传控件，再点一次「注入封面」。'
-            : '当前页未检测到视频上传控件，请确认处于「发布视频 / 上传视频」页后再点「注入视频」。'
+            ? '请先在页面点击「上传封面 / 上传文件」打开上传控件，再点一次「注入封面」。'
+            : '当前页未检测到视频上传控件，请先点击页面上的「上传视频」按钮弹出上传窗口后再点「注入视频」。'
         );
       }
       return false;
@@ -230,6 +255,10 @@
     if (!currentJob) return false;
     const adapter = A.getAdapter(currentJob.platform);
     const ui = ensureHud();
+
+    if (adapter.expandAdvancedSection?.(document)) {
+      await new Promise(r => setTimeout(r, 450));
+    }
 
     const { filled, missing } = A.fillFormFields(adapter, currentJob, document);
     if (!filled.length) {

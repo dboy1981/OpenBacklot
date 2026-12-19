@@ -155,6 +155,84 @@
     return added > 0;
   }
 
+  function findClickableByText(patterns, selectors = 'button, a, [role="button"], [role="menuitem"], tp-yt-paper-item, ytcp-button, ytcp-icon-button', root = document) {
+    const res = patterns.map(p => (p instanceof RegExp ? p : new RegExp(p, 'i')));
+    const nodes = querySelectorAllDeep(selectors, root);
+    for (const el of nodes) {
+      if (!isVisible(el) || el.disabled || el.getAttribute?.('aria-disabled') === 'true') continue;
+      if (isForbiddenPublishButton(el)) continue;
+      const text = String(el.innerText || el.textContent || el.getAttribute?.('aria-label') || el.getAttribute?.('tooltip') || '').trim().replace(/\s+/g, ' ');
+      if (!text || text.length > 48) continue;
+      if (res.some(re => re.test(text))) return el;
+    }
+    return null;
+  }
+
+  function clickElement(el) {
+    if (!el || isForbiddenPublishButton(el)) return false;
+    const innerBtn = (el.tagName && el.tagName !== 'BUTTON')
+      ? (el.shadowRoot?.querySelector?.('button') || el.querySelector?.('button'))
+      : null;
+    const target = (innerBtn && !isForbiddenPublishButton(innerBtn)) ? innerBtn : el;
+    target.click?.();
+    return true;
+  }
+
+  function openYouTubeUploadModal(doc = document) {
+    // 1. Direct upload button on channel dashboard or top-right upload icon.
+    const directSelectors = [
+      'ytcp-icon-button#upload-icon',
+      '#upload-icon',
+      'ytcp-button#upload-button',
+      'button[aria-label*="上传视频"]',
+      'button[aria-label*="Upload videos" i]'
+    ];
+    const direct = findFirstVisible(directSelectors, doc);
+    if (direct && clickElement(direct)) return true;
+    const dashBtn = findClickableByText([/^(上传视频|upload videos?)$/i], 'button, ytcp-button, [role="button"]', doc);
+    if (dashBtn && clickElement(dashBtn)) return true;
+    // 2. Top-right "创建 / Create" menu button -> "上传视频 / Upload videos" menu item.
+    const menuItemNow = findClickableByText([/^(上传视频|upload videos?)$/i], 'tp-yt-paper-item, [role="menuitem"], ytcp-ve', doc);
+    if (menuItemNow && clickElement(menuItemNow)) return true;
+    const createBtn = findFirstVisible(['ytcp-button#create-icon', '#create-icon', 'button[aria-label*="创建"]', 'button[aria-label*="Create" i]'], doc)
+      || findClickableByText([/^(创建|create)$/i], 'button, ytcp-button, [role="button"]', doc);
+    if (createBtn && clickElement(createBtn)) return 'opened_menu';
+    return false;
+  }
+
+  function expandYouTubeShowMore(doc = document) {
+    const toggle = findFirstVisible(['ytcp-video-metadata-editor #toggle-button', '#toggle-button'], doc)
+      || findClickableByText([/^(展开|显示更多|show more)$/i], 'button, ytcp-button, [role="button"]', doc);
+    if (!toggle) return false;
+    const text = String(toggle.innerText || toggle.textContent || '').trim();
+    if (/收起|显示更少|show less/i.test(text)) return false;
+    toggle.click();
+    return true;
+  }
+
+  function tryEnableYouTubeAlteredContent(doc = document) {
+    const container = querySelectorAllDeep('ytcp-altered-content-select, #altered-content', doc)[0] || doc;
+    const yesRadio = findFirstVisible([
+      'tp-yt-paper-radio-button[name="HAS_ALTERED_CONTENT"]',
+      'tp-yt-paper-radio-button[name="VIDEO_HAS_ALTERED_CONTENT"]',
+      '[role="radio"][name*="ALTERED"]'
+    ], container);
+    if (yesRadio) {
+      if (yesRadio.getAttribute?.('aria-checked') !== 'true' && !yesRadio.checked) yesRadio.click();
+      return true;
+    }
+    const radios = querySelectorAllDeep('tp-yt-paper-radio-button, [role="radio"]', container);
+    for (const r of radios) {
+      if (!isVisible(r)) continue;
+      const t = String(r.innerText || r.textContent || '').trim();
+      if (/^(是|yes)$/i.test(t)) {
+        if (r.getAttribute?.('aria-checked') !== 'true' && !r.checked) r.click();
+        return true;
+      }
+    }
+    return false;
+  }
+
   function tryEnableAiDisclosure(cues = [], root = document) {
     if (!cues.length) return false;
     const patterns = cues.map(c => new RegExp(c, 'i'));
@@ -202,7 +280,7 @@
       uploadUrl: 'https://creator.douyin.com/creator-micro/content/upload',
       isHomeRedirect: url => /creator\.douyin\.com\/creator-micro\/home/i.test(url),
       videoInputSelectors: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['[class*="upload"]', '[class*="drag"]'],
+      dropZoneSelectors: [],
       titleSelectors: ['input[placeholder*="填写作品标题"]', 'input[placeholder*="作品标题"]', 'input[placeholder*="标题"]'],
       bodySelectors: ['.zone-container[contenteditable="true"]', '[data-slate-editor="true"]', '[contenteditable="true"][data-placeholder*="作品简介"]', '[contenteditable="true"]'],
       coverInputSelectors: ['input[type="file"][accept*="image"]'],
@@ -222,7 +300,7 @@
         }
       },
       videoInputSelectors: ['input.upload-input[type="file"]', 'input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['.upload-wrapper', '[class*="upload"]'],
+      dropZoneSelectors: [],
       titleSelectors: ['input[placeholder*="填写标题"]', 'input.d-text[placeholder*="标题"]', 'input[placeholder*="标题"]'],
       bodySelectors: ['.ql-editor[contenteditable="true"]', '#post-textarea', '[contenteditable="true"]'],
       coverInputSelectors: ['input[type="file"][accept*="image"]'],
@@ -235,7 +313,7 @@
       uploadUrl: 'https://channels.weixin.qq.com/platform/post/create',
       isHomeRedirect: url => /channels\.weixin\.qq\.com\/platform\/?(?:\?|$)/i.test(url),
       videoInputSelectors: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['.post-upload-wrap', '[class*="upload"]'],
+      dropZoneSelectors: [],
       titleSelectors: ['input[placeholder*="短标题"]', 'input[placeholder*="标题"]'],
       bodySelectors: ['.input-editor[contenteditable="true"]', '[data-placeholder*="添加描述"]', '[contenteditable="true"]'],
       coverInputSelectors: ['input[type="file"][accept*="image"]'],
@@ -248,7 +326,7 @@
       uploadUrl: 'https://member.bilibili.com/platform/upload/video/frame',
       isHomeRedirect: () => false,
       videoInputSelectors: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['.bcc-upload-wrapper', '[class*="upload"]'],
+      dropZoneSelectors: [],
       titleSelectors: ['input[placeholder*="请输入稿件标题"]', 'input[placeholder*="标题"]'],
       bodySelectors: ['textarea[placeholder*="简介"]', '.ql-editor[contenteditable="true"]', 'textarea'],
       tagInputSelectors: ['input[placeholder*="按回车键Enter创建标签"]', 'input[placeholder*="创建标签"]', 'input[placeholder*="标签"]'],
@@ -262,7 +340,7 @@
       uploadUrl: 'https://cp.kuaishou.com/article/publish/video',
       isHomeRedirect: () => false,
       videoInputSelectors: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['[class*="upload"]'],
+      dropZoneSelectors: [],
       titleSelectors: ['input[placeholder*="标题"]'],
       bodySelectors: ['[contenteditable="true"][placeholder*="描述"]', '[contenteditable="true"]', 'textarea[placeholder*="描述"]'],
       coverInputSelectors: ['input[type="file"][accept*="image"]'],
@@ -275,7 +353,7 @@
       uploadUrl: 'https://www.tiktok.com/tiktokstudio/upload',
       isHomeRedirect: () => false,
       videoInputSelectors: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['[class*="upload"]'],
+      dropZoneSelectors: [],
       titleSelectors: [],
       bodySelectors: ['.public-DraftEditor-content[contenteditable="true"]', '[contenteditable="true"]'],
       coverInputSelectors: ['input[type="file"][accept*="image"]'],
@@ -287,12 +365,28 @@
       id: 'youtube_shorts',
       uploadUrl: 'https://studio.youtube.com',
       isHomeRedirect: () => false,
-      videoInputSelectors: ['input[type="file"][name="Filedata"]', 'input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['#content', '[class*="upload"]'],
-      titleSelectors: ['#textbox[aria-label*="title" i]', '#textbox[aria-label*="标题"]', 'ytcp-social-suggestions-textbox #textbox'],
-      bodySelectors: ['#description-textarea #textbox', '#textbox[aria-label*="Tell viewers" i]', '#textbox[aria-label*="介绍"]'],
-      coverInputSelectors: ['input#file-loader[type="file"]', 'input[type="file"][accept*="image"]'],
-      aiDisclosureCues: ['Altered content', '经过修改的内容', 'AI'],
+      openUploadModal: openYouTubeUploadModal,
+      expandAdvancedSection: expandYouTubeShowMore,
+      enableAiDisclosure: tryEnableYouTubeAlteredContent,
+      videoInputSelectors: ['ytcp-uploads-dialog input[type="file"]', 'input[type="file"][name="Filedata"]', 'input[type="file"][accept*="video"]'],
+      dropZoneSelectors: [],
+      titleSelectors: [
+        'ytcp-video-title #textbox[contenteditable="true"]',
+        '#title-textarea #textbox[contenteditable="true"]',
+        '#textbox[aria-label*="添加标题"]',
+        '#textbox[aria-label*="title" i]',
+        '#textbox[aria-label*="标题"]'
+      ],
+      bodySelectors: [
+        'ytcp-video-description #textbox[contenteditable="true"]',
+        '#description-textarea #textbox[contenteditable="true"]',
+        '#textbox[aria-label*="向观众介绍"]',
+        '#textbox[aria-label*="Tell viewers" i]',
+        '#textbox[aria-label*="介绍"]',
+        '#textbox[aria-label*="说明"]'
+      ],
+      coverInputSelectors: ['ytcp-video-thumbnail-with-info input#file-loader[type="file"]', 'input#file-loader[type="file"]', 'input[type="file"][accept*="image"]'],
+      aiDisclosureCues: ['Altered content', '经过修改的内容'],
       tagMode: 'inline_text',
       neverClick: 'Publish'
     },
@@ -300,12 +394,33 @@
       id: 'youtube',
       uploadUrl: 'https://studio.youtube.com',
       isHomeRedirect: () => false,
-      videoInputSelectors: ['input[type="file"][name="Filedata"]', 'input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['#content', '[class*="upload"]'],
-      titleSelectors: ['#textbox[aria-label*="title" i]', '#textbox[aria-label*="标题"]', 'ytcp-social-suggestions-textbox #textbox'],
-      bodySelectors: ['#description-textarea #textbox', '#textbox[aria-label*="Tell viewers" i]', '#textbox[aria-label*="介绍"]'],
-      tagInputSelectors: ['input#text-input[placeholder*="Add tag" i]', 'input[aria-label*="Tags" i]'],
-      coverInputSelectors: ['input#file-loader[type="file"]', 'input[type="file"][accept*="image"]'],
+      openUploadModal: openYouTubeUploadModal,
+      expandAdvancedSection: expandYouTubeShowMore,
+      enableAiDisclosure: tryEnableYouTubeAlteredContent,
+      videoInputSelectors: ['ytcp-uploads-dialog input[type="file"]', 'input[type="file"][name="Filedata"]', 'input[type="file"][accept*="video"]'],
+      dropZoneSelectors: [],
+      titleSelectors: [
+        'ytcp-video-title #textbox[contenteditable="true"]',
+        '#title-textarea #textbox[contenteditable="true"]',
+        '#textbox[aria-label*="添加标题"]',
+        '#textbox[aria-label*="title" i]',
+        '#textbox[aria-label*="标题"]'
+      ],
+      bodySelectors: [
+        'ytcp-video-description #textbox[contenteditable="true"]',
+        '#description-textarea #textbox[contenteditable="true"]',
+        '#textbox[aria-label*="向观众介绍"]',
+        '#textbox[aria-label*="Tell viewers" i]',
+        '#textbox[aria-label*="介绍"]',
+        '#textbox[aria-label*="说明"]'
+      ],
+      tagInputSelectors: [
+        'input#text-input[placeholder*="添加标签"]',
+        'input#text-input[aria-label*="标签"]',
+        'input#text-input[placeholder*="Add tag" i]',
+        'input[aria-label*="Tags" i]'
+      ],
+      coverInputSelectors: ['ytcp-video-thumbnail-with-info input#file-loader[type="file"]', 'input#file-loader[type="file"]', 'input[type="file"][accept*="image"]'],
       aiDisclosureCues: ['Altered content', '经过修改的内容'],
       tagMode: 'separate_tag_box',
       neverClick: 'Publish'
@@ -314,8 +429,13 @@
       id: 'instagram_reels',
       uploadUrl: 'https://www.instagram.com/',
       isHomeRedirect: () => false,
+      openUploadModal: doc => {
+        const btn = findClickableByText([/^(创建|create|new post)$/i], 'a, button, [role="link"], [role="button"]', doc);
+        if (btn) { btn.click(); return true; }
+        return false;
+      },
       videoInputSelectors: ['input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['form'],
+      dropZoneSelectors: [],
       titleSelectors: [],
       bodySelectors: ['div[aria-label*="caption" i][contenteditable="true"]', 'textarea[aria-label*="caption" i]', '[contenteditable="true"]'],
       coverInputSelectors: ['input[type="file"][accept*="image"]'],
@@ -328,7 +448,7 @@
       uploadUrl: 'https://x.com/compose/post',
       isHomeRedirect: () => false,
       videoInputSelectors: ['input[data-testid="fileInput"]', 'input[type="file"][accept*="video"]', 'input[type="file"]'],
-      dropZoneSelectors: ['[data-testid="tweetTextarea_0"]'],
+      dropZoneSelectors: [],
       titleSelectors: [],
       bodySelectors: ['[data-testid="tweetTextarea_0"][contenteditable="true"]', '[role="textbox"][contenteditable="true"]'],
       coverInputSelectors: [],
@@ -382,8 +502,11 @@
       else missing.push('标签');
     }
 
-    if (job.aiDisclosure && adapter.aiDisclosureCues?.length) {
-      if (tryEnableAiDisclosure(adapter.aiDisclosureCues, root)) filled.push('AI声明');
+    if (job.aiDisclosure && (adapter.enableAiDisclosure || adapter.aiDisclosureCues?.length)) {
+      const okAi = adapter.enableAiDisclosure
+        ? (adapter.enableAiDisclosure(root) || tryEnableAiDisclosure(adapter.aiDisclosureCues, root))
+        : tryEnableAiDisclosure(adapter.aiDisclosureCues, root);
+      if (okAi) filled.push('AI声明');
       else missing.push('AI声明（请手动核对开关）');
     }
 
