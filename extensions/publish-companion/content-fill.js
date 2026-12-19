@@ -221,6 +221,7 @@
             <button type="button" class="primary" id="btn-refill">自动填表</button>
             <button type="button" id="btn-video">注入视频</button>
             <button type="button" id="btn-cover">注入封面</button>
+            <button type="button" id="btn-subtitle">注入字幕</button>
             <button type="button" class="warn" id="btn-pause">暂停</button>
             <button type="button" class="danger" id="btn-stop">停止</button>
             <button type="button" id="btn-copy-title">复制标题</button>
@@ -321,6 +322,10 @@
       if (paused) resumeWorkflow(false);
       injectMedia('cover', true);
     });
+    $('btn-subtitle').addEventListener('click', () => {
+      if (paused) resumeWorkflow(false);
+      injectMedia('subtitle', true);
+    });
     $('btn-copy-title').addEventListener('click', () => copyHelper(currentJob?.title || '', $('btn-copy-title'), '已复制'));
     $('btn-copy-body').addEventListener('click', () => copyHelper(currentJob?.packedBody || currentJob?.body || '', $('btn-copy-body'), '已复制'));
     return hud;
@@ -367,8 +372,14 @@
       ui.set(null, '无封面图', 'warn', '当前发行包未包含封面图，可直接在创作者后台挑选视频帧。');
       return false;
     }
+    if (kind === 'subtitle' && !currentJob.hasSubtitle) {
+      ui.set(null, '无字幕文件', 'warn', '当前发行包未包含 SRT 字幕文件。');
+      return false;
+    }
 
-    const selectors = kind === 'video' ? adapter.videoInputSelectors : adapter.coverInputSelectors;
+    const selectors = kind === 'video'
+      ? adapter.videoInputSelectors
+      : (kind === 'subtitle' ? (adapter.subtitleInputSelectors || ['input[type="file"][accept*="srt" i]']) : adapter.coverInputSelectors);
     let inputEl = A.findFileInput(kind, selectors, document);
     if (!inputEl && kind === 'video') {
       inputEl = await ensureUploadWidgetReady(adapter, 'video', epoch);
@@ -382,22 +393,24 @@
       if (manual) {
         ui.set(
           null,
-          kind === 'cover' ? '等待封面弹窗' : '未找到上传框',
+          kind === 'cover' ? '等待封面弹窗' : (kind === 'subtitle' ? '等待字幕弹窗' : '未找到上传框'),
           'warn',
           kind === 'cover'
             ? '请先在页面点击「上传封面 / 上传文件」打开上传控件，再点一次「注入封面」。'
-            : '当前页未检测到视频上传控件，请先进入上传页后再点「注入视频」。'
+            : kind === 'subtitle'
+              ? '请先在页面打开字幕上传弹窗（如 X 的 Edit → Upload subtitles），再点一次「注入字幕」。'
+              : '当前页未检测到视频上传控件，请先进入上传页后再点「注入视频」。'
         );
       }
       return false;
     }
 
-    const label = kind === 'video' ? '视频' : '封面';
+    const label = kind === 'video' ? '视频' : (kind === 'subtitle' ? '字幕' : '封面');
     // Lock single auto-attempt BEFORE streaming so SPA navigations can never trigger a duplicate upload loop.
     if (kind === 'video') {
       reportProgress({ autoVideoAttempted: true, status: 'uploading', statusNote: '正在从本机注入视频…' });
     } else {
-      reportProgress({ status: 'uploading', statusNote: '正在从本机注入封面…' });
+      reportProgress({ status: 'uploading', statusNote: `正在从本机注入${label}…` });
     }
     ui.set(null, `注入${label}中`, '', `正在从本机 OB 发行包流式读取${label}…`, { progress: 5 });
 
@@ -414,6 +427,10 @@
         reportProgress({ videoInjected: true, autoVideoAttempted: true, status: 'uploading', statusNote: '视频已注入上传框，等待表单页面展开…' });
         ui.set(null, '视频已注入', 'ok', '视频已注入上传框！等待页面切入表单后自动填写标题、正文话题与 AI 声明…', { filled: ['视频'] });
         scheduleFormFillWatcher(epoch);
+      } else if (kind === 'subtitle') {
+        const nextFilled = [...new Set([...(currentJob.filledFields || []), '字幕'])];
+        reportProgress({ subtitleInjected: true, filledFields: nextFilled, status: 'ready_for_review', statusNote: 'SRT 字幕已注入。' });
+        ui.set(null, '字幕已注入', 'ok', 'SRT 字幕已注入，请在弹窗点击 Save 保存后复核正文再亲手发布。', { filled: nextFilled, missing: currentJob.missingFields || [] });
       } else {
         const nextFilled = [...new Set([...(currentJob.filledFields || []), '封面'])];
         const nextMissing = (currentJob.missingFields || []).filter(m => !m.includes('封面'));

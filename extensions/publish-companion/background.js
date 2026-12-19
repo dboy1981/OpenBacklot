@@ -201,12 +201,15 @@ async function startBridgeJob({ serviceUrl: rawServiceUrl, ticket, openTab = tru
     hasCover: Boolean(meta.hasCover),
     coverFilename: meta.coverFilename || null,
     coverSize: Number(meta.coverSize) || 0,
+    hasSubtitle: Boolean(meta.hasSubtitle),
+    subtitleFilename: meta.subtitleFilename || null,
     formGuide: meta.formGuide || null,
     expiresAt: meta.expiresAt || (Date.now() + 15 * 60_000),
     videoInjected: false,
     autoVideoAttempted: false,
     autoFormFilled: false,
     coverInjected: false,
+    subtitleInjected: false,
     paused: false,
     lastInjectedUrl: null,
     lastInjectedAt: 0,
@@ -360,6 +363,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.autoVideoAttempted != null) job.autoVideoAttempted = Boolean(msg.autoVideoAttempted);
       if (msg.autoFormFilled != null) job.autoFormFilled = Boolean(msg.autoFormFilled);
       if (msg.coverInjected != null) job.coverInjected = Boolean(msg.coverInjected);
+      if (msg.subtitleInjected != null) job.subtitleInjected = Boolean(msg.subtitleInjected);
       if (msg.paused != null) job.paused = Boolean(msg.paused);
       if (msg.status) job.status = msg.status;
       if (msg.statusNote !== undefined) job.statusNote = msg.statusNote;
