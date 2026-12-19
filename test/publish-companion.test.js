@@ -148,6 +148,51 @@ test('platform-adapters 覆盖全部 10 个平台、正确填表并硬拦截最�
   assert.deepEqual([...result.filled].sort(), ['AI声明', '标题', '标签', '正文'].sort());
   assert.ok(!events.some(e => e[0] === 'click' && e[1] === '立即投稿'), '绝不可点击最终发布按钮');
   assert.ok(events.filter(e => e[0] === 'keydown' && e[1] === 'Enter').length === 2, '应为 2 个标签触发 Enter');
+
+  // Verify YouTube Studio dashboard opens upload modal instead of false-dropping on #content,
+  // expands Show More, and fills title/description/tags/altered-content radio.
+  const ytAdapter = A.getAdapter('youtube');
+  assert.deepEqual([...ytAdapter.dropZoneSelectors], [], 'YouTube 不应使用宽泛的 #content dropZone 假成功');
+  let ytUploadClicked = false;
+  let ytShowMoreClicked = false;
+  const ytUploadBtn = makeEl('BUTTON', { textContent: '上传视频' });
+  ytUploadBtn.click = () => { ytUploadClicked = true; };
+  const ytShowMoreBtn = makeEl('BUTTON', { textContent: '展开' });
+  ytShowMoreBtn.click = () => { ytShowMoreClicked = true; };
+  const ytTitle = makeEl('DIV', { 'aria-label': '添加标题' });
+  const ytDesc = makeEl('DIV', { 'aria-label': '向观众介绍你的视频' });
+  const ytTagInput = makeEl('INPUT', { placeholder: '添加标签' });
+  const ytAlteredYes = makeEl('TP-YT-PAPER-RADIO-BUTTON', { name: 'HAS_ALTERED_CONTENT', textContent: '是' });
+  let ytAlteredClicked = false;
+  ytAlteredYes.click = () => { ytAlteredClicked = true; };
+  const ytMockDoc = {
+    querySelectorAll(sel) {
+      if (sel.includes('ytcp-button') || sel.includes('role="button"')) {
+        if (sel.includes('#toggle-button')) return [ytShowMoreBtn];
+        return [ytUploadBtn, ytShowMoreBtn];
+      }
+      if (sel.includes('#toggle-button')) return [ytShowMoreBtn];
+      if (sel.includes('添加标题')) return [ytTitle];
+      if (sel.includes('向观众介绍')) return [ytDesc];
+      if (sel.includes('添加标签')) return [ytTagInput];
+      if (sel.includes('HAS_ALTERED_CONTENT')) return [ytAlteredYes];
+      return [];
+    }
+  };
+  assert.equal(ytAdapter.openUploadModal(ytMockDoc), true);
+  assert.equal(ytUploadClicked, true, 'YouTube 信息中心应自动点击「上传视频」按钮打开上传弹窗');
+  assert.equal(ytAdapter.expandAdvancedSection(ytMockDoc), true);
+  assert.equal(ytShowMoreClicked, true, 'YouTube 详情页应自动点击「展开」以露出标签与经过修改的内容选项');
+  const ytFill = A.fillFormFields(ytAdapter, {
+    title: 'The Last Tram EP01',
+    body: 'Suspense short film',
+    tags: ['AIDrama', 'ShortFilm'],
+    aiDisclosure: true
+  }, ytMockDoc);
+  assert.equal(ytTitle.textContent, 'The Last Tram EP01');
+  assert.equal(ytDesc.textContent, 'Suspense short film');
+  assert.equal(ytAlteredClicked, true, 'YouTube 应勾选经过修改的内容「是」');
+  assert.deepEqual([...ytFill.filled].sort(), ['AI声明', '标题', '标签', '正文'].sort());
 });
 
 test('publish-bridge 单包票据签发、扩展流式分块下载、跨域拦截、状态回写与撤销全链路', async t => {
