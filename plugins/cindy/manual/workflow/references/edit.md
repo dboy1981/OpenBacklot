@@ -14,7 +14,7 @@
 ## 只取需要的数据
 
 - 查进度用 `{op:"read",brief:true}`。已知任务用 `{op:"read",jobId:job.id,waitMs:5000}`，换画试播改传 previewId。waitMs 最多 10000。auto 的任务沿用 `{op:"auto",jobId}`。取消用 `{op:"cancel",id:job.id}`。
-- 找编号用 `{op:"read",scope:"assets",kind:"video",query:"机位"}`。类型和文件名均可省略。用 offset=nextOffset 翻页，count 为 1–30。定位剪辑用 `{op:"read",at:2.5,count:3}`。完整时间线用 `{op:"read"}`。
+- 找编号用 `{op:"read",scope:"assets",kind:"video",query:"机位"}`。类型和文件名均可省略。用 offset=nextOffset 翻页，count 为 1–30。查透明动效层轻量清单及空档/帧率衔接审计用 `{op:"read",scope:"overlays"}`（按单层读源码传 `id` + `includeHtml:true`，勿直接解析项目内部 JSON）。定位剪辑用 `{op:"read",at:2.5,count:3}`。完整时间线用 `{op:"read"}`。
 - 已知删除区间用 `{op:"patch",changes:[{op:"cut",start:2,end:4}]}`。可用 undo 或 redo。改版后以最新 revision 为准。
 
 ## 按当前任务选一章

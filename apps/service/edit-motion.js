@@ -158,21 +158,220 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
 }
 
 /**
+ * Analyze timeline continuity of motionOverlays (coverage, gaps, overlaps, seam points, warnings).
+ */
+export function analyzeMotionOverlayContinuity(overlays, totalDuration = 0, clips = []) {
+  const dur = Math.max(0, round(Number(totalDuration) || 0));
+  const sorted = (overlays ?? [])
+    .map((o, idx) => ({ ...o, _idx: idx, start: round(Math.max(0, o.start)), end: round(Math.max(o.start, o.end)) }))
+    .sort((a, b) => a.start - b.start || a._idx - b._idx);
+
+  const gaps = [];
+  const overlaps = [];
+  const warnings = [];
+  const seamSet = new Set();
+
+  const effectiveFps = o => o.spec?.fps ?? (o.spec?.mode === 'preview' ? 24 : 30);
+  const clipShifted = (clips ?? []).some(c =>
+    Array.isArray(c?.keyframes) && c.keyframes.some(k => Math.abs(Number(k?.y) || 0) > 0.04)
+  );
+
+  if (!sorted.length) {
+    return {
+      count: 0,
+      duration: dur,
+      coveredSeconds: 0,
+      coveredRatio: 0,
+      gaps: dur >= 0.04 ? [{ start: 0, end: dur, duration: dur }] : [],
+      overlaps: [],
+      seamPoints: [],
+      warnings: []
+    };
+  }
+
+  // Merge covered intervals and detect gaps
+  const merged = [];
+  let cursor = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    const cur = sorted[i];
+    const clampedEnd = dur > 0 ? Math.min(dur, cur.end) : cur.end;
+    if (cur.start - cursor >= 0.04) {
+      gaps.push({ start: round(cursor), end: round(cur.start), duration: round(cur.start - cursor) });
+    }
+    if (clampedEnd > cursor) cursor = clampedEnd;
+    if (!merged.length || cur.start > merged.at(-1)[1] + 0.001) {
+      merged.push([cur.start, clampedEnd]);
+    } else {
+      merged.at(-1)[1] = Math.max(merged.at(-1)[1], clampedEnd);
+    }
+
+    if (i > 0) {
+      const prev = sorted[i - 1];
+      const gap = round(cur.start - prev.end);
+      if (gap < -0.005) {
+        overlaps.push({
+          a: prev.id,
+          b: cur.id,
+          start: round(cur.start),
+          end: round(Math.min(prev.end, cur.end)),
+          duration: round(Math.min(prev.end, cur.end) - cur.start)
+        });
+      }
+      if (Math.abs(gap) <= 0.08) {
+        seamSet.add(round(cur.start));
+        const fpsA = effectiveFps(prev);
+        const fpsB = effectiveFps(cur);
+        if (fpsA !== fpsB && gap >= 0) {
+          warnings.push({
+            code: 'FPS_BOUNDARY_MISMATCH',
+            at: round(cur.start),
+            ids: [prev.id, cur.id],
+            message: `动效层 ${prev.spec?.title || prev.id}（${fpsA}fps）与 ${cur.spec?.title || cur.id}（${fpsB}fps）在 ${round(cur.start)}s 处跨帧率衔接；合成时会自动克隆尾帧防闪黑`
+          });
+        }
+      }
+    }
+  }
+  if (dur > 0 && dur - cursor >= 0.04) {
+    gaps.push({ start: round(cursor), end: round(dur), duration: round(dur - cursor) });
+  }
+  if (gaps.length && clipShifted) {
+    warnings.push({
+      code: 'SHIFTED_CLIP_GAP',
+      gaps: gaps.slice(0, 6),
+      message: `主轨画面存在纵向位移且动效层有 ${gaps.length} 处空档，空档期间可能露出顶/底部背景`
+    });
+  }
+
+  if (dur > 0.1) {
+    seamSet.add(round(Math.min(0.05, dur * 0.5)));
+    seamSet.add(round(Math.max(0.05, dur - 0.1)));
+  }
+  for (const g of gaps) {
+    if (g.duration >= 0.1) seamSet.add(round(g.start + g.duration / 2));
+  }
+
+  const coveredSeconds = round(merged.reduce((acc, [a, b]) => acc + Math.max(0, b - a), 0));
+  const coveredRatio = dur > 0 ? round(Math.min(1, coveredSeconds / dur)) : 0;
+  const seamPoints = Array.from(seamSet).filter(t => t >= 0 && (dur <= 0 || t <= dur)).sort((a, b) => a - b);
+
+  return {
+    count: sorted.length,
+    duration: dur,
+    coveredSeconds,
+    coveredRatio,
+    gaps,
+    overlaps,
+    seamPoints,
+    warnings
+  };
+}
+
+/**
+ * Lightweight read-only inspection of motionOverlays without dumping huge HTML bodies.
+ */
+export function listMotionOverlays(s, { id, includeHtml = false, duration = 0 } = {}) {
+  need(typeof includeHtml === 'boolean', 'includeHtml 须为布尔值');
+  const raw = s.plan.motionOverlays ?? [];
+  const sorted = raw
+    .map((o, originalIndex) => ({ ...o, originalIndex }))
+    .sort((a, b) => a.start - b.start || a.originalIndex - b.originalIndex);
+
+  const summarize = (o, idx) => {
+    const sp = o.spec ?? {};
+    const html = typeof sp.html === 'string' ? sp.html : null;
+    return {
+      index: idx + 1,
+      id: o.id,
+      start: o.start,
+      end: o.end,
+      duration: round(Math.max(0, o.end - o.start)),
+      file: o.file,
+      template: sp.template ?? 'custom_html',
+      ...(sp.title != null && { title: sp.title }),
+      ...(sp.theme != null && { theme: sp.theme }),
+      fps: sp.fps ?? (sp.mode === 'preview' ? 24 : 30),
+      resolution: sp.resolution ?? '1080p',
+      aspectRatio: sp.aspectRatio ?? 'portrait',
+      ...(sp.assets && { assets: sp.assets }),
+      ...(html != null && { htmlLength: html.length }),
+      ...(includeHtml && html != null && { html })
+    };
+  };
+
+  if (id !== undefined) {
+    need(typeof id === 'string' && id.trim(), '动效层编号无效');
+    const idx = sorted.findIndex(o => o.id === id.trim());
+    need(idx >= 0, '未找到指定动效层', 'NOT_FOUND');
+    return {
+      projectId: s.projectId,
+      mode: 'edit',
+      revision: s.revision,
+      scope: 'overlays',
+      overlay: summarize(sorted[idx], idx)
+    };
+  }
+
+  return {
+    projectId: s.projectId,
+    mode: 'edit',
+    revision: s.revision,
+    scope: 'overlays',
+    duration: round(duration),
+    total: sorted.length,
+    overlays: sorted.map(summarize),
+    continuity: analyzeMotionOverlayContinuity(raw, duration, s.plan.clips)
+  };
+}
+
+/**
+ * Plan deterministic FFmpeg overlay compositing order and seamless tail-clone padding.
+ * Prevents single-frame black flashes at exact boundaries (especially across 24fps/30fps joins).
+ */
+export function planOverlayCompositeSteps(overlays, duration) {
+  const dur = Math.max(0, round(Number(duration) || 0));
+  const sorted = (overlays ?? [])
+    .map((ov, idx) => ({
+      ...ov,
+      _idx: idx,
+      start: round(Math.max(0, ov.start)),
+      end: round(Math.min(dur, ov.end))
+    }))
+    .filter(ov => ov.end > ov.start + 0.02)
+    .sort((a, b) => a.start - b.start || a._idx - b._idx);
+
+  return sorted.map((ov, i) => {
+    const hasImmediateNext = sorted.some((other, j) =>
+      j > i && other.start >= ov.start && other.start <= ov.end + 0.06
+    );
+    const reachesTail = dur > 0 && dur - ov.end <= 0.08;
+    const bridgeTail = hasImmediateNext || reachesTail;
+    const padTailSec = bridgeTail ? 0.06 : 0;
+    const enableEnd = bridgeTail ? round(Math.min(dur, ov.end + 0.05)) : ov.end;
+    return {
+      ...ov,
+      padTailSec,
+      enableStart: ov.start,
+      enableEnd
+    };
+  });
+}
+
+/**
  * Composite active transparent motion overlay files onto a rendered edit video.
  */
 export async function applyMotionOverlaysToVideo({
   p, input, output, overlays, width, height, duration, crf = 18, preset = 'veryfast', signal
 }) {
   if (!overlays?.length) return false;
-  const active = [];
+  const resolved = [];
   for (const ov of overlays) {
     const abs = path.resolve(p.root, ov.file);
     const st = fs.lstatSync(abs, { throwIfNoEntry: false });
     need(st?.isFile(), '透明动效层文件缺失：' + ov.id, 'CONFLICT');
-    const start = round(Math.max(0, ov.start));
-    const end = round(Math.min(duration, ov.end));
-    if (end > start + 0.02) active.push({ ...ov, abs, start, end });
+    resolved.push({ ...ov, abs });
   }
+  const active = planOverlayCompositeSteps(resolved, duration);
   if (!active.length) return false;
 
   const inputs = ['-i', path.resolve(input)];
@@ -183,8 +382,9 @@ export async function applyMotionOverlaysToVideo({
     inputs.push('-i', ov.abs);
     const shifted = `ov${i}`;
     const next = i === active.length - 1 ? '[vout]' : `[m${i}]`;
-    graph.push(`[${idx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0,setpts=PTS-STARTPTS+${ov.start.toFixed(3)}/TB[${shifted}]`);
-    graph.push(`${prev}[${shifted}]overlay=0:0:enable='between(t,${ov.start.toFixed(3)},${ov.end.toFixed(3)})':eof_action=pass:format=auto${next}`);
+    const padTail = ov.padTailSec > 0 ? `,tpad=stop_mode=clone:stop_duration=${ov.padTailSec.toFixed(3)}` : '';
+    graph.push(`[${idx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0${padTail},setpts=PTS-STARTPTS+${ov.enableStart.toFixed(3)}/TB[${shifted}]`);
+    graph.push(`${prev}[${shifted}]overlay=0:0:enable='between(t,${ov.enableStart.toFixed(3)},${ov.enableEnd.toFixed(3)})':eof_action=pass:format=auto${next}`);
     prev = next;
   });
   const part = output + '.mo.mp4';
@@ -462,4 +662,118 @@ export function sequenceDurations(spec) {
     }
   }
   return result;
+}
+
+/**
+ * Validate and expand a batch_update request for motionOverlays before spawning a background job.
+ * Supports either explicit `items: [{ id, ...overrides }]`, or shared `ids?` + `patch?` + `replacements?`.
+ */
+export function planMotionBatchUpdate(s, spec, { homeDir = null } = {}) {
+  const existing = s.plan.motionOverlays ?? [];
+  need(existing.length > 0, '当前时间线没有可更新的透明动效层');
+  need((spec.placement ?? 'overlay') === 'overlay', 'batch_update 目前仅支持 placement="overlay" 的透明动效层');
+
+  const byId = new Map(existing.map(o => [o.id, o]));
+  const rawReplacements = spec.replacements;
+  let replacements = [];
+  if (rawReplacements !== undefined) {
+    need(Array.isArray(rawReplacements) && rawReplacements.length >= 1 && rawReplacements.length <= 40,
+      'replacements 须为 1–40 条文本替换规则');
+    replacements = rawReplacements.map((r, i) => {
+      need(r && typeof r === 'object' && !Array.isArray(r), `第 ${i + 1} 条替换规则无效`);
+      need(typeof r.find === 'string' && r.find.length > 0 && r.find.length <= 2000, `第 ${i + 1} 条替换规则 find 须为 1–2000 字非空字符串`);
+      need(typeof r.replace === 'string' && r.replace.length <= 10000, `第 ${i + 1} 条替换规则 replace 须为字符串`);
+      return { find: r.find, replace: r.replace, all: r.all !== false };
+    });
+  }
+
+  const sharedPatch = spec.patch;
+  if (sharedPatch !== undefined) {
+    need(sharedPatch && typeof sharedPatch === 'object' && !Array.isArray(sharedPatch), 'patch 须为对象');
+  }
+
+  const applyHtmlReplacements = (html) => {
+    if (!replacements.length || typeof html !== 'string') return { html, matched: 0 };
+    let next = html;
+    let matched = 0;
+    for (const r of replacements) {
+      if (next.includes(r.find)) {
+        matched++;
+        next = r.all ? next.split(r.find).join(r.replace) : next.replace(r.find, r.replace);
+      }
+    }
+    return { html: next, matched };
+  };
+
+  let targets = [];
+  if (spec.items !== undefined) {
+    need(Array.isArray(spec.items) && spec.items.length >= 1 && spec.items.length <= 24,
+      'batch_update 的 items 须提供 1–24 项');
+    const seen = new Set();
+    targets = spec.items.map((item, i) => {
+      need(item && typeof item === 'object' && !Array.isArray(item), `第 ${i + 1} 项动效更新参数无效`);
+      need(typeof item.id === 'string' && item.id.trim(), `第 ${i + 1} 项缺少动效层 id`);
+      const id = item.id.trim();
+      need(!seen.has(id), `batch_update 中存在重复动效层 id：${id}`);
+      seen.add(id);
+      const prev = byId.get(id);
+      need(prev, `未找到待更新的动效层：${id}`, 'NOT_FOUND');
+      return { prev, overrides: { ...(sharedPatch || {}), ...item, id } };
+    });
+  } else {
+    need(sharedPatch || replacements.length, 'batch_update 请提供 items，或提供 patch / replacements');
+    let idList;
+    if (spec.ids !== undefined) {
+      need(Array.isArray(spec.ids) && spec.ids.length >= 1 && spec.ids.length <= 24, 'ids 须为 1–24 个动效层编号');
+      const seen = new Set();
+      idList = spec.ids.map(raw => {
+        need(typeof raw === 'string' && raw.trim(), 'ids 中存在无效编号');
+        const id = raw.trim();
+        need(!seen.has(id), `ids 中存在重复编号：${id}`);
+        seen.add(id);
+        need(byId.has(id), `未找到待更新的动效层：${id}`, 'NOT_FOUND');
+        return id;
+      });
+    } else {
+      idList = existing
+        .map((o, idx) => ({ o, idx }))
+        .sort((a, b) => a.o.start - b.o.start || a.idx - b.idx)
+        .map(x => x.o.id);
+    }
+    targets = idList.map(id => ({ prev: byId.get(id), overrides: { ...(sharedPatch || {}), id } }));
+  }
+
+  let totalMatchedReplacements = 0;
+  const tasks = targets.map(({ prev, overrides }) => {
+    const merged = {
+      ...(prev.spec && typeof prev.spec === 'object' ? prev.spec : {}),
+      start: prev.start,
+      end: prev.end,
+      ...overrides,
+      action: 'update',
+      placement: 'overlay',
+      id: prev.id,
+      checkSheet: overrides.checkSheet ?? spec.checkSheet ?? false
+    };
+    if (replacements.length && merged.template === 'custom_html' && typeof merged.html === 'string') {
+      const { html, matched } = applyHtmlReplacements(merged.html);
+      merged.html = html;
+      totalMatchedReplacements += matched;
+    }
+    const normalized = validateMotionSpec(merged, { homeDir });
+    const start = Number(merged.start ?? 0);
+    const end = Number(merged.end ?? (start + normalized.duration));
+    need(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start,
+      `动效层 ${prev.id} 的 start/end 无效`);
+    return {
+      id: prev.id,
+      title: normalized.title || prev.spec?.title || prev.id,
+      spec: merged
+    };
+  });
+
+  if (replacements.length && !spec.allowNoMatch) {
+    need(totalMatchedReplacements > 0, 'replacements 未在任何目标动效层的 HTML 中命中匹配文本');
+  }
+  return tasks;
 }

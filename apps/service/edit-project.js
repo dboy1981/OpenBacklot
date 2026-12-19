@@ -44,7 +44,7 @@ import {selectPerceptionAgentRoute} from './perception-router.js';
 import {planVariants,voiceRanges} from './edit-variants.js';
 import {scriptLines,scriptPage,selectLines,replaceLineText,recognizeTimeline} from './edit-script.js';
 import {Readable} from 'node:stream';
-import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses,loudnessReport} from './edit-sound.js';
+import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses,loudnessReport,mixAuditReport} from './edit-sound.js';
 import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
 import {referenceOperation} from './reference-film.js';
 import {blueprintOperation} from './blueprint-studio.js';
@@ -53,7 +53,8 @@ import {STINGER_KINDS,BGM_TONE_KEYS,resolveProjectSampleDir} from '../../package
 import {renderWebMotion,renderWebMotionFrame,WEB_MOTION_TEMPLATES,WEB_MOTION_THEMES} from '../../packages/media/web-motion.js';
 import {normalizeCaptionStyle,normalizeCallouts,estimateWordsFromCues,markEmphasisWords} from '../../packages/media/caption-motion.js';
 import {applyCaptionOverlayToVideo} from '../../packages/media/overlay-render.js';
-import {normalizeMotionOverlays,applyMotionOverlaysToVideo,runEditMotion,sequenceDurations,inlineImageAsset,normalizeAssetRefs} from './edit-motion.js';
+import {normalizeMotionOverlays,applyMotionOverlaysToVideo,runEditMotion,sequenceDurations,inlineImageAsset,normalizeAssetRefs,listMotionOverlays,planMotionBatchUpdate} from './edit-motion.js';
+import {buildEditContactSheet} from './edit-inspect.js';
 import {resolveLibraryMotionTemplate} from '../../packages/project/asset-pack.js';
 import {musicReport,musicMeasure} from './edit-music.js';
 import {keyReport} from './edit-key.js';
@@ -880,6 +881,10 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         need(Object.keys(spec).every(k=>['op','scope','query','kind','offset','count'].includes(k)),'请将素材检索与进度、时间点查询分开');
         return assetPage(s,spec);
       }
+      if(op==='read'&&spec.scope==='overlays'){
+        need(Object.keys(spec).every(k=>['op','scope','id','includeHtml'].includes(k)),'动效层查询仅支持 id 与 includeHtml');
+        return listMotionOverlays(s,{id:spec.id,includeHtml:spec.includeHtml??false,duration:seconds(s.plan)});
+      }
       if(op==='read'&&(spec.brief===true||spec.jobId!==undefined||spec.waitMs!==undefined)){
         const job=jobs.get(projectId);
         const {jobId,waitMs=0}=spec;
@@ -1084,6 +1089,27 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         }
         return {projectId,mode:'edit',sample:{id:a.id,frames}};
       }
+      if(op==='contact_sheet'){
+        const target=spec.id!=null
+          ?[...s.outputs,...s.assets].find(x=>x.id===spec.id)
+          :s.outputs.at(-1);
+        need(target&&['video','output'].includes(target.kind),spec.id!=null?'请选择视频素材或已导出版本':'当前尚未导出成片，请先导出或指定视频素材 id','NOT_FOUND');
+        let targetPlan=s.plan;
+        if(target.kind==='output'){
+          try{targetPlan=outputPlan(s,target.id).plan}catch{}
+        }
+        const sheet=await buildEditContactSheet({
+          project:p,item:target,file:mediaFile(p,s,target.id).path,plan:targetPlan,spec
+        });
+        return {projectId,mode:'edit',revision:s.revision,...sheet};
+      }
+      if(op==='mix_audit'){
+        const cues=captions(p,s);
+        const mixAudit=await mixAuditReport(p,s,spec,{
+          fileOf:id=>mediaFile(p,s,id).path,cues,totalDuration:seconds(s.plan)
+        });
+        return {projectId,mode:'edit',revision:s.revision,mixAudit};
+      }
       if(op==='note'&&spec.action==='list'){
         const notes=(s.notes??[]).filter(n=>spec.onlyOpen?!n.resolved:true);
         return {mode:'edit',projectId,revision:s.revision,notes};
@@ -1138,8 +1164,10 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           need(spec.replace===true||!(s.plan.clips.length||s.plan.music||s.plan.subtitle||s.plan.narration||s.plan.motionOverlays?.length||s.plan.layers?.length||s.plan.callouts?.length||s.plan.sfxCues?.length),'请在空时间线生成，或明确使用 replace:true 替换当前编排。可撤销。');
         }
         const sequence=op==='motion'&&spec.action==='sequence';
-        if(promo||op==='narration'||op==='score'||sequence){
+        const batchUpdate=op==='motion'&&spec.action==='batch_update';
+        if(promo||op==='narration'||op==='score'||sequence||batchUpdate){
           const segments=sequence?sequenceDurations(spec):null;
+          const batchTasks=batchUpdate?planMotionBatchUpdate(s,spec,{homeDir:home}):null;
           let seqTransition=null;
           if(sequence&&spec.transitionIn!==undefined){
             try{seqTransition=normalizeTransitionIn(spec.transitionIn,1)}
@@ -1162,7 +1190,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             need(['electronic','funk','lofi','cinematic','suspense'].includes(style)&&number(bpm,50,200)&&Number.isSafeInteger(seed)&&seed>=1,'请检查配乐风格、速度和种子');
             need(Array.isArray(marks)&&marks.length<=500&&marks.every(x=>number(x,0,duration))&&number(spec.volume??.35,0,1),'请检查配乐打点与音量');
           }
-          const job={id:randomUUID(),kind:op,revision,state:'running',step:promo?'编排宣传片':sequence?'准备连续动效':narration?'生成本机旁白':'按时间线生成配乐',controller:new AbortController()};
+          const job={id:randomUUID(),kind:op,revision,state:'running',step:promo?'编排宣传片':sequence?'准备连续动效':batchUpdate?'准备批量更新动效层':narration?'生成本机旁白':'按时间线生成配乐',controller:new AbortController()};
           const {signal}=job.controller;
           const tmp=fs.mkdtempSync(path.join(folder(p),op+'-')),before=s.assets.length;
           // Two sequences may share every pixel of their opening clip while
@@ -1175,6 +1203,20 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           };
           const work=async()=>{
             if(promo)return buildPromo({p,s,spec,proposal,job,signal,store,tmp,save,folder:part=>folder(p,part),fileOf:id=>mediaFile(p,s,id),seconds,routeVoice});
+            if(batchUpdate){
+              const stage={...s,plan:structuredClone(s.plan)};
+              const updatedIds=[];
+              for(const [idx,task] of batchTasks.entries()){
+                signal.throwIfAborted();
+                job.step='更新动效层 '+(idx+1)+' / '+batchTasks.length;
+                await runEditMotion({p,s:stage,spec:task.spec,homeDir:home,signal,folder:part=>folder(p,part),
+                  fileOf:id=>mediaFile(p,s,id),ingestFile:store,commit:plan=>{stage.plan=plan},seconds});
+                updatedIds.push(task.id);
+              }
+              save(stage.plan);
+              job.results=updatedIds;
+              return;
+            }
             if(sequence){
               const stage={...s,plan:structuredClone(s.plan)};
               const ids=[];
@@ -1209,7 +1251,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           };
           jobs.set(projectId,job);pending=true;
           job.completion=work().then(()=>{
-            job.revision=s.revision;job.state='done';job.step=promo?'宣传片已编排，试播或导出即可查看':sequence?'连续动效已入库':narration?'旁白与字幕已入库':'配乐已入库';
+            job.revision=s.revision;job.state='done';job.step=promo?'宣传片已编排，试播或导出即可查看':sequence?'连续动效已入库':batchUpdate?'已批量更新 '+batchTasks.length+' 个动效层':narration?'旁白与字幕已入库':'配乐已入库';
           },error=>{
             job.state=signal.aborted?'cancelled':'failed';job.error=error.message;job.errorCode=error.code;
             if(load(p).revision===revision)for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
