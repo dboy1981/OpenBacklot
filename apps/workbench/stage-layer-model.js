@@ -128,21 +128,68 @@ export function annotateDuplicateAssets(assets = []) {
   return map;
 }
 
+const compareNaturalName = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+function assetSortKey(asset, plan, lyrics, importIndex) {
+  const clips = plan?.clips ?? [];
+  const mainPos = clips.findIndex(c => c?.id === asset.id);
+  if (mainPos >= 0) return [0, mainPos, '', importIndex];
+
+  let visualClipPos = Infinity;
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
+    if (
+      c?.fx?.key?.background === asset.id ||
+      c?.picture === asset.id ||
+      c?.fx?.match === asset.id ||
+      (Array.isArray(c?.visualOverrides) && c.visualOverrides.some(o =>
+        o?.id === asset.id || o?.fx?.key?.background === asset.id || o?.fx?.match === asset.id
+      ))
+    ) {
+      visualClipPos = i;
+      break;
+    }
+  }
+  if (visualClipPos < Infinity) return [1, visualClipPos, asset.name ?? '', importIndex];
+
+  const layerStarts = (plan?.layers ?? []).filter(l => l?.assetId === asset.id).map(l => Number(l.start) || 0);
+  if (layerStarts.length) return [1, 10000 + Math.min(...layerStarts), asset.name ?? '', importIndex];
+
+  if (plan?.music === asset.id) return [2, 0, asset.name ?? '', importIndex];
+  if (plan?.narration?.assetId === asset.id) return [2, 1, asset.name ?? '', importIndex];
+  if (Array.isArray(lyrics) && lyrics.some(t => t?.audio === asset.id)) return [2, 2, asset.name ?? '', importIndex];
+  if (plan?.subtitle === asset.id) return [2, 3, asset.name ?? '', importIndex];
+  if (plan?.narration?.subtitleId === asset.id) return [2, 4, asset.name ?? '', importIndex];
+
+  return [3, 0, asset.name ?? '', importIndex];
+}
+
 export function filterAssets(assets = [], plan, { filter = 'all', lyrics = null } = {}) {
   const dupMap = annotateDuplicateAssets(assets);
-  const all = assets.map(asset => ({
+  const all = assets.map((asset, importIndex) => ({
     asset,
     usage: assetUsageSummary(plan, asset.id, lyrics),
-    dup: dupMap.get(asset.id)
+    dup: dupMap.get(asset.id),
+    _sort: assetSortKey(asset, plan, lyrics, importIndex)
   }));
+  all.sort((a, b) => {
+    const ka = a._sort, kb = b._sort;
+    if (ka[0] !== kb[0]) return ka[0] - kb[0];
+    if (ka[1] !== kb[1]) return ka[1] - kb[1];
+    const cmp = compareNaturalName(ka[2], kb[2]);
+    if (cmp !== 0) return cmp;
+    return ka[3] - kb[3];
+  });
   let used = 0;
   for (const item of all) if (item.usage.used) used++;
   const unused = all.length - used;
-  const items = filter === 'used'
+  const picked = filter === 'used'
     ? all.filter(item => item.usage.used)
     : filter === 'unused'
       ? all.filter(item => !item.usage.used)
       : all;
+  const items = picked.map(({ asset, usage, dup }) => ({ asset, usage, dup }));
   return { items, counts: { all: all.length, used, unused }, dupMap };
 }
 

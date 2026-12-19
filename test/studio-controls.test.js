@@ -524,9 +524,9 @@ test('Studio 素材栏展示同名版本 v1/v2、支持按已用/未用筛选，
 
     assert.deepEqual(result.filterTexts, ['全部 3', '已用 2', '未用 1']);
     assert.deepEqual(result.initial, [
-      { name: '06-时间线.mp4', ver: 'v1', latest: false, badges: ['未用'], canRemove: true },
       { name: '06-时间线.mp4', ver: 'v2', latest: true, badges: ['主画面 · 第 1 段'], canRemove: false },
-      { name: '旁白.wav', ver: '', latest: false, badges: ['旁白轨'], canRemove: false }
+      { name: '旁白.wav', ver: '', latest: false, badges: ['旁白轨'], canRemove: false },
+      { name: '06-时间线.mp4', ver: 'v1', latest: false, badges: ['未用'], canRemove: true }
     ]);
     assert.equal(result.unusedOnly.length, 1);
     assert.equal(result.unusedOnly[0].ver, 'v1');
