@@ -22,6 +22,7 @@
   <a href="LICENSE"><img src=".github/readme/license.svg" alt="MIT License"></a>
   <a href="#从源码运行"><img src=".github/readme/node.svg" alt="Node.js 22.13+"></a>
   <a href="#接入其他-agent"><img src=".github/readme/mcp.svg" alt="MCP · stdio"></a>
+  <a href="https://glama.ai/mcp/servers/dboy1981/OpenBacklot"><img src="https://glama.ai/mcp/servers/dboy1981/OpenBacklot/badges/score.svg" alt="OpenBacklot MCP server on Glama"></a>
 </p>
 
 开放片场（OpenBacklot，简称 OB）是跑在你自己电脑上的开源 AI 制片与视频工作台。从**一句灵感写剧本、拆分镜、审核素材出片，到视频 Studio 精剪与合成，再到生成大字海报封面、打包多平台发布与发后复盘**，整套流程落在同一个本地作品目录里。如果你手里已有拍好的素材或成片，也可以直接导入剪辑、打包和发布。
@@ -213,6 +214,13 @@ node bin/openbacklot.js host doctor
 
 - **按需垂类 SOP 与作品快照**：通过 MCP Resources 暴露 `openbacklot://skills/*`（短剧、漫剧、拉片改编、发片前巡检、15 秒商业广告、多平台发布）与只读作品快照 `openbacklot://project/{projectId}/snapshot`，配合 20 个精简核心工具与 `edit_storyboard(action="batch")` 原子批量改镜。工作台「宿主与 Agent 接入中心」可一键复制各客户端接入命令。
 - **可复用与可协作资产**：支持参数化模板 Remix、自动脱敏（剥离凭据/本机路径/废弃候选）的 `.ob.zip` 分享包、6 维创作预设、零依赖 SVG 资产-镜头血缘图与只读「导览模式」。
+
+### Glama MCP 目录
+
+OpenBacklot 已收录至 [Glama MCP 目录](https://glama.ai/mcp/servers/dboy1981/OpenBacklot)：
+
+- 在 [Glama](https://glama.ai/mcp/servers/dboy1981/OpenBacklot) 上浏览工具清单并查看质量评分
+- 使用 [Glama MCP Inspector](https://glama.ai/mcp/inspector) 在线查看和调试 MCP 服务
 
 ## 文件、模型与授权
 

@@ -22,6 +22,7 @@
   <a href="LICENSE"><img src=".github/readme/license.svg" alt="MIT License"></a>
   <a href="#run-from-source"><img src=".github/readme/node.svg" alt="Node.js 22.13+"></a>
   <a href="#connect-an-agent"><img src=".github/readme/mcp.svg" alt="MCP · stdio"></a>
+  <a href="https://glama.ai/mcp/servers/dboy1981/OpenBacklot"><img src="https://glama.ai/mcp/servers/dboy1981/OpenBacklot/badges/score.svg" alt="OpenBacklot MCP server on Glama"></a>
 </p>
 
 OpenBacklot (OB) is a local, open-source production and editing workspace that runs on your own machine. Take a project all the way from **a one-line story idea, script, and storyboard through asset review, filming, Video Studio editing, styled multi-platform release packs, publishing, and post-release analytics** in one local folder. Already have footage or a finished cut? Import clips straight into Video Studio to edit, package, and publish without a script.
@@ -212,6 +213,13 @@ Replace `claude-code` with `codex`, `cursor`, `opencode`, `openclaw`, `hermes`, 
 
 - **On-demand vertical SOPs & snapshots**: Exposes `openbacklot://skills/*` (`short-drama`, `motion-comic`, `adaptation`, `preflight-audit`, `commercial-ad`, `publish`) and read-only snapshots at `openbacklot://project/{projectId}/snapshot`, paired with 20 compact core tools and atomic batch storyboard edits (`edit_storyboard(action="batch")`). Copy ready-to-run client commands from the workbench Host Hub.
 - **Remixable & shareable projects**: Parameterized cast/scene/style remix, sanitized `.ob.zip` project bundles (stripping tokens, local paths, and rejected takes), 6-dimension creative presets, zero-dependency SVG asset-to-shot lineage graphs, and read-only Guide Mode.
+
+### Glama MCP Directory
+
+OpenBacklot is listed on the [Glama MCP Directory](https://glama.ai/mcp/servers/dboy1981/OpenBacklot):
+
+- Browse the server's tools and check its quality score on [Glama](https://glama.ai/mcp/servers/dboy1981/OpenBacklot)
+- Test MCP servers online using [Glama MCP Inspector](https://glama.ai/mcp/inspector)
 
 ## Media tools, storage, and permissions
 
