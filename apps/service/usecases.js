@@ -34,6 +34,7 @@ import { createScoreService } from './local-score.js';
 import { createDirectorAdvisor } from './director-advisor.js';
 import { createStageService } from './stage-service.js';
 import { locate, inspectToolsRepair, repairTool } from '../../packages/media/tools.js';
+import { kokoroVoiceCatalog } from '../../packages/media/kokoro.js';
 import { preferenceStage, preferenceContext } from '../../packages/project/preferences.js';
 import { agreement } from '../../packages/production/autonomy.js';
 import { scoreCandidateMurch } from '../../packages/production/review-kit.js';
@@ -211,7 +212,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
 
   const engines = createLocalEngines();
   const avatars = createAvatarStudio({home:workspace.home,handle});
-  const edits=createEditStudio(handle,{home:workspace.home,routing,resolveReview:p=>resolveFor(p,'review'),notify:()=>runner?.wake?.()});
+  const edits=createEditStudio(handle,{home:workspace.home,routing,resolveReview:p=>resolveFor(p,'review'),resolveVoice:p=>resolveFor(p,'voice'),notify:()=>runner?.wake?.()});
   const oralEditor = createOralEditor({ handle });
   const store = createProjectStore({
     busyEditing: id => edits.busy(id) || oralEditor.busy(id) || avatars.busy(id),
@@ -395,6 +396,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     content,
     routing,
     resolveReviewRoute: project => resolveFor(project, 'review'),
+    resolveVoiceRoute: project => resolveFor(project, 'voice'),
     notifyRunner: () => runner?.wake?.(),
     resolveLibraryItem: id => library.resolveItem(id),
     listLibraryItems: opts => library.list(opts)?.items ?? [],
@@ -427,7 +429,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           routing.seedDefault(capability, { method: 'host-model', host: h, providerId: model.providerId, modelId: model.id });
         }
         const tools = locate();
-        const engine = tools.say ? 'macos-say' : tools.windowsSapi ? 'windows-sapi' : null;
+        const engine = kokoroVoiceCatalog().available ? 'kokoro' : tools.say ? 'macos-say' : tools.windowsSapi ? 'windows-sapi' : null;
         if (engine) routing.seedDefault('voice', { method: 'local-engine', engine });
         routing.seedDefault('review', { method: 'agent-auto' });
         // Catalog refreshes are part of the current worker session.
@@ -502,6 +504,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       agentModels: routing.agentModels(),
       localEngines: {
         voice: [
+          ...(kokoroVoiceCatalog().available ? [{ method: 'local-engine', engine: 'kokoro', label: '本机 Kokoro 神经语音（免费不外发）' }] : []),
           ...(locate().say ? [{ method: 'local-engine', engine: 'macos-say', label: '本机 macOS 系统语音（免费不外发）' }] : []),
           ...(locate().edgeTts ? [{ method: 'local-engine', engine: 'edge-tts', label: '本机 edge-tts 语音引擎（免费）' }] : []),
           ...(locate().windowsSapi ? [{ method: 'local-engine', engine: 'windows-sapi', label: '本机 Windows 系统语音（免费不外发）' }] : [])
@@ -2056,7 +2059,8 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       return ui.uiCommand({ ...input, action: mapped }, caller);
     },
     listMediaTools: () => delivery.listMediaTools(),
-    localVoices: () => delivery.localVoices(),
+    localVoices: input => delivery.localVoices(input),
+    auditionLocalVoice: input => delivery.auditionLocalVoice(input),
     async inspectReviewMedia(input,caller) {
       if (input.evidence !== 'reuse') return delivery.inspectReviewMedia(input);
       const {projectId,mediaId,compareMediaId,window} = input;

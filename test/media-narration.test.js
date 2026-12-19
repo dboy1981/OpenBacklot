@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { renderNarration, mixNarration } from '../packages/media/narration.js';
+import { renderNarration, mixNarration, kokoroVoiceCatalog, auditionNarrationVoice } from '../packages/media/narration.js';
 import { run, probe, locate } from '../packages/media/tools.js';
 
 const media = { skip: !locate().ffmpeg || !locate().ffprobe ? 'FFmpeg and ffprobe required' : false };
@@ -38,10 +38,10 @@ function level(pcm, start, end, freq) {
   return Math.hypot(x, y) * 2 / (to - from);
 }
 
-test('narration validates offline engines, absolute windows and cancellation before launching a synthesizer', async t => {
+test('narration validates engines, absolute windows and cancellation before launching a synthesizer', async t => {
   const file = workspace(t);
   const request = { duration: 2, output: file('dry.wav'), cues: [{ start: .2, end: 1, text: '旁白' }] };
-  for (const options of [{ engine: 'edge-tts' }, { duration: 0 }, { speed: NaN }, { maxSpeed: Infinity },
+  for (const options of [{ engine: 'unknown-tts' }, { duration: 0 }, { speed: NaN }, { maxSpeed: Infinity },
     { cues: [{ start: 0, end: 3, text: '越界' }] }, { cues: [...request.cues, ...request.cues] }]) {
     await assert.rejects(renderNarration({ ...request, ...options }), { code: 'INVALID_INPUT' });
   }
@@ -131,4 +131,90 @@ test('an interrupted decode leaves no staged media behind', media, async t => {
   controller.abort();
   await assert.rejects(pending, { code: 'INTERRUPTED' });
   assert.deepEqual(fs.readdirSync(file('.')), ['tone.wav']);
+});
+
+test('kokoroVoiceCatalog parses speaker_names metadata and degrades cleanly when missing', t => {
+  const file = workspace(t);
+  const prevDir = process.env.OPENBACKLOT_KOKORO_DIR;
+  const prevPy = process.env.OPENBACKLOT_KOKORO_PYTHON;
+  t.after(() => {
+    if (prevDir === undefined) delete process.env.OPENBACKLOT_KOKORO_DIR;
+    else process.env.OPENBACKLOT_KOKORO_DIR = prevDir;
+    if (prevPy === undefined) delete process.env.OPENBACKLOT_KOKORO_PYTHON;
+    else process.env.OPENBACKLOT_KOKORO_PYTHON = prevPy;
+  });
+
+  process.env.OPENBACKLOT_KOKORO_DIR = file('missing');
+  process.env.OPENBACKLOT_KOKORO_PYTHON = file('no-py');
+  assert.deepEqual(kokoroVoiceCatalog(), { available: false, defaultVoice: '3', voices: [] });
+
+  const modelDir = file('kokoro');
+  const fakePy = file('py');
+  fs.mkdirSync(path.join(modelDir, 'espeak-ng-data'), { recursive: true });
+  fs.writeFileSync(fakePy, '');
+  for (const name of ['tokens.txt', 'voices.bin', 'lexicon-zh.txt', 'lexicon-us-en.txt']) {
+    fs.writeFileSync(path.join(modelDir, name), '');
+  }
+  const names = Buffer.from('af_maple,bf_vale,zf_001,zf_003,zm_009', 'utf8');
+  const onnx = Buffer.concat([Buffer.from('hdr'), Buffer.from('speaker_names', 'utf8'), Buffer.from([0x12, names.length]), names]);
+  fs.writeFileSync(path.join(modelDir, 'model.int8.onnx'), onnx);
+
+  process.env.OPENBACKLOT_KOKORO_DIR = modelDir;
+  process.env.OPENBACKLOT_KOKORO_PYTHON = fakePy;
+  const cat = kokoroVoiceCatalog();
+  assert.equal(cat.available, true);
+  assert.equal(cat.defaultVoice, '3');
+  assert.deepEqual(cat.voices, [
+    { id: '0', code: 'af_maple', lang: 'en-US', gender: 'female', name: 'Maple' },
+    { id: '1', code: 'bf_vale', lang: 'en-GB', gender: 'female', name: 'Vale' },
+    { id: '2', code: 'zf_001', lang: 'zh', gender: 'female', name: '001' },
+    { id: '3', code: 'zf_003', lang: 'zh', gender: 'female', name: '003' },
+    { id: '4', code: 'zm_009', lang: 'zh', gender: 'male', name: '009' }
+  ]);
+});
+
+test('auditionNarrationVoice validates engine and voice inputs and follows routeVoice', async t => {
+  await assert.rejects(auditionNarrationVoice({ engine: 'unknown-tts' }), { code: 'INVALID_INPUT' });
+  await assert.rejects(auditionNarrationVoice({ engine: 'auto', voice: '/etc/passwd' }), { code: 'INVALID_INPUT' });
+  await assert.rejects(auditionNarrationVoice({ signal: AbortSignal.abort() }), { code: 'INTERRUPTED' });
+
+  const file = workspace(t);
+  const prevEdge = process.env.OPENBACKLOT_EDGE_TTS;
+  t.after(() => {
+    if (prevEdge === undefined) delete process.env.OPENBACKLOT_EDGE_TTS;
+    else process.env.OPENBACKLOT_EDGE_TTS = prevEdge;
+  });
+  const fakeEdge = file('fake-edge-tts.sh');
+  const ffmpeg = locate().ffmpeg;
+  if (ffmpeg) {
+    fs.writeFileSync(fakeEdge, `#!/bin/sh
+OUT=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "--write-media" ]; then OUT="$2"; shift 2; else shift; fi
+done
+"${ffmpeg}" -v error -f lavfi -i sine=frequency=660:duration=0.35 -c:a libmp3lame -y "$OUT"
+`, { mode: 0o755 });
+    process.env.OPENBACKLOT_EDGE_TTS = fakeEdge;
+    const sample = await auditionNarrationVoice({
+      engine: 'auto',
+      text: '路由联动试听',
+      routeVoice: { engine: 'edge-tts', voice: 'zh-CN-YunxiNeural' }
+    });
+    assert.equal(sample.engine, 'edge-tts');
+    assert.equal(sample.voice, 'zh-CN-YunxiNeural');
+    assert.equal(sample.mime, 'audio/mpeg');
+    assert.ok(sample.bytes.length > 200);
+
+    const outWav = file('routed-edge.wav');
+    const rendered = await renderNarration({
+      duration: 1.5,
+      output: outWav,
+      engine: 'auto',
+      routeVoice: { engine: 'edge-tts', voice: 'zh-CN-YunxiNeural' },
+      cues: [{ start: 0.1, end: 1.2, text: '路由联动旁白' }]
+    });
+    assert.equal(rendered.engine, 'edge-tts');
+    assert.equal(rendered.voice, 'zh-CN-YunxiNeural');
+    assert.ok(fs.existsSync(outWav));
+  }
 });

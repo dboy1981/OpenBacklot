@@ -15,7 +15,7 @@
 ## 从分段动效到整片
 
 - 通过 `{op:"motion",action:"frame",template:"custom_html",html,assets,aspectRatio:"landscape",at:1.5}` 渲染 PNG 封面，返回 motion.frame.path，不改时间线。也可以用 `{op:"motion",action:"frame",clip:2,at:0.5}` 取已有动效的源画面。纯剪正式动效默认 1080p，可指定 resolution 为 720p，预览仍用低分辨率。
-- 同一份离线 HTML 可用 `{op:"motion",action:"sequence",template:"custom_html",html,assets,aspectRatio:"landscape",duration:40,cuts:[4,8,14,20,26,32,36]}` 一次生成并追加独立片段。最多 600 秒、99 个内部切点，间隔至少 1 秒，超过 30 秒的区间自动细分。按帧率对齐，全段成功才保存一次，失败不留半条时间线。已有源码也可单段用 action:"add"、basedOnAssetId、startSeconds 和 duration 复用。`window.__obRender(t,meta)` 的 t 是整片秒数，meta.localTime 是片段内秒数，window.__obAssets 提供素材。先取帧核对文字和画幅。
+- 同一份离线 HTML 可用 `{op:"motion",action:"sequence",template:"custom_html",html,assets,aspectRatio:"landscape",duration:40,cuts:[4,8,14,20,26,32,36]}` 一次生成并追加独立片段。最多 600 秒、99 个内部切点，间隔至少 1 秒，超过 30 秒的区间自动细分。按帧率对齐，全段成功才保存一次，失败不留半条时间线。需要段间过渡时可一并传 `transitionIn:{type:"fade",duration:0.3}`（不传则保持无缝硬切）。已有源码也可单段用 action:"add"、basedOnAssetId、startSeconds 和 duration 复用。`window.__obRender(t,meta)` 的 t 是整片秒数，meta.localTime 是片段内秒数，window.__obAssets 提供素材。先取帧核对文字和画幅。
 - 按当前时间线配乐用 `{op:"score",style:"electronic",bpm:120,seed:3,volume:0.35}`。支持 1–600 秒、50–200 BPM，可选 funk、lofi、suspense、cinematic、electronic。默认跟随切点，或传 cues 秒数数组。音乐入库并成为当前配乐，之前曲目保留。
 - 打点用 `{op:"patch",changes:[{op:"settings",sfxCues:[{kind:"slate",at:1.5},{kind:"rain",at:3.56,duration:4},{kind:"bell",at:5.25},{kind:"punch",at:7.5},{kind:"keypress",at:20.25}]}]}`。这是整组替换，先读取已有音效。用 `{op:"render"}` 并在外层传 mode:"preview" 或 "final"。完成后以返回的导出编号检查 `{op:"qc",id}`。
 
@@ -29,7 +29,15 @@
 
 - plan 不修改作品，查看 promo.shots、cues、music、bpm、sfxCues。沿用参数改为 action:"generate"，读取原 job 到 done 后用 op:"render" 试播或正式导出。整片只写入一次时间线，失败或取消会清理新增素材。已有编排需明确 replace:true，锁定轨道须先解锁。
 - 可先用 libraryOnly 导入图片，logoId 指定标志，images 是展示图编号数组，按顺序循环。中间句提到比较、版本或前后，且有两张图时，自动编排双图对比。内置镜头 brand_intro、brand_feature、brand_compare、brand_outro 也可单独用 op:"motion" 和 assets.primary、assets.secondary 制作。依赖 Chrome 或 Chromium。
-- look 可选 jade、pulse、paper，分别搭配电影、电子和低保真配乐。支持 16:9、9:16、1:1。文案最多 40 句，每句最多 90 字，整片最多 5 分钟。默认本机旁白，也可指定 engine、voice。speak:false 保留字幕、音乐与音效，跳过配音。
+- look 可选 jade、pulse、paper，分别搭配电影、电子和低保真配乐，并自动为第 2 段起配置克制的段间转场（`jade` 用 `fade`、`pulse` 用 `smoothleft`、`paper` 用 `dissolve`，各 0.3 秒且已补足交叠帧，旁白与音效零漂移）；可传 `transitions:false` 关闭，或传指定转场名/对象覆盖（如 `transitions:"fadewhite"`）。支持 16:9、9:16、1:1。文案最多 40 句，每句最多 90 字，整片最多 5 分钟。默认本机旁白，也可指定 engine、voice。speak:false 保留字幕、音乐与音效，跳过配音。
+
+## 画面转场、运镜、变速与特效精修
+
+宣传片或分段动效生成完毕、或混剪实拍与图片素材后，**不要把转场/运镜/调色全部留空交由用户手工配置**。用 `{op:"effects_catalog"}` 查询全部预设后，通过一次 `{op:"patch",changes:[...]}` 完成精修（完整参数见 `edit-timeline.md`）：
+
+- **段间转场**：`{op:"set",clip:2,transitionIn:{type:"fade",duration:0.3}}`（第 2 段起生效，19 种转场如 `fade`/`dissolve`/`smoothleft`/`fadewhite`/`zoomin`/`hblur`）。
+- **静图与实拍运镜**：静态照片或实拍空镜可用 `{op:"set",clip:3,cameraMotion:"ken_burns"}`（可选 `zoom_in`/`zoom_out`/`pan_left`/`pan_right`/`punch_in`/`ken_burns`/`handheld_drift` 或自定义 `keyframes`）；自带精细 UI 动画的 HTML 动效段避免滥加抖动或曲线变速。
+- **高潮变速、特效与整体色调**：视频重点段可用 `speedCurve:{preset:"hero_time"}` 或 `vfx:[{type:"impact_zoom"}]`；整体调色用 `{op:"settings",grade:"teal_orange"}`（11 种预设）。
 
 ## 给已有剪辑加智能字幕
 

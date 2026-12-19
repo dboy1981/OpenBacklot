@@ -246,3 +246,205 @@ test('时间线按播放头显示透明字幕，快速跳转丢弃过期帧并�
     assert.deepEqual(r.requests,[0,1,2]);
   }finally{await page.close()}
 });
+
+test('旁白面板按本机音色列表显示可读名称，支持下拉切换并隔离跨引擎音色', async t => {
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir = mkdtempSync(join(tmpdir(), 'ob-studio-narration-voices-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const page = await pageSession(dir, { width: 960, height: 720 });
+  try {
+    await page.setHtml(`<!doctype html>${importMapTag('edit-script.js')}<style>${read('style.css')}\n${read('studio.css')}</style><main></main>`);
+    const result = await page.evaluate(`(async () => {
+      const { narrationPanel } = await import('${moduleSpec('edit-script.js')}');
+      const submitted = [];
+      const auditions = [];
+      let audioPlays = 0, audioPauses = 0;
+      const OrigAudio = window.Audio;
+      window.Audio = function FakeAudio(src) {
+        this.src = src;
+        this.play = async () => { audioPlays++; };
+        this.pause = () => { audioPauses++; };
+        this.removeAttribute = () => {};
+        this.load = () => {};
+      };
+      const ui = { open: true, replace: true };
+      const catalog = {
+        engine: 'macos-say',
+        available: true,
+        voices: [
+          { name: 'Tingting', language: 'zh_CN' },
+          { name: 'Eddy (中文（中国大陆）)', language: 'zh_CN' }
+        ],
+        kokoro: {
+          available: true,
+          defaultVoice: '3',
+          voices: [
+            { id: '0', code: 'af_maple', lang: 'en-US', gender: 'female', name: 'Maple' },
+            { id: '3', code: 'zf_001', lang: 'zh', gender: 'female', name: '001' },
+            { id: '5', code: 'zf_003', lang: 'zh', gender: 'female', name: '003' },
+            { id: '58', code: 'zm_009', lang: 'zh', gender: 'male', name: '009' }
+          ]
+        }
+      };
+      const panel = narrationPanel({
+        state: {
+          duration: 10,
+          assets: [
+            { id: 'v1', kind: 'audio', name: '旁白.wav', duration: 10 },
+            { id: 's1', kind: 'subtitle', name: '旁白.srt' }
+          ],
+          plan: {
+            clips: [{ id: 'c1', start: 0, end: 10, speed: 1, volume: 1 }],
+            narration: {
+              assetId: 'v1', subtitleId: 's1', enabled: true, engine: 'kokoro', voice: '5',
+              volume: 1, duckDb: 8, cues: [{ start: 1, end: 3, text: '一个故事，怎么开场？' }]
+            }
+          }
+        },
+        ui,
+        url: id => '/media/' + id,
+        loadVoices: async () => catalog,
+        auditionVoice: async body => {
+          auditions.push(body);
+          return { ok: true, dataUrl: 'data:audio/wav;base64,UklGRg==' };
+        },
+        change: async args => { submitted.push(args); },
+        render() {},
+        pause() {}
+      });
+      document.querySelector('main').append(panel);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const title = panel.querySelector('.narration-listen strong').textContent;
+      const selects = [...panel.querySelectorAll('.narration-editor select')];
+      const engineSelect = selects[1];
+      const voiceSelect = selects[2];
+      const voiceInput = panel.querySelector('.narration-editor input[type=text]');
+      const previewBtn = panel.querySelector('.narration-voice-preview');
+      const initialVoiceLabel = voiceSelect.selectedOptions[0]?.textContent;
+      const initialInputHidden = voiceInput.hidden;
+
+      previewBtn.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const playingLabel = previewBtn.textContent.trim();
+      previewBtn.click();
+      const stoppedLabel = previewBtn.textContent.trim();
+      previewBtn.click();
+      await new Promise(resolve => setTimeout(resolve, 20));
+      const cachedCount = auditions.length;
+
+      voiceSelect.value = '58';
+      voiceSelect.dispatchEvent(new Event('change'));
+      const stoppedOnChange = previewBtn.getAttribute('aria-pressed') === 'false';
+      panel.querySelector('.narration-editor button.primary').click();
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      engineSelect.value = 'system';
+      engineSelect.dispatchEvent(new Event('change'));
+      const systemAfterSwitch = voiceSelect.value;
+      const systemOptionCount = voiceSelect.querySelectorAll('option').length;
+      voiceSelect.value = 'Eddy (中文（中国大陆）)';
+      voiceSelect.dispatchEvent(new Event('change'));
+      panel.querySelector('.narration-editor button.primary').click();
+      await new Promise(resolve => setTimeout(resolve, 10));
+
+      voiceSelect.value = '__custom__';
+      voiceSelect.dispatchEvent(new Event('change'));
+      const customInputVisible = !voiceInput.hidden;
+      window.Audio = OrigAudio;
+
+      return {
+        title, initialVoiceLabel, initialInputHidden,
+        playingLabel, stoppedLabel, cachedCount, stoppedOnChange,
+        audioPlays, audioPauses, auditions,
+        systemAfterSwitch, systemOptionCount, customInputVisible, submitted
+      };
+    })()`, { awaitPromise: true });
+
+    assert.equal(result.title, '单独试听旁白 · Kokoro · 中文女声 003 (#5)');
+    assert.equal(result.initialVoiceLabel, '中文女声 003 (#5)');
+    assert.equal(result.initialInputHidden, true);
+    assert.equal(result.playingLabel, '停止');
+    assert.equal(result.stoppedLabel, '试听');
+    assert.equal(result.cachedCount, 1);
+    assert.equal(result.stoppedOnChange, true);
+    assert.equal(result.audioPlays, 2);
+    assert.ok(result.audioPauses >= 2);
+    assert.deepEqual(result.auditions, [{ engine: 'kokoro', voice: '5', text: '一个故事，怎么开场？' }]);
+    assert.equal(result.systemAfterSwitch, '');
+    assert.ok(result.systemOptionCount >= 4);
+    assert.equal(result.customInputVisible, true);
+    assert.equal(result.submitted.length, 2);
+    assert.equal(result.submitted[0].engine, 'kokoro');
+    assert.equal(result.submitted[0].voice, '58');
+    assert.equal(result.submitted[1].engine, 'system');
+    assert.equal(result.submitted[1].voice, 'Eddy (中文（中国大陆）)');
+  } finally {
+    await page.close();
+  }
+});
+
+test('旁白面板同步模型配音设置：自动项显示跟随路由、展示 edge-tts 并提供模型设置入口', async t => {
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir = mkdtempSync(join(tmpdir(), 'ob-studio-narration-route-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const page = await pageSession(dir, { width: 960, height: 720 });
+  try {
+    await page.setHtml(`<!doctype html>${importMapTag('edit-script.js')}<style>${read('style.css')}\n${read('studio.css')}</style><main id="app"></main>`);
+    const res = await page.evaluate(`(async () => {
+      const { narrationPanel } = await import('${moduleSpec('edit-script.js')}');
+      const ui = { open: true };
+      const panel = narrationPanel({
+        state: {
+          duration: 6,
+          assets: [{ id: 'c1', kind: 'video', name: 'clip.mp4', duration: 6 }],
+          plan: { clips: [{ id: 'c1', start: 0, end: 6, speed: 1, volume: 1 }] }
+        },
+        ui,
+        url: id => '/media/' + id,
+        settingsHref: '#/settings/routing',
+        loadVoices: async () => ({
+          available: true,
+          voices: [{ name: 'Tingting', language: 'zh_CN' }],
+          kokoro: { available: true, defaultVoice: '3', voices: [{ id: '3', code: 'zf_001', lang: 'zh', gender: 'female', name: '001' }] },
+          edgeTts: {
+            available: true,
+            defaultVoice: 'zh-CN-XiaoxiaoNeural',
+            voices: [
+              { name: 'zh-CN-XiaoxiaoNeural', label: '晓晓（中文女声 · 温和自然）' },
+              { name: 'zh-CN-YunxiNeural', label: '云希（中文男声 · 阳光叙述）' }
+            ]
+          },
+          voiceRoute: {
+            ok: true,
+            source: 'workspace',
+            method: 'local-engine',
+            engine: 'edge-tts',
+            voice: 'zh-CN-YunxiNeural',
+            canLocalSynthesize: true,
+            chain: '本机 → edge-tts 本地语音（zh-CN-YunxiNeural） → 微软语音合成'
+          }
+        }),
+        change: async () => {},
+        render: () => {}
+      });
+      document.getElementById('app').append(panel);
+      await new Promise(r => setTimeout(r, 30));
+      const selects = [...panel.querySelectorAll('.narration-editor select')];
+      const engineSelect = selects[1];
+      const voiceSelect = selects[2];
+      const engineOptions = [...engineSelect.options].map(o => [o.value, o.textContent]);
+      const defaultVoiceText = voiceSelect.options[0]?.textContent || '';
+      const hintText = panel.querySelector('.narration-route-hint')?.textContent || '';
+      const linkHref = panel.querySelector('.narration-route-hint a')?.getAttribute('href') || '';
+      return { engineOptions, defaultVoiceText, hintText, linkHref };
+    })()`, { awaitPromise: true });
+
+    assert.ok(res.engineOptions.some(([v, t]) => v === 'auto' && t.includes('edge-tts')), JSON.stringify(res.engineOptions));
+    assert.ok(res.engineOptions.some(([v]) => v === 'edge-tts'), JSON.stringify(res.engineOptions));
+    assert.match(res.defaultVoiceText, /跟随模型设置.*edge-tts.*云希/);
+    assert.match(res.hintText, /已同步模型配音设置.*edge-tts.*云希/);
+    assert.equal(res.linkHref, '#/settings/routing');
+  } finally {
+    await page.close();
+  }
+});

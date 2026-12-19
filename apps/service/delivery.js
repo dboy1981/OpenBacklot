@@ -14,7 +14,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { ProjectError, shotSlot, assetSlot, episodeSlot, parseSlot, contentTarget } from '../../packages/project/index.js';
 import { directorTreatmentBrief } from '../../packages/production/guides.js';
-import { measure, measureImage, measureAestheticTelemetry, detectTemporalArtifacts, measureRgbSeam, compareFramePair, frameAt, lastVideoFrame, probe, sayToFile, sayVoices, synthesizeLocalVoice, versions, freeBytes as diskFree, locate, run as runMediaTool, MediaError } from '../../packages/media/tools.js';
+import { EDGE_TTS_VOICES, measure, measureImage, measureAestheticTelemetry, detectTemporalArtifacts, measureRgbSeam, compareFramePair, frameAt, lastVideoFrame, probe, sayToFile, sayVoices, synthesizeLocalVoice, versions, freeBytes as diskFree, locate, run as runMediaTool, MediaError } from '../../packages/media/tools.js';
+import { KOKORO_DEFAULT_VOICE } from '../../packages/media/kokoro.js';
 import { FORMATS, COLOR_GRADES, ROOM_TONE_PRESETS, SCENE_TRANSITIONS, formatFor, renderShot, joinShots, composeEpisodeMaster, remuxSubtitles, postProcessEpisode, buildSrt, buildJlCutPlan, inferAutoFoleyPsychoCues, shotLimit, usableSpan, usableSegments, encoderName } from '../../packages/media/compose.js';
 import { resolveProjectSampleDir } from '../../packages/media/sound-bank.js';
 import { VOICE_AUDITION_PRESETS, compileVoiceDirection, applyVoiceAdjustments, voiceAudioFilters, evaluatePostLipSyncNeed } from '../../packages/production/voice.js';
@@ -26,6 +27,7 @@ import { validateCutPlan, generateAutoCutPlan, recommendRoomTonePreset, resolveT
 import { resolveStageForShot } from '../../packages/production/visual-structure.js';
 import { exportNlePackage } from '../../packages/media/nle-export.js';
 import { verifyMaster, MASTER_QC_RULE_VERSION } from '../../packages/media/master-qc.js';
+import { kokoroVoiceCatalog, auditionNarrationVoice } from '../../packages/media/narration.js';
 import { listDeliveryProfiles, resolveDeliveryProfile } from '../../packages/production/delivery-profiles.js';
 import { detectMedia } from '../../packages/production/media-format.js';
 import { REVIEW_KIT_VERSION, judge, shotReviewContext, JUDGED_RULES, IMAGE_RULES, MACHINE_RULES, THRESHOLDS, dialogueAgreement, evaluateAestheticScorecard, AESTHETIC_DIMENSIONS, buildMinimalRepairPatch } from '../../packages/production/review-kit.js';
@@ -145,12 +147,29 @@ export function cutBatchCues(batch, ranges) {
   return { plannedDuration: Number(elapsed.toFixed(3)), cues };
 }
 
-export function createDelivery({ handle, content, routing = null, resolveReviewRoute = null, notifyRunner = null, resolveLibraryItem = null, listLibraryItems = null, workspaceTrustLog = () => [], now = () => Date.now(), hooks = {} }) {
+export function createDelivery({ handle, content, routing = null, resolveReviewRoute = null, resolveVoiceRoute = null, notifyRunner = null, resolveLibraryItem = null, listLibraryItems = null, workspaceTrustLog = () => [], now = () => Date.now(), hooks = {} }) {
   const free = hooks.freeBytes ?? diskFree;
   const jobs = new Map(); // renderId -> { controller, promise }
   const accepted = (project, slot) => { const l = project.media.listSlot(slot); return l.versions.find(v => v.id === l.accepted) ?? null; };
   const abs = (project, m) => path.join(project.root, m.file);
   const episodeOf = input => { const n = Number(input.episode); need(Number.isSafeInteger(n) && n >= 1, 'episode 须为正整数'); return n; };
+  function voiceRouteSummary(project = null) {
+    if (!resolveVoiceRoute) return null;
+    const r = resolveVoiceRoute(project);
+    if (!r) return null;
+    const route = r.route ?? null;
+    const isLocal = route?.method === 'local-engine';
+    return {
+      ok: Boolean(r.ok),
+      source: r.source ?? null,
+      chain: r.chain ?? null,
+      method: route?.method ?? null,
+      engine: isLocal ? route.engine : null,
+      voice: isLocal && route.voice ? route.voice : null,
+      canLocalSynthesize: Boolean(r.ok && isLocal),
+      ...(r.ok ? {} : { code: r.code ?? null, reason: r.reason ?? null })
+    };
+  }
 
   const cutPlanPath = (project, episode) => path.join(project.root, '.openbacklot/cut-plans', `E${String(episode).padStart(3, '0')}.json`);
   function readCutPlan(project, episode) {
@@ -1404,9 +1423,40 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       return { ...v, ready: Boolean(v.ffmpeg && v.ffprobe), localVoice: Boolean(v.say),
         nextStep: v.ffmpeg && v.ffprobe ? null : '安装 FFmpeg（macOS：brew install ffmpeg；Windows：winget install ffmpeg），或用 OPENBACKLOT_FFMPEG / OPENBACKLOT_FFPROBE 指定路径' };
     },
-    async localVoices() {
+    async localVoices(input = {}) {
+      const project = input?.projectId ? handle(input.projectId) : null;
+      const tools = locate();
       const list = await sayVoices();
-      return { engine: 'macos-say', available: Boolean(locate().say), voices: list.filter(v => /^zh_/.test(v.language)).map(v => ({ name: v.name, language: v.language })) };
+      const systemEngine = tools.say ? 'macos-say' : tools.windowsSapi ? 'windows-sapi' : null;
+      return {
+        engine: systemEngine ?? 'macos-say',
+        available: Boolean(systemEngine),
+        systemEngine,
+        voices: list.filter(v => /^zh_/.test(v.language)).map(v => ({ name: v.name, language: v.language })),
+        kokoro: kokoroVoiceCatalog(),
+        edgeTts: {
+          available: Boolean(tools.edgeTts),
+          defaultVoice: 'zh-CN-XiaoxiaoNeural',
+          voices: EDGE_TTS_VOICES
+        },
+        voiceRoute: voiceRouteSummary(project)
+      };
+    },
+    async auditionLocalVoice(input = {}) {
+      const project = input?.projectId ? handle(input.projectId) : null;
+      const vr = voiceRouteSummary(project);
+      const routeVoice = vr?.canLocalSynthesize ? { engine: vr.engine, ...(vr.voice ? { voice: vr.voice } : {}) } : null;
+      const engine = typeof input.engine === 'string' && input.engine.trim() ? input.engine.trim() : 'auto';
+      const voice = typeof input.voice === 'string' && input.voice.trim() ? input.voice.trim() : undefined;
+      const text = typeof input.text === 'string' ? input.text.slice(0, 120) : undefined;
+      const sample = await auditionNarrationVoice({ engine, voice, text, routeVoice });
+      return {
+        ok: true,
+        engine: sample.engine,
+        voice: sample.voice,
+        text: sample.text,
+        dataUrl: `data:${sample.mime};base64,${sample.bytes.toString('base64')}`
+      };
     },
 
     // 机器初检 + 抽帧 + 审片清单。读数按内容摘要缓存，同一份素材对所有审核方给出同样的结果。
@@ -2394,7 +2444,9 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
     async voiceCatalog() {
       const tools = locate();
       const sysVoices = await sayVoices();
+      const kokoro = kokoroVoiceCatalog();
       const engines = [
+        ...(kokoro.available ? ['kokoro'] : []),
         ...(tools.say ? ['macos-say'] : []),
         ...(tools.edgeTts ? ['edge-tts'] : []),
         ...(tools.windowsSapi ? ['windows-sapi'] : [])
@@ -2403,6 +2455,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         engines,
         defaultEngine: engines[0] ?? null,
         presets: VOICE_AUDITION_PRESETS,
+        kokoro,
+        edgeVoices: EDGE_TTS_VOICES,
         systemVoices: sysVoices.filter(v => /^zh_|^en_/.test(v.language)).map(v => ({ name: v.name, language: v.language }))
       };
     },
@@ -2412,11 +2466,15 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       need(assetName, '缺少角色名称 asset');
       const preset = VOICE_AUDITION_PRESETS.find(p => p.id === input.presetId) ?? VOICE_AUDITION_PRESETS[0];
       const tools = locate();
-      const engine = input.engine ?? (tools.say ? 'macos-say' : tools.edgeTts ? 'edge-tts' : tools.windowsSapi ? 'windows-sapi' : null);
+      const kokoro = kokoroVoiceCatalog();
+      const vr = voiceRouteSummary(project);
+      const routedEngine = vr?.canLocalSynthesize ? vr.engine : null;
+      const engine = input.engine ?? routedEngine ?? (kokoro.available ? 'kokoro' : tools.say ? 'macos-say' : tools.edgeTts ? 'edge-tts' : tools.windowsSapi ? 'windows-sapi' : null);
       if (!engine) throw new ProjectError('TOOL_MISSING', '本机没有可用离线语音引擎，请直接上传外部克隆音频作为角色声音样本');
       const sysVoices = engine === 'macos-say' ? await sayVoices() : [];
       const fallbackMac = sysVoices.find(v => v.language === 'zh_CN')?.name || sysVoices[0]?.name || 'Tingting';
-      const voice = input.voice || (engine === 'edge-tts' ? preset.edgeVoice : engine === 'macos-say' ? (sysVoices.some(v => v.name === preset.macVoice) ? preset.macVoice : fallbackMac) : 'default');
+      const routedVoice = vr?.canLocalSynthesize && vr.engine === engine ? vr.voice : null;
+      const voice = input.voice || routedVoice || (engine === 'kokoro' ? KOKORO_DEFAULT_VOICE : engine === 'edge-tts' ? preset.edgeVoice : engine === 'macos-say' ? (sysVoices.some(v => v.name === preset.macVoice) ? preset.macVoice : fallbackMac) : 'default');
       const sampleText = (typeof input.sampleText === 'string' && input.sampleText.trim()) ? input.sampleText.trim().slice(0, 240) : preset.sampleLine;
       const extHint = engine === 'edge-tts' ? 'mp3' : 'wav';
       const rawOut = path.join(project.root, '.openbacklot/staging', `aud-raw-${randomUUID()}.${engine === 'macos-say' ? 'm4a' : extHint}`);
@@ -2497,13 +2555,26 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         filters = [];
       }
       const voices = await sayVoices();
+      const kokoro = kokoroVoiceCatalog();
+      const vr = voiceRouteSummary(project);
       const pd = project.policy?.('planDefaults') ?? {};
       const castVoice = shot.speaker && Object.hasOwn(pd.voiceCast ?? {}, shot.speaker) ? pd.voiceCast[shot.speaker] : null;
       const castEngine = castVoice && Object.hasOwn(pd.voiceCastEngines ?? {}, shot.speaker) ? pd.voiceCastEngines[shot.speaker] : null;
-      const requestedEngine = input.engine ?? (input.voice == null ? castEngine : null);
-      const engine = requestedEngine ?? (tools.say ? 'macos-say' : tools.edgeTts ? 'edge-tts' : tools.windowsSapi ? 'windows-sapi' : null);
-      if (!engine) throw new ProjectError('TOOL_MISSING', '本机没有可用的离线语音引擎（macOS say / edge-tts / Windows SAPI）；请导入录音，或在“Agent 与媒体工具”选择其他配音工具', { step: 'voice', stepLabel: stepLabel('voice') });
-      const voice = input.voice ?? (castEngine && engine !== castEngine ? null : castVoice) ?? pd.voiceName ?? (engine === 'macos-say' ? voices.find(v => v.language === 'zh_CN')?.name : engine === 'edge-tts' ? 'zh-CN-XiaoxiaoNeural' : 'default');
+      const routedEngine = vr?.canLocalSynthesize ? vr.engine : null;
+      const explicitVoice = typeof input.voice === 'string' && input.voice.trim() ? input.voice.trim() : null;
+      const voiceMatchesKokoro = Boolean(explicitVoice && (/^\d{1,5}$/.test(explicitVoice) || kokoro.voices.some(v => v.code === explicitVoice)));
+      const voiceMatchesEdge = Boolean(explicitVoice && /^[a-z]{2,3}-[A-Z]{2}-/.test(explicitVoice));
+      const inferredFromVoice = explicitVoice
+        ? (voiceMatchesKokoro && kokoro.available ? 'kokoro'
+          : voiceMatchesEdge && tools.edgeTts ? 'edge-tts'
+          : tools.say ? 'macos-say' : tools.windowsSapi ? 'windows-sapi' : null)
+        : null;
+      const requestedEngine = input.engine
+        ?? (explicitVoice == null ? (castEngine ?? routedEngine) : (routedEngine && ((routedEngine === 'kokoro' && voiceMatchesKokoro) || (routedEngine === 'edge-tts' && !/^\d{1,5}$/.test(explicitVoice)) || (routedEngine === 'macos-say' && !voiceMatchesKokoro && !voiceMatchesEdge) || (routedEngine === 'windows-sapi' && explicitVoice === 'default')) ? routedEngine : inferredFromVoice));
+      const engine = requestedEngine ?? (kokoro.available ? 'kokoro' : tools.say ? 'macos-say' : tools.edgeTts ? 'edge-tts' : tools.windowsSapi ? 'windows-sapi' : null);
+      if (!engine) throw new ProjectError('TOOL_MISSING', '本机没有可用的离线语音引擎（Kokoro / macOS say / edge-tts / Windows SAPI）；请导入录音，或在“Agent 与媒体工具”选择其他配音工具', { step: 'voice', stepLabel: stepLabel('voice') });
+      const routedVoice = vr?.canLocalSynthesize && vr.engine === engine ? vr.voice : null;
+      const voice = input.voice ?? (castEngine && engine !== castEngine ? null : castVoice) ?? routedVoice ?? pd.voiceName ?? (engine === 'kokoro' ? KOKORO_DEFAULT_VOICE : engine === 'macos-say' ? voices.find(v => v.language === 'zh_CN')?.name : engine === 'edge-tts' ? 'zh-CN-XiaoxiaoNeural' : 'default');
       // The system voice is not byte-for-byte repeatable, so the same engine, voice, text and emotion prosody count as one version.
       const slot = shotSlot(episode, shot.id, 'voice');
       const voiceKey = hash([engine, voice, text, voiceDirection.emotion, voiceDirection.speed, voiceDirection.pauseBeforeMs, voiceDirection.gainDb]);
@@ -2512,7 +2583,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       if (prior && !input.force && prior.inputs?.fingerprint === fingerprint(shotInputs(shot))) {
         return { projectId: project.manifest.projectId, media: prior, duplicate: true, engine, voice, voiceDirection, postLipSync, ...(warning && { warning }), next: '同样的文字和音色已生成过，没有新建版本' };
       }
-      const extHint = engine === 'edge-tts' ? 'mp3' : engine === 'windows-sapi' ? 'wav' : 'm4a';
+      const extHint = engine === 'edge-tts' ? 'mp3' : (engine === 'windows-sapi' || engine === 'kokoro') ? 'wav' : 'm4a';
       const out = path.join(project.root, '.openbacklot/staging', `say-${randomUUID()}.${extHint}`);
       const prosodyOut = path.join(project.root, '.openbacklot/staging', `say-prosody-${randomUUID()}.${extHint}`);
       try {
