@@ -52,10 +52,14 @@
 
   function findFileInput(kind, selectors = [], root = document) {
     const isVideo = kind === 'video';
+    const isSubtitle = kind === 'subtitle';
     const acceptMatch = input => {
       const acc = String(input.getAttribute?.('accept') || '').toLowerCase();
       if (isVideo) {
         return acc.includes('video') || acc.includes('.mp4') || acc.includes('.mov') || acc === '' || acc === '*/*';
+      }
+      if (isSubtitle) {
+        return acc.includes('.srt') || acc.includes('.vtt') || acc.includes('subrip') || acc.includes('text/plain');
       }
       return acc.includes('image') || acc.includes('.jpg') || acc.includes('.jpeg') || acc.includes('.png') || acc.includes('.webp');
     };
@@ -67,7 +71,9 @@
     const allInputs = querySelectorAllDeep('input[type="file"]', root);
     const strict = allInputs.find(el => {
       const acc = String(el.getAttribute?.('accept') || '').toLowerCase();
-      return isVideo ? (acc.includes('video') || acc.includes('.mp4')) : (acc.includes('image') || acc.includes('.jpg') || acc.includes('.png'));
+      if (isVideo) return acc.includes('video') || acc.includes('.mp4');
+      if (isSubtitle) return acc.includes('.srt') || acc.includes('.vtt') || acc.includes('subrip');
+      return acc.includes('image') || acc.includes('.jpg') || acc.includes('.png');
     });
     if (strict) return strict;
     return isVideo ? (allInputs.find(acceptMatch) || allInputs[0] || null) : null;
@@ -114,6 +120,21 @@
     return true;
   }
 
+  function dispatchPasteText(el, str) {
+    if (typeof ClipboardEvent !== 'function' || typeof DataTransfer !== 'function') return false;
+    try {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', str);
+      const ev = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: dt });
+      el.dispatchEvent(ev);
+      const sample = str.trim().slice(0, 12);
+      const nowText = String(el.innerText || el.textContent || '').trim();
+      return !sample || nowText.includes(sample);
+    } catch {
+      return false;
+    }
+  }
+
   function clearAndInsertEditable(el, text) {
     if (!el) return false;
     const str = String(text ?? '');
@@ -126,6 +147,18 @@
         sel.removeAllRanges();
         sel.addRange(range);
       }
+    } catch {}
+
+    const isDraftJs = Boolean(
+      el.classList?.contains?.('public-DraftEditor-content') ||
+      el.closest?.('.DraftEditor-root') ||
+      String(el.getAttribute?.('data-testid') || '').startsWith('tweetTextarea_')
+    );
+    if (isDraftJs && dispatchPasteText(el, str)) {
+      return true;
+    }
+
+    try {
       if (typeof document.execCommand === 'function') {
         document.execCommand('delete', false);
         const ok = document.execCommand('insertText', false, str);
@@ -135,6 +168,11 @@
         }
       }
     } catch {}
+
+    if (!isDraftJs && dispatchPasteText(el, str)) {
+      return true;
+    }
+
     el.textContent = str;
     el.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     el.dispatchEvent(new Event('change', { bubbles: true, composed: true }));
@@ -462,7 +500,8 @@
         '[role="textbox"][contenteditable="true"]'
       ],
       coverInputSelectors: [],
-      aiDisclosureCues: ['Made with AI', 'AI'],
+      subtitleInputSelectors: ['[role="dialog"] input[type="file"][accept*="srt" i]', 'input[type="file"][accept*="srt" i]'],
+      aiDisclosureCues: ['Made with AI', 'AI-generated'],
       tagMode: 'inline_text',
       neverClick: 'Post'
     }
