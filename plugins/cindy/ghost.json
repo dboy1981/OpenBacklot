@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.82",
-  "releaseNotes": "Studio 时间线直接显示已渲染的透明动效和动效字幕。播放和拖动按实际帧同步，智能字幕复用同版成片的位置与高亮。",
+  "version": "0.40.83",
+  "releaseNotes": "Multi-platform publishing (10 CN+Global platforms), local Browser Publish Companion Chrome/Edge extension, Studio UX & multi-tab Web Motion, workbench i18n fixes, and end-to-end README overhaul",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
