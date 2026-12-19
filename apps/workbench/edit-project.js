@@ -818,6 +818,7 @@ export async function editProject(project) {
       pauseMonitor();
       openMotionComposer({
         projectTitle: project.title, plan, assets, active, trackLocked: trackPrefs.lockedV,
+        previewFrame: data => send('webMotionPreview', data),
         submit: async data => {
           if (locked || !root.isConnected || state.revision !== revision) throw new Error(msg('剪辑已有变化，请重新打开动效窗口。'));
           await perform(async () => {
