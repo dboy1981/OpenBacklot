@@ -697,7 +697,7 @@ async function ffmpegFilters(signal) {
 const parseSrtTime = raw => {
   const m = /(\d{2}):(\d{2}):(\d{2})[,.](\d{3})/.exec(String(raw || ''));
   if (!m) return null;
-  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000;
+  return ((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000 + Number(m[4])) / 1000;
 };
 
 export function parseSrtCues(srtText = '') {

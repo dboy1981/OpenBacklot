@@ -38,6 +38,9 @@ const staticFiles = {
   '/edit-repair.js': ['edit-repair.js', 'text/javascript; charset=utf-8'],
   '/edit-tools.js': ['edit-tools.js', 'text/javascript; charset=utf-8'],
   '/stage-layer-model.js': ['stage-layer-model.js', 'text/javascript; charset=utf-8'],
+  '/keyframes.js': ['../../packages/media/keyframes.js', 'text/javascript; charset=utf-8'],
+  '/speed-ramp.js': ['../../packages/media/speed-ramp.js', 'text/javascript; charset=utf-8'],
+  '/stage-preview-fx.js': ['stage-preview-fx.js', 'text/javascript; charset=utf-8'],
   '/brand-layout.js': ['../../packages/media/brand-layout.js', 'text/javascript; charset=utf-8'],
   '/motion-monitor.js': ['motion-monitor.js', 'text/javascript; charset=utf-8'],
   '/stage-layers.js': ['stage-layers.js', 'text/javascript; charset=utf-8'],
@@ -360,7 +363,7 @@ export async function startService({
       }
       const [file, type] = staticFiles[pathname];
       res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store',
-        'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        'content-security-policy': "default-src 'self'; style-src 'self'; script-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; frame-ancestors 'none'",
         'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
       return res.end(fs.readFileSync(path.join(staticRoot, file)));
     }
@@ -433,6 +436,10 @@ export async function startService({
     }
     if (pathname === '/api/routing/voice-catalog' && req.method === 'GET') {
       return send(res, 200, await useCases.voiceCatalog());
+    }
+    if (pathname === '/api/local-voices') {
+      if (req.method === 'GET') return send(res, 200, await useCases.localVoices({ projectId: url.searchParams.get('projectId') || null }));
+      if (req.method === 'POST') return send(res, 200, await useCases.auditionLocalVoice(await readJson(req)));
     }
     if (pathname === '/api/perception/models' && req.method === 'POST') {
       return send(res, 200, useCases.reportAgentModels(await readJson(req), who));
@@ -730,7 +737,10 @@ export async function startService({
         if (req.method === 'GET') return call('listPreferences', { projectId });
         if (req.method === 'POST' && who.kind === 'user') return call('savePreference', { ...body, projectId });
       }
-      if (parts.length === 3 && parts[2] === 'local-voices' && req.method === 'GET') return call('localVoices', {});
+      if (parts.length === 3 && parts[2] === 'local-voices') {
+        if (req.method === 'GET') return call('localVoices', { projectId });
+        if (req.method === 'POST') return call('auditionLocalVoice', { ...body, projectId });
+      }
       if (parts.length === 5 && parts[2] === 'assets' && parts[4] === 'voice-audition' && req.method === 'POST') {
         return call('auditionCharacterVoice', { ...body, projectId, asset: parts[3] });
       }

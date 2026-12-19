@@ -375,6 +375,25 @@ test('按文稿搜索和剪辑，多选按原编号生效，数字、否定和�
   assert.equal((await edit('redo',4)).duration,7.4);
 });
 
+test('按文稿单句编辑不覆盖原字幕且支持一步撤销，关联独立旁白同步更新文字',async t=>{
+  if(!locate().ffmpeg||!locate().ffprobe)return t.skip('需要 FFmpeg');
+  const {dir,edit}=await setup(t);
+  const f=path.join(dir,'画面.mp4'),srt=path.join(dir,'初稿.srt');
+  await run('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=160x90:d=6',f]);
+  fs.writeFileSync(srt,'1\n00:00:00,500 --> 00:00:02,000\n第一句原稿\n\n2\n00:00:02,500 --> 00:00:04,500\n第二句错别字\n');
+  const origRaw=fs.readFileSync(srt,'utf8');
+  await edit('import',0,{sources:[srt,f]});
+  assert.equal((await edit('editLine',1,{line:2,text:'   '})).error.code,'INVALID');
+  assert.equal((await edit('editLine',1,{line:9,text:'越界'})).error.code,'INVALID');
+  const edited=await edit('editLine',1,{line:2,text:'第二句已订正'});
+  assert.equal(edited.revision,2);
+  const after=await edit('script');
+  assert.deepEqual(after.lines.map(c=>c.text),['第一句原稿','第二句已订正']);
+  assert.equal(fs.readFileSync(srt,'utf8'),origRaw);
+  await edit('undo',2);
+  assert.deepEqual((await edit('script')).lines.map(c=>c.text),['第一句原稿','第二句错别字']);
+});
+
 test('拒绝误剪重叠句、全部内容和越界句子',async()=>{
   const {selectLines}=await import('../apps/service/edit-script.js');
   const lines=[{line:1,start:0,end:2},{line:2,start:1,end:3}];

@@ -42,7 +42,7 @@ import {nextShot,scanShots,searchLibrary,assemble} from './edit-assembly.js';
 import {sheetKey,observationSheet,evidence,storeVisual,observations,timelineIndex,searchIndex,highlight} from './edit-vision.js';
 import {selectPerceptionAgentRoute} from './perception-router.js';
 import {planVariants,voiceRanges} from './edit-variants.js';
-import {scriptLines,scriptPage,selectLines,recognizeTimeline} from './edit-script.js';
+import {scriptLines,scriptPage,selectLines,replaceLineText,recognizeTimeline} from './edit-script.js';
 import {Readable} from 'node:stream';
 import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses,loudnessReport} from './edit-sound.js';
 import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
@@ -631,10 +631,21 @@ function editBrief(s,job){
   const nav=navigation(s);
   const lockedClipCount=s.plan.clips.filter(c=>c.locked).length;
   const openNotes=(s.notes??[]).filter(n=>!n.resolved);
+  const assetKinds=new Map(s.assets.map(a=>[a.id,a.kind]));
+  const staticImagesWithoutMotion=s.plan.clips.filter(c=>assetKinds.get(c.id)==='image'&&!c.cameraMotion&&!c.keyframes?.length).length;
+  const styling=s.plan.clips.length?{
+    grade:s.plan.grade??'none',
+    transitions:s.plan.clips.filter((c,i)=>i>0&&c.transitionIn?.type&&c.transitionIn.type!=='none').length,
+    cameraMotions:s.plan.clips.filter(c=>c.cameraMotion||c.keyframes?.length).length,
+    speedCurves:s.plan.clips.filter(c=>c.speedCurve).length,
+    vfx:s.plan.clips.filter(c=>c.vfx?.length).length,
+    ...(staticImagesWithoutMotion&&{staticImagesWithoutMotion})
+  }:undefined;
   return {mode:'edit',projectId:s.projectId,revision:s.revision,brief:true,duration:seconds(s.plan),
     clipCount:s.plan.clips.length,assetCount:s.assets.length,outputCount:s.outputs.length,
     canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,...(s.plan.lockedTrack&&{lockedTrack:true}),
     ...(lockedClipCount&&{lockedClipCount}),
+    ...(styling&&{styling}),
     ...(openNotes.length&&{openNoteCount:openNotes.length,openNotes:openNotes.slice(-5).map(({id,clip,time,endTime,box,layer,text})=>({
       id,...(clip!=null&&{clip}),time,...(endTime!=null&&{endTime}),...(box&&{box}),...(layer&&{layer}),text
     }))}),
@@ -659,8 +670,13 @@ function assetPage(s,{offset=0,count=10,query='',kind}){
     ...(offset+count<items.length&&{nextOffset:offset+count})};
 }
 
-export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
+export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice,notify}={}){
   const jobs=new Map(),busy=new Set(),preparing=new Map();
+  const routeVoiceFor=p=>{
+    const r=resolveVoice?.(p);
+    if(!r?.ok||r.route?.method!=='local-engine')return null;
+    return {engine:r.route.engine,...(r.route.voice?{voice:r.route.voice}:{})};
+  };
   const currentBrief=s=>{
     const job=jobs.get(s.projectId);
     return editBrief(s,job?.revision===s.revision?job:null);
@@ -1080,6 +1096,11 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
         const sequence=op==='motion'&&spec.action==='sequence';
         if(promo||op==='narration'||op==='score'||sequence){
           const segments=sequence?sequenceDurations(spec):null;
+          let seqTransition=null;
+          if(sequence&&spec.transitionIn!==undefined){
+            try{seqTransition=normalizeTransitionIn(spec.transitionIn,1)}
+            catch(e){throw new ProjectError('INVALID',e.message)}
+          }
           if(sequence)need(!s.plan.lockedTrack&&segments.length+s.plan.clips.length<=500,'请先解锁主画面轨，并确保总片段数不超过 500');
           if(op==='narration'&&spec.action!=null&&spec.action!=='generate'){
             const plan=changeNarration(spec,s.plan);
@@ -1088,7 +1109,8 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           }
           const duration=seconds(s.plan);
           const narration=op==='narration';
-          const request=narration?prepareNarration(spec,s,duration,id=>mediaFile(p,s,id).path):null;
+          const routeVoice=(narration||promo)?routeVoiceFor(p):null;
+          const request=narration?prepareNarration(spec,s,duration,id=>mediaFile(p,s,id).path,{routeVoice}):null;
           const {style='electronic',bpm=120,seed=1}=spec;
           const marks=spec.cues??clipTimes(s.plan.clips).slice(1).map(c=>c.from);
           if(op==='score'){
@@ -1108,17 +1130,23 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
             commit(p,s,plan);
           };
           const work=async()=>{
-            if(promo)return buildPromo({p,s,spec,proposal,job,signal,store,tmp,save,folder:part=>folder(p,part),fileOf:id=>mediaFile(p,s,id),seconds});
+            if(promo)return buildPromo({p,s,spec,proposal,job,signal,store,tmp,save,folder:part=>folder(p,part),fileOf:id=>mediaFile(p,s,id),seconds,routeVoice});
             if(sequence){
               const stage={...s,plan:structuredClone(s.plan)};
               const ids=[];
-              for(const segment of segments){
+              for(const [idx,segment] of segments.entries()){
                 signal.throwIfAborted();
                 job.step='渲染动效 '+(ids.length+1)+' / '+segments.length;
                 const item={...spec,...segment,action:'add',checkSheet:false,to:undefined};
+                delete item.transitionIn;
                 if(ids.length){delete item.html;item.basedOnAssetId=ids[0]}
                 const shot=await runEditMotion({p,s:stage,spec:item,signal,folder:part=>folder(p,part),
-                  fileOf:id=>mediaFile(p,s,id),ingestFile:store,commit:plan=>{stage.plan=plan},seconds});
+                  fileOf:id=>mediaFile(p,s,id),ingestFile:store,commit:plan=>{
+                    if(seqTransition&&idx>0&&plan.clips.length>1){
+                      plan={...plan,clips:plan.clips.map((c,ci)=>ci===plan.clips.length-1?{...c,transitionIn:seqTransition}:c)};
+                    }
+                    stage.plan=plan;
+                  },seconds});
                 ids.push(shot.assetId);
               }
               save(stage.plan);
@@ -1308,6 +1336,35 @@ export function createEditStudio(handle,{home,routing,resolveReview,notify}={}){
           const plan=patchPlan(base,changes,plan=>validate(plan,s.assets),s.assets);
           commit(p,s,plan);
           return {...view(s),lineEdit:{count,removed}};
+        }else if(op==='editLine'){
+          const target=spec.target??'subtitle';
+          need(['subtitle','narration'].includes(target),'编辑目标须为 subtitle 或 narration');
+          const isNarr=target==='narration';
+          const sourceLines=isNarr?(need(s.plan.narration,'当前时间线没有独立旁白'),s.plan.narration.cues)
+            :(need(s.plan.subtitle,'当前时间线没有可编辑的字幕'),scriptLines(captions(p,s),seconds(s.plan)));
+          const {cues,text:clean}=replaceLineText(sourceLines,spec.line,spec.text);
+          const bytes=Buffer.from(toSrt(cues));
+          const created=await ingest(p,s,(isNarr?'旁白 V':'文稿 V')+(s.revision+1)+'.srt',Readable.from([bytes]));
+          try{
+            const digest=createHash('sha256').update(bytes).digest('hex');
+            const sub=created??s.assets.find(a=>a.kind==='subtitle'&&a.digest===digest);
+            need(sub,'无法保存修改后的字幕');
+            const linked=Boolean(s.plan.narration&&s.plan.subtitle===s.plan.narration.subtitleId);
+            if(isNarr){
+              const nextNarr={...s.plan.narration,subtitleId:sub.id,cues:s.plan.narration.cues.map((q,i)=>i+1===spec.line?{...q,text:clean}:q)};
+              commit(p,s,{...s.plan,narration:nextNarr,...(linked&&{subtitle:sub.id})});
+            }else{
+              const clips=s.plan.subtitleMode==='follow'?s.plan.clips.map(({anchor,...clip})=>clip):s.plan.clips;
+              const nextNarr=linked&&s.plan.narration.cues.length===cues.length
+                ?{...s.plan.narration,subtitleId:sub.id,cues:s.plan.narration.cues.map((q,i)=>i+1===spec.line?{...q,text:clean}:q)}
+                :s.plan.narration;
+              commit(p,s,{...s.plan,clips,subtitle:sub.id,...(nextNarr&&{narration:nextNarr})});
+            }
+          }catch(e){
+            if(created)fs.rmSync(path.join(folder(p,'素材'),created.id+created.ext),{force:true});
+            throw e;
+          }
+          return view(s);
         }else if(op==='pauses'){
           if(spec.apply)need(!s.plan.lockedTrack,'主画面轨已锁定，请先解锁再缩短停顿','CONFLICT');
           const report=await pauseReport(p,s,spec,id=>mediaFile(p,s,id).path);
