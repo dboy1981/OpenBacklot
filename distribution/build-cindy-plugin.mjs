@@ -400,6 +400,11 @@ function slimSchemaForCindy(toolName, schema) {
     }
     if (!def || typeof def !== 'object') { slimProps[name] = def; continue; }
     const { minimum: _min, maximum: _max, minLength: _ml, maxLength: _xl, description, ...rest } = def;
+    // Strip verbose nested item descriptions from Cindy's compact manifest; full docs stay in MCP tools/list & locales.
+    if (rest.items && typeof rest.items === 'object') {
+      const { description: _id, ...itemRest } = rest.items;
+      rest.items = itemRest.properties ? slimSchemaForCindy(name, itemRest) : itemRest;
+    }
     // A nonempty list of string literals already excludes all other JSON types.
     if (rest.type === 'string' && Array.isArray(rest.enum) && rest.enum.length && rest.enum.every(v => typeof v === 'string')) {
       delete rest.type;
@@ -429,6 +434,7 @@ const shortDescriptions = {
   inspect_review_media: 'blind: reviewTemplate. A/B, qc/pair(sync)/seam.',
   record_review: 'Checks or usage receipt.',
   compose_episode: 'Compose/export; edit cutPlan(promo,narration,score,motion,patch,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.',
+  production_plan: 'Manage plans. delivery: motionComic previews art and speech before shooting. waiveChecks needs explicit consent for that revisionId.',
   open_workbench: 'Workbench for review, timeline & annotations.'
 };
 const manifestTools = exposed.map(t => {

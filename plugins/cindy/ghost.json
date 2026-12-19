@@ -1380,7 +1380,6 @@
           },
           "highlights": {
             "type": "array",
-            "maxItems": 6,
             "items": {
               "type": "object",
               "required": [
@@ -1396,11 +1395,11 @@
                   "type": "number"
                 },
                 "evidence": {
-                  "type": "string",
-                  "maxLength": 240
+                  "type": "string"
                 }
               }
-            }
+            },
+            "maxItems": 6
           },
           "aestheticScores": {
             "type": "object"
