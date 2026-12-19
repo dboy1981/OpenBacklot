@@ -6,9 +6,9 @@
 
 1. `manage_project(action="create",mode="edit",title="项目名称")` 创建。续作先用 `get_plan(projectId,includeSteps=false)` 查修订、片长和当前任务。已有本版回执可直接用。
 2. 下列操作都用 `compose_episode(projectId,episode=1,action="edit",revision=当前版本,cutPlan={...})`。episode 固定填 1，无需创建分集。读回用 `{op:"read"}`。每次写入后沿用返回的新 revision。冲突时取新状态，不覆盖别人刚保存的内容。
-3. 导入用 `{op:"import",sources:["本机绝对路径", ...]}`。聊天收到受管素材先由 Cindy resolve_local_path 取得本机路径。必要时把获准的文件复制到作品目录。支持 MP4、MOV、WebM、PNG、JPEG、WebP、WAV、MP3、M4A、UTF-8 SRT（最多 120 条）。文件按内容去重，默认视频、图片自动顺排，第一份音乐和字幕启用。参考图、录音、备选音乐或旁白 SRT 用 libraryOnly:true 仅入库。可选图片停留时间，默认三秒。听不到的声音不要猜。
-4. 未指定剪法用 `{op:"auto",brief:"推荐剪法"}`，按 auto.state 和 guidance 续接。用户已说明意图时可传其原话。只换画面保留原声用 recut 的 change.kind="picture"，见下表。
-5. **导出前按需精修画面属性（勿留给用户手工逐段配置）**：先用只读 `{op:"effects_catalog"}` 查看 19 种转场、7 种运镜关键帧、7 种曲线变速、14 种视觉特效与 11 种调色预设，再用一次 `{op:"patch",changes:[...]}` 批量给片段配置 `transitionIn`（第 2 段起）、`cameraMotion`/`keyframes`（静态照片推荐 `ken_burns`/`zoom_in`，UI/文字界面保持克制）、`speedCurve`、`vfx`、`fit`、`fadeIn`/`fadeOut`、`picture` 及 `settings.grade`。有音乐时可用 `{op:"beats"}` / `{op:"beat_sync"}` 自动卡点；混剪/买量/节奏片可直接用 `{op:"direct"}` 一键编排。详情见 `edit-timeline.md`。
+3. 导入用 `{op:"import",sources:["本机绝对路径", ...]}`。聊天受管素材先用 resolve_local_path 取本机路径。支持常见音视频、图片及 UTF-8 SRT（≤120 条）。按内容去重，默认音画顺排，首份音乐/字幕自动启用；备选素材或旁白 SRT 用 libraryOnly:true 仅入库；图片默认 3 秒；听不到的声音不猜。
+4. 未指定剪法用 `{op:"auto",brief:"推荐剪法"}`，按 auto.state 和 guidance 续接。只换画面保留原声用 recut 的 change.kind="picture"。
+5. **导出前按需精修（勿留给用户手工逐段配）**：先读 `{op:"effects_catalog"}` 查转场/运镜/变速/特效/调色，再一次 `{op:"patch",changes:[...]}` 批量配 `transitionIn`、`cameraMotion`/`keyframes`、`speedCurve`、`vfx`、`fit`、`fadeIn`/`fadeOut`、`picture` 与 `settings.grade`。有音乐可用 `{op:"beats"}`/`{op:"beat_sync"}` 卡点，混剪/买量可用 `{op:"direct"}`。详参 `edit-timeline.md`。
 6. `{op:"render"}` 的外层 mode 用 preview 试播或 final 导出。按输出 file 在本作品中核对成片。复用同版结果，未完成时查原任务。基本剪辑、取帧、搜相似、测原声均在本机完成。
 
 ## 只取需要的数据
