@@ -123,3 +123,42 @@ test('MCP 瘦身裁剪 kickoff_apply 肥胖字段与默认 routing.agentModels�
   });
   assert.match(shotGuide.message, /3–4 镜一组.*PLAN_CURSOR/);
 });
+
+test('纯剪辑回执主动暴露 effects_catalog、beats 与未配置转场/运镜/调色提示', () => {
+  const editGuide = (result, cutPlan = { op: 'read' }) =>
+    receiptGuidance('compose_episode', { projectId: 'p', episode: 1, action: 'edit', cutPlan }, { mode: 'edit', projectId: 'p', revision: 2, ...result });
+
+  const cat = editGuide({ catalog: { transitions: {} } }, { op: 'effects_catalog' });
+  assert.equal(cat.owner, 'agent');
+  assert.match(cat.message, /transitionIn/);
+  assert.match(cat.message, /patch/);
+
+  const beats = editGuide({ beats: { bpm: 120 } }, { op: 'beats' });
+  assert.equal(beats.owner, 'agent');
+  assert.match(beats.message, /beat_sync/);
+
+  const unstyledBrief = editGuide({
+    brief: true,
+    clipCount: 3,
+    styling: { grade: 'none', transitions: 0, cameraMotions: 0, speedCurves: 0, vfx: 0, staticImagesWithoutMotion: 2 }
+  }, { op: 'read', brief: true });
+  assert.equal(unstyledBrief.owner, 'done');
+  assert.match(unstyledBrief.message, /effects_catalog/);
+  assert.match(unstyledBrief.message, /ken_burns/);
+
+  const styledBrief = editGuide({
+    brief: true,
+    clipCount: 3,
+    styling: { grade: 'teal_orange', transitions: 2, cameraMotions: 1, speedCurves: 0, vfx: 0 }
+  }, { op: 'read', brief: true });
+  assert.equal(styledBrief.owner, 'done');
+  assert.doesNotMatch(styledBrief.message, /尚未配置/);
+
+  const unstyledPlan = editGuide({
+    plan: { clips: [{ id: 'a' }, { id: 'b' }], grade: 'none' },
+    assets: [{ id: 'a', kind: 'image' }, { id: 'b', kind: 'video' }]
+  }, { op: 'import' });
+  assert.equal(unstyledPlan.owner, 'agent');
+  assert.match(unstyledPlan.message, /effects_catalog/);
+  assert.match(unstyledPlan.message, /ken_burns/);
+});

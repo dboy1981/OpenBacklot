@@ -1,15 +1,13 @@
 // Narration is a dry, full-length local stem. The service resolves imported
 // media IDs before calling this module. No model or executable comes from a cue.
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
-import { avatarPython, runtimeRoot } from './runtime/paths.js';
+import { KOKORO_DEFAULT_VOICE, kokoroRuntime, kokoroVoiceCatalog, resolveKokoroVoiceId, runKokoroBatch } from './kokoro.js';
 import { locate, measure, MediaError, probe, run, synthesizeLocalVoice } from './tools.js';
 
-const execute = promisify(execFile);
-const adapter = fileURLToPath(new URL('./narration.py', import.meta.url));
+export { kokoroVoiceCatalog } from './kokoro.js';
+
 const rate = 48000;
 const samples = seconds => Math.round(seconds * rate);
 const pcm = ['-f', 's16le', '-ar', String(rate), '-ac', '1'];
@@ -41,44 +39,126 @@ async function stage(output, extension, signal, render) {
   }
 }
 
-function localEngine(engine, voice) {
-  const model = process.env.OPENBACKLOT_KOKORO_DIR || path.join(runtimeRoot(), 'models', 'kokoro-int8-multi-lang-v1_1');
-  const installed = avatarPython();
-  const python = process.env.OPENBACKLOT_KOKORO_PYTHON ||
-    (fs.existsSync(installed) ? installed : path.join(runtimeRoot(), 'avatar-v1', 'env', 'bin', 'python3'));
-  const ready = fs.existsSync(python) && ['model.int8.onnx', 'tokens.txt', 'voices.bin', 'espeak-ng-data',
-    'lexicon-zh.txt', 'lexicon-us-en.txt'].every(file => fs.existsSync(path.join(model, file)));
-  const sid = String(voice ?? '').trim() || '3';
+const voiceAuditionCache = new Map();
+
+function pickAuditionSample(text, picked) {
+  const raw = typeof text === 'string'
+    ? text.split(/\r?\n/).map(s => s.trim()).find(Boolean) ?? ''
+    : '';
+  const cleaned = raw.replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (cleaned) return cleaned;
+  if (picked.engine === 'kokoro') {
+    const speaker = kokoroVoiceCatalog().voices.find(v => v.id === String(picked.voice));
+    if (speaker?.lang?.startsWith('en')) return 'Every great story begins with a single frame.';
+  }
+  if (picked.engine === 'edge-tts' && /^en-/i.test(String(picked.voice ?? ''))) {
+    return 'Every great story begins with a single frame.';
+  }
+  return '一个故事，从这里开场。';
+}
+
+const NARRATION_ENGINES = ['auto', 'system', 'macos-say', 'windows-sapi', 'kokoro', 'edge-tts'];
+
+export async function auditionNarrationVoice({ engine = 'auto', voice, text, routeVoice, signal } = {}) {
+  check(signal);
+  if (!NARRATION_ENGINES.includes(engine)) {
+    throw fail('INVALID_INPUT', '请选择受支持的配音引擎。');
+  }
+  if (voice != null && (typeof voice !== 'string' || voice.length > 100 || /[\x00-\x1f/\\]/.test(voice))) {
+    throw fail('INVALID_INPUT', '请用本机音色名或编号。');
+  }
+  const picked = localEngine(engine, voice, routeVoice);
+  const sample = pickAuditionSample(text, picked);
+  const cacheKey = `${picked.engine}|${picked.voice ?? ''}|${sample}`;
+  if (voiceAuditionCache.has(cacheKey)) {
+    const cached = voiceAuditionCache.get(cacheKey);
+    voiceAuditionCache.delete(cacheKey);
+    voiceAuditionCache.set(cacheKey, cached);
+    return cached;
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-voice-audition-'));
+  try {
+    let bytes;
+    let mime = 'audio/wav';
+    if (picked.engine === 'kokoro') {
+      await kokoro(dir, [{ text: sample }], picked, signal);
+      const rawWav = path.join(dir, '0.wav');
+      if (locate().ffmpeg) {
+        const pcmWav = path.join(dir, 'sample.wav');
+        await run('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-i', rawWav, '-ar', '24000', '-ac', '1', '-c:a', 'pcm_s16le', pcmWav], {
+          step: 'voice_audition', signal, timeoutMs: 30_000
+        });
+        bytes = fs.readFileSync(pcmWav);
+      } else {
+        bytes = fs.readFileSync(rawWav);
+      }
+    } else {
+      const ext = picked.engine === 'macos-say' ? 'm4a' : picked.engine === 'edge-tts' ? 'mp3' : 'wav';
+      mime = picked.engine === 'macos-say' ? 'audio/mp4' : picked.engine === 'edge-tts' ? 'audio/mpeg' : 'audio/wav';
+      const outFile = path.join(dir, 'sample.' + ext);
+      const res = await synthesizeLocalVoice({ ...picked, text: sample, output: outFile, signal });
+      picked.voice = res.voice ?? picked.voice;
+      bytes = fs.readFileSync(outFile);
+    }
+    check(signal);
+    const result = { engine: picked.engine, voice: picked.voice, text: sample, mime, bytes };
+    if (voiceAuditionCache.size >= 24) voiceAuditionCache.delete(voiceAuditionCache.keys().next().value);
+    voiceAuditionCache.set(cacheKey, result);
+    return result;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+function localEngine(engine, voice, routeVoice = null) {
+  const { model, python, ready } = kokoroRuntime();
+  const tools = locate();
+  const explicitVoice = typeof voice === 'string' && voice.trim() ? voice.trim() : '';
+  const routedEngine = routeVoice && ['kokoro', 'edge-tts', 'macos-say', 'windows-sapi'].includes(routeVoice.engine)
+    ? routeVoice.engine : null;
+  const routedVoice = typeof routeVoice?.voice === 'string' && routeVoice.voice.trim() ? routeVoice.voice.trim() : '';
+
+  if (engine === 'auto' && routedEngine) {
+    const canRoute = routedEngine === 'kokoro' ? ready
+      : routedEngine === 'edge-tts' ? Boolean(tools.edgeTts)
+      : routedEngine === 'macos-say' ? Boolean(tools.say)
+      : Boolean(tools.windowsSapi);
+    if (canRoute) {
+      if (!explicitVoice) {
+        return localEngine(routedEngine, routedVoice || undefined, null);
+      }
+      const looksKokoro = /^\d{1,5}$/.test(explicitVoice) || kokoroVoiceCatalog().voices.some(v => v.code === explicitVoice);
+      const looksEdge = /^[a-z]{2,3}-[A-Z]{2}-/.test(explicitVoice);
+      if (routedEngine === 'kokoro' && looksKokoro) return localEngine('kokoro', explicitVoice, null);
+      if (routedEngine === 'edge-tts' && !/^\d{1,5}$/.test(explicitVoice)) return localEngine('edge-tts', explicitVoice, null);
+      if (routedEngine === 'macos-say' && !/^\d{1,5}$/.test(explicitVoice) && !looksEdge) return localEngine('macos-say', explicitVoice, null);
+      if (routedEngine === 'windows-sapi' && explicitVoice === 'default') return localEngine('windows-sapi', explicitVoice, null);
+    }
+  }
+
+  const sid = explicitVoice || KOKORO_DEFAULT_VOICE;
   const numeric = /^\d{1,5}$/.test(sid);
-  if (engine === 'kokoro' || (engine === 'auto' && ready && numeric)) {
+  const kokoroCode = !numeric && explicitVoice && ready ? kokoroVoiceCatalog().voices.find(v => v.code === explicitVoice) : null;
+  if (engine === 'kokoro' || (engine === 'auto' && ready && (numeric || kokoroCode))) {
     if (!ready) throw fail('TOOL_MISSING', '本机没有配置完整的 Kokoro 模型和 Python 环境。可选系统语音或导入录音。');
-    if (!numeric) throw fail('VOICE_MISSING', 'Kokoro 音色须为本机模型的数字编号。');
-    return { engine: 'kokoro', voice: sid, model, python };
+    const voiceId = resolveKokoroVoiceId(explicitVoice || KOKORO_DEFAULT_VOICE, fail);
+    return { engine: 'kokoro', voice: voiceId, model, python };
+  }
+  if (engine === 'edge-tts') {
+    if (!tools.edgeTts) throw fail('TOOL_MISSING', '未找到 edge-tts，请安装 edge-tts 或配置 OPENBACKLOT_EDGE_TTS。');
+    return { engine: 'edge-tts', voice: explicitVoice || 'zh-CN-XiaoxiaoNeural' };
   }
   // Never delegate "auto" to synthesizeLocalVoice, which also supports online engines.
-  const tools = locate();
   if (engine === 'auto' || engine === 'system') engine = tools.say ? 'macos-say' : tools.windowsSapi ? 'windows-sapi' : null;
   if (!(engine === 'macos-say' && tools.say || engine === 'windows-sapi' && tools.windowsSapi)) {
     throw fail('TOOL_MISSING', '没有可用的离线系统语音。请导入录音，或配置本机 Kokoro。');
   }
-  if (engine === 'windows-sapi' && voice && voice !== 'default') throw fail('VOICE_MISSING', 'Windows 旁白使用系统默认音色。');
-  return { engine, voice: voice || null };
+  if (engine === 'windows-sapi' && explicitVoice && explicitVoice !== 'default') throw fail('VOICE_MISSING', 'Windows 旁白使用系统默认音色。');
+  return { engine, voice: explicitVoice || null };
 }
 
 async function kokoro(dir, cues, { python, model, voice }, signal) {
-  fs.writeFileSync(path.join(dir, 'lines.json'), JSON.stringify(cues.map(c => c.path ? null : c.text.trim())));
-  try {
-    await execute(python, ['-I', '-B', adapter, model, dir, voice], {
-      signal, windowsHide: true, timeout: 15 * 60_000, maxBuffer: 1024 * 1024
-    });
-  } catch (error) {
-    check(signal);
-    if (error.code === 2) throw fail('VOICE_MISSING', 'Kokoro 模型中没有该音色。');
-    const file = path.join(dir, 'current');
-    const cue = fs.existsSync(file) ? Number(fs.readFileSync(file, 'utf8')) : null;
-    throw fail('TOOL_FAILED', (cue ? '第 ' + cue + ' 句' : '') +
-      (error.killed ? '本机 Kokoro 合成超时。' : '本机 Kokoro 合成失败，请检查模型、sherpa_onnx 和 soundfile。'), { cue });
-  }
+  await runKokoroBatch(dir, cues.map(c => c.path ? null : c.text.trim()), { python, model, voice }, { signal, makeError: fail });
 }
 
 // Trim only the outer silence. Preserve breaths, tails, and pauses between words.
@@ -140,11 +220,11 @@ async function fit(file, cue, budget, speed, maxSpeed, signal, dir) {
     { cue, requiredDuration, windowDuration: budget / rate });
 }
 
-export async function renderNarration({ cues, duration, output, voice, engine = 'auto', speed = 1, maxSpeed = 1.25, signal }) {
+export async function renderNarration({ cues, duration, output, voice, engine = 'auto', routeVoice = null, speed = 1, maxSpeed = 1.25, signal }) {
   check(signal);
   if (!Array.isArray(cues) || !cues.length || !validTime(duration) || !validSpeed(speed) || !validSpeed(maxSpeed)
       || maxSpeed < 1 || speed > maxSpeed
-      || !['auto', 'system', 'macos-say', 'windows-sapi', 'kokoro', 'imported'].includes(engine)) {
+      || ![...NARRATION_ENGINES, 'imported'].includes(engine)) {
     throw fail('INVALID_INPUT', '请检查旁白引擎、时长、语速和逐句时间窗。');
   }
   for (const [i, c] of cues.entries()) {
@@ -155,7 +235,7 @@ export async function renderNarration({ cues, duration, output, voice, engine = 
       throw fail('INVALID_INPUT', '请检查第 ' + (i + 1) + ' 句的时间窗、语速和内容，句子不能重叠或超出成片。', { cue: i + 1 });
     }
   }
-  const picked = cues.every(c => c.path) ? { engine: 'imported', voice: null } : localEngine(engine, voice);
+  const picked = cues.every(c => c.path) ? { engine: 'imported', voice: null } : localEngine(engine, voice, routeVoice);
   return stage(output, 'wav', signal, async (dir, target) => {
     if (picked.engine === 'kokoro') await kokoro(dir, cues, picked, signal);
     const raw = path.join(dir, 'timeline.pcm'), results = [];
@@ -165,7 +245,8 @@ export async function renderNarration({ cues, duration, output, voice, engine = 
       for (const [i, c] of cues.entries()) {
         check(signal);
         const from = samples(c.start);
-        const file = c.path || path.join(dir, i + (picked.engine === 'macos-say' ? '.m4a' : '.wav'));
+        const ext = picked.engine === 'macos-say' ? '.m4a' : picked.engine === 'edge-tts' ? '.mp3' : '.wav';
+        const file = c.path || path.join(dir, i + ext);
         if (!c.path && picked.engine !== 'kokoro') {
           const result = await synthesizeLocalVoice({ ...picked, text: c.text.trim(), output: file, signal });
           picked.voice = result.voice;

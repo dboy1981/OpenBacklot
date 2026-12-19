@@ -55,6 +55,12 @@ async function setup(t) {
 
 test('工作台首页引用的本地插画可由静态服务直接加载', async t => {
   const { service } = await setup(t);
+  const home = await fetch(service.url + '/');
+  assert.equal(home.status, 200);
+  const csp = home.headers.get('content-security-policy') || '';
+  assert.match(csp, /script-src 'self'/);
+  assert.match(csp, /media-src 'self' data: blob:/);
+  assert.match(csp, /img-src 'self' data: blob:/);
   const sheet = await fetch(service.url + '/style.css');
   assert.equal(sheet.status, 200);
   const css = await sheet.text();

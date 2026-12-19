@@ -61,7 +61,8 @@ test('英文界面翻译实际工具路线、主机连接状态和资源分类�
   }
   assert.equal(routeChain({chain:'Cindy → 云端生成 → 本机执行'}), 'Cindy → 云端生成 → Run locally');
   assert.equal(routeChain({chain:'原始自定义记录'}), '原始自定义记录');
-  const voice = [{engine:'macos-say',label:'本机 macOS 系统语音（免费不外发）'},
+  const voice = [{engine:'kokoro',label:'本机 Kokoro 神经语音（免费不外发）'},
+    {engine:'macos-say',label:'本机 macOS 系统语音（免费不外发）'},
     {engine:'windows-sapi',label:'本机 Windows 系统语音（免费不外发）'},
     {engine:'edge-tts',label:'本机 edge-tts 语音引擎（免费）'}];
   const options = routeOptions('voice', { catalogs:{}, fallback:{}, localEngines:{ voice } });
@@ -72,6 +73,7 @@ test('英文界面翻译实际工具路线、主机连接状态和资源分类�
     const result = resolved('voice', value);
     en(result.ok ? routeChain(result) : routeProblem(result));
   }
+  assert.equal(routeChain({ chain: '本机 → Kokoro 本机神经语音（3） → 不外发' }), 'Local → Local Kokoro neural voice (3) → No external sharing');
   assert.equal(routeChain({ chain: '本机 → macOS 系统语音（小明） → 不外发' }), 'Local → macOS system voice (小明) → No external sharing');
 });
 

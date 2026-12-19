@@ -60,7 +60,7 @@
       "description": "초 단위 근거와 검수 결과를 기록합니다. tokenReceipt는 함께 제출하거나 reviewId로 추가합니다."
     },
     "compose_episode": {
-      "description": "편집은 cutPlan.op=narration(내레이션), score(작곡), motion(1080p 및 정지 화면). 익명 시사는 action=viewer_cut. 디지털 진행자는 action=avatar. 말하기 영상 편집은 action=oral_cut (workflow 참고). action=score로 로컬 음악 생성 및 선택. FFmpeg 로컬 합성(preview/trial/final): 음성 믹싱, BGM, 자막, 라우드니스 정규화 지원."
+      "description": "편집은 cutPlan.op=promo, narration(내레이션), score(작곡), motion(1080p 및 정지 화면), effects_catalog, patch(transitionIn/cameraMotion/speedCurve/vfx/grade/layers), beat_sync, direct를 지원합니다. 익명 시사는 action=viewer_cut. 디지털 진행자는 action=avatar. 말하기 영상 편집은 action=oral_cut (workflow 참고). action=score로 로컬 음악 생성 및 선택. FFmpeg 로컬 합성(preview/trial/final): 음성 믹싱, BGM, 자막, 라우드니스 정규화 지원."
     },
     "production_plan": {
       "description": "제작 계획 제안(propose), 상태(status), bind_board, 일시정지, 재개, 확인(confirm)을 수행합니다. delivery의 motionComic으로 촬영 전에 원화와 대사 길이를 확인합니다."

@@ -62,11 +62,11 @@ export function splitNarration(text,duration){
   });
 }
 
-export function prepareNarration(spec,s,duration,file){
+export function prepareNarration(spec,s,duration,file,{routeVoice=null}={}){
   need(duration>0&&duration<=3600,'请先添加画面，单次旁白支持最长 60 分钟');
   need(['text','cues','subtitleId'].filter(k=>spec[k]!=null).length===1,'请选择文案、定时旁白或一个字幕文件');
   const {voice,engine='auto',speed=1,maxSpeed=1.25}=spec;
-  need(['auto','system','kokoro','macos-say','windows-sapi'].includes(engine),'请选择本机离线配音引擎');
+  need(['auto','system','kokoro','edge-tts','macos-say','windows-sapi'].includes(engine),'请选择受支持的配音引擎');
   need(voice==null||typeof voice==='string'&&voice.length<=100&&!/[\x00-\x1f/\\]/.test(voice),'请用本机音色名或编号');
   need(range(speed,.5,2)&&range(maxSpeed,1,2)&&speed<=maxSpeed,'旁白语速须为 0.5–2 倍，最大语速须为 1–2 倍且不小于初始语速');
   let lines=spec.cues;
@@ -89,7 +89,7 @@ export function prepareNarration(spec,s,duration,file){
     }
     return q;
   });
-  return {cues,duration,voice:voice||undefined,engine,speed,maxSpeed,settings:settings(spec)};
+  return {cues,duration,voice:voice||undefined,engine,routeVoice,speed,maxSpeed,settings:settings(spec)};
 }
 
 export function changeNarration(spec,plan){

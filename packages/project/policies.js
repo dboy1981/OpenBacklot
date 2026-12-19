@@ -473,7 +473,7 @@ export function validatePolicyPatch(key, patch, current, invalid) {
         next.voiceCastEngines = Object.fromEntries(Object.entries(engines)
           .filter(([name]) => Object.hasOwn(next.voiceCast ?? {}, name)
             && (patch.voiceCastEngines !== undefined || current.voiceCast?.[name] === next.voiceCast[name]))
-          .map(([name, engine]) => [name, pickEnum(engine, ['macos-say', 'edge-tts', 'windows-sapi'], '角色配音引擎', invalid)]));
+          .map(([name, engine]) => [name, pickEnum(engine, ['kokoro', 'macos-say', 'edge-tts', 'windows-sapi'], '角色配音引擎', invalid)]));
       }
       if (patch.subtitleMode !== undefined) next.subtitleMode = pickEnum(patch.subtitleMode, ['soft_srt', 'burn_in', 'srt_only', 'none'], '字幕封装方式', invalid);
       if (patch.aspectFit !== undefined) next.aspectFit = pickEnum(patch.aspectFit, ['pad', 'crop'], '画幅裁切适配', invalid);

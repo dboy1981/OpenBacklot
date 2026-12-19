@@ -330,4 +330,49 @@ done
   assert.equal(setLocal.data.effective.image.ok, true);
   assert.equal(setLocal.data.effective.image.route.location, 'local');
   assert.equal(setLocal.data.effective.image.needsGrant, false);
+
+  // 3. 配音路由与纯剪辑独立旁白/全局试听双向打通
+  const setVoice = await web('/routing', {
+    scope: 'workspace',
+    capability: 'voice',
+    value: { method: 'local-engine', engine: 'edge-tts', voice: 'zh-CN-YunxiNeural' }
+  });
+  assert.equal(setVoice.status, 200, JSON.stringify(setVoice.data));
+  assert.equal(setVoice.data.effective.voice.ok, true);
+  assert.equal(setVoice.data.effective.voice.route.engine, 'edge-tts');
+  assert.equal(setVoice.data.effective.voice.route.voice, 'zh-CN-YunxiNeural');
+
+  const voiceCat = await web('/local-voices');
+  assert.equal(voiceCat.status, 200);
+  assert.equal(voiceCat.data.edgeTts?.available, true);
+  assert.equal(voiceCat.data.voiceRoute?.canLocalSynthesize, true);
+  assert.equal(voiceCat.data.voiceRoute?.engine, 'edge-tts');
+  assert.equal(voiceCat.data.voiceRoute?.voice, 'zh-CN-YunxiNeural');
+
+  const audition = await web('/local-voices', { engine: 'auto', text: '测试全局路由试听' });
+  assert.equal(audition.status, 200, JSON.stringify(audition.data));
+  assert.equal(audition.data.engine, 'edge-tts');
+  assert.equal(audition.data.voice, 'zh-CN-YunxiNeural');
+  assert.ok(audition.data.dataUrl.startsWith('data:audio/mpeg;base64,'));
+
+  // 纯剪辑项目生成独立旁白时不传 engine/voice，自动沿用工作区配音路由
+  const editProj = await agent('manage_project', { action: 'create', mode: 'edit', path: path.join(dir, 'edit-voice-sync'), title: '旁白路由打通' });
+  const img = path.join(dir, 'frame.png');
+  make(img, ['-f', 'lavfi', '-i', 'color=c=0x1e293b:s=320x180:d=0.1', '-frames:v', '1']);
+  const added = await agent('compose_episode', { action: 'edit', episode: 1, projectId: editProj.projectId, revision: 0, includeDetails: true, cutPlan: { op: 'import', sources: [img] } });
+  assert.equal(added.plan.clips.length, 1, JSON.stringify(added));
+  let narr = await agent('compose_episode', {
+    action: 'edit',
+    episode: 1,
+    projectId: editProj.projectId,
+    revision: added.revision,
+    includeDetails: true,
+    cutPlan: { op: 'narration', text: '同步模型配音。' }
+  });
+  for (let i = 0; i < 40 && narr.job?.state === 'running'; i++) {
+    await new Promise(r => setTimeout(r, 100));
+    narr = await agent('compose_episode', { action: 'edit', episode: 1, projectId: editProj.projectId, includeDetails: true, cutPlan: { op: 'read' } });
+  }
+  assert.equal(narr.plan.narration?.engine, 'edge-tts', JSON.stringify(narr.job ?? narr.plan));
+  assert.equal(narr.plan.narration?.voice, 'zh-CN-YunxiNeural');
 });

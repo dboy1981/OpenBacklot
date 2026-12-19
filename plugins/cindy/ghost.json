@@ -1437,7 +1437,7 @@
     },
     {
       "name": "compose_episode",
-      "description": "Compose/verify/export, edit cutPlan (promo, narration, score, motion/frame), viewer_cut, oral_cut, avatar, score. Interactive editing uses open_workbench.",
+      "description": "Compose/export; edit cutPlan(promo,narration,score,motion,effects_catalog,patch transitionIn/cameraMotion/speedCurve/vfx/grade,beat_sync,direct); viewer_cut/oral_cut/avatar.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1742,7 +1742,7 @@
     },
     {
       "name": "open_workbench",
-      "description": "Open workbench for review, timeline editing & annotations.",
+      "description": "Workbench for review, timeline & annotations.",
       "parameters": {
         "type": "object",
         "properties": {
