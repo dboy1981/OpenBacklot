@@ -162,6 +162,7 @@ flowchart LR
 <summary>展开查看：视频 Studio 进阶剪辑、歌词卡点、数字人、控制台管理与本机识别配置</summary>
 
 - **控制台管理与 5 种界面语言**　支持简体中文、繁體中文、English、日本語和 한국어（顶栏或 Studio 侧栏地球图标切换，保留原稿语言）。项目设置支持智能试拍选镜、模型与外发授权管理，以及工作区缓存盘点与安全清理（原片与已采纳版本始终受保护）。
+- **口播精剪**　在纯剪辑项目里让 Agent 先听原声，再剪掉半句和重录。`listen` 可拼接慢放、查静音并定位原片，`speech_edit` 先预检，再把音画删减、字幕改字和动效跟随一次保存、一起撤销。用 `knowledge_stage` 的 `host_compare` 和 `host_note` 在人物上方展示双图或提示。[调用示例](plugins/cindy/manual/workflow/references/edit-speech.md)
 - **品牌宣传片、定时旁白与智能避让字幕**　在自由剪辑打开「品牌宣传片」填文案与配图即可自动编排；在「文稿 → 配音旁白」可粘贴口播或导入 SRT 并自动压低背景音乐；「智能避让字幕」自动避开画面主体并高亮重点词。[宣传片与旁白指南](plugins/cindy/manual/workflow/references/edit-promo.md)
 - **进阶剪辑、MV / 广告 Studio 与资产库**　支持音频对齐机位、自动切镜与相似画面检索、参考片节奏提取并存为 `Blueprint.md`、配乐自动踩小节线对齐片长、绿幕抠像体检与换背景，以及 24 层画中画、关键帧运镜、变速曲线与开放资产库（`ob-asset/v1`）。侧栏「全局资源库」同页列出内置预设和你收藏的跨作品素材，Agent 可只读查看并在配乐、配音效时引用。[剪辑命令](plugins/cindy/manual/workflow/references/edit.md) · [MV 与广告工作台](plugins/cindy/manual/workflow/references/edit-mv-ad.md) · [开放资产库](plugins/cindy/manual/workflow/references/edit-library.md)
 - **智能歌词卡点与原速分屏**　导入歌曲或有声视频可自动逐词识别或导入 TXT/LRC 校时，支持逐词弹出/放大/卡拉 OK 等动效，以及带原字幕画面重构的「清晰卡点」和「原速分屏」（适用于 96 秒内有声视频，保留原片）。

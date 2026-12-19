@@ -1,7 +1,7 @@
 // Split-screen knowledge exhibition stage Web Motion template (`knowledge_stage`).
 // Renders a full-bleed upper visual stage (default 53.5% height) over a transparent lower region
 // so a downward-shifted talking-head portrait remains unobstructed below.
-// Supports three declarative layouts: `loupe` (magnifier callout), `compare` (side-by-side VS),
+// Supports presenter comparisons, notes and classic layouts: `loupe` (magnifier callout), `compare` (side-by-side VS),
 // and `checklist` (timed numbered pins + synchronized right-side knowledge cards).
 
 const safeJson = obj => JSON.stringify(obj ?? null).replace(/</g, '\\u003c').replace(/>/g, '\\u003e');
@@ -13,7 +13,7 @@ export function normalizeStageSpec(raw) {
     const hr = Number(raw.heightRatio);
     if (Number.isFinite(hr)) out.heightRatio = Math.max(0.25, Math.min(0.75, Math.round(hr * 1000) / 1000));
   }
-  if (typeof raw.layout === 'string' && ['loupe', 'compare', 'checklist'].includes(raw.layout.trim())) {
+  if (typeof raw.layout === 'string' && ['loupe', 'compare', 'checklist', 'host_compare', 'host_note'].includes(raw.layout.trim())) {
     out.layout = raw.layout.trim();
   }
   if (typeof raw.cropShape === 'string' && ['circle', 'rect'].includes(raw.cropShape.trim())) {
@@ -35,6 +35,15 @@ export function normalizeStageSpec(raw) {
   const sc = cleanCrop(raw.secondaryCrop);
   if (sc) out.secondaryCrop = sc;
 
+  if (out.layout === 'host_compare' && raw.details != null) {
+    if (!Array.isArray(raw.details) || raw.details.length > 12) throw new Error('请提供不超过 12 段特写');
+    out.details = raw.details.map(d => {
+      if (!Number.isFinite(d?.start) || !Number.isFinite(d.end) || d.start < 0 || d.end <= d.start ||
+          d.end > 30 || !['left', 'right'].includes(d.side)) throw new Error('特写须指定有效 start、end 和 left/right');
+      return { start: d.start, end: d.end, side: d.side, label: String(d.label ?? '').slice(0, 60), crop: cleanCrop(d.crop) };
+    }).sort((a, b) => a.start - b.start);
+    if (out.details.some((d, i, all) => i && all[i - 1].end > d.start)) throw new Error('特写时间不能重叠');
+  }
   const cleanFocus = f => {
     if (!f || typeof f !== 'object' || Array.isArray(f)) return null;
     const res = {};
@@ -287,6 +296,52 @@ window.__obRender = async (t, meta) => {
   ctx.clearRect(0, 0, W, H);
   const lt = meta.localTime != null ? meta.localTime : t;
   const st = CFG.stage || {};
+  // Top-only graphics leave the presenter and the lower subtitle band clear.
+  if (st.layout === 'host_compare' || st.layout === 'host_note') {
+    const detail = st.details?.find(d => lt >= d.start && lt < d.end);
+    const h = Math.round(H * (st.heightRatio || .29));
+    const label = (str, x, y, px, color, maxWidth) => {
+      ctx.fillStyle = color; ctx.font = '700 ' + Math.round(px) + 'px "PingFang SC",sans-serif';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(str, x, y, maxWidth);
+    };
+    ctx.save();
+    if (st.layout === 'host_note') {
+      const active = st.items?.filter(it => lt >= it.at).at(-1);
+      roundRect(ctx, W*.05, h*.14, W*.9, h*.72, W*.035);
+      ctx.fillStyle = 'rgba(25,21,18,.95)'; ctx.fill();
+      ctx.strokeStyle = CFG.accent; ctx.lineWidth = 2; ctx.stroke();
+      label(CFG.badge, W*.24, h*.5, Math.min(W*.11,h*.32), CFG.accent, W*.28);
+      const x = CFG.badge ? W*.65 : W*.5, max = W*(CFG.badge ? .51 : .8);
+      label(active?.title || CFG.title, x, h*.4, Math.min(W*.055,h*.2), '#fff7e8', max);
+      label(active?.sub || CFG.subtitle, x, h*.63, Math.min(W*.04,h*.16), '#eed7ad', max);
+    } else {
+      const left = imgs.primary, right = imgs.secondary || imgs.img2 || left;
+      const g = ctx.createLinearGradient(0,0,0,h);
+      g.addColorStop(0,'rgba(22,19,17,.98)'); g.addColorStop(.75,'rgba(22,19,17,.86)'); g.addColorStop(1,'rgba(22,19,17,0)');
+      ctx.fillStyle = detail ? '#171412' : g; ctx.fillRect(0,0,W,detail ? H : h);
+      const radius = Math.min(W*.208,h*.365);
+      const cy = h*.52;
+      for (const [side, im, crop, x] of [['left',left,st.primaryCrop,W*.265],['right',right,st.secondaryCrop,W*.735]]) {
+        const active = !detail || detail.side === side;
+        ctx.globalAlpha = active ? 1 : .48;
+        drawSubject(im,crop,x,cy,radius,st.cropShape || 'circle',active ? CFG.accent : '#978971');
+      }
+      ctx.globalAlpha = 1;
+      if (detail) {
+        const isLeft = detail.side === 'left', im = isLeft ? left : right;
+        const c = resolveCrop(im, detail.crop || (isLeft ? st.primaryCrop : st.secondaryCrop));
+        const scale = Math.min(W*.88/c.sw, H*.39/c.sh);
+        const w = c.sw * scale, height = c.sh * scale;
+        const mid = H*.54;
+        roundRect(ctx,(W-w)/2,mid-height/2,w,height,W*.025); ctx.save(); ctx.clip();
+        if (im) ctx.drawImage(im,c.sx,c.sy,c.sw,c.sh,(W-w)/2,mid-height/2,w,height);
+        ctx.restore(); ctx.strokeStyle = CFG.accent; ctx.lineWidth = 2; ctx.stroke();
+        label(detail.label || CFG.title,W*.5,H*.79,W*.045,'#fff5df',W*.9);
+      }
+    }
+    ctx.restore();
+    return;
+  }
   const heightRatio = st.heightRatio || 0.535;
   const shape = st.cropShape || 'circle';
   const { bg, stageH } = getStage(W, H, heightRatio);

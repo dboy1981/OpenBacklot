@@ -434,7 +434,7 @@ const shortDescriptions = {
   attach_media: 'File + jobId. Authorized dispatchPerception.',
   inspect_review_media: 'blind: reviewTemplate. A/B, qc/pair(sync)/seam.',
   record_review: 'Checks or usage receipt.',
-  compose_episode: 'Compose/export; edit cutPlan(promo,narration,score,motion,patch,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.',
+  compose_episode: 'Compose/export; edit cutPlan(promo,narration,score,motion,patch,listen,speech_edit,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.',
   production_plan: 'Manage plans. delivery: motionComic previews art and speech before shooting. waiveChecks needs explicit consent for that revisionId.',
   open_workbench: 'Workbench for review, timeline & annotations.'
 };

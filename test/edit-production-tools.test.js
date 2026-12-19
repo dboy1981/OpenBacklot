@@ -31,7 +31,7 @@ async function boot(t) {
     const body = await r.json();
     const text = body.result?.content?.[0]?.text;
     const parsed = text ? JSON.parse(text) : body;
-    return { isError: Boolean(body.result?.isError), data: parsed };
+    return { isError: Boolean(body.result?.isError), data: parsed, audio: body.result?.content?.find(c => c.type === 'audio') };
   };
   return { dir, svc, agent };
 }
@@ -391,4 +391,57 @@ test('端到端验证 motion(batch_update) 后台批量改版与 overlay_seams �
   assert.equal(seamSheet.data.contactSheet.mode, 'overlay_seams');
   assert.ok(seamSheet.data.contactSheet.times.includes(2));
   assert.ok(fs.existsSync(seamSheet.data.contactSheet.path));
+
+  // A subsequent copy change must not bring the removed frames back.
+  const edit = (revision, cutPlan) => agent('compose_episode', { projectId, episode: 1, action: 'edit', revision, cutPlan });
+  const cut = await edit(rev, { op: 'speech_edit', cuts: [{start: .5, end: 1}], apply: true });
+  assert.equal(cut.data.speechEdit.overlays[1].start, 1.5);
+  const id = afterList.data.overlays[0].id;
+  const updated = await edit(cut.data.revision, { op:'motion', action:'update', placement:'overlay', id, title:'校订' });
+  assert.equal(updated.isError, false, JSON.stringify(updated.data.message));
+  const check = await edit(updated.data.revision, { op:'read', scope:'overlays', id });
+  assert.equal(check.data.overlay.end, 1.5);
+  assert.deepEqual(check.data.overlay.sourceRanges, [{start:0,end:.5},{start:1,end:2}]);
+});
+
+test('口播精剪 MCP：原声联听、静音、删错字、批改字幕与撤销', async t => {
+  if (!locate().ffmpeg || !locate().ffprobe) return t.skip('需要 FFmpeg');
+  const { dir, agent } = await boot(t);
+  const file = path.join(dir, 'talk.mp4'), sub = path.join(dir, 'transcript.srt');
+  await makeTalkVideo(file);
+  fs.writeFileSync(sub, '1\n00:00:00,000 --> 00:00:01,800\n第一句重复\n\n2\n00:00:01,800 --> 00:00:02,800\n口误\n\n3\n00:00:02,800 --> 00:00:04,300\n第三句\n');
+  const projectId = (await agent('manage_project', { action: 'create', mode: 'edit', title: '原声试听' })).data.projectId;
+  const edit = (revision, cutPlan) => agent('compose_episode', { projectId, episode: 1, action: 'edit', revision, cutPlan });
+  const imp = await edit(0, { op: 'import', sources: [file, sub] });
+  const rev = imp.data.revision, id = imp.data.assets[0].id;
+  const sample = await edit(rev, { op: 'listen', id, ranges: [{start:1.3,end:3.3},{start:3.6,end:4}], tempo:.75 });
+  assert.equal(sample.isError, false, JSON.stringify(sample.data));
+  assert.equal(sample.audio?.mimeType, 'audio/wav');
+  const wav = Buffer.from(sample.audio.data, 'base64');
+  assert.equal(wav.toString('ascii',0,4), 'RIFF');
+  assert.equal(wav.readUInt32LE(40), wav.length - 44);
+  assert.equal(sample.data.audioBlock, undefined);
+  assert.ok(sample.data.listening.parts[0].silences.some(s => s.start < 1.9 && s.end > 2.7));
+  assert.ok(Math.abs(sample.data.listening.duration - 3.2) < .12);
+  assert.ok((await edit(rev, {op:'listen', id:'../talk.mp4', start:0, end:1})).isError);
+  assert.ok((await edit(rev, {op:'listen', id, start:0, end:5})).isError);
+  assert.ok((await edit(rev, {op:'listen', id, start:0, end:1, tempo:'.8,volume=0'})).isError);
+  const spec = { op:'speech_edit', cuts:[{start:1.8,end:2.8},{start:.5,end:.7}],
+    edits:[{line:1,text:'第一句'},{line:3,text:'下一句'}] };
+  const dry = await edit(rev, spec);
+  assert.equal(dry.isError, false, JSON.stringify(dry.data));
+  assert.equal(dry.data.revision, rev);
+  assert.deepEqual(dry.data.speechEdit.joins, [.5,1.6]);
+  assert.deepEqual(dry.data.speechEdit.cues,[{start:0,end:1.6,text:'第一句'},{start:1.6,end:3.1,text:'下一句'}]);
+  assert.ok((await edit(rev,{...spec,apply:true,edits:[{line:2,text:'已删'}]})).isError);
+  assert.ok((await edit(rev,{...spec,apply:true,cuts:[{start:1,end:2},{start:1.5,end:2.5}]})).isError);
+  assert.equal((await edit(rev,{op:'read'})).data.assets.length,2);
+  const done=await edit(rev,{...spec,apply:true});
+  assert.equal(done.data.revision,rev+1,JSON.stringify(done.data));
+  assert.ok((await edit(rev,{...spec,apply:true})).isError);
+  assert.deepEqual((await edit(rev+1,{op:'captions'})).data.cues,dry.data.speechEdit.cues);
+  await edit(rev+1,{op:'undo'});
+  assert.equal((await edit(rev+2,{op:'captions'})).data.total,3);
+  await edit(rev+2,{op:'redo'});
+  assert.deepEqual((await edit(rev+3,{op:'captions'})).data.cues,dry.data.speechEdit.cues);
 });

@@ -2,6 +2,18 @@
 
 用 `compose_episode(action="edit",episode=1,projectId,revision,cutPlan)`。以下示例为 cutPlan，时间单位为秒。
 
+## 剪掉重录、半句和口误
+
+1. 先用 `{op:"read",scope:"assets"}` 或当前导出编号检查真实声音。精校字幕常省略了说错的话。用 `{op:"listen",id,start:17,end:23,tempo:0.8,thresholdDb:-36,minSilence:0.08}`。第二个 MCP 内容块为 16 kHz 单声道 WAV，第一块 listening.parts 含原媒体秒数的低音量区间与试听位置 previewAt。门限 −80 至 −10 dB，最短 0.015–2 秒。只作参考，呼吸、强调、近音和否定须回听。可按顺序拼听保留段，如 `{op:"listen",id,ranges:[{start:17,end:20.1},{start:20.87,end:23}]}`，1–12 段，每段至少 0.02 秒，原声和 0.5–2 倍速试听各限 30 秒。取原片和导出分别用各自编号。
+2. 对单个导出区间（0.25–6 秒）加 `align:true`，在该版剪辑记录对应的原片位置前后 0.75 秒内用声音校准。匹配后 alignment 给出 sourceId、原片秒数 sourceStart/sourceEnd、相对记录的偏移 delta、该导出修订的 timelineStart/timelineEnd。遇到切点、变速或不唯一会报告 uncertain。只对本段有效；先核对版本，不能直接把原片秒数当成成片切点。
+3. 用 `{op:"script"}` 查行号。传 `{op:"speech_edit",cuts:[{start:1.1,end:1.6}],edits:[{line:1,text:"剪后留下的完整句子"}]}` 预检。所有区间与行号都按同一修改前版本填写。可仅剪 1–100 段或仅批改 1–120 句。对照返回的 cues、joins、reviewLines（部分被剪但未改字的原句），确认语义后加 `apply:true` 和同一外层 revision 原子保存。无需手写或搬运 SRT。整句剪掉后不必改字。字幕转为跟随，弹卡、图片层、音效、透明动效同步移位；跨切点动效按源帧跳过删段。可一次 undo。独立旁白、曲线变速、转场、换画或切中独立视频叠层时按提示单独处理。导出后用 listen 在 joins 前后复听。
+
+## 人物与插图同框
+
+`{op:"motion",action:"add",placement:"overlay",template:"knowledge_stage",start:0,end:12,assets:{primary:"左图编号",secondary:"右图编号"},stage:{layout:"host_compare",heightRatio:0.29,details:[{start:3.3,end:6.2,side:"left",label:"局部放大",crop:[120,70,500,310]},{start:6.2,end:10.6,side:"right"}]}}`。默认保留人物，details 用层内秒数指定最多 12 段全屏细节，其余时间两图只占顶部。可设 primaryCrop、secondaryCrop、cropShape。纯文字提示用同模板 `title:"颜色存疑",badge:"91",stage:{layout:"host_note",items:[{at:3.9,title:"颜色存疑",sub:"91 不是分数"}]}`。先取帧核对头顶安全区。
+
+## 整句与停顿
+
 1. **缩短停顿**。用 `{op:"pauses",min:0.8,keep:0.3}` 预查内部停顿。默认按原声底噪测量，可传 detection="strict" 使用固定的 −45 dB 门限。跳过首尾、静音片段、已换画面和已标注反应，给对白两侧各留 0.12 秒。固定字幕最后一句结束前不缩短。没有标注时无法识别表演意图。
    - 返回 count、removed、protectedCount 和前 10 个拟删除区间。用户要剪时沿用 revision、检测参数和返回的 token，加 apply=true。整组音画同时剪，可撤销。一次最多 100 处，时间线最多 500 段。min 为成片 0.4–60 秒，keep 至少 0.2 且比 min 小至少 0.05。
 2. **按文稿剪辑**。已有 SRT 时直接用 `{op:"script",query:"关键词",offset:0,count:12}` 搜索。query 可省略，filter 可填 all、suggested 或 review。只看重录建议用 `{op:"script",filter:"suggested"}`。line 是当前版本中的句子编号，分页或搜索不会改变它。suggestion 标出相邻重复或独立犹豫词，review 提醒复核数字、否定、改口等风险。根据用户的目的和上下文判断，避免删掉有意强调。工作台可逐句试听原声。

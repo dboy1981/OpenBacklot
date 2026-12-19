@@ -1434,7 +1434,7 @@
     },
     {
       "name": "compose_episode",
-      "description": "Compose/export; edit cutPlan(promo,narration,score,motion,patch,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.",
+      "description": "Compose/export; edit cutPlan(promo,narration,score,motion,patch,listen,speech_edit,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.",
       "parameters": {
         "type": "object",
         "properties": {
