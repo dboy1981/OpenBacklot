@@ -29,6 +29,7 @@ const staticFiles = {
   '/motion-preview.js': ['motion-preview.js', 'text/javascript; charset=utf-8'],
   '/web-motion-schema.js': ['../../packages/media/web-motion-schema.js', 'text/javascript; charset=utf-8'],
   '/packages/media/brand-motion.js': ['../../packages/media/brand-motion.js', 'text/javascript; charset=utf-8'],
+  '/packages/media/knowledge-stage.js': ['../../packages/media/knowledge-stage.js', 'text/javascript; charset=utf-8'],
   '/packages/media/web-motion-templates.js': ['../../packages/media/web-motion-templates.js', 'text/javascript; charset=utf-8'],
   '/edit-motion-panel.js': ['edit-motion-panel.js', 'text/javascript; charset=utf-8'],
   '/edit-mv-ad.js': ['edit-mv-ad.js', 'text/javascript; charset=utf-8'],

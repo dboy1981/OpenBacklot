@@ -38,9 +38,15 @@ async function boot(t) {
 
 test('视频 Studio 独立模块静态文件与前端路由/解耦边界', async t => {
   const { svc } = await boot(t);
-  for (const asset of ['/motion-composer.js', '/motion-preview.js', '/packages/media/web-motion-templates.js', '/studio-view.js', '/studio-drama.js', '/studio-timeline.js', '/edit-project.js', '/delivery-view.js', '/media-panel.js', '/app.js', '/dom.js']) {
+  for (const asset of [
+    '/motion-composer.js', '/motion-preview.js', '/packages/media/web-motion-templates.js',
+    '/packages/media/brand-motion.js', '/packages/media/knowledge-stage.js',
+    '/studio-view.js', '/studio-drama.js', '/studio-timeline.js', '/edit-project.js',
+    '/delivery-view.js', '/media-panel.js', '/app.js', '/dom.js'
+  ]) {
     const r = await fetch(svc.url + asset);
     assert.equal(r.status, 200, `${asset} should be served`);
+    assert.match(r.headers.get('content-type'), /^(text|application)\/javascript\b/i, asset);
     const text = await r.text();
     assert.ok(text.length > 100, `${asset} should be non-empty`);
   }
