@@ -21,7 +21,12 @@ Use this skill alongside connected `openbacklot` MCP tools when editing raw talk
 
 ## 2. Visual Variety & B-Roll Pacing
 
-- **Beat Changes Every 4–7 Seconds**: Avoid static talking-head monotony by alternating subtle punch-in framing (e.g. 1.08–1.15x crop on emphasis sentences), picture-in-picture diagrams/screenshots, or clean `webMotion` callout cards (`metric_counter`, `feature_showcase`, `lower_third_callout`).
+- **Beat Changes Every 4–7 Seconds**: Avoid static talking-head monotony by alternating subtle punch-in framing (e.g. 1.08–1.15x crop on emphasis sentences), picture-in-picture diagrams/screenshots, or clean `webMotion` callout cards (`metric_counter`, `feature_showcase`, `lower_third_callout`, `knowledge_stage`).
+- **Split-Screen Knowledge Layout (Zero Custom Scripts)**:
+  - Use `cutPlan: { op: "sample", id, grid: true, detectBounds: true, splitHalves: true }` to inspect portrait vertical proportions and dual-subject image crop/center coordinates natively.
+  - Use `cutPlan: { op: "patch", changes: [{ op: "set_all", kind: "video", shiftY: 0.21, captionPosition: "bottom" }] }` to shift the talking head cleanly to the bottom band and move captions below the chin in one call.
+  - Use `template: "knowledge_stage"` (`placement: "overlay"`, `stage: { heightRatio: 0.535, layout: "loupe" | "compare" | "checklist" }`) for museum-style upper visual stages, magnifier loupes, side-by-side VS comparisons, and timed checklists.
+  - When preparing platform release packs for split-screen videos, use `coverStyle: "split_bottom"` (or `coverPlacement: "bottom"` + `coverBadge: ""`) so bold cover titles stay in the bottom safe band without covering the host's face.
 - **Visual Proof Over Decoration**: Insert B-roll or screenshots at the exact clause where the speaker references a product, chart, or step—not randomly mid-sentence.
 - **Cut on Breath & Motion**: Prefer cutting right after a word completes and before the next inhale, avoiding clipped plosives or mid-word jumps.
 

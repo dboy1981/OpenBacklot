@@ -13,8 +13,16 @@ export const COVER_STYLES = Object.freeze([
   'drama_poster',
   'editorial',
   'bold_hook',
+  'split_bottom',
   'cinematic',
   'raw'
+]);
+
+export const COVER_PLACEMENTS = Object.freeze([
+  'auto',
+  'lower_third',
+  'bottom',
+  'top'
 ]);
 
 export function normalizeCoverStyle(raw) {
@@ -22,6 +30,13 @@ export function normalizeCoverStyle(raw) {
   if (!key || key === 'auto' || key === 'poster') return 'drama_poster';
   if (COVER_STYLES.includes(key)) return key;
   return 'drama_poster';
+}
+
+export function normalizeCoverPlacement(raw) {
+  const key = String(raw ?? 'auto').trim().toLowerCase();
+  if (!key || key === 'auto') return 'auto';
+  if (COVER_PLACEMENTS.includes(key)) return key;
+  return 'auto';
 }
 
 function escapeHtml(text) {
@@ -44,12 +59,17 @@ export function buildPublishCoverHtml({
   width = 1080,
   height = 1920,
   style = 'drama_poster',
+  placement = 'auto',
   title = '',
   subtitle = '',
   badge = '',
   accent = null
 } = {}) {
   const cleanStyle = normalizeCoverStyle(style);
+  const cleanPlacement = normalizeCoverPlacement(placement);
+  const effectivePlacement = cleanPlacement === 'auto'
+    ? (cleanStyle === 'split_bottom' ? 'bottom' : 'lower_third')
+    : cleanPlacement;
   const portrait = height > width;
   const squareish = Math.abs(width / height - 0.75) < 0.12; // 3:4 Xiaohongshu
   const safeTitle = escapeHtml(cleanLine(title, portrait ? 26 : 34));
@@ -62,14 +82,23 @@ export function buildPublishCoverHtml({
     : (titleLen <= 12 ? 84 : titleLen <= 20 ? 68 : 56);
   const subPx = Math.round(baseTitlePx * 0.42);
   const badgePx = Math.round(Math.min(width, height) * 0.032);
-  const padX = Math.round(width * 0.075);
-  const padTop = Math.round(height * (portrait ? (squareish ? 0.065 : 0.145) : 0.08));
-  const padBottom = Math.round(height * (portrait ? (squareish ? 0.085 : 0.24) : 0.10));
+  const padX = Math.round(width * (cleanStyle === 'split_bottom' ? 0.052 : 0.075));
+  const padTop = Math.round(height * (
+    effectivePlacement === 'top'
+      ? (portrait ? 0.065 : 0.06)
+      : (portrait ? (squareish ? 0.065 : 0.145) : 0.08)
+  ));
+  const padBottom = Math.round(height * (
+    effectivePlacement === 'bottom'
+      ? (portrait ? (squareish ? 0.05 : 0.048) : 0.06)
+      : (portrait ? (squareish ? 0.085 : 0.24) : 0.10)
+  ));
 
   const accents = {
     drama_poster: accent || '#f59e0b',
     editorial: accent || '#ff2442',
     bold_hook: accent || '#facc15',
+    split_bottom: accent || '#facc15',
     cinematic: accent || '#e2e8f0'
   };
   const primaryAccent = accents[cleanStyle] || '#f59e0b';
@@ -173,6 +202,44 @@ export function buildPublishCoverHtml({
         border: 2px solid rgba(250,204,21,0.55);
       }
     `,
+    split_bottom: `
+      .scrim {
+        background:
+          linear-gradient(180deg, rgba(10,8,6,0) 0%, rgba(10,8,6,0) 64%, rgba(10,8,6,0.62) 81%, rgba(10,8,6,0.92) 100%);
+      }
+      .content {
+        align-items: center;
+      }
+      .bottom-block {
+        text-align: center;
+      }
+      .badge {
+        background: linear-gradient(135deg, #ef4444, #dc2626);
+        color: #ffffff;
+        font-weight: 900;
+        padding: 9px 22px;
+        border-radius: 10px;
+        box-shadow: 0 8px 20px rgba(0,0,0,0.45);
+      }
+      .title {
+        color: ${primaryAccent};
+        font-weight: 900;
+        -webkit-text-stroke: ${Math.max(3, Math.round(baseTitlePx * 0.05))}px #0c0a09;
+        paint-order: stroke fill;
+        text-shadow: 0 8px 24px rgba(0,0,0,0.9);
+        letter-spacing: -0.01em;
+      }
+      .subtitle {
+        display: inline-block;
+        background: rgba(16,13,10,0.88);
+        color: #fef3c7;
+        padding: 11px 26px;
+        border-radius: 999px;
+        font-weight: 700;
+        border: 2px solid rgba(250,204,21,0.65);
+        box-shadow: 0 8px 20px rgba(0,0,0,0.55);
+      }
+    `,
     cinematic: `
       .scrim {
         background:
@@ -248,7 +315,7 @@ export function buildPublishCoverHtml({
     height: 100%;
     padding: ${padTop}px ${padX}px ${padBottom}px;
     display: flex;
-    flex-direction: column;
+    flex-direction: ${effectivePlacement === 'top' ? 'column-reverse' : 'column'};
     justify-content: space-between;
     align-items: flex-start;
   }
@@ -313,6 +380,7 @@ export async function renderPublishCover({
   width = 1080,
   height = 1920,
   style = 'drama_poster',
+  placement = 'auto',
   title = '',
   subtitle = '',
   badge = '',
@@ -320,6 +388,7 @@ export async function renderPublishCover({
   signal
 } = {}) {
   const cleanStyle = normalizeCoverStyle(style);
+  const cleanPlacement = normalizeCoverPlacement(placement);
   if (cleanStyle === 'raw' || (!String(title || '').trim() && !String(badge || '').trim())) {
     if (path.resolve(baseImagePath) !== path.resolve(outputPath)) {
       fs.mkdirSync(path.dirname(outputPath), { recursive: true });
@@ -340,7 +409,7 @@ export async function renderPublishCover({
   const ext = path.extname(baseImagePath).toLowerCase();
   const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
   const dataUri = `data:${mime};base64,${fs.readFileSync(baseImagePath).toString('base64')}`;
-  const html = buildPublishCoverHtml({ imageDataUri: dataUri, width, height, style: cleanStyle, title, subtitle, badge, accent });
+  const html = buildPublishCoverHtml({ imageDataUri: dataUri, width, height, style: cleanStyle, placement: cleanPlacement, title, subtitle, badge, accent });
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-pub-cover-'));
   const tmpOut = outputPath + '.' + randomUUID().slice(0, 8) + '.jpg';

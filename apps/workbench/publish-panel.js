@@ -41,6 +41,7 @@ function coverStyleOptions() {
     ['drama_poster', msg('爆款短剧海报（渐变底压暗 + 醒目大字）')],
     ['editorial', msg('小红书杂志卡片（白底高亮大字）')],
     ['bold_hook', msg('高能反转大字（黄字描边 + 强冲击）')],
+    ['split_bottom', msg('分屏口播防遮脸（底部安全区大字）')],
     ['cinematic', msg('电影质感海报（衬线标题 + 氛围压暗）')],
     ['raw', msg('纯抽帧原图（不叠加文字）')]
   ];

@@ -6,7 +6,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {ProjectError,REFERENCE_ONLY,parseSlot} from '../../packages/project/index.js';
 import {detectMedia, MEDIA_TYPES} from '../../packages/production/media-format.js';
-import {probe,run,frameAt,locate} from '../../packages/media/tools.js';
+import {probe,run,frameAt,locate,resolvePixelCrop,sampleImageRegion,detectImageBounds} from '../../packages/media/tools.js';
 import {extractFilmstrip} from '../../packages/media/post-repair.js';
 import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
 import {allowedRoots} from './media.js';
@@ -1073,16 +1073,51 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         const a=[...s.assets,...s.outputs].find(x=>x.id===spec.id);
         need(a&&['image','video','output'].includes(a.kind),'请选择视频、图片或导出版本');
         const file=mediaFile(p,s,a.id).path;
-        if(a.kind==='image')return {projectId,mode:'edit',sample:{id:a.id,file}};
+        const grid=spec.grid===true?10:(number(spec.grid,2,20)?Math.round(spec.grid):false);
+        const sampleWidth=spec.width==null?null:Math.round(Number(spec.width));
+        if(sampleWidth!=null)need(number(sampleWidth,160,1440),'sample.width 须在 160–1440 像素之间');
+        if(a.kind==='image'){
+          const wantBounds=spec.detectBounds===true||spec.splitHalves===true;
+          const wantRender=Boolean(spec.crop||grid||sampleWidth!=null);
+          const result={id:a.id,file,...(a.width&&{width:a.width}),...(a.height&&{height:a.height})};
+          if(wantRender){
+            const key=createHash('sha1').update(JSON.stringify({crop:spec.crop??null,grid,w:sampleWidth})).digest('hex').slice(0,10);
+            const out=path.join(folder(p,'抽帧'),`${a.id}-img-${key}.png`);
+            const rendered=await sampleImageRegion(file,out,{crop:spec.crop??null,grid,width:sampleWidth??720});
+            result.file=rendered.file;
+            result.sourceFile=file;
+            result.width=rendered.width;
+            result.height=rendered.height;
+            if(rendered.crop)result.crop=rendered.crop;
+            if(rendered.grid)result.grid=rendered.grid;
+          }
+          if(wantBounds){
+            result.bounds=await detectImageBounds(file,{
+              splitHalves:spec.splitHalves===true,
+              ...(number(spec.threshold,8,120)?{threshold:spec.threshold}:{})
+            });
+          }
+          return {projectId,mode:'edit',sample:result};
+        }
         const times=spec.times??[.1,.5,.9].map(n=>round(n*a.duration));
         need(Array.isArray(times)&&times.length>0&&times.length<=12&&times.every(t=>number(t,0,a.duration-.001)),'请选择有效时间点，最多 12 帧');
+        let pxCrop=null;
+        if(spec.crop!=null){
+          let srcW=a.width||0,srcH=a.height||0;
+          if(!(srcW>0&&srcH>0)){
+            const info=await probe(file).catch(()=>null);
+            srcW=info?.video?.width||0;srcH=info?.video?.height||0;
+          }
+          pxCrop=resolvePixelCrop(spec.crop,srcW,srcH,'frames');
+        }
+        const suffix=(grid?`-g${grid}`:'')+(pxCrop?`-c${pxCrop.x}_${pxCrop.y}_${pxCrop.w}_${pxCrop.h}`:'')+(sampleWidth&&sampleWidth!==480?`-w${sampleWidth}`:'');
         const frames=[];
         for(const time of times){
-          const out=path.join(folder(p,'抽帧'),a.id+'-'+Math.round(time*1000)+'.png');
-          const actual=await frameAt(file,time,out,{timestamp:true,width:480});
+          const out=path.join(folder(p,'抽帧'),`${a.id}-${Math.round(time*1000)}${suffix}.png`);
+          const actual=await frameAt(file,time,out,{timestamp:true,width:sampleWidth??480,crop:pxCrop?[pxCrop.x,pxCrop.y,pxCrop.w,pxCrop.h]:null,grid});
           frames.push({time:actual,file:out});
         }
-        return {projectId,mode:'edit',sample:{id:a.id,frames}};
+        return {projectId,mode:'edit',sample:{id:a.id,frames,...(grid?{grid}:{}),...(pxCrop?{crop:pxCrop}:{})}};
       }
       if(op==='note'&&spec.action==='list'){
         const notes=(s.notes??[]).filter(n=>spec.onlyOpen?!n.resolved:true);

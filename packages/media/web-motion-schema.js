@@ -126,6 +126,22 @@ export const WEB_MOTION_TEMPLATE_SCHEMAS = Object.freeze([
     ]
   },
   {
+    id: 'knowledge_stage',
+    label: '科普分屏展台',
+    group: 'more',
+    symbol: 'KS',
+    defaultDuration: 6,
+    transparent: true,
+    assetSlots: ['primary', 'secondary'],
+    fields: [
+      { key: 'title', type: 'text', label: '顶部标牌标题', placeholder: '例如 图 16 · 1900 B（孟买造币厂）', required: true, maxLength: 120 },
+      { key: 'badge', type: 'text', label: '右侧重点标题（可选）', placeholder: '例如 B · 孟买造币厂', required: false, maxLength: 60 },
+      { key: 'subtitle', type: 'text', label: '补充说明（可选）', placeholder: '例如 三叉戟中齿尖端可见 B 厂记', required: false, maxLength: 180 },
+      { key: 'assetPrimary', type: 'asset', label: '主展示图（可选）', required: false },
+      { key: 'assetSecondary', type: 'asset', label: '对比图 B（可选）', required: false }
+    ]
+  },
+  {
     id: 'brand_intro',
     label: '品牌片头',
     group: 'more',
@@ -218,6 +234,7 @@ export function createInitialMotionDrafts(projectTitle, translate = s => s) {
     metric_counter: { title: translate('核心数据'), metricValue: '3', metricSuffix: 'x', metricLabel: translate('制作效率提升') },
     feature_showcase: { title, badge: 'FEATURE', subtitle: '', assetPrimary: '' },
     lower_third_callout: { title, subtitle: '', anchor: 'lower_third' },
+    knowledge_stage: { title, badge: '', subtitle: '', assetPrimary: '', assetSecondary: '' },
     brand_intro: { title, subtitle: '', assetPrimary: '' },
     brand_feature: { title, badge: '', subtitle: '', assetPrimary: '' },
     brand_compare: { title: translate('效果对比'), badge: 'COMPARE', subtitle: '', assetPrimary: '', assetSecondary: '' },

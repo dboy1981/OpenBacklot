@@ -99,6 +99,67 @@ export function patchPlan(plan,changes,validate,assets=[]){
           if(!target.picture)delete target.pictureRect;
           break;
         }
+        case 'set_all': {
+          allowed(change,['op','assetId','kind','clips','volume','speed','fadeIn','fadeOut','fit','focusX','focusY','cameraMotion','keyframes','vfx','shiftX','shiftY','scale','captionPosition']);
+          if(result.lockedTrack)lockedConflict('主画面轨已锁定，请先解锁再批量修改片段');
+          const {assetId,kind,clips:clipFilter,shiftX,shiftY,scale,captionPosition,...propPatch}=values;
+          const hasShift=shiftX!==undefined||shiftY!==undefined||scale!==undefined;
+          if(hasShift&&'keyframes' in propPatch)fail('set_all 不能同时传 shiftX/shiftY/scale 与 keyframes');
+          if(kind!==undefined&&!['video','image'].includes(kind))fail('set_all.kind 须为 video 或 image');
+          if(assetId!==undefined&&typeof assetId!=='string')fail('set_all.assetId 须为有效素材编号');
+          let indexSet=null;
+          if(clipFilter!==undefined){
+            if(!Array.isArray(clipFilter)||!clipFilter.length)fail('set_all.clips 须为非空片段序号数组');
+            indexSet=new Set(clipFilter.map(idx=>position(idx,clips.length)));
+          }
+          let synthesizedKeyframes;
+          if(hasShift){
+            if(shiftX===null&&shiftY===null&&(scale===null||scale===undefined)){
+              synthesizedKeyframes=null;
+            }else{
+              const sx=shiftX==null?0:Number(shiftX);
+              const sy=shiftY==null?0:Number(shiftY);
+              const sc=scale==null?1:Number(scale);
+              if(!Number.isFinite(sx)||sx<-0.5||sx>0.5)fail('set_all.shiftX 须在 -0.5 至 0.5 之间');
+              if(!Number.isFinite(sy)||sy<-0.5||sy>0.5)fail('set_all.shiftY 须在 -0.5 至 0.5 之间');
+              if(!Number.isFinite(sc)||sc<0.5||sc>2.5)fail('set_all.scale 须在 0.5 至 2.5 之间');
+              synthesizedKeyframes=[
+                {t:0,x:ms(sx),y:ms(sy),scale:ms(sc)},
+                {t:1,x:ms(sx),y:ms(sy),scale:ms(sc)}
+              ];
+            }
+          }
+          const matched=[];
+          for(let idx=0;idx<clips.length;idx++){
+            const c=clips[idx];
+            if(c.locked)continue;
+            if(indexSet&&!indexSet.has(idx))continue;
+            if(assetId!==undefined&&c.id!==assetId)continue;
+            if(kind!==undefined){
+              const item=assetOf(c.id);
+              if(!item||item.kind!==kind)continue;
+            }
+            matched.push(c);
+          }
+          if(!matched.length)lockedConflict('没有符合条件且未锁定的片段可供批量修改');
+          for(const target of matched){
+            for(const [k,v] of Object.entries(propPatch)){
+              if(v===null&&['cameraMotion','keyframes','vfx'].includes(k))delete target[k];
+              else target[k]=v;
+            }
+            if(synthesizedKeyframes===null)delete target.keyframes;
+            else if(synthesizedKeyframes)target.keyframes=structuredClone(synthesizedKeyframes);
+          }
+          if(captionPosition!==undefined){
+            if(typeof captionPosition!=='string'||!['bottom','lower_third','center','top'].includes(captionPosition)){
+              fail('set_all.captionPosition 须为 bottom、lower_third、center 或 top');
+            }
+            const curPreset=result.captionStyle?.preset;
+            const preset=curPreset&&curPreset!=='none'?curPreset:(captionPosition==='center'?'neon_highlight':'brand_gold');
+            result.captionStyle={...(result.captionStyle??{}),preset,position:captionPosition};
+          }
+          break;
+        }
         case 'slip': {
           allowed(change,['op','clip','start','delta']);
           if(('start' in values)===('delta' in values))fail('滑窗重选请提供 start 或 delta 其中一项');
