@@ -320,18 +320,27 @@ test('自定义配图位置 pictureRect 校验与真实 FFmpeg 合成、webMotio
   assert.match(disp.data.fallbackCopyText, new RegExp(noteRes.data.note.id));
 });
 
-test('同名素材版本标注、旁白/配色占用识别与按使用状态筛选', () => {
+test('同名素材版本标注、旁白/配色占用识别、按时间线与自然文件名排序及状态筛选', () => {
   const assets = [
+    { id: 'bgm', kind: 'audio', name: 'score.wav' },
     { id: 'a1', kind: 'video', name: '06-时间线.mp4' },
+    { id: 'c3', kind: 'video', name: '08-开放片场.mp4' },
     { id: 'a2', kind: 'video', name: '06-时间线.mp4' },
-    { id: 'a3', kind: 'video', name: '01-打板.mp4' },
+    { id: 'c1', kind: 'video', name: '01-打板.mp4' },
+    { id: 'u10', kind: 'video', name: '10-备选.mp4' },
+    { id: 'u2', kind: 'video', name: '2-备选.mp4' },
     { id: 'vo', kind: 'audio', name: '旁白.wav' },
     { id: 'vosrt', kind: 'subtitle', name: '旁白.srt' },
     { id: 'lyr', kind: 'audio', name: 'song.wav' },
     { id: 'ref', kind: 'image', name: 'color-ref.png' }
   ];
   const plan = {
-    clips: [{ id: 'a2', start: 0, end: 5, speed: 1, volume: 1, fx: { match: 'ref' } }],
+    music: 'bgm',
+    clips: [
+      { id: 'c1', start: 0, end: 4, speed: 1, volume: 1 },
+      { id: 'a2', start: 0, end: 5, speed: 1, volume: 1, fx: { match: 'ref' } },
+      { id: 'c3', start: 0, end: 4, speed: 1, volume: 1 }
+    ],
     narration: { assetId: 'vo', subtitleId: 'vosrt', enabled: true, volume: 1, duckDb: 8, cues: [] }
   };
   const lyrics = [{ id: 't1', audio: 'lyr' }];
@@ -339,24 +348,25 @@ test('同名素材版本标注、旁白/配色占用识别与按使用状态筛�
   const dup = annotateDuplicateAssets(assets);
   assert.deepEqual(dup.get('a1'), { versionIndex: 1, versionTotal: 2, versionTag: 'v1', isDuplicateName: true, isLatestVersion: false });
   assert.deepEqual(dup.get('a2'), { versionIndex: 2, versionTotal: 2, versionTag: 'v2', isDuplicateName: true, isLatestVersion: true });
-  assert.equal(dup.get('a3').isDuplicateName, false);
-  assert.equal(dup.get('a3').versionTag, '');
+  assert.equal(dup.get('c1').isDuplicateName, false);
+  assert.equal(dup.get('c1').versionTag, '');
 
   assert.deepEqual(assetUsageSummary(plan, 'vo'), { used: true, badges: ['旁白轨'] });
   assert.deepEqual(assetUsageSummary(plan, 'vosrt'), { used: true, badges: ['旁白字幕'] });
-  assert.deepEqual(assetUsageSummary(plan, 'ref'), { used: true, badges: ['配色参考 · 第 1 段'] });
+  assert.deepEqual(assetUsageSummary(plan, 'ref'), { used: true, badges: ['配色参考 · 第 2 段'] });
   assert.deepEqual(assetUsageSummary(plan, 'lyr', lyrics), { used: true, badges: ['歌词音轨'] });
   assert.deepEqual(assetUsageSummary(plan, 'a1', lyrics), { used: false, badges: [] });
 
   const all = filterAssets(assets, plan, { filter: 'all', lyrics });
-  assert.deepEqual(all.counts, { all: 7, used: 5, unused: 2 });
-  assert.equal(all.items.length, 7);
+  assert.deepEqual(all.counts, { all: 11, used: 8, unused: 3 });
+  // Main clips in strict timeline order (1, 2, 3), then visual refs, then music/narration/lyrics/subtitles, then unused in natural filename order
+  assert.deepEqual(all.items.map(x => x.asset.id), ['c1', 'a2', 'c3', 'ref', 'bgm', 'vo', 'lyr', 'vosrt', 'u2', 'a1', 'u10']);
 
   const used = filterAssets(assets, plan, { filter: 'used', lyrics });
-  assert.deepEqual(used.items.map(x => x.asset.id), ['a2', 'vo', 'vosrt', 'lyr', 'ref']);
+  assert.deepEqual(used.items.map(x => x.asset.id), ['c1', 'a2', 'c3', 'ref', 'bgm', 'vo', 'lyr', 'vosrt']);
 
   const unused = filterAssets(assets, plan, { filter: 'unused', lyrics });
-  assert.deepEqual(unused.items.map(x => x.asset.id), ['a1', 'a3']);
+  assert.deepEqual(unused.items.map(x => x.asset.id), ['u2', 'a1', 'u10']);
 });
 
 test('remove_assets：保护在用素材、按需清理历史快照并保持撤销链一致且不删外部原文件', async t => {
