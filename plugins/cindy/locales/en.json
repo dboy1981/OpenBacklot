@@ -34,7 +34,7 @@
       "description": "Submit for review, fetch user decision options (confirm_plan, ask_own_assets, confirm_image, show_choices, submit_for_review), or deliver a claimed task. Summarize concisely in chat and share the workbench link."
     },
     "get_media": {
-      "description": "Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns shot context; scans 外部编辑/), episode (format=toon|json), or asset."
+      "description": "Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns shot context; scans 外部编辑/), episode (format=toon|json), or asset. scope=library (query?: a category id such as bgm/sfx/voice, or a keyword) lists the shared cross-project library read-only: item ids for compose bgm and cutPlan sfx, plus built-in presets."
     },
     "prepare_generation": {
       "description": "Use next for one shot with episode and shot. autoReserve only when authorized. director.prompt sets exact video text."

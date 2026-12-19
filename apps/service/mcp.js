@@ -305,13 +305,13 @@ export const tools = [
   {
     name: 'get_media', useCase: 'getMedia',
     title: 'Read Shot, Episode, and Asset Media State',
-    description: 'Read attached media versions, active generation orders, reference packets, and trace history for a shot, episode, or asset. Read-only; use attach_media to import files and inspect_review_media to extract review frames or audio metrics. Pass scope="shot" with packet=true for a compact worker packet, or with generationId for full order history.',
+    description: 'Read attached media versions, active generation orders, reference packets, and trace history for a shot, episode, or asset. Read-only; use attach_media to import files and inspect_review_media to extract review frames or audio metrics. Pass scope="shot" with packet=true for a compact worker packet, or with generationId for full order history. Pass scope="library" to list the shared cross-project library (item ids usable as compose bgm and cutPlan sfx, plus built-in presets); saving into it stays with the user.',
     annotations: RO,
     inputSchema: read({
       includeDetails: bool('Return full metadata fields instead of compact summaries.'),
-      scope: { type: 'string', enum: ['shot', 'episode', 'asset'], description: 'Target level to query: shot, episode, or asset.' },
+      scope: { type: 'string', enum: ['shot', 'episode', 'asset', 'library'], description: 'Target level to query: shot, episode, or asset; library lists the shared cross-project library.' },
       generationId: str('Specific generation order ID to retrieve full request/trace history.'),
-      query: str('Optional semantic or text query to search logged takes and moments.'),
+      query: str('Optional semantic or text query to search logged takes and moments. With scope="library": a category id (sfx, bgm, voice, reference, style...) or a keyword.'),
       audit: bool('Include missing slots and readiness audit diagnostics.'),
       packet: bool('When scope="shot", return a self-contained compact shot worker packet with accepted references and routes.'),
       assetNames: arr(id, 'Filter specific asset names when scope="asset".'),

@@ -2143,6 +2143,8 @@ async function runCommand(cmd) {
   } catch (error) { ack({ ok: false, message: error.message }); }
 }
 
+const PRESET_ICON = { lut: 'sliders', sticker: 'spark', overlay_fx: 'layers', fx_preset: 'studio', blueprint: 'board' };
+
 async function libraryView(r) {
   let activeCat = S.libCat ?? '';
   let query = S.libQuery ?? '';
@@ -2166,8 +2168,10 @@ async function libraryView(r) {
       if (!searchInput.value && query) search.requestSubmit();
     });
 
+    const countOf = k => k ? data.counts?.[k] : data.total;
     const catButtons = [['', msg('全部')], ...Object.entries(cats)].map(([k, label]) =>
-      h('button', { type: 'button', class: 'small chip', 'aria-pressed': String(activeCat === k), text: label, onclick: () => { activeCat = S.libCat = k; query = S.libQuery = searchInput.value; paint().catch(showError); } }));
+      h('button', { type: 'button', class: 'small chip', 'aria-pressed': String(activeCat === k), onclick: () => { activeCat = S.libCat = k; query = S.libQuery = searchInput.value; paint().catch(showError); } },
+      label, countOf(k) == null ? null : h('span', { class: 'home-count' + (countOf(k) ? '' : ' is-zero'), text: String(countOf(k)) })));
 
     const uploadBtn = h('button', { class: 'primary', text: msg('上传素材'), onclick: async () => {
       const form = await formDialog(msg('上传到全局资源库'), [
@@ -2214,7 +2218,7 @@ async function libraryView(r) {
           await paint();
         } })))) : null;
 
-    const itemsGrid = data.items?.length ? h('div', { class: 'library-grid' }, data.items.map(it => {
+    const itemCards = (data.items ?? []).map(it => {
       const fileUrl = `/api/library/items/${encodeURIComponent(it.id)}/file`;
       const preview = it.kind === 'image' ? h('img', { src: fileUrl, alt: it.name, loading: 'lazy', class: 'result-media' })
         : it.kind === 'video' ? h('video', { src: fileUrl, controls: true, preload: 'metadata', class: 'result-media' })
@@ -2234,17 +2238,48 @@ async function libraryView(r) {
             toast(msg('已从全局库移除'));
             await paint();
           } })) : null);
-    })) : h('div', { class: 'library-empty' }, icon('layers'),
-      h('h2', { text: activeCat || query ? msg('没有匹配的素材') : msg('还没有共享素材') }),
-      activeCat || query ? h('button', { class: 'link', text: msg('清除筛选'), onclick: () => {
-        activeCat = S.libCat = query = S.libQuery = ''; paint().catch(showError);
-      } }) : h('p', { text: msg('上传图片、音频或视频，也可以只读挂载本机或 NAS 文件夹。') }));
+    });
+    // Presets (LUTs, stickers, overlays, effect packs, pacing blueprints) sit in the same grid. Built-ins are read-only.
+    const presetCards = (data.presets ?? []).map(p => {
+      const isBlueprint = p.category === 'blueprint';
+      const detail = isBlueprint ? msg`${p.shots} 镜 · 约 ${p.targetDuration} 秒` : p.description;
+      return h('article', { class: 'library-item' },
+        h('div', { class: 'library-preview library-preset' }, icon(PRESET_ICON[p.category] ?? 'layers')),
+        h('div', { class: 'row between' },
+          h('b', { text: p.name, title: p.name }),
+          h('span', { class: 'badge', text: cats[p.category] ?? p.category })),
+        h('div', { class: 'row filter-bar' },
+          h('span', { class: 'badge', text: p.scope === 'builtin' ? msg('内置') : msg('全局库') }),
+          (p.tags ?? []).slice(0, 3).map(t => h('span', { class: 'badge', text: t }))),
+        detail ? h('p', { class: 'muted small', text: detail }) : null,
+        h('p', { class: 'muted small', text: isBlueprint
+          ? msg('在视频 Studio 的「包装、代码动效与节奏蓝图」里套用，或让 Agent 按它来剪。')
+          : msg('在视频 Studio 的「开放资源库」里应用到时间线。') }),
+        p.scope === 'global' ? h('div', { class: 'row' },
+          h('button', { class: 'small danger ghost', text: msg('移除'), onclick: async () => {
+            if (!await confirmDialog(msg('从全局资源库移除'), p.name, msg('移除'), { danger: true })) return;
+            await api(`/library/presets/${encodeURIComponent(p.category)}/${encodeURIComponent(p.id)}/delete`, { method: 'POST', body: {} });
+            toast(msg('已从全局库移除'));
+            await paint();
+          } })) : null);
+    });
+    const cards = [...itemCards, ...presetCards];
+    const noOwnMedia = !itemCards.length && !activeCat && !query;
+    const itemsGrid = cards.length ? h('div', { class: 'library-grid' }, cards)
+      : h('div', { class: 'library-empty' }, icon('layers'),
+        h('h2', { text: activeCat || query ? msg('没有匹配的素材') : msg('还没有共享素材') }),
+        activeCat || query ? h('button', { class: 'link', text: msg('清除筛选'), onclick: () => {
+          activeCat = S.libCat = query = S.libQuery = ''; paint().catch(showError);
+        } }) : h('p', { text: msg('上传图片、音频或视频，也可以只读挂载本机或 NAS 文件夹。') }));
+    const ownNote = noOwnMedia && cards.length ? h('p', { class: 'library-note',
+      text: msg('这里还没有你自己的素材，下面是随软件自带的内置预设。上传图片、音频或视频，挂载本机或 NAS 文件夹，或在作品里采纳素材后点「收藏到库」，它们就会出现在这里。') }) : null;
 
     root.replaceChildren(...[
       heading(msg('全局资源库'), null, mountBtn, uploadBtn),
       h('div', { class: 'library-tools' },
         h('div', { class: 'library-categories', role: 'group', 'aria-label': msg('素材类别') }, catButtons), search),
       mountsCard,
+      ownNote,
       itemsGrid
     ].filter(Boolean));
   };

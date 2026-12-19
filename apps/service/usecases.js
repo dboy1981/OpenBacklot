@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { openProject, ProjectError, parseSlot, shotSlot, assetSlot, contentTarget, createGlobalLibrary } from '../../packages/project/index.js';
+import { listLibraryPresets, removeLibraryPreset } from './library-catalog.js';
 import { detectMedia } from '../../packages/production/media-format.js';
 import { capabilities, cleanChoice, cleanMcpCapabilities, cleanMcpServer, DEFAULT_FALLBACK, openRouting, resolve, videoFamilyScope } from './routing.js';
 import { ratioStringOf } from '../../packages/project/policies.js';
@@ -221,6 +222,38 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     folderName, freeChild, inside, need, userOnly, now
   });
   const library = createGlobalLibrary(workspace.home, ProjectError);
+  // Read-only library view for agents: ids usable as compose bgm / cutPlan sfx. No absolute paths, capped size.
+  const LIBRARY_AGENT_LIMIT = 80;
+  function libraryForAgent(input) {
+    const project = handle(input.projectId);
+    need(input.query === undefined || (typeof input.query === 'string' && input.query.length <= 120), 'query 须为 120 字以内的文字');
+    // One optional `query`: a category id (sfx, bgm, voice, ...) narrows by category, anything else searches names and tags.
+    const query = (input.query ?? '').trim();
+    const filter = Object.hasOwn(library.categories, query) ? { category: query, q: '' } : { category: null, q: query };
+    const listed = library.list(filter);
+    const usable = listed.items.filter(it => it.available !== false);
+    const presets = listLibraryPresets({ home: workspace.home, ...filter });
+    return {
+      projectId: project.manifest.projectId,
+      library: {
+        categories: listed.categories,
+        total: usable.length,
+        ...(usable.length > LIBRARY_AGENT_LIMIT ? { truncated: true } : {}),
+        items: usable.slice(0, LIBRARY_AGENT_LIMIT).map(it => ({
+          id: it.id, name: it.name, category: it.category, kind: it.kind,
+          ...(it.tags?.length ? { tags: it.tags } : {}),
+          source: it.source, ...(it.mountLabel ? { mount: it.mountLabel } : {})
+        })),
+        presets: presets.map(x => ({ id: x.id, name: x.name, category: x.category, scope: x.scope })),
+        use: {
+          bgm: 'compose_episode bgm=<item id>',
+          sfx: 'cutPlan shots[].sfxCues[].sfx=<item id>; plan_cut 会按分镜 sfx_cues 自动匹配音效名称与标签',
+          presets: 'lut/sticker/overlay_fx/fx_preset 用 cutPlan op=library action=apply；blueprint 用 op=blueprint action=apply',
+          write: '收藏、上传、挂载和导入到作品槽位由用户在工作台完成'
+        }
+      }
+    };
+  }
 
   function deriveTitleFromPrompt(prompt) {
     let clean = String(prompt || '').trim().split(/[\n。！？!?；;]/)[0] || '';
@@ -1723,7 +1756,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         options } };
     },
     getEpisodeMedia: input => media.getEpisodeMedia(input),
-    getMedia: (input, caller) => media.getMedia(input, caller),
+    getMedia: (input, caller) => input?.scope === 'library' ? libraryForAgent(input) : media.getMedia(input, caller),
     storeSuppliedMedia: (input, caller) => media.storeSuppliedMedia(input, caller),
     exportAssetLibrary: input => media.exportAssetLibrary(input),
     getAssetMedia: input => media.getAssetMedia(input),
@@ -2794,7 +2827,22 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     calibrateProject: (input, caller) => kickoff.calibrateProject(input, caller),
     scanKickoffDir: input => kickoff.scanLocalDir(input),
     parseKickoffScript: input => kickoff.parseScriptFile(input),
-    listLibrary: (input = {}) => library.list({ category: input.category || null, q: input.q || '' }),
+    // One scan serves both the visible list and the per-category counts; counts follow the search text
+    // but ignore the selected category, so every tab shows how many entries it would hold.
+    listLibrary(input = {}) {
+      const q = input.q || '';
+      const all = library.list({ category: null, q });
+      const allPresets = listLibraryPresets({ home: workspace.home, category: null, q });
+      const counts = Object.fromEntries(Object.keys(all.categories).map(k => [k, 0]));
+      for (const it of [...all.items, ...allPresets]) if (Object.hasOwn(counts, it.category)) counts[it.category] += 1;
+      const category = Object.hasOwn(all.categories, input.category ?? '') ? input.category : null;
+      const pick = list => category ? list.filter(it => it.category === category) : list;
+      return { ...all, items: pick(all.items), presets: pick(allPresets), counts, total: all.items.length + allPresets.length };
+    },
+    removeLibraryPreset(input, caller) {
+      userOnly(caller, '移除全局资源库预设');
+      return removeLibraryPreset({ home: workspace.home, category: input.category, id: input.id });
+    },
     libraryItemFile(input) {
       const item = library.resolveItem(input.itemId);
       return { path: item.path, mime: item.mime || 'application/octet-stream', size: item.size };

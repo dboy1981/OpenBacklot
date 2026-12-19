@@ -33,6 +33,7 @@ const staticFiles = {
   '/edit-motion-panel.js': ['edit-motion-panel.js', 'text/javascript; charset=utf-8'],
   '/edit-mv-ad.js': ['edit-mv-ad.js', 'text/javascript; charset=utf-8'],
   '/edit-asset-library.js': ['edit-asset-library.js', 'text/javascript; charset=utf-8'],
+  '/library-suggest.js': ['library-suggest.js', 'text/javascript; charset=utf-8'],
   '/engine-setup.js': ['engine-setup.js', 'text/javascript; charset=utf-8'],
   '/edit-script.js': ['edit-script.js', 'text/javascript; charset=utf-8'],
   '/edit-picture.js': ['edit-picture.js', 'text/javascript; charset=utf-8'],
@@ -899,6 +900,7 @@ export async function startService({
       if (parts.length === 4 && parts[1] === 'items' && parts[3] === 'delete' && req.method === 'POST') return call('removeLibraryItem', { itemId: parts[2] });
       if (parts.length === 2 && parts[1] === 'mounts' && req.method === 'POST') return call('addLibraryMount', body);
       if (parts.length === 4 && parts[1] === 'mounts' && parts[3] === 'delete' && req.method === 'POST') return call('removeLibraryMount', { mountId: parts[2] });
+      if (parts.length === 5 && parts[1] === 'presets' && parts[4] === 'delete' && req.method === 'POST') return call('removeLibraryPreset', { category: parts[2], id: parts[3] });
     }
     if (parts[0] === 'templates') {
       if (parts.length === 2 && parts[1] === 'from-project' && req.method === 'POST') return call('saveProjectAsTemplate', body);
