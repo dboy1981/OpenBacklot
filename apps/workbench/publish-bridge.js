@@ -46,6 +46,7 @@ const STATE_LABELS = {
   uploading: ['正在从本机流式注入视频/封面…', 'info'],
   filled: ['已填写部分字段，等待继续', 'info'],
   ready_for_review: ['表单已填好，请核对后亲手发布', 'ok'],
+  paused: ['已暂停', 'warn'],
   published: ['已发布并回填台账', 'ok'],
   error: ['需要人工协助', 'warn']
 };

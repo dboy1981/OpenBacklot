@@ -204,7 +204,12 @@ async function startBridgeJob({ serviceUrl: rawServiceUrl, ticket, openTab = tru
     formGuide: meta.formGuide || null,
     expiresAt: meta.expiresAt || (Date.now() + 15 * 60_000),
     videoInjected: false,
+    autoVideoAttempted: false,
+    autoFormFilled: false,
     coverInjected: false,
+    paused: false,
+    lastInjectedUrl: null,
+    lastInjectedAt: 0,
     status: 'claimed',
     statusNote: `已打开 ${meta.platformName} 创作者后台，等待页面就绪…`,
     filledFields: [],
@@ -225,7 +230,8 @@ async function startBridgeJob({ serviceUrl: rawServiceUrl, ticket, openTab = tru
   return job;
 }
 
-// Re-inject into tracked creator tab across login redirects and upload -> form SPA navigations.
+// Re-inject into tracked creator tab ONLY when navigating after login or upload -> form transition.
+// Never re-trigger if paused, uploading, already finished, errored, or duplicate-firing on the same URL.
 chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
   if (changeInfo.status !== 'complete') return;
   if (!tab?.url || !isAllowedCreatorUrl(tab.url)) return;
@@ -237,6 +243,18 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     await saveJobs(jobs);
     return;
   }
+  if (job.paused || ['paused', 'uploading', 'ready_for_review', 'published', 'error'].includes(job.status)) {
+    return;
+  }
+  if (job.autoFormFilled) return;
+  const now = Date.now();
+  if (job.lastInjectedUrl === tab.url && (now - (job.lastInjectedAt || 0)) < 6000) {
+    return;
+  }
+  job.lastInjectedUrl = tab.url;
+  job.lastInjectedAt = now;
+  jobs[String(tabId)] = job;
+  await saveJobs(jobs);
   await injectAndRun(tabId, job);
 });
 
@@ -249,27 +267,38 @@ chrome.tabs.onRemoved.addListener(async tabId => {
 });
 
 // Stream large pack video/cover files in 4 MiB Range chunks over a dedicated Port to stay far below MV3's 64 MiB message cap.
+// Aborts immediately if the content script pauses, stops, or disconnects the port.
 chrome.runtime.onConnect.addListener(port => {
   if (port.name !== 'ob-file-stream') return;
+  let disconnected = false;
+  let activeAbort = null;
+  port.onDisconnect.addListener(() => {
+    disconnected = true;
+    try { activeAbort?.abort(); } catch {}
+  });
   port.onMessage.addListener(async msg => {
-    if (msg?.type !== 'FETCH_FILE') return;
+    if (msg?.type !== 'FETCH_FILE' || disconnected) return;
     const { requestId, ticket, serviceUrl: rawServiceUrl, kind } = msg;
     if (!['video', 'cover', 'subtitle'].includes(kind)) {
       port.postMessage({ type: 'ERROR', requestId, message: '不支持的文件类型' });
       return;
     }
+    const controller = new AbortController();
+    activeAbort = controller;
     try {
       const serviceUrl = normalizeLoopbackServiceUrl(rawServiceUrl);
       const fileUrl = `${serviceUrl}/api/publish-bridge/${encodeURIComponent(ticket)}/file/${encodeURIComponent(kind)}`;
-      const meta = await fetchJson(`${serviceUrl}/api/publish-bridge/${encodeURIComponent(ticket)}/meta`);
+      const meta = await fetchJson(`${serviceUrl}/api/publish-bridge/${encodeURIComponent(ticket)}/meta`, { signal: controller.signal });
+      if (disconnected) return;
       const total = kind === 'video' ? Number(meta.videoSize) : (kind === 'cover' ? Number(meta.coverSize) : 0);
       const filename = kind === 'video' ? meta.videoFilename : (kind === 'cover' ? meta.coverFilename : meta.subtitleFilename);
 
       if (!total || total <= CHUNK_BYTES) {
-        const res = await fetch(fileUrl, { cache: 'no-store', headers: EXT_HEADER });
+        const res = await fetch(fileUrl, { cache: 'no-store', headers: EXT_HEADER, signal: controller.signal });
         if (!res.ok) throw new Error(`读取本机文件失败（HTTP ${res.status}）`);
         const mime = res.headers.get('content-type') || (kind === 'video' ? 'video/mp4' : 'image/jpeg');
         const buf = new Uint8Array(await res.arrayBuffer());
+        if (disconnected) return;
         port.postMessage({ type: 'CHUNK', requestId, offset: 0, loaded: buf.byteLength, total: buf.byteLength, base64: uint8ToBase64(buf) });
         port.postMessage({ type: 'DONE', requestId, filename: filename || (kind === 'video' ? 'video.mp4' : 'cover.jpg'), mime, total: buf.byteLength });
         return;
@@ -278,23 +307,31 @@ chrome.runtime.onConnect.addListener(port => {
       let offset = 0;
       let mime = kind === 'video' ? 'video/mp4' : 'image/jpeg';
       while (offset < total) {
+        if (disconnected || controller.signal.aborted) return;
         const end = Math.min(total - 1, offset + CHUNK_BYTES - 1);
         const res = await fetch(fileUrl, {
           cache: 'no-store',
-          headers: { ...EXT_HEADER, Range: `bytes=${offset}-${end}` }
+          headers: { ...EXT_HEADER, Range: `bytes=${offset}-${end}` },
+          signal: controller.signal
         });
         if (!res.ok && res.status !== 206) throw new Error(`分块读取失败（HTTP ${res.status}）`);
         if (offset === 0) mime = res.headers.get('content-type') || mime;
         const buf = new Uint8Array(await res.arrayBuffer());
+        if (disconnected || controller.signal.aborted) return;
         if (!buf.byteLength) break;
         offset += buf.byteLength;
         port.postMessage({ type: 'CHUNK', requestId, offset: offset - buf.byteLength, loaded: offset, total, base64: uint8ToBase64(buf) });
       }
-      port.postMessage({ type: 'DONE', requestId, filename: filename || 'video.mp4', mime, total });
+      if (!disconnected && !controller.signal.aborted) {
+        port.postMessage({ type: 'DONE', requestId, filename: filename || 'video.mp4', mime, total });
+      }
     } catch (err) {
+      if (disconnected || err?.name === 'AbortError') return;
       try {
         port.postMessage({ type: 'ERROR', requestId, message: err?.message || '读取发行包文件失败' });
       } catch {}
+    } finally {
+      if (activeAbort === controller) activeAbort = null;
     }
   });
 });
@@ -320,7 +357,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const job = jobs[String(tabId)];
       if (!job) return { ok: false };
       if (msg.videoInjected != null) job.videoInjected = Boolean(msg.videoInjected);
+      if (msg.autoVideoAttempted != null) job.autoVideoAttempted = Boolean(msg.autoVideoAttempted);
+      if (msg.autoFormFilled != null) job.autoFormFilled = Boolean(msg.autoFormFilled);
       if (msg.coverInjected != null) job.coverInjected = Boolean(msg.coverInjected);
+      if (msg.paused != null) job.paused = Boolean(msg.paused);
       if (msg.status) job.status = msg.status;
       if (msg.statusNote !== undefined) job.statusNote = msg.statusNote;
       if (Array.isArray(msg.filledFields)) job.filledFields = msg.filledFields;
@@ -334,6 +374,41 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         missingFields: job.missingFields
       });
       return { ok: true, job };
+    }
+
+    if (msg.type === 'OB_SET_PAUSED') {
+      const tabId = sender?.tab?.id ?? msg.tabId;
+      if (tabId == null) return { ok: false };
+      const jobs = await loadJobs();
+      const job = jobs[String(tabId)];
+      if (!job) return { ok: false };
+      job.paused = Boolean(msg.paused);
+      job.status = job.paused ? 'paused' : (job.autoFormFilled ? 'ready_for_review' : 'claimed');
+      job.statusNote = job.paused ? '用户已暂停自动注入与填表' : '已恢复，可点击「自动填表」或「注入视频」继续';
+      jobs[String(tabId)] = job;
+      await saveJobs(jobs);
+      await reportStatusToService(job, { status: job.status, statusNote: job.statusNote });
+      if (sender?.tab?.id == null) {
+        chrome.tabs.sendMessage(Number(tabId), { type: 'OB_CONTROL', action: job.paused ? 'pause' : 'resume' }).catch(() => {});
+      }
+      return { ok: true, job };
+    }
+
+    if (msg.type === 'OB_CLEAR_JOB') {
+      const tabId = sender?.tab?.id ?? msg.tabId;
+      const jobs = await loadJobs();
+      const job = tabId != null ? jobs[String(tabId)] : null;
+      if (tabId != null && jobs[String(tabId)]) {
+        delete jobs[String(tabId)];
+        await saveJobs(jobs);
+      }
+      if (job && sender?.tab?.id == null && tabId != null) {
+        chrome.tabs.sendMessage(Number(tabId), { type: 'OB_CONTROL', action: 'stop' }).catch(() => {});
+      }
+      if (job) {
+        await reportStatusToService(job, { status: 'paused', statusNote: '用户已停止当前页面的自动填表任务' });
+      }
+      return { ok: true };
     }
 
     if (msg.type === 'OB_LIST_PENDING') {
@@ -361,13 +436,6 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         })
       });
       return { ok: true, ...res };
-    }
-
-    if (msg.type === 'OB_CLEAR_JOB') {
-      const jobs = await loadJobs();
-      if (msg.tabId != null) delete jobs[String(msg.tabId)];
-      await saveJobs(jobs);
-      return { ok: true };
     }
 
     return { ok: false, error: '未知消息类型' };

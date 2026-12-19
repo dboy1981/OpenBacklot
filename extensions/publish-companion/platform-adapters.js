@@ -447,10 +447,20 @@
       id: 'x',
       uploadUrl: 'https://x.com/compose/post',
       isHomeRedirect: () => false,
-      videoInputSelectors: ['input[data-testid="fileInput"]', 'input[type="file"][accept*="video"]', 'input[type="file"]'],
+      videoInputSelectors: [
+        '[role="dialog"] input[data-testid="fileInput"]',
+        'input[data-testid="fileInput"]',
+        'input[type="file"][accept*="video"]',
+        'input[type="file"]'
+      ],
       dropZoneSelectors: [],
       titleSelectors: [],
-      bodySelectors: ['[data-testid="tweetTextarea_0"][contenteditable="true"]', '[role="textbox"][contenteditable="true"]'],
+      bodySelectors: [
+        '[role="dialog"] [data-testid="tweetTextarea_0"][contenteditable="true"]',
+        '[data-testid="tweetTextarea_0"][contenteditable="true"]',
+        '[role="dialog"] [role="textbox"][contenteditable="true"]',
+        '[role="textbox"][contenteditable="true"]'
+      ],
       coverInputSelectors: [],
       aiDisclosureCues: ['Made with AI', 'AI'],
       tagMode: 'inline_text',

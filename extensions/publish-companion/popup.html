@@ -25,6 +25,18 @@
     </div>
   </section>
 
+  <section class="panel hidden" id="active-panel">
+    <div class="row between">
+      <span class="label">当前标签页运行中的任务</span>
+      <span class="badge" id="active-status">运行中</span>
+    </div>
+    <div class="muted small" id="active-target"></div>
+    <div class="row" style="margin-top:6px">
+      <button type="button" id="btn-active-pause">暂停</button>
+      <button type="button" id="btn-active-stop">停止任务</button>
+    </div>
+  </section>
+
   <section class="panel">
     <div class="row between">
       <span class="label">本机待发任务</span>
