@@ -129,7 +129,7 @@ export function allowedRoots(project) {
 // A failure reason claiming that nothing was ordered.
 const NOT_ORDERED_CLAIM = /未(调用|下单|提交|产生|执行)|没有(下单|提交|调用)|尚未(下单|提交)|not (submitted|ordered|invoked)|no (job|order)/i;
 
-export function createMedia({ handle, resolveFor, content, homeDir = null, now = () => Date.now(), staleReserveMs = 10 * 60_000, guardReserve = null, comicStatus = null, matchingPreferences = () => [], hooks = {}, runtimeContext = null, perception = null, videoScopeFor = null }) {
+export function createMedia({ handle, resolveFor, content, homeDir = null, now = () => Date.now(), staleReserveMs = 10 * 60_000, guardReserve = null, comicStatus = null, matchingPreferences = () => [], hooks = {}, runtimeContext = null, perception = null, videoScopeFor = null, workspaceModelOutcomes = () => [] }) {
   const pilotTrim = createPilotTrimmer();
   const prepareVideo = createDirectorCache(now);
   const storyboard = (project, episode, planId) => readStoryboard(project, episode, planId, { content });
@@ -1462,7 +1462,11 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
       const boardOf = n => storyboard(project, n);
       const useExperience = wantsModelAdvice && project.suggestions?.enabled?.() !== false;
       let outcomeStats = [];
-      if (useExperience) { try { outcomeStats = matrixStats(modelOutcomes(project, boardOf)); } catch {} }
+      let workspaceOutcomeStats = [];
+      if (useExperience) {
+        try { outcomeStats = matrixStats(modelOutcomes(project, boardOf)); } catch {}
+        try { workspaceOutcomeStats = workspaceModelOutcomes(project.manifest.projectId) ?? []; } catch {}
+      }
       let failureStrategy = input.includeDetails === true && target.use === 'video' && target.shot && failed.total >= 2
         ? recommendFailureStrategy({
             shot: target.shot,
@@ -1470,6 +1474,7 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
             reviews: slotReviews,
             ...adviceScope,
             outcomeStats,
+            workspaceOutcomeStats,
             policy: previzPolicy,
             hasUsablePartial: slotVersions.some(v => Array.isArray(v.usableRanges) && v.usableRanges.length > 0)
           })
@@ -1516,7 +1521,8 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
           modelMatrixAdvice = recommendModelRoute({
             shot: target.shot,
             ...adviceScope,
-            outcomeStats
+            outcomeStats,
+            workspaceOutcomeStats
           });
         } catch {}
       }

@@ -52,18 +52,24 @@ export function applyChromaKeyRgba(data, { color = 'green', similarity = 0.14, b
   }
 }
 
-export function assetUsageSummary(plan, assetId) {
+export function assetUsageSummary(plan, assetId, lyrics = null) {
   const clips = plan?.clips ?? [];
   const mainIdx = [];
   const bgIdx = [];
   const pipIdx = [];
   const ovIdx = [];
+  const matchIdx = [];
   clips.forEach((c, i) => {
     const n = i + 1;
     if (c.id === assetId) mainIdx.push(n);
     if (c.fx?.key?.background === assetId) bgIdx.push(n);
+    if (c.fx?.match === assetId) matchIdx.push(n);
     if (c.picture === assetId) pipIdx.push(n);
-    if (Array.isArray(c.visualOverrides) && c.visualOverrides.some(o => o?.id === assetId)) ovIdx.push(n);
+    if (Array.isArray(c.visualOverrides)) {
+      if (c.visualOverrides.some(o => o?.id === assetId)) ovIdx.push(n);
+      if (c.visualOverrides.some(o => o?.fx?.key?.background === assetId) && !bgIdx.includes(n)) bgIdx.push(n);
+      if (c.visualOverrides.some(o => o?.fx?.match === assetId) && !matchIdx.includes(n)) matchIdx.push(n);
+    }
   });
   const layerCount = (plan?.layers ?? []).filter(l => l.assetId === assetId).length;
   const badges = [];
@@ -77,10 +83,114 @@ export function assetUsageSummary(plan, assetId) {
   fmtList('抠像背景', bgIdx);
   fmtList('画中画', pipIdx);
   fmtList('换画', ovIdx);
+  fmtList('配色参考', matchIdx);
   if (layerCount) badges.push(layerCount === 1 ? '叠层' : `叠层 ×${layerCount}`);
   if (plan?.music === assetId) badges.push('配乐中');
   if (plan?.subtitle === assetId) badges.push('字幕轨');
+  if (plan?.narration?.assetId === assetId) badges.push('旁白轨');
+  if (plan?.narration?.subtitleId === assetId) badges.push('旁白字幕');
+  if (Array.isArray(lyrics) && lyrics.some(t => t?.audio === assetId)) badges.push('歌词音轨');
   return { used: badges.length > 0, badges };
+}
+
+export function annotateDuplicateAssets(assets = []) {
+  const totals = new Map();
+  for (const a of assets) {
+    const key = String(a?.name ?? '').trim();
+    if (!key) continue;
+    totals.set(key, (totals.get(key) ?? 0) + 1);
+  }
+  const seen = new Map();
+  const map = new Map();
+  for (const a of assets) {
+    const key = String(a?.name ?? '').trim();
+    const total = key ? (totals.get(key) ?? 1) : 1;
+    if (total > 1) {
+      const idx = (seen.get(key) ?? 0) + 1;
+      seen.set(key, idx);
+      map.set(a.id, {
+        versionIndex: idx,
+        versionTotal: total,
+        versionTag: `v${idx}`,
+        isDuplicateName: true,
+        isLatestVersion: idx === total
+      });
+    } else {
+      map.set(a.id, {
+        versionIndex: null,
+        versionTotal: 1,
+        versionTag: '',
+        isDuplicateName: false,
+        isLatestVersion: true
+      });
+    }
+  }
+  return map;
+}
+
+const compareNaturalName = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+function assetSortKey(asset, plan, lyrics, importIndex) {
+  const clips = plan?.clips ?? [];
+  const mainPos = clips.findIndex(c => c?.id === asset.id);
+  if (mainPos >= 0) return [0, mainPos, '', importIndex];
+
+  let visualClipPos = Infinity;
+  for (let i = 0; i < clips.length; i++) {
+    const c = clips[i];
+    if (
+      c?.fx?.key?.background === asset.id ||
+      c?.picture === asset.id ||
+      c?.fx?.match === asset.id ||
+      (Array.isArray(c?.visualOverrides) && c.visualOverrides.some(o =>
+        o?.id === asset.id || o?.fx?.key?.background === asset.id || o?.fx?.match === asset.id
+      ))
+    ) {
+      visualClipPos = i;
+      break;
+    }
+  }
+  if (visualClipPos < Infinity) return [1, visualClipPos, asset.name ?? '', importIndex];
+
+  const layerStarts = (plan?.layers ?? []).filter(l => l?.assetId === asset.id).map(l => Number(l.start) || 0);
+  if (layerStarts.length) return [1, 10000 + Math.min(...layerStarts), asset.name ?? '', importIndex];
+
+  if (plan?.music === asset.id) return [2, 0, asset.name ?? '', importIndex];
+  if (plan?.narration?.assetId === asset.id) return [2, 1, asset.name ?? '', importIndex];
+  if (Array.isArray(lyrics) && lyrics.some(t => t?.audio === asset.id)) return [2, 2, asset.name ?? '', importIndex];
+  if (plan?.subtitle === asset.id) return [2, 3, asset.name ?? '', importIndex];
+  if (plan?.narration?.subtitleId === asset.id) return [2, 4, asset.name ?? '', importIndex];
+
+  return [3, 0, asset.name ?? '', importIndex];
+}
+
+export function filterAssets(assets = [], plan, { filter = 'all', lyrics = null } = {}) {
+  const dupMap = annotateDuplicateAssets(assets);
+  const all = assets.map((asset, importIndex) => ({
+    asset,
+    usage: assetUsageSummary(plan, asset.id, lyrics),
+    dup: dupMap.get(asset.id),
+    _sort: assetSortKey(asset, plan, lyrics, importIndex)
+  }));
+  all.sort((a, b) => {
+    const ka = a._sort, kb = b._sort;
+    if (ka[0] !== kb[0]) return ka[0] - kb[0];
+    if (ka[1] !== kb[1]) return ka[1] - kb[1];
+    const cmp = compareNaturalName(ka[2], kb[2]);
+    if (cmp !== 0) return cmp;
+    return ka[3] - kb[3];
+  });
+  let used = 0;
+  for (const item of all) if (item.usage.used) used++;
+  const unused = all.length - used;
+  const picked = filter === 'used'
+    ? all.filter(item => item.usage.used)
+    : filter === 'unused'
+      ? all.filter(item => !item.usage.used)
+      : all;
+  const items = picked.map(({ asset, usage, dup }) => ({ asset, usage, dup }));
+  return { items, counts: { all: all.length, used, unused }, dupMap };
 }
 
 export function assetAddActions({ asset, plan, layout, active = 0 }) {
@@ -315,7 +425,7 @@ export function collectStageLayers({ plan, assets = [], row = null, time = 0, cu
     });
   }
 
-  const activeMotions = (plan?.motionOverlays ?? []).filter(m => time >= m.start && time <= m.end);
+  const activeMotions = (plan?.motionOverlays ?? []).filter(m => time >= m.start && time < m.end);
   for (const m of activeMotions) {
     const title = m.spec?.title || m.spec?.template || '透明动效层';
     layers.push({
@@ -358,7 +468,7 @@ export function collectStageLayers({ plan, assets = [], row = null, time = 0, cu
   }
 
   if (plan?.subtitle && plan.burnCaptions !== false && Array.isArray(cues) && cues.length) {
-    const cue = cues.find(q => time >= q.start && time <= q.end) ?? null;
+    const cue = cues.find(q => time >= q.start && time < q.end) ?? null;
     if (cue) {
       const pos = plan.captionStyle?.position ?? 'bottom';
       layers.push({
@@ -386,6 +496,7 @@ export function hitTestStageLayer(layers, nx, ny, { includeBase = true } = {}) {
   for (let i = layers.length - 1; i >= 0; i--) {
     const l = layers[i];
     if (l.hidden) continue;
+    if (l.kind === 'motion' && l.visibleAt && !l.visibleAt(nx,ny)) continue;
     if (!includeBase && (l.kind === 'clip' || l.kind === 'webMotion')) continue;
     const b = l.box;
     if (nx >= b.x && nx <= b.x + b.w && ny >= b.y && ny <= b.y + b.h) {

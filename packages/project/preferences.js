@@ -31,7 +31,7 @@ export function preferenceStore(db, ProjectError, schema = 'main') {
       const next = input.expectedVersion + 1;
       let source = null;
       if (input.source != null) {
-        if (!['revision','media','note','suggestion'].includes(input.source.kind) || typeof input.source.id !== 'string' || !/^[\w-]{1,80}$/.test(input.source.id)) invalid('反馈来源无效');
+        if (!['revision','media','note','suggestion','publish'].includes(input.source.kind) || typeof input.source.id !== 'string' || !/^[\w-]{1,80}$/.test(input.source.id)) invalid('反馈来源无效');
         source = JSON.stringify({ kind: input.source.kind, id: input.source.id });
       }
       if (next === 1) db.prepare(`INSERT INTO ${table} VALUES(?,1,?,?,?) ON CONFLICT(id) DO NOTHING`).run(input.id, value, actor, source);

@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { cleanupTempDir, findChrome, pageSession } from './headless-page.js';
+import { findChrome, pagePool, removeDirWithRetry } from './headless-page.js';
 import { formatFor } from './compose.js';
 import { locate, run, MediaError } from './tools.js';
 import {
@@ -67,7 +67,7 @@ function drawGlyphText(buf, w, h, text, cx, cy, scale, color, alpha = 1) {
   });
 }
 
-async function renderBuiltinFrames({ spec, format, duration, output, signal, step }) {
+async function renderBuiltinFrames({ spec, format, duration, output, signal, step, frameAt }) {
   const w = format.width;
   const h = format.height;
   const fps = format.fps || 24;
@@ -94,28 +94,30 @@ async function renderBuiltinFrames({ spec, format, duration, output, signal, ste
   }
 
   fs.mkdirSync(path.dirname(output), { recursive: true });
-  const part = output + '.part.mp4';
+  const still = frameAt != null;
+  const part = output + (still ? '.part.png' : '.part.mp4');
   fs.rmSync(part, { force: true });
 
   const frameBytes = w * h * 4;
   const encoder = spawn(locate().ffmpeg, [
     '-nostdin', '-y', '-v', 'error',
     '-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', `${w}x${h}`, '-r', String(fps), '-i', 'pipe:0',
+    ...(still ? ['-frames:v', '1', '-update', '1', part] : [
     '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=44100:cl=stereo',
     '-map', '0:v', '-map', '1:a',
     '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(format.crf ?? 22), '-pix_fmt', 'yuv420p',
     '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
-    '-movflags', '+faststart', part
+    '-movflags', '+faststart', part])
   ], { signal, stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   encoder.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-900); });
   const done = once(encoder, 'close');
 
   function* streamFrames() {
-    for (let f = 0; f < totalFrames; f++) {
+    for (let f = 0; f < (still ? 1 : totalFrames); f++) {
       signal?.throwIfAborted();
-      const tSec = f / fps;
-      const progress = f / Math.max(1, totalFrames - 1);
+      const tSec = still ? frameAt : f / fps;
+      const progress = Math.min(1, (still ? frameAt * fps : f) / Math.max(1, totalFrames - 1));
       const fadeIn = Math.min(1, tSec / 0.5);
       const fadeOut = Math.min(1, (duration - tSec) / 0.5);
       const vis = Math.max(0, Math.min(fadeIn, fadeOut));
@@ -182,16 +184,16 @@ async function renderBuiltinFrames({ spec, format, duration, output, signal, ste
     fs.rmSync(part, { force: true });
     throw e instanceof MediaError ? e : new MediaError('FFMPEG_FAILED', stderr || e.message, { step });
   }
-  fs.renameSync(part, output);
+  try { fs.renameSync(part, output); } finally { fs.rmSync(part, { force: true }); }
   return { engine: 'builtin', duration, width: w, height: h, fps, transparent: false, blockedRequests: [] };
 }
 
-async function buildCheckSheet(samples, sheetPath, { signal, step }) {
+async function buildCheckSheet(samples, sheetPath, { signal, step, ext = 'png' }) {
   if (!sheetPath || !samples.length) return null;
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-wm-sheet-'));
   try {
     const files = samples.map((buf, i) => {
-      const f = path.join(tmp, `s${i}.png`);
+      const f = path.join(tmp, `s${i}.${ext}`);
       fs.writeFileSync(f, buf);
       return f;
     });
@@ -215,6 +217,34 @@ async function buildCheckSheet(samples, sheetPath, { signal, step }) {
   }
 }
 
+function resolveMotionBlur(raw) {
+  if (!raw) return null;
+  if (raw === true) return { samples: 3, shutterAngle: 180 };
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new MediaError('INPUT_INVALID', 'motionBlur 须为布尔值或 { samples, shutterAngle } 对象');
+  }
+  const samples = Math.max(1, Math.min(4, Math.round(Number(raw.samples ?? 3))));
+  if (samples <= 1) return null;
+  const shutterAngle = Math.max(30, Math.min(360, Number(raw.shutterAngle ?? 180) || 180));
+  return { samples, shutterAngle };
+}
+
+function resolveConcurrency({ still, template, html, renderFrames, requested }) {
+  if (still || renderFrames <= 1) return 1;
+  const envVal = process.env.OPENBACKLOT_WEB_MOTION_CONCURRENCY;
+  const explicit = requested != null ? Number(requested) : (envVal != null && envVal !== '' ? Number(envVal) : null);
+  let target;
+  if (explicit != null && Number.isFinite(explicit)) {
+    target = Math.max(1, Math.min(4, Math.round(explicit)));
+  } else if (template === 'custom_html') {
+    const isPure = /\b__obPure\s*=\s*true\b/.test(String(html || ''));
+    target = isPure ? Math.min(4, Math.max(1, Math.floor((os.cpus()?.length || 2) / 2))) : 1;
+  } else {
+    target = Math.min(4, Math.max(1, Math.floor((os.cpus()?.length || 2) / 2)));
+  }
+  return Math.max(1, Math.min(target, Math.ceil(renderFrames / 6)));
+}
+
 function buildSampleIndices(totalFrames, count = 5) {
   const n = Math.min(totalFrames, Math.max(1, Math.min(8, Math.round(Number(count) || 5))));
   if (n === 1) return new Set([Math.floor(totalFrames / 2)]);
@@ -236,12 +266,20 @@ function buildSampleIndices(totalFrames, count = 5) {
 }
 
 async function renderViaChromeFrames({
-  chromePath, html, format, duration, output, transparent = false,
-  assets = {}, template = 'title_card', previewSheet = null, previewFrames = 5, signal, step, onProgress
+  chromePath, html, format, duration, output, transparent = false, frameAt, startSeconds,
+  assets = {}, audio = null, template = 'title_card', previewSheet = null, previewFrames = 5,
+  concurrency: requestedConcurrency = null, motionBlur = null, signal, step, onProgress
 }) {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-web-motion-'));
+  const still = frameAt != null;
   const fps = format.fps || 24;
   const totalFrames = Math.max(1, Math.round(duration * fps));
+  const blur = still ? null : resolveMotionBlur(motionBlur);
+  const subSamples = blur ? blur.samples : 1;
+  const renderFrames = still ? 1 : totalFrames * subSamples;
+  const concurrency = resolveConcurrency({ still, template, html, renderFrames, requested: requestedConcurrency });
+  const captureFormat = !transparent && !still ? 'jpeg' : 'png';
+  const captureOpts = captureFormat === 'jpeg' ? { format: 'jpeg', quality: 95 } : { format: 'png' };
+
   const ext = path.extname(output).toLowerCase();
   const isMov = ext === '.mov';
   const isWebm = ext === '.webm';
@@ -249,14 +287,33 @@ async function renderViaChromeFrames({
   fs.mkdirSync(path.dirname(output), { recursive: true });
   fs.rmSync(part, { force: true });
 
-  const sampleIndices = buildSampleIndices(totalFrames, previewFrames);
-  const samples = [];
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-web-motion-'));
+  const sampleLogical = still ? new Set([0]) : buildSampleIndices(totalFrames, previewFrames);
+  const sampleMap = new Map();
   const overflowFrames = [];
   let hasMotionDriver = true;
 
-  let session;
+  const frameTiming = idx => {
+    if (still) {
+      const localTime = frameAt;
+      return { logicalFrame: 0, isSample: true, localTime, t: startSeconds + localTime };
+    }
+    const logicalFrame = Math.floor(idx / subSamples);
+    const subIdx = idx % subSamples;
+    let localTime = logicalFrame / fps;
+    if (blur && subSamples > 1) {
+      const shutterSec = (blur.shutterAngle / 360) / fps;
+      const offset = ((subIdx / (subSamples - 1)) - 0.5) * shutterSec;
+      localTime = Math.max(0, Math.min(duration, localTime + offset));
+    }
+    const isSample = subIdx === Math.floor(subSamples / 2) && sampleLogical.has(logicalFrame);
+    return { logicalFrame, isSample, localTime, t: startSeconds + localTime };
+  };
+
+  let pool;
   try {
-    session = await pageSession(tmpDir, {
+    pool = await pagePool(tmpDir, {
+      concurrency,
       width: format.width,
       height: format.height,
       transparent,
@@ -264,106 +321,204 @@ async function renderViaChromeFrames({
       chrome: chromePath
     });
     const wrapped = wrapMotionDocument(html, {
-      meta: { duration, fps, width: format.width, height: format.height, template },
+      meta: { duration, fps, width: format.width, height: format.height, template, startSeconds, localTime: 0 },
       assets,
+      audio,
       transparent
     });
-    await session.setHtml(wrapped);
-    const hasKeyFn = Boolean(await session.evaluate('typeof window.__obFrameKey === "function"'));
+    await Promise.all(pool.pages.map(p => p.setHtml(wrapped)));
+    const primaryPage = pool.pages[0];
+    const hasKeyFn = Boolean(await primaryPage.evaluate('typeof window.__obFrameKey === "function"'));
     if (template === 'custom_html') {
-      hasMotionDriver = Boolean(await session.evaluate(
+      hasMotionDriver = Boolean(await primaryPage.evaluate(
         'typeof window.__obRender === "function" || (typeof document.getAnimations === "function" && document.getAnimations({ subtree: true }).length > 0)'
       ));
     }
 
-    const ffArgs = ['-nostdin', '-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', 'pipe:0'];
-    if (transparent) {
-      if (isWebm) {
-        ffArgs.push('-map', '0:v', '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '26', '-auto-alt-ref', '0', part);
-      } else if (isMov) {
-        ffArgs.push('-map', '0:v', '-c:v', 'qtrle', '-pix_fmt', 'argb', part);
-      } else {
-        ffArgs.push('-map', '0:v', '-c:v', 'png', '-pix_fmt', 'rgba', part);
+    const renderOneFrame = async (page, idx, keyCache) => {
+      signal?.throwIfAborted();
+      const { logicalFrame, isSample, localTime, t } = frameTiming(idx);
+      let key = null;
+      if (!still && hasKeyFn) {
+        key = await page.evaluate(`String(window.__obFrameKey(${t}))`);
+        if (keyCache.has(key)) {
+          const cached = keyCache.get(key);
+          if (isSample) sampleMap.set(logicalFrame, cached);
+          return cached;
+        }
       }
-    } else {
-      ffArgs.push(
-        '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=44100:cl=stereo',
-        '-map', '0:v', '-map', '1:a',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(format.crf ?? 20), '-pix_fmt', 'yuv420p',
-        '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
-        '-movflags', '+faststart', part
-      );
-    }
-
-    const encoder = spawn(locate().ffmpeg, ffArgs, { signal, stdio: ['pipe', 'ignore', 'pipe'] });
-    let stderr = '';
-    encoder.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-900); });
-    const done = once(encoder, 'close');
+      try {
+        await page.evaluate(`window.__obStep(${t}, ${localTime})`, { awaitPromise: true });
+      } catch (error) {
+        throw new MediaError('MOTION_SCRIPT_FAILED', `动效脚本在 ${t.toFixed(3)} 秒执行失败：${error.message.slice(0, 400)}`, { step, time: t });
+      }
+      const buf = await page.screenshot(captureOpts);
+      if (key !== null) {
+        if (keyCache.size >= 16) keyCache.delete(keyCache.keys().next().value);
+        keyCache.set(key, buf);
+      }
+      if (isSample) {
+        sampleMap.set(logicalFrame, buf);
+        if (template === 'custom_html') {
+          try {
+            const ov = await page.evaluate(
+              '(()=>{const e=document.documentElement;const b=document.body;const sw=Math.max(e?e.scrollWidth:0,b?b.scrollWidth:0);const sh=Math.max(e?e.scrollHeight:0,b?b.scrollHeight:0);return {x:sw>window.innerWidth+2,y:sh>window.innerHeight+2,sw,sh};})()'
+            );
+            if (ov && (ov.x || ov.y)) {
+              overflowFrames.push({ frame: logicalFrame, t: Math.round(t * 100) / 100, overflowX: ov.x, overflowY: ov.y });
+            }
+          } catch {}
+        }
+      }
+      return buf;
+    };
 
     async function* frames() {
-      let prevKey = null;
-      let prevBuf = null;
-      for (let f = 0; f < totalFrames; f++) {
-        signal?.throwIfAborted();
-        const t = f / fps;
-        if (f % fps === 0 && onProgress) onProgress(Math.floor(t), Math.ceil(duration));
-        let key = null;
-        if (hasKeyFn) {
-          key = await session.evaluate(`String(window.__obFrameKey(${t}))`);
+      const keyCache = new Map();
+      if (pool.pages.length === 1) {
+        const page = pool.pages[0];
+        for (let idx = 0; idx < renderFrames; idx++) {
+          const { logicalFrame, localTime } = frameTiming(idx);
+          if (idx % (fps * subSamples) === 0 && onProgress) onProgress(Math.floor(localTime), Math.ceil(duration));
+          yield await renderOneFrame(page, idx, keyCache);
+          void logicalFrame;
         }
-        if (key !== null && key === prevKey && prevBuf) {
-          if (sampleIndices.has(f)) samples.push(prevBuf);
-          yield prevBuf;
-          continue;
+        return;
+      }
+
+      // Bounded parallel render pool with strict in-order frame emission.
+      const maxInFlight = pool.pages.length * 2;
+      const ready = new Map();
+      let nextDispatch = 0;
+      let nextEmit = 0;
+      let firstError = null;
+      let notify = null;
+      const wake = () => {
+        if (notify) {
+          const fn = notify;
+          notify = null;
+          fn();
         }
-        await session.evaluate(`window.__obStep(${t})`);
-        const png = await session.screenshot();
-        prevKey = key;
-        prevBuf = png;
-        if (sampleIndices.has(f)) {
-          samples.push(png);
-          if (template === 'custom_html') {
-            try {
-              const ov = await session.evaluate(
-                '(()=>{const e=document.documentElement;const b=document.body;const sw=Math.max(e?e.scrollWidth:0,b?b.scrollWidth:0);const sh=Math.max(e?e.scrollHeight:0,b?b.scrollHeight:0);return {x:sw>window.innerWidth+2,y:sh>window.innerHeight+2,sw,sh};})()'
-              );
-              if (ov && (ov.x || ov.y)) {
-                overflowFrames.push({ frame: f, t: Math.round(t * 100) / 100, overflowX: ov.x, overflowY: ov.y });
-              }
-            } catch {}
+      };
+
+      const worker = async page => {
+        while (!firstError) {
+          if (signal?.aborted) return;
+          while (!firstError && !signal?.aborted && (nextDispatch - nextEmit) >= maxInFlight) {
+            await new Promise(resolve => {
+              const prev = notify;
+              notify = () => { prev?.(); resolve(); };
+            });
+          }
+          if (firstError || signal?.aborted) return;
+          const idx = nextDispatch++;
+          if (idx >= renderFrames) return;
+          try {
+            const buf = await renderOneFrame(page, idx, keyCache);
+            ready.set(idx, buf);
+            wake();
+          } catch (err) {
+            if (!firstError) firstError = err;
+            wake();
+            return;
           }
         }
-        yield png;
+      };
+
+      const workers = Promise.all(pool.pages.map(page => worker(page)));
+      try {
+        while (nextEmit < renderFrames) {
+          signal?.throwIfAborted();
+          if (firstError) throw firstError;
+          if (!ready.has(nextEmit)) {
+            await new Promise(resolve => {
+              const prev = notify;
+              notify = () => { prev?.(); resolve(); };
+            });
+            continue;
+          }
+          const buf = ready.get(nextEmit);
+          ready.delete(nextEmit);
+          const { localTime } = frameTiming(nextEmit);
+          if (nextEmit % (fps * subSamples) === 0 && onProgress) onProgress(Math.floor(localTime), Math.ceil(duration));
+          nextEmit++;
+          wake();
+          yield buf;
+        }
+      } finally {
+        firstError ??= new Error('stopped');
+        wake();
+        await workers.catch(() => {});
       }
     }
 
-    try {
-      const [, [code]] = await Promise.all([
-        pipeline(Readable.from(frames()), encoder.stdin),
-        done
-      ]);
-      if (code !== 0) {
-        throw new MediaError('FFMPEG_FAILED', stderr || '网页动效编码失败', { step });
+    if (still) {
+      const { value } = await frames().next();
+      fs.writeFileSync(part, value, { flag: 'wx', mode: 0o600 });
+    } else {
+      const inputFps = fps * subSamples;
+      const inputCodec = captureFormat === 'jpeg' ? 'mjpeg' : 'png';
+      const blurVf = blur
+        ? ['-vf', `tmix=frames=${subSamples},select='eq(mod(n\\,${subSamples})\\,${subSamples - 1})',setpts=N/(${fps}*TB)`]
+        : [];
+      const ffArgs = ['-nostdin', '-v', 'error', '-y', '-f', 'image2pipe', '-framerate', String(inputFps), '-c:v', inputCodec, '-i', 'pipe:0'];
+      if (transparent) {
+        if (isWebm) {
+          ffArgs.push('-map', '0:v', ...blurVf, '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '26', '-auto-alt-ref', '0', part);
+        } else if (isMov) {
+          ffArgs.push('-map', '0:v', ...blurVf, '-c:v', 'qtrle', '-pix_fmt', 'argb', part);
+        } else {
+          ffArgs.push('-map', '0:v', ...blurVf, '-c:v', 'png', '-pix_fmt', 'rgba', part);
+        }
+      } else {
+        ffArgs.push(
+          '-f', 'lavfi', '-t', duration.toFixed(3), '-i', 'anullsrc=r=44100:cl=stereo',
+          '-map', '0:v', '-map', '1:a', ...blurVf,
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(format.crf ?? 20), '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+          '-movflags', '+faststart', part
+        );
       }
-    } catch (e) {
-      encoder.kill();
-      await done.catch(() => {});
-      throw e instanceof MediaError ? e : new MediaError('FFMPEG_FAILED', stderr || e.message, { step });
+
+      const encoder = spawn(locate().ffmpeg, ffArgs, { signal, stdio: ['pipe', 'ignore', 'pipe'] });
+      let stderr = '';
+      encoder.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-900); });
+      const done = once(encoder, 'close');
+
+      try {
+        const [, [code]] = await Promise.all([
+          pipeline(Readable.from(frames()), encoder.stdin),
+          done
+        ]);
+        if (code !== 0) {
+          throw new MediaError('FFMPEG_FAILED', stderr || '网页动效编码失败', { step });
+        }
+      } catch (e) {
+        encoder.kill();
+        await done.catch(() => {});
+        throw e instanceof MediaError ? e : new MediaError('FFMPEG_FAILED', stderr || e.message, { step });
+      }
     }
 
-    fs.renameSync(part, output);
-    const diagRaw = session.diagnostics ? session.diagnostics() : { runtimeErrors: [], consoleWarnings: [], blockedRequests: session.blockedRequests() };
+    const samples = [...sampleMap.entries()].sort((a, b) => a[0] - b[0]).map(([, buf]) => buf);
+    overflowFrames.sort((a, b) => a.frame - b.frame);
+    const diagRaw = pool.diagnostics();
     const blockedRequests = diagRaw.blockedRequests || [];
     const allSamplesIdentical = template === 'custom_html' && samples.length >= 2 && samples.every(buf => buf.compare(samples[0]) === 0);
-    const staticWarning = Boolean(template === 'custom_html' && (!hasMotionDriver || allSamplesIdentical));
+    const staticWarning = Boolean(!still && template === 'custom_html' && (!hasMotionDriver || allSamplesIdentical));
     const diagnostics = {
       ...(diagRaw.runtimeErrors?.length ? { runtimeErrors: diagRaw.runtimeErrors } : {}),
       ...(diagRaw.consoleWarnings?.length ? { consoleWarnings: diagRaw.consoleWarnings } : {}),
+      ...(diagRaw.delayedHandles?.length ? { delayedHandles: diagRaw.delayedHandles } : {}),
       ...(blockedRequests.length ? { blockedRequests } : {}),
       ...(overflowFrames.length ? { overflowFrames } : {}),
       ...(staticWarning ? { staticWarning: true, staticHint: 'custom_html 采样帧画面无变化，建议实现 window.__obRender(t, meta) 或使用 CSS @keyframes 驱动逐帧动画' } : {})
     };
-    const checkSheet = previewSheet ? await buildCheckSheet(samples, previewSheet, { signal, step }) : null;
+    const checkSheet = !still && previewSheet
+      ? await buildCheckSheet(samples, previewSheet, { signal, step, ext: captureFormat === 'jpeg' ? 'jpg' : 'png' })
+      : null;
+    signal?.throwIfAborted();
+    fs.renameSync(part, output);
     return {
       engine: 'chrome',
       duration,
@@ -371,14 +526,17 @@ async function renderViaChromeFrames({
       height: format.height,
       fps,
       transparent,
+      concurrency,
+      captureFormat,
+      ...(blur && { motionBlur: blur }),
       blockedRequests,
       ...(Object.keys(diagnostics).length ? { diagnostics } : {}),
       ...(checkSheet && { checkSheet, checkSheetFrames: samples.length })
     };
   } finally {
-    if (session) await session.close().catch(() => {});
+    if (pool) await pool.close().catch(() => {});
     try { fs.rmSync(part, { force: true }); } catch {}
-    cleanupTempDir(tmpDir);
+    await removeDirWithRetry(tmpDir);
   }
 }
 
@@ -386,18 +544,42 @@ async function renderViaChromeFrames({
  * Render a deterministic Web/Code Motion video locally.
  * Supports opaque MP4 shots and transparent overlay layers (MOV qtrle / WebM VP9 alpha).
  */
-export async function renderWebMotion({
-  spec = {}, output, signal, step = 'web_motion', assets = {}, previewSheet = null, onProgress = null
-}) {
+export async function renderWebMotion(options) {
+  return renderMotion(options);
+}
+
+/** Render just one deterministic PNG. at is relative to the start of this clip. */
+export async function renderWebMotionFrame({ at = 0, ...options }) {
+  if (!Number.isFinite(at) || at < 0 || at > 86400 || path.extname(options.output).toLowerCase() !== '.png') {
+    throw new MediaError('INPUT_INVALID', '动效静帧需要 PNG 路径及 0–86400 秒内的取帧时间');
+  }
+  return renderMotion(options, at);
+}
+
+async function renderMotion({
+  spec = {}, output, signal, step = 'web_motion', assets = {}, audio = null, previewSheet = null, onProgress = null
+}, frameAt = null) {
+  signal?.throwIfAborted();
+  if (spec.resolution != null && !['720p', '1080p'].includes(spec.resolution)) {
+    throw new MediaError('INPUT_INVALID', '动效分辨率须为 720p 或 1080p', { step });
+  }
   const duration = Math.min(30, Math.max(1, Number(spec.duration) || 3));
   const mode = spec.mode === 'preview' ? 'preview' : 'final';
   const aspectRatio = spec.aspectRatio || 'portrait';
-  const baseFmt = formatFor(mode, aspectRatio);
+  // Reuse the delivery dimensions only. Both renderers draw these pixels natively.
+  const baseFmt = formatFor(mode, aspectRatio, spec.resolution === '1080p' ? '1080p_upscale' : '720p');
   const fps = Math.min(30, Math.max(12, Math.round(Number(spec.fps) || (mode === 'preview' ? 24 : 30))));
   const format = { ...baseFmt, fps };
   const template = WEB_MOTION_TEMPLATES.includes(spec.template) ? spec.template : 'title_card';
   const transparent = Boolean(spec.transparent ?? (template === 'lower_third_callout'));
   const previewFrames = spec.previewFrames != null ? Number(spec.previewFrames) : 5;
+  const startSeconds = template === 'custom_html' ? Number(spec.startSeconds ?? 0) : 0;
+  if (!Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds > 86400) {
+    throw new MediaError('INPUT_INVALID', '动效起始时间须为 0–86400 秒', { step });
+  }
+  if (frameAt != null && template !== 'custom_html' && frameAt > duration) {
+    throw new MediaError('INPUT_INVALID', '模板取帧时间超出片段时长', { step });
+  }
   const requested = spec.engine || process.env.OPENBACKLOT_WEB_MOTION_ENGINE || 'auto';
   if (!['auto', 'builtin', 'chrome'].includes(requested)) {
     throw new MediaError('INPUT_INVALID', 'engine 须为 auto、builtin 或 chrome', { step });
@@ -405,10 +587,14 @@ export async function renderWebMotion({
   const html = buildWebMotionHtml({ ...spec, template, transparent }, format);
   const chromePath = findChrome();
 
+  if (template === 'custom_html' && requested === 'builtin') {
+    throw new MediaError('INPUT_INVALID', 'custom_html 动效仅支持 chrome 引擎', { step });
+  }
   if (transparent && requested === 'builtin') {
     throw new MediaError('INPUT_INVALID', '透明叠加动效仅支持 chrome 引擎', { step });
   }
-  const mustChrome = requested === 'chrome' || transparent || template === 'custom_html';
+  if(template.startsWith('brand_')&&requested==='builtin')throw new MediaError('INPUT_INVALID','品牌动效需要 Chrome',{step});
+  const mustChrome = template.startsWith('brand_') || requested === 'chrome' || transparent || template === 'custom_html';
   if (mustChrome && !chromePath) {
     throw new MediaError('TOOL_MISSING', '未检测到本机 Chrome/Chromium，请安装 Chrome/Chromium 或设置 OPENBACKLOT_CHROME', { step });
   }
@@ -416,13 +602,15 @@ export async function renderWebMotion({
   if (useChrome && chromePath) {
     try {
       const res = await renderViaChromeFrames({
-        chromePath, html, format, duration, output, transparent, assets, template, previewSheet, previewFrames, signal, step, onProgress
+        chromePath, html, format, duration, output, transparent, assets, audio, template,
+        previewSheet, previewFrames, concurrency: spec.concurrency, motionBlur: spec.motionBlur,
+        signal, step, onProgress, startSeconds, frameAt
       });
       return { ...res, html };
     } catch (error) {
       if (mustChrome || signal?.aborted) throw error;
     }
   }
-  const res = await renderBuiltinFrames({ spec: { ...spec, template }, format, duration, output, signal, step });
+  const res = await renderBuiltinFrames({ spec: { ...spec, template }, format, duration, output, signal, step, frameAt });
   return { ...res, html };
 }

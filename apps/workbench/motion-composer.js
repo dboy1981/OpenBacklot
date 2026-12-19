@@ -1,11 +1,18 @@
 import { msg } from './i18n.js';
 import { h, icon, toast } from './dom.js';
 import { drawMotionPreview } from './motion-preview.js';
+import {
+  WEB_MOTION_TEMPLATE_SCHEMAS,
+  WEB_MOTION_THEME_SPECS,
+  getMotionTemplateSchema,
+  createInitialMotionDrafts,
+  buildMotionSpecFromDraft
+} from './web-motion-schema.js';
 
-export const motionTemplateNames = {
-  title_card: msg('片头标题'), chapter_card: msg('章节卡'), chat_bubble: msg('对话气泡'), countdown: msg('倒计时'), custom_html: msg('自定义 HTML')
-};
-const themes = { midnight: msg('午夜蓝'), amber_noir: msg('琥珀'), crimson_alert: msg('绯红'), clean_paper: msg('纸白') };
+export const motionTemplateNames = Object.fromEntries(
+  WEB_MOTION_TEMPLATE_SCHEMAS.map(s => [s.id, msg(s.label)])
+);
+
 const sizes = { landscape: [960, 540, '16:9'], portrait: [540, 960, '9:16'], square: [720, 720, '1:1'] };
 const button = (cls, onclick, ...content) => h('button', { type: 'button', class: cls, onclick }, ...content);
 const field = (name, input) => h('label', { class: 'mc-field' }, h('span', { text: name }), input);
@@ -17,46 +24,64 @@ function motionAspect(plan, assets) {
     (visual?.height > visual?.width ? 'portrait' : 'landscape');
 }
 
-// The preview and the render request use exactly the same text. Unused
-// fields (especially a custom draft) never cross over to another template.
-function motionSpec(template, fields, options) {
-  const spec = { ...options, template, title: fields.title.trim() };
-  if (template === 'custom_html') return { ...spec, html: fields.html };
-  if (template === 'chat_bubble') {
-    spec.lines = [{ sender: msg('对方'), side: 'left', text: fields.message.trim() }];
-    if (fields.reply.trim()) spec.lines.push({ sender: msg('我'), side: 'right', text: fields.reply.trim() });
-  } else if (template !== 'countdown') spec.subtitle = fields.subtitle.trim();
-  return spec;
+function base64ToBlob(b64, mime = 'image/png') {
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
 }
 
-export function openMotionComposer({ projectTitle, plan, assets, active, trackLocked, submit }) {
+function formatDiagnosticsSummary(diag) {
+  if (!diag || typeof diag !== 'object') return '';
+  const parts = [];
+  if (diag.runtimeErrors?.length) parts.push(msg('脚本错误：') + diag.runtimeErrors[0]);
+  if (diag.delayedHandles?.length) parts.push(msg('加载超时：') + diag.delayedHandles.join(', '));
+  if (diag.overflowFrames?.length) parts.push(msg('画面内容溢出边界'));
+  if (diag.blockedRequests?.length) parts.push(msg('已拦截外网请求：') + diag.blockedRequests.length);
+  if (diag.consoleWarnings?.length) parts.push(msg('警告：') + diag.consoleWarnings[0]);
+  return parts.join(' · ');
+}
+
+export function openMotionComposer({ projectTitle, plan, assets = [], active, trackLocked, submit, previewFrame }) {
   const aspectRatio = motionAspect(plan, assets);
   const [width, height, ratio] = sizes[aspectRatio];
   const count = plan.clips.length;
-  const drafts = {
-    title_card: { title: projectTitle?.trim().slice(0, 120) || msg('开场标题'), subtitle: '' },
-    chapter_card: { title: msg('第一章'), subtitle: '' },
-    chat_bubble: { title: msg('消息'), message: msg('今晚见？'), reply: msg('老地方见。') },
-    countdown: { title: msg('准备开始') },
-    custom_html: { title: msg('自定义动效'), html: '' }
-  };
+  const imageAssets = assets.filter(a => a.kind === 'image');
+  const drafts = createInitialMotionDrafts(projectTitle, msg);
   const dialog = h('dialog', { class: 'motion-composer', 'aria-labelledby': 'mc-title' });
   const form = h('form', { class: 'mc-form' });
   let template = 'title_card', previous = template, theme = 'midnight', userPosition = false, frame = 0;
+
   const canvas = h('canvas', { width, height, role: 'img', 'aria-label': msg('动效样式预览') });
   const replay = button('mc-quiet', () => preview(true), icon('play'), msg('播放预览'));
   const status = h('span', { class: 'mc-meta' });
   const gallery = h('div', { class: 'mc-gallery', role: 'group', 'aria-label': msg('选择动效模板') });
+  const moreGrid = h('div', { class: 'mc-more-grid', role: 'group', 'aria-label': msg('更多动效模板') });
+  const moreDetails = h('details', { class: 'mc-more' },
+    h('summary', { class: 'mc-more-sum', text: msg('更多模板') }),
+    moreGrid);
   const viewer = h('div', { class: 'mc-viewer' },
     h('div', { class: 'mc-screen' }, canvas),
-    h('div', { class: 'mc-transport' }, replay, status), gallery);
+    h('div', { class: 'mc-transport' }, replay, status), gallery, moreDetails);
+
+  // Safe sandboxed PNG preview box for custom_html (decoded via createImageBitmap — strict CSP safe).
+  const codeCanvas = h('canvas', { width, height, role: 'img', 'aria-label': msg('自定义动效单帧预览') });
+  const codeTime = h('input', { type: 'number', min: 0, max: 15, step: 0.1, value: 1.5, 'aria-label': msg('预览时刻（秒）') });
+  const codeDiag = h('span', { class: 'mc-meta' });
+  const codePreviewBtn = button('mc-quiet mc-render-frame', () => runSafePreview(), icon('play'), msg('安全抽帧预览'));
+  const codePreviewBox = h('div', { class: 'mc-code-preview', hidden: true },
+    h('div', { class: 'mc-code-bar' },
+      h('span', { class: 'mc-meta', text: msg('预览时刻') }), codeTime, h('span', { class: 'mc-meta', text: msg('秒') }), codePreviewBtn),
+    h('div', { class: 'mc-screen mc-code-screen', hidden: true }, codeCanvas),
+    codeDiag);
+
   const copy = h('div', { class: 'mc-copy' });
   const duration = h('input', { type: 'number', min: 1, max: 15, step: 0.1, value: 3, required: true, 'aria-label': msg('时长（秒）') });
   const slider = h('input', { type: 'range', min: 1, max: 15, step: 0.1, value: 3, 'aria-label': msg('调整时长') });
   const time = h('div', { class: 'mc-time' }, msg('时长'), slider, duration, msg('秒'));
   const palette = h('div', { class: 'mc-palette', role: 'group', 'aria-label': msg('配色') });
   const color = h('div', { class: 'mc-field' }, msg('配色'), palette);
-  const controls = h('div', { class: 'mc-controls' }, copy, color, time);
+  const controls = h('div', { class: 'mc-controls' }, copy, codePreviewBox, color, time);
   const body = h('div', { class: 'mc-body' }, viewer, controls);
   const custom = button('mc-quiet', () => choose(template === 'custom_html' ? previous : 'custom_html'));
   const exit = button('mc-quiet mc-close', () => dialog.close(), icon('close'));
@@ -78,8 +103,45 @@ export function openMotionComposer({ projectTitle, plan, assets, active, trackLo
   dialog.append(form);
 
   function spec() {
-    return motionSpec(template, drafts[template], { theme, aspectRatio, duration: Number(slider.value) });
+    return buildMotionSpecFromDraft(template, drafts[template], {
+      theme, aspectRatio, duration: Number(slider.value)
+    }, msg);
   }
+
+  async function runSafePreview() {
+    if (typeof previewFrame !== 'function') return;
+    const data = spec();
+    if (template === 'custom_html' && !String(data.html || '').trim()) {
+      codeDiag.textContent = msg('请先填写 HTML 代码再预览。');
+      return;
+    }
+    const at = Math.max(0, Math.min(data.duration, Number(codeTime.value) || 0));
+    codePreviewBtn.disabled = true;
+    codeDiag.textContent = msg('正在离线沙盒渲染单帧…');
+    try {
+      const res = await previewFrame({ ...data, at });
+      const info = res?.preview;
+      if (!info?.pngBase64) throw new Error(msg('未返回预览帧'));
+      const bitmap = await createImageBitmap(base64ToBlob(info.pngBase64, 'image/png'));
+      try {
+        codeCanvas.width = bitmap.width;
+        codeCanvas.height = bitmap.height;
+        const ctx = codeCanvas.getContext('2d');
+        ctx.clearRect(0, 0, bitmap.width, bitmap.height);
+        ctx.drawImage(bitmap, 0, 0);
+      } finally {
+        bitmap.close();
+      }
+      codeCanvas.parentElement.hidden = false;
+      const diagText = formatDiagnosticsSummary(info.diagnostics);
+      codeDiag.textContent = diagText || (msg('预览完成 · ') + info.width + '×' + info.height + ' @ ' + info.time.toFixed(1) + 's');
+    } catch (e) {
+      codeDiag.textContent = e.message || msg('预览渲染失败');
+    } finally {
+      codePreviewBtn.disabled = false;
+    }
+  }
+
   function preview(animate = false) {
     cancelAnimationFrame(frame);
     if (template === 'custom_html') return;
@@ -97,11 +159,13 @@ export function openMotionComposer({ projectTitle, plan, assets, active, trackLo
     };
     frame = requestAnimationFrame(tick);
   }
+
   const autoPlay = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  slider.oninput = () => { duration.value = slider.value; preview(); };
+  slider.oninput = () => { duration.value = slider.value; codeTime.max = slider.value; preview(); };
   duration.oninput = () => {
-    if (duration.validity.valid) { slider.value = duration.value; preview(); }
+    if (duration.validity.valid) { slider.value = duration.value; codeTime.max = duration.value; preview(); }
   };
+
   function updateAction() {
     const save = position.value === 'asset';
     add.textContent = save ? msg('保存到素材') : msg('加入时间线');
@@ -112,59 +176,101 @@ export function openMotionComposer({ projectTitle, plan, assets, active, trackLo
   }
   position.onchange = () => { userPosition = true; updateAction(); };
 
+  const allTemplateButtons = [];
+
   function choose(key) {
-    if (key === 'custom_html') previous = template;
+    if (key === 'custom_html' && template !== 'custom_html') previous = template;
     template = key;
+    const schema = getMotionTemplateSchema(key);
     const code = key === 'custom_html';
-    const draft = drafts[key];
-    const chat = key === 'chat_bubble';
+    const draft = drafts[key] ?? (drafts[key] = { title: '' });
     error.hidden = true;
     viewer.hidden = color.hidden = code;
+    codePreviewBox.hidden = !(code && typeof previewFrame === 'function');
     body.classList.toggle('mc-code', code);
     custom.replaceChildren(icon(code ? 'back' : 'code'), code ? msg('返回模板') : msg('自定义 HTML'));
-    for (const b of gallery.children) b.setAttribute('aria-pressed', String(b.dataset.key === key));
+    for (const b of allTemplateButtons) b.setAttribute('aria-pressed', String(b.dataset.key === key));
+    if (schema.group === 'more') moreDetails.open = true;
+
     copy.replaceChildren();
-    function input(name, label, hint, optional = false) {
-      const html = name === 'html';
-      const control = h(html ? 'textarea' : 'input', {
-        name, required: !optional, value: draft[name], placeholder: hint, maxLength: html ? 60000 : name === 'title' ? 120 : 240
+    for (const f of schema.fields) {
+      const label = msg(f.label);
+      if (f.type === 'choice') {
+        const groupEl = h('div', { class: 'mc-choice-group', role: 'group', 'aria-label': label });
+        const cur = draft[f.key] || f.defaultValue || f.options[0]?.value || '';
+        draft[f.key] = cur;
+        for (const opt of f.options) {
+          const btn = button('mc-choice-btn', () => {
+            draft[f.key] = opt.value;
+            for (const other of groupEl.children) other.setAttribute('aria-pressed', String(other === btn));
+            preview();
+          }, msg(opt.label));
+          btn.setAttribute('aria-pressed', String(opt.value === cur));
+          groupEl.append(btn);
+        }
+        copy.append(h('div', { class: 'mc-field' }, h('span', { text: label }), groupEl));
+        continue;
+      }
+      if (f.type === 'asset') {
+        if (!imageAssets.length) continue;
+        const groupEl = h('div', { class: 'mc-choice-group', role: 'group', 'aria-label': label });
+        const cur = draft[f.key] || '';
+        const options = [{ id: '', name: msg('不使用') }, ...imageAssets.slice(0, 6)];
+        for (const item of options) {
+          const btn = button('mc-choice-btn', () => {
+            draft[f.key] = item.id;
+            for (const other of groupEl.children) other.setAttribute('aria-pressed', String(other === btn));
+            preview();
+          }, item.name || item.id);
+          btn.setAttribute('aria-pressed', String(item.id === cur));
+          groupEl.append(btn);
+        }
+        copy.append(h('div', { class: 'mc-field' }, h('span', { text: label }), groupEl));
+        continue;
+      }
+      const isArea = f.type === 'textarea';
+      const control = h(isArea ? 'textarea' : 'input', {
+        name: f.key,
+        ...(f.type === 'number' ? { type: 'number', step: 'any' } : {}),
+        required: Boolean(f.required),
+        value: draft[f.key] ?? (f.defaultValue != null ? String(f.defaultValue) : ''),
+        placeholder: f.placeholder ? msg(f.placeholder) : '',
+        ...(f.maxLength ? { maxLength: f.maxLength } : {})
       });
-      const validate = () => control.setCustomValidity(!optional && !control.value.trim() ? msg('请填写') + label : '');
-      control.oninput = () => { draft[name] = control.value; validate(); preview(); };
+      const validate = () => control.setCustomValidity(f.required && !String(control.value).trim() ? msg('请填写') + label : '');
+      control.oninput = () => { draft[f.key] = control.value; validate(); preview(); };
       validate();
       copy.append(field(label, control));
     }
-    input('title', code ? msg('素材名称') : chat ? msg('对话标题') : key === 'countdown' ? msg('倒计时下方文字') : msg('主标题'), msg('输入文字'));
     if (code) {
-      input('html', msg('HTML 代码'), msg('粘贴完整的 HTML 文档'));
-      copy.append(h('span', { class: 'mc-meta', text: msg('代码仅在本机离线渲染。可先选“仅保存为素材”，查看效果后再加入时间线。') }));
-    } else if (chat) {
-      input('message', msg('对方的消息'), msg('输入第一句消息'));
-      input('reply', msg('我的回复（可选）'), msg('输入回复'), true);
-    } else if (key !== 'countdown') input('subtitle', msg('副标题（可选）'), key === 'chapter_card' ? msg('例如 雨夜站台') : msg('例如 现场版 · 2026'), true);
+      copy.append(h('span', { class: 'mc-meta', text: msg('代码仅在本机离线渲染，支持 window.__obRender(t, meta) 与 window.ob.* 原语。') }));
+    }
     if (!userPosition && !trackLocked) position.value = String(key === 'title_card' ? 0 : Math.min(count, active + 1));
     updateAction();
     body.scrollTop = 0;
     preview(autoPlay && dialog.open);
   }
 
-  for (const [key, text] of Object.entries(motionTemplateNames)) {
-    if (key === 'custom_html') continue;
-    const sample = h('span', { class: 'mc-symbol mc-' + key, 'aria-hidden': 'true' },
-      key === 'title_card' ? 'Aa' : key === 'chapter_card' ? '01' : key === 'countdown' ? '3' : h('i'));
-    const b = button('mc-preset', () => choose(key), sample, text);
-    b.dataset.key = key;
-    gallery.append(b);
+  for (const s of WEB_MOTION_TEMPLATE_SCHEMAS) {
+    if (s.group === 'code') continue;
+    const sample = h('span', { class: 'mc-symbol mc-' + s.id, 'aria-hidden': 'true' },
+      s.id === 'chat_bubble' ? h('i') : s.symbol);
+    const b = button('mc-preset', () => choose(s.id), sample, msg(s.label));
+    b.dataset.key = s.id;
+    allTemplateButtons.push(b);
+    (s.group === 'primary' ? gallery : moreGrid).append(b);
   }
-  for (const [key, text] of Object.entries(themes)) {
+
+  for (const t of WEB_MOTION_THEME_SPECS) {
     const b = button('mc-swatch', () => {
-      theme = key;
+      theme = t.id;
       for (const other of palette.children) other.setAttribute('aria-pressed', String(other === b));
       preview();
-    }, h('span', { class: 'mc-chip mc-' + key }), text);
-    b.setAttribute('aria-pressed', String(key === theme));
+    }, h('span', { class: 'mc-chip mc-' + t.id }), msg(t.label));
+    b.setAttribute('aria-pressed', String(t.id === theme));
     palette.append(b);
   }
+
   form.onsubmit = async event => {
     event.preventDefault();
     if (group.disabled) return;

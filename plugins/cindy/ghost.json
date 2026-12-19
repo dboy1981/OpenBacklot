@@ -4,7 +4,7 @@
   "id": "openbacklot",
   "name": "OpenBacklot 开放片场",
   "description": "本机短剧工坊：领取工作台发起的任务，读写分镜候选，生成一次性链接在网页工作台审阅与采纳。作品保存在你选择的本地文件夹。",
-  "whenToUse": "用户提到 OpenBacklot、OB、开放片场、短剧工坊，智能歌词卡点、逐词歌词动效、纯剪辑项目、直接剪辑用户提供的本机视频和图片，在聊天中用数字人主播复刻授权音色、同步口型、生成双人问答，精剪口播、删停顿和重录、插入配图，智能剪辑短剧、预览剪辑建议、调整镜头节奏、对白混音、为分镜本地配乐、试听换曲和合成背景音乐，或要领取片场任务、写或修改某集分镜、提交分镜候选、读回已采纳分镜、查看待采纳内容、打开分镜工作台，或查询、修改工作区和单部作品的出图、出片、配音、审片模型与默认外发授权时",
+  "whenToUse": "用户提到 OpenBacklot、OB、开放片场、短剧工坊，作品多平台发布与发行包（抖音/小红书/视频号/B站/TikTok/YouTube等），品牌宣传片、智能字幕、加口播或定时旁白、1080p 代码动效、歌词卡点、纯剪辑项目、数字人主播口型同步、精剪口播、智能剪辑短剧、本地配乐，或领取片场任务、读写分镜候选、打开工作台、查改出图/出片/配音/审片模型与外发授权时",
   "icon": "assets/icon.png",
   "readme": {
     "en": "README.md",
@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.77",
-  "releaseNotes": "新增工作台 30 天免重复验证会话、本机直开与手机扫码登录；完整支持 Web Motion 逐帧代码动效与镜头叠层；完善控制台多语言与 Agent 接入指南；拆分本集/全剧 Token 预警、自动检出未入账子 Agent 用量并瘦身设定库与历史修订载荷。",
+  "version": "0.40.83",
+  "releaseNotes": "Multi-platform publishing (10 CN+Global platforms), local Browser Publish Companion Chrome/Edge extension, Studio UX & multi-tab Web Motion, workbench i18n fixes, and end-to-end README overhaul",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
@@ -119,6 +119,15 @@
               "move",
               "delete",
               "analyze_song",
+              "remix_template",
+              "export_bundle",
+              "import_bundle",
+              "presets",
+              "adapt_analyze",
+              "adapt_list",
+              "adapt_draft",
+              "adapt_compile",
+              "cost_summary",
               "asset_packs",
               "project_pack"
             ]
@@ -488,6 +497,7 @@
             "enum": [
               "patch",
               "batch_patch",
+              "batch",
               "prompt",
               "expression",
               "create",
@@ -1372,7 +1382,6 @@
           },
           "highlights": {
             "type": "array",
-            "maxItems": 6,
             "items": {
               "type": "object",
               "required": [
@@ -1388,11 +1397,11 @@
                   "type": "number"
                 },
                 "evidence": {
-                  "type": "string",
-                  "maxLength": 240
+                  "type": "string"
                 }
               }
-            }
+            },
+            "maxItems": 6
           },
           "aestheticScores": {
             "type": "object"
@@ -1429,7 +1438,7 @@
     },
     {
       "name": "compose_episode",
-      "description": "Compose/verify/export, edit cutPlan, viewer_cut, oral_cut, avatar, score. Interactive editing uses open_workbench.",
+      "description": "Compose/export; edit cutPlan(promo,narration,score,motion,patch,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1448,11 +1457,15 @@
               "oral_cut",
               "avatar",
               "viewer_cut",
-              "edit"
+              "edit",
+              "publish"
             ]
           },
           "includeDetails": {
             "type": "boolean"
+          },
+          "publish": {
+            "type": "object"
           },
           "audience": {
             "type": "object",
@@ -1734,7 +1747,7 @@
     },
     {
       "name": "open_workbench",
-      "description": "Open workbench for review, timeline editing & annotations.",
+      "description": "Workbench for review, timeline & annotations.",
       "parameters": {
         "type": "object",
         "properties": {

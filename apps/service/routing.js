@@ -7,6 +7,7 @@ import { feedbackQueue } from './feedback-learning.js';
 import { classifyAgentModelCapabilities, perceptionQueue } from './perception-router.js';
 import { DatabaseSync } from 'node:sqlite';
 import { ProjectError } from '../../packages/project/index.js';
+import { kokoroVoiceCatalog } from '../../packages/media/kokoro.js';
 
 export const capabilities = {
   agent: { label: '默认创作 Agent', en: 'Default writing Agent' },
@@ -284,12 +285,13 @@ export function cleanChoice(capability, value, allowBackups = true) {
     if (typeof value.label === 'string' && value.label.trim()) extra.label = short(value.label.trim(), 120);
     return withBackups({ method: 'agent-route', providerId, modelId: value.modelId.trim(), ...extra });
   }
-  // A registered engine on this computer (macos-say / edge-tts / windows-sapi for 配音).
+  // A registered engine on this computer (kokoro / macos-say / edge-tts / windows-sapi for 配音).
   if (value.method === 'local-engine') {
-    const engines = ['macos-say', 'edge-tts', 'windows-sapi'];
+    const engines = ['kokoro', 'macos-say', 'edge-tts', 'windows-sapi'];
     need(capability === 'voice' && engines.includes(value.engine), `本机引擎目前支持配音：${engines.join(' / ')}`);
-    need(value.voice == null || (typeof value.voice === 'string' && value.voice.length <= 80), '音色名称过长');
-    return withBackups({ method: 'local-engine', engine: value.engine, ...(value.voice ? { voice: value.voice } : {}) });
+    const voice = typeof value.voice === 'string' ? value.voice.trim() : '';
+    need(value.voice == null || (typeof value.voice === 'string' && voice.length <= 80 && !/[\x00-\x1f/\\]/.test(voice)), '音色名称无效或过长');
+    return withBackups({ method: 'local-engine', engine: value.engine, ...(voice ? { voice } : {}) });
   }
   // Custom local or remote HTTP endpoint (e.g. local ComfyUI or OpenAI-compatible bridge).
   if (value.method === 'http-endpoint') {
@@ -334,7 +336,12 @@ function describe(capability, route, model) {
     return `宿主 Agent 平台隔离感知 → ${tags.join(' · ')}`;
   }
   if (route.method === 'local-engine') {
-    const labelMap = { 'macos-say': 'macOS 系统语音', 'edge-tts': 'edge-tts 本地语音', 'windows-sapi': 'Windows 系统语音' };
+    const labelMap = {
+      kokoro: 'Kokoro 本机神经语音',
+      'macos-say': 'macOS 系统语音',
+      'edge-tts': 'edge-tts 本地语音',
+      'windows-sapi': 'Windows 系统语音'
+    };
     return `本机 → ${labelMap[route.engine] ?? route.engine}${route.voice ? '（' + route.voice + '）' : ''} → ${route.engine === 'edge-tts' ? '微软语音合成' : '不外发'}`;
   }
   if (route.method === 'http-endpoint') {
@@ -461,6 +468,9 @@ export function resolve({ capability, override, project, workspace, catalogs, mc
       };
     }
     if (cand.method === 'local-engine') {
+      if (cand.engine === 'kokoro' && !kokoroVoiceCatalog().available) {
+        return blocked(cand, candSource, 'ROUTE_UNAVAILABLE', '本机尚未安装 Kokoro 语音模型', '请先配置 Kokoro 本机语音模型，或在设置中为配音另选系统语音、edge-tts 或导入录音');
+      }
       if (cand.engine === 'macos-say' && process.platform !== 'darwin') {
         return blocked(cand, candSource, 'ROUTE_UNAVAILABLE', 'macOS 系统语音只在 macOS 上可用', '在设置中为配音另选工具或 edge-tts，或导入录音');
       }
@@ -468,7 +478,7 @@ export function resolve({ capability, override, project, workspace, catalogs, mc
         return blocked(cand, candSource, 'ROUTE_UNAVAILABLE', 'Windows SAPI 只在 Windows 上可用', '在设置中为配音另选工具或 edge-tts');
       }
       return { ok: true, capability, label, source: candSource, route: cand, chain: describe(capability, cand),
-        call: { kind: 'local-engine', engine: cand.engine, tool: 'synthesize_voice', note: `由 OpenBacklot 在本机执行：调用 synthesize_voice（episode、shot，可选 voice）` } };
+        call: { kind: 'local-engine', engine: cand.engine, ...(cand.voice ? { voice: cand.voice } : {}), tool: 'synthesize_voice', note: `由 OpenBacklot 在本机执行：调用 synthesize_voice（episode、shot，可选 voice）` } };
     }
     if (cand.method === 'http-endpoint') {
       const hostTag = new URL(cand.url).host;

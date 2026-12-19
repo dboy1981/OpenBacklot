@@ -138,11 +138,14 @@ export function classifyShotRisk(shot = {}) {
  */
 // 实测记录少于这个数时只把分子分母摆出来，不拿它改排序。
 export const MIN_OUTCOME_SAMPLES = 5;
+// 跨作品历史实测权重：低于本作品样本（1.0），确保本作品积累足够实测后以本作品为准。
+export const WORKSPACE_OUTCOME_WEIGHT = 0.6;
 
 export function recommendModelRoute({
   shot = {},
   availableFamilies = null,
   outcomeStats = [],
+  workspaceOutcomeStats = [],
   currentFamily = null,
   excludeFamilies = [],
   requirements = null,
@@ -170,23 +173,57 @@ export function recommendModelRoute({
   // 只用同一类镜头的实测记录。别的类型拍得好不好，说明不了这一类。
   const statsMap = new Map();
   for (const s of outcomeStats || []) if (s.shotRisk === shotRisk) statsMap.set(s.family, s);
+  const wsStatsMap = new Map();
+  for (const s of workspaceOutcomeStats || []) if (s.shotRisk === shotRisk) wsStatsMap.set(s.family, s);
 
   const ranked = pool.map(family => {
     const profile = MODEL_FAMILY_PROFILES[family];
     const staticScore = profile.scores[shotRisk] ?? profile.scores.general ?? 4.0;
     const emp = statsMap.get(family);
+    const wsEmp = wsStatsMap.get(family);
     let finalScore = staticScore;
     let empiricalNote = null;
-    if (emp && emp.total >= 1 && emp.passRate != null) {
-      empiricalNote = `本作品同类镜头用它拍过并审出结论的有 ${emp.total} 版，通过 ${emp.passed} 版`;
-      if (emp.total >= MIN_OUTCOME_SAMPLES) {
-        // 贝叶斯平滑融合（Beta 先验强度 K=2.5 锚定静态能力分）：样本少时平滑防误杀，连败后显著降权
-        const priorStrength = 2.5;
-        const priorRate = Math.min(0.98, Math.max(0.2, staticScore / 5));
-        const posteriorRate = (emp.passed + priorStrength * priorRate) / (emp.total + priorStrength);
+    let empirical = null;
+    const priorStrength = 2.5;
+    const priorRate = Math.min(0.98, Math.max(0.2, staticScore / 5));
+
+    if (emp && emp.total >= MIN_OUTCOME_SAMPLES && emp.passRate != null) {
+      // 贝叶斯平滑融合（Beta 先验强度 K=2.5 锚定静态能力分）：本作品实测已够数，直接以本作品为准
+      const posteriorRate = (emp.passed + priorStrength * priorRate) / (emp.total + priorStrength);
+      finalScore = posteriorRate * 5;
+      empiricalNote = `本作品同类镜头用它拍过并审出结论的有 ${emp.total} 版，通过 ${emp.passed} 版，已计入评分`;
+      empirical = { passed: emp.passed, total: emp.total, passRate: emp.passRate, scope: 'project' };
+    } else if (wsEmp && wsEmp.total >= 1 && wsEmp.passRate != null) {
+      const localTotal = emp?.total >= 1 ? emp.total : 0;
+      const localPassed = emp?.total >= 1 ? emp.passed : 0;
+      const effTotal = localTotal + wsEmp.total * WORKSPACE_OUTCOME_WEIGHT;
+      const effPassed = localPassed + wsEmp.passed * WORKSPACE_OUTCOME_WEIGHT;
+      const counted = effTotal >= MIN_OUTCOME_SAMPLES;
+      if (counted) {
+        const posteriorRate = (effPassed + priorStrength * priorRate) / (effTotal + priorStrength);
         finalScore = posteriorRate * 5;
-        empiricalNote += '，已计入评分';
-      } else empiricalNote += `，不足 ${MIN_OUTCOME_SAMPLES} 版，不影响排序`;
+      }
+      if (localTotal >= 1) {
+        empiricalNote = counted
+          ? `本作品同类镜头 ${localPassed}/${localTotal}，结合工作区历史实测 ${wsEmp.passed}/${wsEmp.total}，已计入评分`
+          : `本作品同类镜头用它拍过并审出结论的有 ${localTotal} 版，通过 ${localPassed} 版（工作区另有 ${wsEmp.passed}/${wsEmp.total}），不足 ${MIN_OUTCOME_SAMPLES} 版，不影响排序`;
+        empirical = {
+          passed: localPassed, total: localTotal, passRate: emp.passRate,
+          scope: counted ? 'combined' : 'project',
+          workspace: { passed: wsEmp.passed, total: wsEmp.total, passRate: wsEmp.passRate }
+        };
+      } else {
+        empiricalNote = counted
+          ? `工作区其他作品同类镜头用它拍过 ${wsEmp.total} 版，通过 ${wsEmp.passed} 版，已计入评分`
+          : `工作区其他作品同类镜头用它拍过 ${wsEmp.total} 版，通过 ${wsEmp.passed} 版，有效样本不足 ${MIN_OUTCOME_SAMPLES} 版，不影响排序`;
+        empirical = {
+          passed: wsEmp.passed, total: wsEmp.total, passRate: wsEmp.passRate,
+          scope: 'workspace'
+        };
+      }
+    } else if (emp && emp.total >= 1 && emp.passRate != null) {
+      empiricalNote = `本作品同类镜头用它拍过并审出结论的有 ${emp.total} 版，通过 ${emp.passed} 版，不足 ${MIN_OUTCOME_SAMPLES} 版，不影响排序`;
+      empirical = { passed: emp.passed, total: emp.total, passRate: emp.passRate };
     }
     return {
       family,
@@ -196,7 +233,7 @@ export function recommendModelRoute({
       maxRefImages: profile.maxRefImages,
       multiShotNative: profile.multiShotNative,
       nativeAudio: profile.nativeAudio,
-      empirical: emp ? { passed: emp.passed, total: emp.total, passRate: emp.passRate } : null,
+      empirical,
       empiricalNote
     };
   }).sort((a, b) => b.score - a.score);
@@ -204,6 +241,12 @@ export function recommendModelRoute({
   const recommended = ranked[0] ?? null;
   const records = [...statsMap.values()].filter(s => s.total >= 1 && scoped.includes(s.family) && MODEL_FAMILY_PROFILES[s.family])
     .map(s => ({ family: s.family, label: MODEL_FAMILY_PROFILES[s.family].label, passed: s.passed, total: s.total, counted: s.total >= MIN_OUTCOME_SAMPLES }));
+  const workspaceRecords = [...wsStatsMap.values()].filter(s => s.total >= 1 && scoped.includes(s.family) && MODEL_FAMILY_PROFILES[s.family])
+    .map(s => {
+      const localTotal = statsMap.get(s.family)?.total ?? 0;
+      const counted = localTotal < MIN_OUTCOME_SAMPLES && (localTotal + s.total * WORKSPACE_OUTCOME_WEIGHT >= MIN_OUTCOME_SAMPLES);
+      return { family: s.family, label: MODEL_FAMILY_PROFILES[s.family].label, passed: s.passed, total: s.total, counted };
+    });
   // 目录未核实时不知道别的型号能不能用，备选和切换建议一律不出。
   const alternatives = catalog === 'known' ? ranked.slice(1, 2) : [];
   const switchSuggested = Boolean(catalog === 'known' && currentFamily && recommended && recommended.family !== currentFamily);
@@ -238,9 +281,10 @@ export function recommendModelRoute({
     alternatives,
     switchSuggested,
     reasons: [reason],
-    // 依据：有本作品同类镜头的实测记录时列出分子分母；没有就是只按能力表。
-    basis: records.length ? 'project_record' : 'capability_rules',
+    // 依据：优先本作品实测记录，其次工作区其他作品实测记录，没有则按能力规则。
+    basis: records.length ? 'project_record' : workspaceRecords.length ? 'workspace_record' : 'capability_rules',
     ...(records.length ? { records } : {}),
+    ...(workspaceRecords.length ? { workspaceRecords } : {}),
     ...(!recommended && filtered.length ? { filtered } : {}),
     ...(includeRanking ? { ranking: ranked, ...(filtered.length ? { filtered } : {}) } : {})
   };

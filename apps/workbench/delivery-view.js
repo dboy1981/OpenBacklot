@@ -8,6 +8,7 @@ import {
 import { mediaElement, reviewPanel } from './media-panel.js';
 import { rememberFeedback } from './settings-view.js';
 import { renderDirectorDashboard } from './director-view.js';
+import { createPublishSection } from './publish-panel.js';
 
 export async function finalTab(r) {
   const pid = S.project.projectId;
@@ -219,6 +220,36 @@ export async function finalTab(r) {
 
   const tl = d.shotTrafficLight ?? null;
   const degradedList = Array.isArray(d.degradedShots) ? d.degradedShots : (tl?.degradedShots ?? []);
+  const localizeTrafficReason = item => {
+    const raw = item?.reason || '';
+    const known = {
+      '分镜已更新，建议确认是否重拍': () => msg('分镜已更新，建议确认是否重拍'),
+      '审片有待复核项': () => msg('审片有待复核项'),
+      '审片未通过，建议复核或重拍': () => msg('审片未通过，建议复核或重拍'),
+      '已有候选待确认': () => msg('已有候选待确认'),
+      '待重新拍摄': () => msg('待重新拍摄'),
+      '结果待核对': () => msg('结果待核对'),
+      '生成失败待处理': () => msg('生成失败待处理'),
+      '尚未出片': () => msg('尚未出片')
+    };
+    if (Object.hasOwn(known, raw)) return known[raw]();
+    if (item?.degraded && item.number != null) {
+      return item.failedItems?.length
+        ? msg`超限择优兜底（第 ${item.number} 版，未通过：${item.failedItems.join('、')}）`
+        : msg`超限择优兜底（第 ${item.number} 版）`;
+    }
+    return raw;
+  };
+  const trafficSummaryText = tl ? (() => {
+    const total = tl.total ?? 0;
+    const green = tl.greenCount ?? 0;
+    const attention = tl.yellowShots ?? [];
+    if (!attention.length) return msg`共 ${total} 镜全部通过（绿灯 ${green}/${total}）`;
+    const list = attention.slice(0, 6).map(s => msg`第 ${s.seq} 镜`).join(msg('、'));
+    const seqText = attention.length > 6 ? msg`${list} 等 ${attention.length} 镜` : list;
+    const degradedNote = degradedList.length ? msg`（其中 ${degradedList.length} 镜为超限择优兜底）` : '';
+    return msg`共 ${total} 镜：${green} 镜已通过，仅 ${seqText} 建议导演复核${degradedNote}`;
+  })() : '';
   const audienceStrip = d.audienceSummary ? h('section', { class: 'card flat stack' },
     h('div', { class: 'row between' },
       h('b', { class: 'small', text: msg('匿名观众盲看摘要') }),
@@ -232,23 +263,26 @@ export async function finalTab(r) {
       h('div', { class: 'row' },
         h('span', { class: 'badge ' + ((tl.yellowCount + tl.redCount) ? 'warn' : 'ok'), text: (tl.yellowCount + tl.redCount) ? msg`${tl.yellowCount + tl.redCount} 镜待复核` : msg('全部通过') }),
         degradedList.length ? h('span', { class: 'badge warn', text: msg`${degradedList.length} 镜超限兜底` }) : null,
-        h('b', { class: 'small', text: tl.summaryLine })),
+        h('b', { class: 'small', text: trafficSummaryText })),
       h('a', { class: 'small', href: `#/p/${pid}/board/${r.episode}`, text: msg('前往分镜总览 →') })),
     tl.yellowShots?.length ? h('div', { class: 'traffic-chips' },
-      tl.yellowShots.slice(0, 10).map(item => h('span', { class: 'traffic-chip ' + (item.status === 'red' ? 'red' : 'yellow') },
-        h('a', {
-          href: `#/p/${pid}/board/${r.episode}`,
-          title: msg`查看第 ${item.seq} 镜：${item.reason}`,
-          text: msg`第 ${item.seq} 镜 · ${item.degraded ? msg('已降级 · ') : ''}${item.reason}`,
-          onclick: () => { S.boardDetailSeq = item.seq; S.boardDetailMode = 'media'; }
-        }),
-        S.quickDirectorNote ? h('button', {
-          type: 'button',
-          class: 'small',
-          text: msg('返修'),
-          title: msg`直接把第 ${item.seq} 镜交给 Cindy Agent 修改`,
-          onclick: () => S.quickDirectorNote({ episode: r.episode, seq: item.seq, shotId: item.shotId, defaultAction: 'retake_video', defaultNote: item.reason })
-        }) : null))) : null) : null;
+      tl.yellowShots.slice(0, 10).map(item => {
+        const reasonText = localizeTrafficReason(item);
+        return h('span', { class: 'traffic-chip ' + (item.status === 'red' ? 'red' : 'yellow') },
+          h('a', {
+            href: `#/p/${pid}/board/${r.episode}`,
+            title: msg`查看第 ${item.seq} 镜：${reasonText}`,
+            text: msg`第 ${item.seq} 镜 · ${item.degraded ? msg('已降级 · ') : ''}${reasonText}`,
+            onclick: () => { S.boardDetailSeq = item.seq; S.boardDetailMode = 'media'; }
+          }),
+          S.quickDirectorNote ? h('button', {
+            type: 'button',
+            class: 'small',
+            text: msg('返修'),
+            title: msg`直接把第 ${item.seq} 镜交给 Cindy Agent 修改`,
+            onclick: () => S.quickDirectorNote({ episode: r.episode, seq: item.seq, shotId: item.shotId, defaultAction: 'retake_video', defaultNote: item.reason })
+          }) : null);
+      })) : null) : null;
 
   const tastesBar = d.implicitDirectorTastes?.length
     ? h('div', { class: 'card flat row' },
@@ -305,6 +339,8 @@ export async function finalTab(r) {
       h('button', { class: 'primary', text: msg('合成成片'), onclick: compose('final') }),
       moreExportMenu));
 
+  const publishBlock = await createPublishSection({ projectId: pid, episode: r.episode });
+
   return h('div', { class: 'stack production-page delivery-page' },
     headBar,
     d.previewNotice?.blocked ? h('div', { class: 'why waiting_config', role: 'status', text: d.previewNotice.blocked })
@@ -315,6 +351,7 @@ export async function finalTab(r) {
     toolsNote,
     running.length ? renderSection(d.renders) : null,
     screeningRoom(),
+    publishBlock,
     trafficStrip,
     audienceStrip,
     tastesBar,

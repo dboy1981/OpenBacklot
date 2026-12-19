@@ -1,244 +1,302 @@
 import { receiptGuidance, errorGuidance } from './tool-guidance.js';
 import { handInReview, reviewTool } from './result-cards.js';
 import { compactMcpBody } from './mcp-compact.js';
+import { listMcpResources, listMcpResourceTemplates, readMcpResource } from './mcp-resources.js';
 import { APP_VERSION } from '../../packages/project/version.js';
 // MCP tools for hosts. Approval requires an explicit user decision via approve_version.
 export const protocolVersion = '2025-06-18';
 
+const d = (schema, description) => ({ ...schema, description });
+const str = description => ({ type: 'string', description });
+const bool = description => ({ type: 'boolean', description });
+const int = (description, extra = {}) => ({ type: 'integer', ...extra, description });
+const num = (description, extra = {}) => ({ type: 'number', ...extra, description });
+const obj = (description, extra = {}) => ({ type: 'object', ...extra, description });
+const arr = (items, description, extra = {}) => ({ type: 'array', items, ...extra, description });
 const id = { type: 'string' };
-const projectId = { type: 'string' };
-const episode = { type: 'integer', minimum: 1 };
-const expectedBase = { type: ['string', 'null'] };
-const operationId = { type: 'string' };
+const projectId = str('Target project identifier returned by manage_project.');
+const episode = int('1-based episode number within the project.', { minimum: 1 });
+const expectedBase = { type: ['string', 'null'], description: 'Expected current draft or accepted revision ID for optimistic concurrency; pass null when creating the first revision.' };
+const operationId = str('Caller-supplied idempotency key; reuse the same value when retrying a write.');
 const write = (props, required) => ({ type: 'object', properties: { projectId, ...props, expectedBase, operationId }, required: ['projectId', ...required, 'expectedBase', 'operationId'] });
 const read = (props = {}, required = []) => ({ type: 'object', properties: { projectId, ...props }, required: ['projectId', ...required] });
 const tokenReceipt = {
-  type: 'object', description: 'Measured tokens for this attempt only. Media uses jobId; agent uses the individual call ID.',
-  properties: { source: {enum:['agent','media'], type:'string'}, receiptId: id, totalTokens: {type:'integer', minimum:0} },
-  required: ['source','receiptId','totalTokens']
+  type: 'object', description: 'Measured token usage for this attempt only; media uses jobId and agent uses the individual call ID.',
+  properties: {
+    source: { enum: ['agent', 'media'], type: 'string', description: 'Whether tokens were spent by the agent or a media model.' },
+    receiptId: str('Provider job ID (media) or individual LLM call ID (agent).'),
+    totalTokens: int('Total tokens consumed by this attempt.', { minimum: 0 })
+  },
+  required: ['source', 'receiptId', 'totalTokens']
 };
-const SHOT = { type: ['string', 'integer'] };
-const usePrevizVideo = { type: 'boolean' };
-const USE = { type: 'string', enum: ['first_frame', 'last_frame', 'video', 'voice', 'portrait', 'sheet', 'voice_sample'] };
-const ASSET = { type: 'string' };
-const ASSETS_REVISION = { type: 'string' };
-const OVERRIDE = { type: 'object', description: '{method:"host-model",host,modelId,providerId}|{method:"agent-mcp",server}' };
-const director = {type:'object',description:'{prompt,references?:mediaId[],duration?} Exact video prompt for this take.'};
-const MODE = { type: 'string', enum: ['preview', 'trial', 'final'] };
-const WRITE_NOTE = ' Submit via complete_task(submit_for_review).';
+const SHOT = { type: ['string', 'integer'], description: 'Shot identifier or 1-based shot sequence number.' };
+const usePrevizVideo = bool('Video only: omit to use an attached blockout, false to skip it once, or true to require one.');
+const USE = { type: 'string', enum: ['first_frame', 'last_frame', 'video', 'voice', 'portrait', 'sheet', 'voice_sample'], description: 'Media slot: first_frame, last_frame, video, or voice for shots; portrait, sheet, or voice_sample for assets.' };
+const ASSET = str('Asset name in the project asset library.');
+const ASSETS_REVISION = str('Optional asset-library revision ID to pin references against.');
+const OVERRIDE = { type: 'object', description: 'One-time routing override: {method:"host-model",host,modelId,providerId} or {method:"agent-mcp",server}.' };
+const director = { type: 'object', description: '{prompt,references?:mediaId[],duration?} Exact director prompt and references for this take.' };
+const MODE = { type: 'string', enum: ['preview', 'trial', 'final'], description: 'Render quality tier: preview, trial, or final.' };
+const WRITE_NOTE = ' Saves a local draft only; use complete_task(action="submit_for_review") to submit for approval.';
+const RO = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 
 export const tools = [
   {
     name: 'approve_version', useCase: 'approveVersion',
-    description: 'User-confirmed approve/reject/clear. Pass expectedCurrent & userConfirmation. waiveChecks requires explicit storyboard waiver.',
+    title: 'Approve or Reject Content and Media Versions',
+    description: 'Record a user-confirmed approve, reject, or clear verdict on a single content revision or media version. Use only after explicit user confirmation; for submitting drafts without approval, use complete_task instead. Requires expectedCurrent for optimistic concurrency and operationId for idempotency; reversible via verdict="clear".',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: read({
-      type: { type: 'string', enum: ['media', 'content'] },
-      versionId: id,
-      verdict: { type: 'string', enum: ['approve', 'reject', 'clear'] },
-      expectedCurrent: { type: ['string', 'null'] },
-      note: { type: 'string', maxLength: 2000 },
-      waiveChecks: { type: 'boolean' },
-      planId: id,
-      userConfirmation: { type: 'string', minLength: 1, maxLength: 4000 },
+      type: { type: 'string', enum: ['media', 'content'], description: 'Target kind: media for a media version or content for a text/storyboard revision.' },
+      versionId: str('Exact media ID or content revision ID confirmed by the user.'),
+      verdict: { type: 'string', enum: ['approve', 'reject', 'clear'], description: 'Decision to apply: approve (default), reject, or clear an existing verdict.' },
+      expectedCurrent: { type: ['string', 'null'], description: 'Currently accepted version ID at this slot or content target; pass null if none is accepted yet.' },
+      note: { type: 'string', maxLength: 2000, description: 'Optional approval note or revision feedback.' },
+      waiveChecks: bool('Override blocking storyboard warnings when the user explicitly waived them.'),
+      planId: str('Optional production plan ID associated with this approval.'),
+      userConfirmation: { type: 'string', minLength: 1, maxLength: 4000, description: 'Audit quote of the user statement explicitly confirming this decision.' },
       operationId
     }, ['type', 'versionId', 'userConfirmation', 'operationId'])
   },
   {
     name: 'manage_project', useCase: 'manageProject',
-    description: 'Projects & settings. create(title,mode=edit) for standalone cuts. create(prompt,mode=trial) for single-shot drafts. asset_packs(mode=list|import|remove) for local Asset Packs. project_pack(mode=list|export|import|remix) for sanitized Example/Remix packs. Read routing before set_routing. repair_tools: inspect/rescan, or set_path(customPath)/install(method=auto) with userConfirmation + operationId.',
+    title: 'Manage Projects, Routing, and Workspace Tools',
+    description: 'Create, open, list, configure, export, move, or delete OpenBacklot projects, model routing, external sharing grants, local asset/project packs, adaptation pipelines, and local media tool paths. Use get_plan for episode execution progress and save_content for scripts or assets. action="delete" permanently removes or unregisters a project, and repair_tools(set_path|install) requires userConfirmation and operationId.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song', 'asset_packs', 'project_pack'] },
+      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song', 'remix_template', 'export_bundle', 'import_bundle', 'presets', 'adapt_analyze', 'adapt_list', 'adapt_draft', 'adapt_compile', 'cost_summary', 'asset_packs', 'project_pack'], description: 'Project or workspace management operation to execute.' },
       projectId,
-      path: id,
-      title: id,
-      prompt: id,
-      localOnly: { type: 'boolean' },
-      deliveryProfile: id,
-      choice: { type: 'string', enum: ['ai', 'own', 'mixed', 'ask'] },
-      mode: id,
-      specialty: { type: 'string', enum: ['comic', 'mv', 'ad', 'oral'] },
-      template: { type: 'string', enum: ['ecommerce', 'gaming_montage', 'vlog', 'trailer'] },
+      path: str('Absolute local folder or file path for open, create, move, originals, or bundle actions.'),
+      title: str('Human-readable project title; required when creating a project without path.'),
+      prompt: str('One-line creative pitch for quick project creation or mode="trial".'),
+      localOnly: bool('Block all external cloud transfers for this project when true.'),
+      deliveryProfile: str('Target delivery aspect/platform profile identifier.'),
+      choice: { type: 'string', enum: ['ai', 'own', 'mixed', 'ask'], description: 'Asset source preference: ai, own, mixed, or ask.' },
+      mode: str('Action-specific mode (e.g. edit or trial for create; trash or forget for delete).'),
+      specialty: { type: 'string', enum: ['comic', 'mv', 'ad', 'oral'], description: 'Project specialty template: comic, mv, ad, or oral.' },
+      template: { type: 'string', enum: ['ecommerce', 'gaming_montage', 'vlog', 'trailer'], description: 'Starter template preset for create or remix_template.' },
       episode,
-      includeCatalogs: { type: 'boolean' },
-      routing: { type: 'object', description: 'Read routing with includeCatalogs=true. set_routing: {scope:workspace|project, capability:image|video|voice|review|fallback|grantWorkspaceModels, value:route object or null to clear}. Only change grantWorkspaceModels (boolean) on explicit consent. Project scope needs projectId.' },
-      policies: { type: 'object' },
-      grants: { type: 'array', items: { type: 'object' } },
-      preference: { type: 'object' },
-      options: { type: 'object' },
-      repairAction: { type: 'string', enum: ['inspect', 'rescan', 'set_path', 'install'] },
-      tool: { type: 'string', enum: ['ffmpeg', 'ffprobe', 'blender', 'whisper', 'avatar'] },
-      method: id,
-      customPath: { type: 'string', description: 'Trusted FFmpeg executable or bin folder. Use set_path with userConfirmation + operationId.' },
-      userConfirmation: id,
+      includeCatalogs: bool('Include discovered host model catalogs when action="routing".'),
+      routing: { type: 'object', description: 'Routing patch for set_routing: {scope:"workspace"|"project", capability:"image"|"video"|"voice"|"review"|"fallback"|"grantWorkspaceModels", value:routeObject|null}. Project scope requires projectId; change grantWorkspaceModels only on explicit consent.' },
+      policies: obj('Kickoff or autonomy policy settings object.'),
+      grants: arr({ type: 'object' }, 'External transfer grant entries ({capability, provider, allowed?}) for grant_routing.'),
+      preference: obj('Creative or model preference payload for remember_preference.'),
+      options: obj('Additional action-specific options (e.g. kickoff, adaptation, bundle, or autonomy settings).'),
+      repairAction: { type: 'string', enum: ['inspect', 'rescan', 'set_path', 'install'], description: 'Sub-action for repair_tools: inspect, rescan, set_path, or install.' },
+      tool: { type: 'string', enum: ['ffmpeg', 'ffprobe', 'blender', 'whisper', 'avatar'], description: 'Local media tool targeted by repair_tools.' },
+      method: str('Install method for repair_tools (e.g. "auto").'),
+      customPath: { type: 'string', description: 'Trusted FFmpeg executable or bin folder. Use with repairAction="set_path", userConfirmation, and operationId.' },
+      userConfirmation: str('User statement explicitly confirming destructive or tool-installation actions.'),
       operationId,
-      lyrics: { type: 'string' }
+      lyrics: str('Optional song lyrics text for action="analyze_song".')
     }, required: ['action'] }
   },
   {
     name: 'get_plan', useCase: 'getPlan',
-    description: 'Next step. includeSteps=false for brief, true for details. resume=true adds orders, permissions & shot.',
+    title: 'Read Project Progress and Next Step',
+    description: 'Read current production progress, active orders, permissions, and next recommended step for a project. Read-only; use production_plan to create, pause, or confirm plans, and get_content to read full script or storyboard text. Pass resume=true when resuming work in a new chat.',
+    annotations: RO,
     inputSchema: read({
-      resume: { type: 'boolean' }, knownShotContext: id,
-      includeOverview: { type: 'boolean' },
-      includeSteps: { type: 'boolean' },
-      knownRevisions: { type: 'array', items: id }
+      resume: bool('Include pending generation orders, active permissions, and current shot context for session resume.'),
+      knownShotContext: str('Digest of previously read shot context to omit unchanged shot slices.'),
+      includeOverview: bool('Include project title, path, and episode summary.'),
+      includeSteps: bool('Include detailed step checklist (true) or compact summary only (false).'),
+      knownRevisions: arr(id, 'Already-read finalized revision IDs in this session to skip resending unchanged content.')
     })
   },
   {
     name: 'get_writing_guide', useCase: 'getWritingGuide',
-    description: 'Writing guide & context; knownGuideDigest skips static rules.',
+    title: 'Read Writing Guide and Content Schema',
+    description: 'Fetch project-aware writing rules, JSON schemas, and examples for a specific stage before drafting with save_content or edit_storyboard. Read-only; does not return saved drafts (use get_content for existing drafts). Pass knownGuideDigest to avoid repeating unchanged static rules.',
+    annotations: RO,
     inputSchema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['director', 'outline', 'assets', 'episode', 'story_state', 'blocking', 'storyboard', 'shot_prompt', 'shot_expression'] },
+        kind: { type: 'string', enum: ['director', 'outline', 'assets', 'episode', 'story_state', 'blocking', 'storyboard', 'shot_prompt', 'shot_expression'], description: 'Production stage whose writing guide and schema to fetch.' },
         projectId,
         episode,
-        taskId: id,
-        mode: { type: 'string', enum: ['full', 'repair', 'delta'] },
+        taskId: str('Optional claimed task ID to scope context.'),
+        mode: { type: 'string', enum: ['full', 'repair', 'delta'], description: 'Guide scope: full, repair (fix warnings), or delta.' },
         shot: SHOT,
-        revisionId: id,
-        knownGuideDigest: id, knownDirectorKey: id,
-        includeStatic: { type: 'boolean' },
-        includeSchema: { type: 'boolean' },
-        includeExample: { type: 'boolean' }
+        revisionId: str('Optional target revision ID when mode="repair".'),
+        knownGuideDigest: str('Digest of static guide rules already seen in this session to omit duplicates.'),
+        knownDirectorKey: str('Digest of director treatment already seen in this session.'),
+        includeStatic: bool('Include static stage writing rules when true.'),
+        includeSchema: bool('Include formal JSON schema definition when true.'),
+        includeExample: bool('Include a minimal valid example payload when true.')
       },
       required: ['kind']
     }
   },
   {
     name: 'get_content', useCase: 'getContent',
-    description: 'Read content/revision (knownRevisionId skip, mode=slice|digest).',
+    title: 'Read Saved Script, Assets, and Storyboard Content',
+    description: 'Read accepted versions or candidate drafts for scripts, outlines, asset libraries, blocking, or storyboards. Read-only; use get_media for images/videos/audio and get_writing_guide for drafting schemas. Use mode="slice" or mode="digest" and knownRevisionId to minimize payload size.',
+    annotations: RO,
     inputSchema: read({
-      kind: { type: 'string', enum: ['director', 'outline', 'assets', 'episode', 'story_state', 'blocking', 'storyboard', 'board', 'revision'] },
+      kind: { type: 'string', enum: ['director', 'outline', 'assets', 'episode', 'story_state', 'blocking', 'storyboard', 'board', 'revision'], description: 'Content artifact kind to read; use "revision" with revisionId for a specific revision.' },
       episode,
-      revisionId: id,
-      mode: { type: 'string', enum: ['full', 'slice', 'digest'] },
-      knownRevisionId: id,
+      revisionId: str('Specific content revision ID to fetch.'),
+      mode: { type: 'string', enum: ['full', 'slice', 'digest'], description: 'Detail level: full document, filtered slice, or compact digest.' },
+      knownRevisionId: str('Already-read finalized revision ID to skip resending if unchanged.'),
       shot: SHOT,
-      shots: { type: 'array', items: SHOT },
-      range: id,
-      assetNames: { type: 'array', items: id },
-      includeChecks: { type: 'boolean' },
-      includeWarnings: { type: 'boolean' },
-      includeAllRevisions: { type: 'boolean' }
+      shots: arr(SHOT, 'List of shot numbers or IDs to return when mode="slice".'),
+      range: str('Shot range expression (e.g. "1-6") when mode="slice".'),
+      assetNames: arr(id, 'Filter specific asset names when kind="assets" and mode="slice".'),
+      includeChecks: bool('Include structural validation checks in the response.'),
+      includeWarnings: bool('Include non-blocking storyboard or content warnings.'),
+      includeAllRevisions: bool('Include historical revisions alongside current draft and accepted versions.')
     })
   },
   {
     name: 'save_content', useCase: 'saveContent',
-    description: 'Save drafts or patches. kind=trial creates 4 drafts from one shot in a fresh work (workflow manual).' + WRITE_NOTE,
+    title: 'Save Script, Asset, or Storyboard Drafts',
+    description: 'Create or patch a versioned local draft for director treatment, outline, assets, episode script, story state, blocking, full storyboard, or a single-shot trial bundle (kind="trial"). For shot-level storyboard edits, use edit_storyboard instead; to submit a draft for approval, use complete_task. Requires expectedBase and operationId.' + WRITE_NOTE,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: write({
-      kind: { type: 'string', enum: ['director', 'outline', 'assets', 'episode', 'story_state', 'blocking', 'storyboard', 'trial'] },
+      kind: { type: 'string', enum: ['director', 'outline', 'assets', 'episode', 'story_state', 'blocking', 'storyboard', 'trial'], description: 'Content artifact kind to create or patch; kind="trial" creates four starter drafts for a single-shot trial.' },
       episode,
-      value: {},
-      text: id,
-      name: id,
-      patch: { type: 'object' },
-      patches: { type: 'array', items: { type: 'object' } },
-      replacements: { type: 'array', items: { type: 'object', properties: { oldText: id, newText: id, replaceAll: { type: 'boolean' } } } },
-      asset: { type: 'object' },
-      includeWarnings: { type: 'boolean' }
+      value: { description: 'Structured JSON payload for structured kinds (outline, assets, director, blocking, storyboard, story_state).' },
+      text: str('Plain text or Markdown content (used for episode scripts or full text replacement).'),
+      name: str('Optional draft label or single asset name when patching one asset.'),
+      patch: obj('Single JSON patch object to merge into the existing draft.'),
+      patches: arr({ type: 'object' }, 'Ordered list of patch objects to apply atomically.'),
+      replacements: arr({
+        type: 'object',
+        properties: {
+          oldText: str('Exact substring to find in the current text.'),
+          newText: str('Replacement substring.'),
+          replaceAll: bool('Replace all matching occurrences when true; default replaces the first unique match.')
+        }
+      }, 'Exact text search-and-replace operations for text drafts.'),
+      asset: obj('Single asset definition object to upsert in the asset library.'),
+      includeWarnings: bool('Return validation warnings for the newly saved draft.')
     }, ['kind'])
   },
   {
     name: 'edit_storyboard', useCase: 'editStoryboard',
-    description: 'Edit storyboard by shot or batch.' + WRITE_NOTE,
+    title: 'Edit Storyboard Shots and Prompts',
+    description: 'Modify an episode storyboard at shot granularity: patch fields, apply atomic batch edits, update prompts or expressions, create, reorder, or delete shots. Use save_content for whole-document drafts of other stages. action="delete" removes shots from the new draft revision (previous revisions stay in version history). Requires expectedBase and operationId.' + WRITE_NOTE,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
     inputSchema: write({
-      action: { type: 'string', enum: ['patch', 'batch_patch', 'prompt', 'expression', 'create', 'delete', 'reorder'] },
+      action: { type: 'string', enum: ['patch', 'batch_patch', 'batch', 'prompt', 'expression', 'create', 'delete', 'reorder'], description: 'Shot-level storyboard operation to perform.' },
       episode,
-      seq: { type: 'integer', minimum: 1 },
-      patch: { type: 'object' },
-      patches: { type: 'array', items: { type: 'object' } },
-      prompts: { type: 'array', items: { type: 'object' } },
-      shots: { type: 'array', items: { type: 'object' } },
-      after: { type: 'integer' },
-      order: { type: 'array', items: { type: 'integer' } },
-      includeWarnings: { type: 'boolean' }
+      seq: int('1-based target shot sequence number.', { minimum: 1 }),
+      patch: obj('Field updates for a single shot (action="patch", "prompt", or "expression").'),
+      patches: arr({ type: 'object' }, 'List of per-shot patch objects for action="batch_patch" or "batch".'),
+      prompts: arr({ type: 'object' }, 'Per-shot visual/video prompt updates.'),
+      shots: arr({ type: 'object' }, 'New shot objects to insert when action="create".'),
+      after: int('Shot sequence number after which new shots are inserted (0 inserts at start).'),
+      order: arr({ type: 'integer' }, 'New complete ordering of shot sequence numbers for action="reorder".'),
+      includeWarnings: bool('Include storyboard continuity and pacing warnings after editing.')
     }, ['action', 'episode'])
   },
   {
     name: 'inspect_stage', useCase: 'inspectStage',
-    description: 'Inspect stages. Fix storyboard warnings or submit revisionId + warningResolutions with evidence.',
+    title: 'Inspect Stage Checks and Resolve Warnings',
+    description: 'Run automated quality checks and gate audits on a stage revision, or record evidence-backed warningResolutions, gateChecks, or machineOverrides for a revisionId. Use inspect_review_media for video/audio/image takes; inspect_stage handles script, asset, blocking, and storyboard stages. Writes resolution records when resolution fields are supplied.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: read({
-      kind: { type: 'string', enum: ['director', 'outline', 'assets', 'episode', 'story_state', 'blocking', 'storyboard', 'prompt', 'gate'] },
+      kind: { type: 'string', enum: ['director', 'outline', 'assets', 'episode', 'story_state', 'blocking', 'storyboard', 'prompt', 'gate'], description: 'Stage or gate target to inspect.' },
       episode,
-      revisionId: id,
-      assetsRevisionId: id,
-      seq: { type: 'integer', minimum: 1 },
-      fingerprint: id,
-      warningResolutions: { type: 'array', items: { type: 'object', properties: { warningId: id, evidence: id }, required: ['warningId', 'evidence'] } },
-      gateChecks: { type: 'object' },
-      machineOverrides: { type: 'object' },
-      note: id,
-      includeFacts: { type: 'boolean' },
-      includeWarnings: { type: 'boolean' }
+      revisionId: str('Target content revision ID to inspect or resolve warnings on.'),
+      assetsRevisionId: str('Optional asset-library revision ID to cross-check references against.'),
+      seq: int('Optional 1-based shot number when kind="prompt" or kind="gate".', { minimum: 1 }),
+      fingerprint: str('Revision fingerprint returned by a prior check when submitting overrides.'),
+      warningResolutions: arr({
+        type: 'object',
+        properties: {
+          warningId: str('Warning identifier to resolve.'),
+          evidence: str('Concrete justification or verification evidence for resolving the warning.')
+        },
+        required: ['warningId', 'evidence']
+      }, 'Evidence-backed resolutions for non-blocking warnings.'),
+      gateChecks: obj('Structured gate check outcomes keyed by check ID.'),
+      machineOverrides: obj('Override reasons keyed by blocking machine finding ID (at least 10 characters each).'),
+      note: str('Optional audit note stored alongside stage check records.'),
+      includeFacts: bool('Include extracted stage continuity facts in the response.'),
+      includeWarnings: bool('Include full warning details in the response.')
     }, ['kind'])
   },
   {
     name: 'report_host', useCase: 'reportHost',
-    description: 'Report host capabilities and model catalogs once per session.',
+    title: 'Report Host Capabilities and Model Catalog',
+    description: 'Register the connected MCP host environment, media capabilities, and available model catalog with the local OpenBacklot service once per session. Use only to report host capabilities; to change selected project or workspace model routes, use manage_project(action="set_routing").',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
-        host: id,
-        profile: id,
-        sessionId: id,
-        executionLocation: { type: 'string', enum: ['local', 'cloud'] },
-        mediaInput: { type: 'array', items: id },
-        mediaOutput: { type: 'array', items: id },
-        supports: { type: 'object' },
-        catalog: { type: 'object' },
-        initializeDefaults: { type: 'boolean' },
-        mcpServer: id,
-        mcpCapabilities: {}
+        host: str('Host client identifier (e.g. claude-code, codex, cursor, cindy).'),
+        profile: str('Optional host profile or environment name.'),
+        sessionId: str('Current host session identifier.'),
+        executionLocation: { type: 'string', enum: ['local', 'cloud'], description: 'Whether the host runs locally on the user machine or in the cloud.' },
+        mediaInput: arr(id, 'Supported media input types (e.g. image, audio, video).'),
+        mediaOutput: arr(id, 'Supported media output types the host can generate.'),
+        supports: obj('Feature flags object describing host capabilities.'),
+        catalog: obj('Available image, video, voice, and review model catalog from the host.'),
+        initializeDefaults: bool('Populate default workspace routes from this catalog when none are set.'),
+        mcpServer: str('Optional companion MCP server name providing media tools.'),
+        mcpCapabilities: { description: 'Capabilities advertised by the companion MCP server.' }
       },
       required: ['host', 'executionLocation', 'supports']
     }
   },
   {
     name: 'manage_tasks', useCase: 'manageTasks',
-    description: 'Tasks: list, claim(takeover/knownRevisions), renew, or release.',
+    title: 'List, Claim, Renew, or Release Studio Tasks',
+    description: 'Manage work-queue task leases across agents: list open tasks, claim a task lease, renew an active lease, or release it without delivering. Use complete_task to deliver a claimed task or submit drafts for review.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['list', 'claim', 'renew', 'release'] },
+        action: { type: 'string', enum: ['list', 'claim', 'renew', 'release'], description: 'Task lease operation: list, claim, renew, or release.' },
         projectId,
-        status: { type: 'string', enum: ['all', 'open'] },
-        taskId: id,
-        leaseToken: id,
-        leaseSeconds: { type: 'integer', minimum: 30, maximum: 3600 },
-        takeover: { type: 'boolean' },
-        knownRevisions: { type: 'array', items: id },
-        contextMode: { type: 'string', enum: ['manifest', 'full'] }
+        status: { type: 'string', enum: ['all', 'open'], description: 'Filter for action="list": open tasks only or all tasks.' },
+        taskId: str('Task identifier for claim, renew, or release.'),
+        leaseToken: str('Active lease token returned by claim; required for renew and release.'),
+        leaseSeconds: int('Requested lease duration in seconds (30 to 3600).', { minimum: 30, maximum: 3600 }),
+        takeover: bool('Allow taking over an active lease from an interrupted session when action="claim".'),
+        knownRevisions: arr(id, 'Already-read finalized revision IDs to omit unchanged content in claim context.'),
+        contextMode: { type: 'string', enum: ['manifest', 'full'], description: 'Amount of task context returned on claim: manifest or full.' }
       },
       required: ['action']
     }
   },
   {
     name: 'complete_task', useCase: 'completeTask',
-    description: 'Submit for review, request a user decision, or deliver a claimed task. Summarize returned choices or review links concisely in chat and direct detailed review or editing to open_workbench.',
+    title: 'Submit Candidates for Review or Complete a Task',
+    description: 'Submit saved drafts or media candidates for user review, present structured decision choices, or complete a claimed task lease. Does not approve versions itself (approval requires explicit user confirmation via approve_version). Present returned choices and one-time links concisely in chat and direct interactive review to open_workbench.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
         projectId,
-        action: { enum: ['submit_for_review', 'show_choices', 'confirm_image', 'confirm_plan', 'ask_own_assets'] },
-        allowWarnings: { type: 'boolean' },
+        action: { type: 'string', enum: ['submit_for_review', 'show_choices', 'confirm_image', 'confirm_plan', 'ask_own_assets'], description: 'Handoff action: submit_for_review, show_choices, confirm_image, confirm_plan, or ask_own_assets.' },
+        allowWarnings: bool('Permit submitting a draft that has non-blocking warnings.'),
         episode,
         use: USE,
         asset: ASSET,
-        repairMediaId: id, repairMaskId: id,
+        repairMediaId: str('Optional existing media ID being repaired.'),
+        repairMaskId: str('Optional mask media ID for localized image repair.'),
         assetsRevisionId: ASSETS_REVISION,
         override: OVERRIDE,
         shot: SHOT,
-        planId: id,
-        type: { enum: ['content', 'media'] },
-        versionId: id,
-        versionIds: { type: 'array', items: id },
-        items: { type: 'array', items: { type: 'object', properties: { type: { enum: ['content', 'media'] }, versionId: id } } },
-        taskId: id,
-        leaseToken: id,
+        planId: str('Optional production plan ID for confirm_plan or review submission.'),
+        type: { type: 'string', enum: ['content', 'media'], description: 'Candidate type: content or media.' },
+        versionId: str('Single content revision ID or media version ID to submit.'),
+        versionIds: arr(id, 'Multiple candidate version IDs to present for comparison.'),
+        items: arr({
+          type: 'object',
+          properties: {
+            type: { type: 'string', enum: ['content', 'media'], description: 'Item candidate type: content or media.' },
+            versionId: str('Candidate revision or media ID.')
+          }
+        }, 'Batch list of content/media items to submit together.'),
+        taskId: str('Claimed task ID when completing a task lease.'),
+        leaseToken: str('Lease token for the claimed task.'),
         inputBase: expectedBase,
-        content: id,
-        patchOps: { type: 'object' },
+        content: str('Optional final text payload when completing a text task directly.'),
+        patchOps: obj('Optional structured patch payload when completing a task.'),
         operationId
       },
       required: ['projectId']
@@ -246,55 +304,87 @@ export const tools = [
   },
   {
     name: 'get_media', useCase: 'getMedia',
-    description: 'Read shot, episode or assets. scope=shot + generationId returns the video request history.',
+    title: 'Read Shot, Episode, and Asset Media State',
+    description: 'Read attached media versions, active generation orders, reference packets, and trace history for a shot, episode, or asset. Read-only; use attach_media to import files and inspect_review_media to extract review frames or audio metrics. Pass scope="shot" with packet=true for a compact worker packet, or with generationId for full order history.',
+    annotations: RO,
     inputSchema: read({
-      includeDetails: { type: 'boolean' },
-      scope: { type: 'string', enum: ['shot', 'episode', 'asset'] }, generationId:id, query:id, audit:{type:'boolean'},
-      packet: { type: 'boolean' },
-      assetNames: { type: 'array', items: id },
-      planId: id,
+      includeDetails: bool('Return full metadata fields instead of compact summaries.'),
+      scope: { type: 'string', enum: ['shot', 'episode', 'asset'], description: 'Target level to query: shot, episode, or asset.' },
+      generationId: str('Specific generation order ID to retrieve full request/trace history.'),
+      query: str('Optional semantic or text query to search logged takes and moments.'),
+      audit: bool('Include missing slots and readiness audit diagnostics.'),
+      packet: bool('When scope="shot", return a self-contained compact shot worker packet with accepted references and routes.'),
+      assetNames: arr(id, 'Filter specific asset names when scope="asset".'),
+      planId: str('Optional production plan ID to filter active orders.'),
       episode,
       shot: SHOT,
       assetsRevisionId: ASSETS_REVISION,
-      includePrevizKit: { type: 'boolean' },
-      includePrevizSource: { type: 'boolean' },
-      includeMotionSource: { type: 'boolean' },
-      motionMediaId: id
+      includePrevizKit: bool('Include 3D/blockout previz kit metadata when available.'),
+      includePrevizSource: bool('Include persisted previz source files or descriptors.'),
+      includeMotionSource: bool('Include persisted Web Motion HTML and spec source for a motion shot.'),
+      motionMediaId: str('Specific Web Motion media ID whose persisted source to return.')
     }, ['scope'])
   },
   {
     name: 'prepare_generation', useCase: 'prepareGeneration',
-    description: 'use=next resolves one shot, including active orders and review. autoReserve only if authorized. director.prompt for exact text.',
+    title: 'Prepare Shot or Asset Generation Request',
+    description: 'Resolve exact prompts, accepted reference files, active model route, and cost/permission checks for one shot or asset generation, and optionally reserve a budget slot when autoReserve=true. Does not call external generation APIs itself; use record_generation to track submitted jobs and attach_media to save returned files. Pass use="next" to pick the next pending shot automatically.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: read({
-      usePrevizVideo, episode, planId: id, shot: SHOT, use: {...USE,enum:[...USE.enum,'next']}, asset: ASSET,
-      repairMediaId: id, repairMaskId: id, repairFocus: {type:'string',maxLength:260}, assetsRevisionId: ASSETS_REVISION, override: OVERRIDE,
-      knownPreferenceKey: id, director, requestKey:id, includeDetails:{type:'boolean'},
-      autoReserve: { type: 'boolean' },
-      autonomous: { type: 'boolean' },
+      usePrevizVideo,
+      episode,
+      planId: str('Optional production plan ID governing permissions and budget limits.'),
+      shot: SHOT,
+      use: { type: 'string', enum: [...USE.enum, 'next'], description: 'Target media slot to prepare, or "next" to resolve the next unfinished shot.' },
+      asset: ASSET,
+      repairMediaId: str('Existing media ID to repair or regenerate from.'),
+      repairMaskId: str('Mask media ID restricting localized image edits.'),
+      repairFocus: { type: 'string', maxLength: 260, description: 'Short description of the specific defect to fix in a repair attempt.' },
+      assetsRevisionId: ASSETS_REVISION,
+      override: OVERRIDE,
+      knownPreferenceKey: str('Previously seen creative preference key to skip repeating unchanged guidance.'),
+      director,
+      requestKey: str('Caller-defined deduplication key for this generation request.'),
+      includeDetails: bool('Include full resolved route and reference details.'),
+      autoReserve: bool('Immediately reserve a generation slot in the same call when authorized.'),
+      autonomous: bool('Indicate execution inside an authorized autonomous plan run.'),
       operationId
     }, ['use'])
   },
   {
     name: 'record_generation', useCase: 'recordGeneration',
-    description: 'Track orders. submitted with generationId and jobId needs no operationId. receipt adds a late report.',
+    title: 'Track Media Generation Order Lifecycle',
+    description: 'Record local lifecycle transitions for an external media generation order: reserve a budget slot, mark submitted with provider jobId, log failed/unknown status, release an unused reservation, or append late token usage/receipts. Use prepare_generation to build prompts and attach_media to store finished output files. action="reserve" requires operationId; action="submitted" with generationId and jobId does not.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
-        includeDetails: { type: 'boolean' },
+        includeDetails: bool('Include full order record in the response.'),
         projectId,
-        action: { type: 'string', enum: ['reserve', 'submitted', 'failed', 'unknown', 'release', 'usage','receipt'] },
-        director, requestKey:id, submission:{type:'object',description:'{asPrepared:true|prompt,params?}. Public fields only.'},
-        preferenceKey: id,
-        generationId: id,
-        usePrevizVideo, episode, shot: SHOT, use: USE, asset: ASSET,
-        repairMediaId: id, repairMaskId: id, repairFocus: {type:'string',maxLength:260}, assetsRevisionId: ASSETS_REVISION, override: OVERRIDE,
-        autonomous: { type: 'boolean' },
-        planId: id,
-        jobId: id,
-        reportedModel: id, tokenReceipt,
-        reason: id,
-        retryable: { type: 'boolean' },
-        providerFailed: { type: 'boolean' },
+        action: { type: 'string', enum: ['reserve', 'submitted', 'failed', 'unknown', 'release', 'usage', 'receipt'], description: 'Lifecycle transition to record for the generation order.' },
+        director,
+        requestKey: str('Request deduplication key matching prepare_generation.'),
+        submission: { type: 'object', description: 'Submitted prompt/params summary ({asPrepared:true|prompt,params?}); public fields only, no credentials.' },
+        preferenceKey: str('Preference key returned by prepare_generation to bind creative preferences.'),
+        generationId: str('Existing generation order ID returned by reserve or prepare_generation(autoReserve=true).'),
+        usePrevizVideo,
+        episode,
+        shot: SHOT,
+        use: USE,
+        asset: ASSET,
+        repairMediaId: str('Media ID targeted by a repair order.'),
+        repairMaskId: str('Mask media ID for a localized repair order.'),
+        repairFocus: { type: 'string', maxLength: 260, description: 'Concise defect focus for a repair order.' },
+        assetsRevisionId: ASSETS_REVISION,
+        override: OVERRIDE,
+        autonomous: bool('Indicate execution inside an authorized autonomous plan run.'),
+        planId: str('Production plan ID associated with this order.'),
+        jobId: str('External provider job ID returned upon submission.'),
+        reportedModel: str('Actual model ID reported by the provider.'),
+        tokenReceipt,
+        reason: str('Failure, unknown-state, or release explanation.'),
+        retryable: bool('Whether a failed generation may be safely retried.'),
+        providerFailed: bool('True when the external provider confirmed failure rather than a local transport error.'),
         operationId
       },
       required: ['projectId', 'action']
@@ -302,31 +392,49 @@ export const tools = [
   },
   {
     name: 'attach_media', useCase: 'attachMedia',
-    description: 'Attach media or local edits. With generationId, omit operationId. For synchronous results include jobId and optional reportedModel/submission.',
+    title: 'Attach, Generate Locally, or Detach Media Files',
+    description: 'Attach generated or user-supplied image, video, or audio files to a shot or asset slot, create zero-cost local FFmpeg repairs/2.5D motion/Web Motion overlays, or detach an unapproved file (detach=true). For full episode timeline editing and export, use compose_episode instead. Can fetch a remote url when supplied; omit operationId when reconciling an existing generationId.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     inputSchema: {
       type: 'object',
       properties: {
-        includeDetails: { type: 'boolean' },
-        projectId, generationId: id, jobId:id, reportedModel:id, submission:{type:'object'}, tokenReceipt, episode, shot: SHOT,
-        use: { type: 'string', enum: [...USE.enum, 'previz_still', 'previz_video', 'motion_overlay'] },
-        legend: id, expectedPreviz: expectedBase, detach: { type: 'boolean' },
-        planId: id, asset: ASSET, assetsRevisionId: ASSETS_REVISION,
-        path: id, url: id, base64: id, filename: id,
-        repairFromMediaId: id,
+        includeDetails: bool('Return full media metadata and inspection summary.'),
+        projectId,
+        generationId: str('Generation order ID this output fulfills; omit operationId when provided.'),
+        jobId: str('Provider job ID for synchronous generation results.'),
+        reportedModel: str('Model identifier reported by the generation provider.'),
+        submission: obj('Public prompt and parameter summary used to produce this media.'),
+        tokenReceipt,
+        episode,
+        shot: SHOT,
+        use: { type: 'string', enum: [...USE.enum, 'previz_still', 'previz_video', 'motion_overlay'], description: 'Target media slot including previz_still, previz_video, and motion_overlay.' },
+        legend: str('Optional short caption or slate label for the attached take.'),
+        expectedPreviz: expectedBase,
+        detach: bool('Detach the referenced media item from its slot when true.'),
+        planId: str('Optional production plan ID associated with this attachment.'),
+        asset: ASSET,
+        assetsRevisionId: ASSETS_REVISION,
+        path: str('Absolute local path to an image, video, or audio file to attach.'),
+        url: str('Remote HTTP(S) media URL to download and attach when authorized.'),
+        base64: str('Base64-encoded media payload (use with filename).'),
+        filename: str('Suggested filename with extension when attaching via base64 or url.'),
+        repairFromMediaId: str('Source media ID for localRepair or derivative generation.'),
         localRepair: { type: 'object', description: '{autoTrim?,headCut?,tailCut?,cutRanges?,speed?,zoomEnd?,colorAnchor?,spliceTakes?,spliceProposal?,static25d?,sliceGrid?}' },
-        static25d: { type: 'object' },
-        sliceGrid: { type: 'object' },
+        static25d: obj('2.5D Ken Burns / camera motion specification applied to a still image.'),
+        sliceGrid: obj('Grid slicing parameters to split a multi-panel contact sheet into individual frames.'),
         webMotion: { type: 'object', description: '{template?,title?,subtitle?,badge?,kicker?,lines?,beats?,metrics?,highlight?,assetId?,assets?,html?,theme?,duration?,start?,engine?,mode?,previewFrames?,basedOnMediaId?}' },
-        inspect: { type: 'boolean' }, dispatchPerception: { type: 'boolean' }, compactFrames: { type: 'boolean' },
-        frames: { type: 'array', items: { type: 'number' } },
-        frameCount: { type: 'integer' },
-        denseFrames: { type: 'boolean' },
-        transcribe: { type: 'boolean' },
-        transcriptText: id,
-        includeRubric: { type: 'boolean' },
-        includeGuidelines: { type: 'boolean' },
-        knownChecklistDigest: id,
-        knownGuidelinesDigest: id,
+        inspect: bool('Run immediate local frame/audio inspection after attaching.'),
+        dispatchPerception: bool('Request host multimodal perception alongside local inspection when authorized.'),
+        compactFrames: bool('Return compact contact-sheet preview frames to save tokens.'),
+        frames: arr({ type: 'number' }, 'Explicit timestamps in seconds to extract preview frames.'),
+        frameCount: int('Number of evenly spaced frames to extract when inspecting.'),
+        denseFrames: bool('Extract high-frequency frames for fine motion checks.'),
+        transcribe: bool('Run local Whisper transcription on attached audio/video.'),
+        transcriptText: str('Caller-supplied transcript text to store with the media.'),
+        includeRubric: bool('Include detailed visual/audio review rubric in inspection output.'),
+        includeGuidelines: bool('Include review guidelines in inspection output.'),
+        knownChecklistDigest: str('Digest of previously seen checklist to omit unchanged text.'),
+        knownGuidelinesDigest: str('Digest of previously seen guidelines to omit unchanged text.'),
         operationId
       },
       required: ['projectId']
@@ -334,123 +442,183 @@ export const tools = [
   },
   {
     name: 'inspect_review_media', useCase: 'inspectReviewMedia',
-    description: 'evidence=blind returns checklist and reviewTemplate. evidence=qc (mediaIds), pair (sync=true aligns audio), seam (window), audience (blind A/B).',
+    title: 'Inspect Media Frames, Audio, and QC Evidence',
+    description: 'Extract contact sheets, keyframes, audio waveforms, transcripts, QC metrics, sync pairs, cut seams, or blind A/B review templates for a media version or rendered cut. Read-only inspection that writes no verdict; submit review conclusions with record_review afterward.',
+    annotations: RO,
     inputSchema: read({
-      mediaId: id, episode, shot: SHOT, use: USE, mode: MODE,
-      frames: { type: 'array', items: { type: 'number' } },
-      frameCount: { type: 'integer' },
-      denseFrames: { type: 'boolean' },
-      compactFrames: { type: 'boolean' },
-      denseStart: { type: 'integer', minimum: 0 },
-      crop: { type: 'array', items: { type: 'integer' } },
-      window: { type: 'array', items: { type: 'number' } },
-      forceFrames: { type: 'boolean' },
-      dispatchPerception: { type: 'boolean' },
-      compareFindingId: id, compareMediaId:id,
-      mediaIds:{type:'array',items:id,maxItems:12},offsetSeconds:{type:'number'},sync:{type:'boolean'},intervalOffset:{type:'integer',minimum:0},
-      evidence: { type: 'string', enum: ['blind', 'followup', 'sound', 'tail', 'audience', 'reuse', 'qc', 'pair', 'seam'] },
-      includeDetails: { type: 'boolean' },
-      transcribe: { type: 'boolean' },
-      transcriptText: id,
-      includeRubric: { type: 'boolean' },
-      includeGuidelines: { type: 'boolean' },
-      knownChecklistDigest: id,
-      knownGuidelinesDigest: id
+      mediaId: str('Target media version ID to inspect.'),
+      episode,
+      shot: SHOT,
+      use: USE,
+      mode: MODE,
+      frames: arr({ type: 'number' }, 'Specific timestamps in seconds to extract frames.'),
+      frameCount: int('Number of frames to sample across the clip.'),
+      denseFrames: bool('Extract dense frame intervals around motion or cuts.'),
+      compactFrames: bool('Return compact contact-sheet layout to minimize image count.'),
+      denseStart: int('Start offset in milliseconds or frame index for dense sampling.', { minimum: 0 }),
+      crop: arr({ type: 'integer' }, 'Crop rectangle [x, y, width, height] in pixels for detail zoom.'),
+      window: arr({ type: 'number' }, 'Time window [startSeconds, endSeconds] to inspect around a cut seam or clip segment.'),
+      forceFrames: bool('Force fresh frame extraction even if cached previews exist.'),
+      dispatchPerception: bool('Prepare payload for host multimodal perception.'),
+      compareFindingId: str('Prior finding ID to verify whether a retake fixed the issue.'),
+      compareMediaId: str('Second media ID to compare side by side.'),
+      mediaIds: arr(id, 'Up to 12 media IDs for batch QC or A/B comparison.', { maxItems: 12 }),
+      offsetSeconds: num('Audio/video alignment offset in seconds for pair inspection.'),
+      sync: bool('Check audio-visual sync alignment when evidence="pair".'),
+      intervalOffset: int('Frame sampling interval offset index.', { minimum: 0 }),
+      evidence: { type: 'string', enum: ['blind', 'followup', 'sound', 'tail', 'audience', 'reuse', 'qc', 'pair', 'seam'], description: 'Inspection mode: blind (checklist + reviewTemplate), followup, sound, tail, audience (blind A/B), reuse, qc, pair, or seam.' },
+      includeDetails: bool('Include extended technical FFprobe and loudness metrics.'),
+      transcribe: bool('Transcribe clip speech locally using Whisper when available.'),
+      transcriptText: str('Caller-supplied transcript text to compare against expected dialogue.'),
+      includeRubric: bool('Include scoring rubric text in the response.'),
+      includeGuidelines: bool('Include review guidelines in the response.'),
+      knownChecklistDigest: str('Digest of already-read checklist to avoid repetition.'),
+      knownGuidelinesDigest: str('Digest of already-read guidelines to avoid repetition.')
     })
   },
   {
     name: 'record_review', useCase: 'recordReview',
-    description: 'Timed checks, optional highlights. reviewId + tokenReceipt adds usage only.',
+    title: 'Record Structured Media Review Verdict',
+    description: 'Save timed quality checks, usable clip highlights, aesthetic scores, and optional token receipts for a media version or render. Use inspect_review_media first to gather evidence, and approve_version for user-confirmed final approval. Pass reviewId with tokenReceipt alone to append late usage to an existing review.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: read({
-      includeDetails: { type: 'boolean' },
-      reviewId: id, tokenReceipt, baseReviewId: id, mediaId: id, episode, shot: SHOT, use: USE, mode: MODE,
-      checks: { type: 'object' },
-      highlights: { type:'array', maxItems:6, items:{ type:'object', required:['start','end','evidence'],
-        properties:{ start:{type:'number'}, end:{type:'number'}, evidence:{type:'string',maxLength:240} } } },
-      aestheticScores: { type: 'object' },
-      machineOverrides: { type: 'object' },
-      method: id,
-      reviewerModelId: id,
-      observedAction: id,
-      heardLine: id,
-      tailState: id,
-      note: id,
-      returnNext: { type: 'boolean' }
+      includeDetails: bool('Include full stored review record in the response.'),
+      reviewId: str('Existing review ID when appending a late tokenReceipt.'),
+      tokenReceipt,
+      baseReviewId: str('Prior review ID that this follow-up review supersedes.'),
+      mediaId: str('Reviewed media version ID.'),
+      episode,
+      shot: SHOT,
+      use: USE,
+      mode: MODE,
+      checks: obj('Check results keyed by dimension (visual, action, continuity, pacing, sound, or image), each {conclusion, evidence}.'),
+      highlights: arr({
+        type: 'object',
+        required: ['start', 'end', 'evidence'],
+        properties: {
+          start: num('Usable range start time in seconds.'),
+          end: num('Usable range end time in seconds.'),
+          evidence: { type: 'string', maxLength: 240, description: 'Short note describing why this range is usable.' }
+        }
+      }, 'Up to 6 usable timestamp ranges within the take.', { maxItems: 6 }),
+      aestheticScores: obj('Optional aesthetic sub-scores object.'),
+      machineOverrides: obj('Override justifications keyed by blocking machine finding ID (at least 10 characters each).'),
+      method: str('Review method identifier (e.g. host-vision, blind).'),
+      reviewerModelId: str('Model ID that performed the visual/audio review.'),
+      observedAction: str('Concise summary of the physical action observed in the take.'),
+      heardLine: str('Spoken dialogue actually heard in the audio track.'),
+      tailState: str('Visual/audio state of the final frames for cut-seam continuity.'),
+      note: str('Additional reviewer note or retake advice.'),
+      returnNext: bool('Include the next recommended production action in the response.')
     })
   },
   {
     name: 'compose_episode', useCase: 'composeEpisode',
-    description: 'edit cutPlan: auto+brief, read(jobId,waitMs), patch(slip/retime/locked), loudness, note, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). score: music, select id+expectedSelectedId. Compose/verify/export. Direct interactive timeline editing to open_workbench.',
+    title: 'Edit Timelines, Render Episodes, Score Music, and Publish',
+    description: 'Edit multi-track episode timelines (cutPlan), render FFmpeg previews/finals, synthesize offline voiceovers, generate local instrumental scores, run talking-head oral cuts or local avatars, export NLE timelines (FCPXML/OTIO/Jianying), and manage multi-platform release packs and publishing ledgers (action="publish"). For single-shot file imports use attach_media; for interactive human timeline UI editing open open_workbench. action="publish" can delete release packs or hand off uploads to external platforms.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     inputSchema: read({
-      action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit'] },
-      includeDetails:{ type:'boolean' },
-      audience:{ type:'object', description:'mode=plan(viewId,watched,story,emotion,issues),read,preview(planKey),compare(viewId,watched,prefer,evidence). See workflow/references/finishing.md.' },
-      avatar: { type:'object', description:'Local presenter. mode: check/list/register/remove/plan/render/status/cancel. See workflow.' },
-      oral: { type: 'object', description: 'mode: analyze(sources,images?), status, read, sample, revise, render or cancel. Reuse sessionId and revision.' },
-      score: { type: 'object', additionalProperties: false, required: ['mode'],
-        description: '本机纯音乐。get 查看，generate 按分镜生成试听，select 用 id 和 expectedSelectedId 选用或取消（无选曲填 null）。',
+      action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit', 'publish'], description: 'Episode finishing action: compose (default), verify, status, voice, plan_cut, save_cut_plan, score, oral_cut, avatar, viewer_cut, edit, or publish.' },
+      includeDetails: bool('Include full render, timeline, or pack metadata in the response.'),
+      publish: { type: 'object', description: 'Publishing payload for action="publish". mode: platforms|status|matrix|prepare|regenerate_cover|delete_pack|stage_upload|unstage_upload|extension_handoff|reserve|record. See openbacklot://skills/publish.' },
+      audience: { type: 'object', description: 'mode=plan(viewId,watched,story,emotion,issues),read,preview(planKey),compare(viewId,watched,prefer,evidence). See workflow/references/finishing.md.' },
+      avatar: { type: 'object', description: 'Local presenter payload for action="avatar". mode: check|list|register|remove|plan|render|status|cancel.' },
+      oral: { type: 'object', description: 'Talking-head cut payload for action="oral_cut". mode: analyze(sources,images?)|status|read|sample|revise|render|cancel; reuse sessionId and revision.' },
+      score: {
+        type: 'object', additionalProperties: false, required: ['mode'],
+        description: 'Local instrumental soundtrack options: get current state, generate audition tracks from storyboard, or select/clear a track using id and expectedSelectedId (null clears).',
         properties: {
-          mode: { type: 'string', enum: ['get', 'generate', 'select'] },
-          style: { type: 'string', enum: ['auto', 'funk', 'lofi', 'suspense', 'cinematic', 'electronic'] },
-          bpm: { type: 'number', minimum: 50, maximum: 200 }, duration: { type: 'number', minimum: 1, maximum: 600 },
-          seed: { type: 'integer', minimum: 1, maximum: 2147483647 },
-          id: { type: ['string','null'] }, expectedSelectedId: { type: ['string','null'] },
-          volume: { type: 'number', minimum: 0.02, maximum: 1 }
-        } },
-      instruction: { type: 'string', maxLength: 2000 }, sessionId: id, revision: { type: 'integer' }, save: { type: 'boolean' },
-      episode, planId: id, mode: MODE, mediaId: id, channelProfile: id,
-      shots: { type: 'array', items: SHOT },
-      shot: SHOT, voice: id, text: id, operationId,
-      exportNle: { type: 'string', enum: ['fcpxml', 'otio', 'jianying'] },
-      voiceMix: { type: 'string', enum: ['replace', 'duck', 'keep_ambient'] },
-      bgm: id,
-      bgmVolume: { type: 'number' },
-      subtitleMode: { type: 'string', enum: ['soft_srt', 'burn_in', 'srt_only', 'none'] },
-      animatic: { type: 'boolean' }, autoMix: { type: 'boolean' },
-      cutPlan: { type: 'object' },
-      wait: { type: 'number' },
-      force: { type: 'boolean' }
+          mode: { type: 'string', enum: ['get', 'generate', 'select'], description: 'Score operation: get, generate, or select.' },
+          style: { type: 'string', enum: ['auto', 'funk', 'lofi', 'suspense', 'cinematic', 'electronic'], description: 'Musical genre preset or auto.' },
+          bpm: num('Tempo in beats per minute (50 to 200).', { minimum: 50, maximum: 200 }),
+          duration: num('Target music duration in seconds (1 to 600).', { minimum: 1, maximum: 600 }),
+          seed: int('Deterministic random seed for reproducible synthesis.', { minimum: 1, maximum: 2147483647 }),
+          id: { type: ['string', 'null'], description: 'Generated score track ID to select, or null to clear selection.' },
+          expectedSelectedId: { type: ['string', 'null'], description: 'Currently selected track ID for optimistic concurrency; null if none selected.' },
+          volume: num('Background score mix level (0.02 to 1.0).', { minimum: 0.02, maximum: 1 })
+        }
+      },
+      instruction: { type: 'string', maxLength: 2000, description: 'Natural-language editing or cut-plan instruction.' },
+      sessionId: str('Active oral_cut or edit session identifier to continue.'),
+      revision: int('Session revision number for optimistic concurrency.'),
+      save: bool('Persist proposed cut plan or edit changes when true.'),
+      episode,
+      planId: str('Optional production plan ID associated with this render.'),
+      mode: MODE,
+      mediaId: str('Specific rendered media ID to verify, inspect, or export.'),
+      channelProfile: str('Target delivery aspect/platform channel profile.'),
+      shots: arr(SHOT, 'Subset of shot numbers or IDs to compose or synthesize.'),
+      shot: SHOT,
+      voice: str('Voice identifier for offline TTS synthesis (action="voice").'),
+      text: str('Explicit dialogue or narration text override.'),
+      operationId,
+      exportNle: { type: 'string', enum: ['fcpxml', 'otio', 'jianying'], description: 'Export editable timeline package in fcpxml, otio, or jianying format.' },
+      voiceMix: { type: 'string', enum: ['replace', 'duck', 'keep_ambient'], description: 'How dialogue mixes with clip audio: replace, duck, or keep_ambient.' },
+      bgm: str('Background music library item ID (lib-*) or allowed local audio path.'),
+      bgmVolume: num('Background music volume level (0.02 to 1.0).'),
+      subtitleMode: { type: 'string', enum: ['soft_srt', 'burn_in', 'srt_only', 'none'], description: 'Subtitle output mode: soft_srt, burn_in, srt_only, or none.' },
+      animatic: bool('Render a storyboard animatic using stills and timing before video takes exist.'),
+      autoMix: bool('Automatically balance dialogue, SFX, and background music levels.'),
+      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (promo, narration, score, motion, import, auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, pauses, recut, lyrics, qc, trace, music, key, bundle).'),
+      wait: num('Optional wait timeout in milliseconds for async edit/render jobs.'),
+      force: bool('Force re-render even when cached outputs are up to date.')
     }, ['episode'])
   },
   {
     name: 'production_plan', useCase: 'productionPlan',
-    description: 'Manage plans. delivery: motionComic previews art and speech before shooting. waiveChecks needs explicit consent for that revisionId.',
+    title: 'Create and Control Production Plans',
+    description: 'Propose, inspect status, confirm, bind storyboard revisions, pause, reopen, adjust retry/call limits, or cancel autonomous production plans. Use get_plan for a quick read-only snapshot of current next steps. Confirming or waiving checks (waiveChecks=true) requires explicit userConfirmation and operationId.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: read({
-      action: { type: 'string', enum: ['propose', 'status', 'pause', 'reopen', 'bind_board', 'confirm'] },
-      controlAction: { type: 'string', enum: ['start', 'resume', 'limits', 'cancel', 'confirm_sample', 'reject_sample', 'grant_shot', 'retry_runner'] },
-      waiveChecks: { type: 'boolean' },
-      runner: { type: 'string', enum: ['chat', 'cindy', 'manual'] },
-      planId: id,
-      template: { type: 'string', enum: ['prepare', 'episode', 'shots', 'delivery'] },
-      episode, revisionId: id, assetsRevisionId: id, mediaId: id, shot: SHOT,
-      extra: { type: 'integer', minimum: 1, maximum: 10 },
-      sampleSeq: { type: 'integer', minimum: 1 },
-      fromSeq: { type: 'integer' },
-      throughSeq: { type: 'integer' },
-      maxInitial: { type: 'integer' },
-      maxRetakes: { type: 'integer' },
-      directorPilot: { type: 'boolean' },
-      motionComic: { type: 'boolean', description: 'Delivery only. Preview artwork and measured speech before routing stills, subtle motion and video.' },
-      maxCalls: { type: 'integer' },
-      includeDetails: { type: 'boolean' },
-      userConfirmation: id,
+      action: { type: 'string', enum: ['propose', 'status', 'pause', 'reopen', 'bind_board', 'confirm'], description: 'Plan lifecycle action: propose, status, pause, reopen, bind_board, or confirm.' },
+      controlAction: { type: 'string', enum: ['start', 'resume', 'limits', 'cancel', 'confirm_sample', 'reject_sample', 'grant_shot', 'retry_runner'], description: 'Runtime control action on an active plan.' },
+      waiveChecks: bool('Explicitly waive blocking storyboard checks for the bound revisionId when confirmed by the user.'),
+      runner: { type: 'string', enum: ['chat', 'cindy', 'manual'], description: 'Execution runner: chat (in-session default), cindy (background worker), or manual (stop after each shot).' },
+      planId: str('Target production plan identifier.'),
+      template: { type: 'string', enum: ['prepare', 'episode', 'shots', 'delivery'], description: 'Plan scope template: prepare, episode, shots, or delivery.' },
+      episode,
+      revisionId: str('Storyboard or content revision ID to bind to this plan.'),
+      assetsRevisionId: str('Asset-library revision ID to bind to this plan.'),
+      mediaId: str('Sample take media ID for confirm_sample or reject_sample.'),
+      shot: SHOT,
+      extra: int('Additional retry or budget slots to grant (1 to 10).', { minimum: 1, maximum: 10 }),
+      sampleSeq: int('1-based shot number selected as the pilot sample take.', { minimum: 1 }),
+      fromSeq: int('Starting shot sequence number for a partial-episode plan.'),
+      throughSeq: int('Ending shot sequence number for a partial-episode plan.'),
+      maxInitial: int('Maximum initial generation calls per shot.'),
+      maxRetakes: int('Maximum automated retake attempts per shot.'),
+      directorPilot: bool('Run a single pilot shot for user style approval before batch filming.'),
+      motionComic: { type: 'boolean', description: 'Delivery only: preview artwork and measured speech before routing stills, subtle motion, and video.' },
+      maxCalls: int('Hard upper limit on total generation calls for this plan.'),
+      includeDetails: bool('Include full per-shot plan ledger in the response.'),
+      userConfirmation: str('User statement explicitly confirming plan start, budget, or check waivers.'),
       operationId
     }, ['action'])
   },
   {
     name: 'open_workbench', useCase: null,
-    description: 'Open the browser workbench. Omit projectId for the home page. Provide projectId for a specific work, review, compare(a,b), focus or add_note.',
+    title: 'Open Local Browser Workbench or Add Timeline Note',
+    description: 'Generate a one-time local browser Video Studio URL for the home gallery, a project workspace, a specific review/compare view, or focus target, or add a timestamped review note (action="add_note"). Omit projectId to open the home page; use approve_version for formal approval decisions and compose_episode for programmatic edits.',
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: {
       type: 'object',
       properties: {
-        action: { type: 'string', enum: ['open', 'review', 'compare', 'focus', 'add_note'] },
-        projectId, episode,
-        tab: { enum: ['settings', 'import', 'kickoff'] },
-        type: { enum: ['content', 'media', 'render'] },
-        versionId: id,
-        scope: { type: 'string', enum: ['full', 'review_only'] },
-        shot: SHOT, use: USE, mediaId: id, a: id, b: id,
-        at: { type: 'number' }, start: { type: 'number' }, end: { type: 'number' }, text: id
+        action: { type: 'string', enum: ['open', 'review', 'compare', 'focus', 'add_note'], description: 'Workbench action: open (default), review, compare, focus, or add_note.' },
+        projectId,
+        episode,
+        tab: { type: 'string', enum: ['settings', 'import', 'kickoff'], description: 'Optional initial workbench tab: settings, import, or kickoff.' },
+        type: { type: 'string', enum: ['content', 'media', 'render'], description: 'Target item type for review or focus: content, media, or render.' },
+        versionId: str('Specific revision or media version ID to open in review view.'),
+        scope: { type: 'string', enum: ['full', 'review_only'], description: 'Workbench access scope: full studio or review_only.' },
+        shot: SHOT,
+        use: USE,
+        mediaId: str('Media item ID to focus or attach a timestamped note to.'),
+        a: str('First media or version ID for action="compare".'),
+        b: str('Second media or version ID for action="compare".'),
+        at: num('Single timestamp in seconds for focus or add_note.'),
+        start: num('Range start timestamp in seconds for add_note.'),
+        end: num('Range end timestamp in seconds for add_note.'),
+        text: str('Note text content for action="add_note".')
       }
     }
   }
@@ -463,7 +631,7 @@ function rpcError(id, code, message) {
 }
 
 // Returns a JSON-RPC response, or null for notifications.
-export async function handleMcp(message, { useCases, caller, workbenchLink }) {
+export async function handleMcp(message, { useCases, caller, workbenchLink, publishBridge }) {
   if (message?.method === 'initialize' || message?.method === 'tools/list') {
     useCases.recordDiscovery?.(caller, message.method, message.params ?? {});
   }
@@ -476,9 +644,9 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
     case 'initialize':
       return reply({
         protocolVersion: message.params?.protocolVersion === '2025-03-26' ? '2025-03-26' : protocolVersion,
-        capabilities: { tools: { listChanged: false } },
+        capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
         serverInfo: { name: 'openbacklot', version: APP_VERSION },
-        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Present choices, concise review summaries, and one-time workbench links in chat; direct interactive review and timeline editing to open_workbench. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate.' +
+        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Present choices, concise review summaries, and one-time workbench links in chat; direct interactive review and timeline editing to open_workbench. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate. Read openbacklot://skills/* and openbacklot://project/{id}/snapshot via MCP resources for vertical SOPs and live project state.' +
           (caller?.actor === 'agent:cindy'
             ? ' Grant handoffPreflight files via ghost_call(grant_only) before starting.'
             : ' Use runner="chat" for in-session work. Do not assume other hosts’ media tools are available.')
@@ -490,6 +658,19 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
       return reply({});
     case 'tools/list':
       return reply({ tools: tools.map(({ useCase, fixed, ...tool }) => tool) });
+    case 'resources/list':
+      return reply({ resources: await listMcpResources({ useCases, caller }) });
+    case 'resources/templates/list':
+      return reply({ resourceTemplates: listMcpResourceTemplates() });
+    case 'resources/read': {
+      try {
+        const uri = message.params?.uri;
+        return reply(await readMcpResource(uri, { useCases, caller }));
+      } catch (error) {
+        const code = error.code === 'NOT_FOUND' ? -32002 : -32602;
+        return rpcError(message.id, code, error.message);
+      }
+    }
     case 'tools/call': {
       const tool = byName.get(message.params?.name);
       if (!tool) return rpcError(message.id, -32602, '未知工具：' + message.params?.name);
@@ -505,7 +686,29 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
           else if (['review', 'compare', 'focus'].includes(args.action)) result = await useCases.workbenchUi(args, caller);
           else result = workbenchLink(args);
         }
-        else result = await useCases[tool.useCase]({ ...args, ...(tool.fixed ?? {}) }, caller);
+        else if (tool.name === 'compose_episode' && args.action === 'publish' && args.publish?.mode === 'extension_handoff') {
+          if (!publishBridge) throw Object.assign(new Error('当前运行环境未启用本地浏览器发布助手桥接服务'), { code: 'UNAVAILABLE' });
+          result = publishBridge({
+            projectId: args.projectId,
+            packId: args.publish?.packId,
+            recordId: args.publish?.recordId ?? null
+          });
+        }
+        else {
+          result = await useCases[tool.useCase]({ ...args, ...(tool.fixed ?? {}) }, caller);
+          if (tool.name === 'compose_episode' && args.action === 'publish' && args.publish?.mode === 'reserve' && result?.record?.channel === 'browser_draft' && publishBridge) {
+            try {
+              result = {
+                ...result,
+                extensionBridge: publishBridge({
+                  projectId: args.projectId,
+                  packId: result.pack?.id || args.publish?.packId,
+                  recordId: result.record?.id || null
+                })
+              };
+            } catch {}
+          }
+        }
         const guidance = receiptGuidance(tool.name, args, result, { cindyHost: caller?.actor === 'agent:cindy' });
         const body = guidance ? { ...wrap(result), guidance } : wrap(result);
         const compact = Array.isArray(result) ? result : compactMcpBody(tool.name, args, body);

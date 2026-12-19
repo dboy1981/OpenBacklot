@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>OpenBacklot Publish Companion</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="head">
+    <div class="brand">
+      <img src="icons/icon-48.png" width="22" height="22" alt="OB">
+      <div>
+        <div class="brand-title">OpenBacklot 发布助手</div>
+        <div class="brand-sub" id="service-meta">仅连接本机服务 · 绝不自动发布</div>
+      </div>
+    </div>
+    <span class="dot" id="conn-dot" title="连接状态"></span>
+  </header>
+
+  <section class="panel">
+    <label class="label" for="service-url">本机 OB 服务地址（仅限 127.0.0.1 / localhost）</label>
+    <div class="row">
+      <input id="service-url" type="url" value="http://127.0.0.1:4870" placeholder="http://127.0.0.1:4870">
+      <button type="button" id="btn-refresh">刷新</button>
+    </div>
+  </section>
+
+  <section class="panel hidden" id="active-panel">
+    <div class="row between">
+      <span class="label">当前标签页运行中的任务</span>
+      <span class="badge" id="active-status">运行中</span>
+    </div>
+    <div class="muted small" id="active-target"></div>
+    <div class="row" style="margin-top:6px">
+      <button type="button" id="btn-active-pause">暂停</button>
+      <button type="button" id="btn-active-stop">停止任务</button>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="row between">
+      <span class="label">本机待发任务</span>
+      <span class="muted" id="job-count">0</span>
+    </div>
+    <div id="jobs-list" class="list">
+      <div class="empty">正在检查本机待发发行包…</div>
+    </div>
+  </section>
+
+  <section class="panel hidden" id="record-panel">
+    <span class="label">发布完成后回填作品链接到 OB 台账</span>
+    <div class="muted small" id="record-target"></div>
+    <div class="row">
+      <input id="work-url" type="url" placeholder="https://...">
+      <button type="button" class="primary" id="btn-record">登记已发布</button>
+    </div>
+    <div class="muted small" id="record-feedback"></div>
+  </section>
+
+  <footer class="foot">
+    从 OB 工作台点「浏览器助手填表」或打开 Agent 提供的桥接链接即可自动填表。
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

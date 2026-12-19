@@ -4,7 +4,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
 import { resolveLibraryMotionTemplate } from '../../packages/project/asset-pack.js';
-import { renderWebMotion, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
+import { renderWebMotion, renderWebMotionFrame, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
+import { extractMotionAudioProfile } from '../../packages/media/song-analysis.js';
 import { probe, run } from '../../packages/media/tools.js';
 
 const need = (ok, msg, code = 'INVALID') => { if (!ok) throw new ProjectError(code, msg); };
@@ -41,7 +42,7 @@ export function normalizeAssetRefs(assetId, assets) {
     const entries = Object.entries(assets);
     need(entries.length <= MAX_INLINE_IMAGES, `动效最多引用 ${MAX_INLINE_IMAGES} 张图片素材`);
     for (const [k, v] of entries) {
-      need(ASSET_KEY_RE.test(k), `动效素材键名无效：${k}（仅支持字母、数字、下划线与连字符）`);
+      need(ASSET_KEY_RE.test(k) && k !== '__proto__', `动效素材键名无效：${k}（仅支持字母、数字、下划线与连字符）`);
       need(typeof v === 'string' && v.trim(), `动效素材 ${k} 须为有效素材编号`);
       refs[k] = v.trim();
     }
@@ -85,7 +86,11 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
   need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / ') + ' 或已安装的 pack:<id>');
   if (template === 'custom_html') {
     need(typeof resolvedHtml === 'string' && resolvedHtml.trim().length > 0 && resolvedHtml.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
+    if (spec.startSeconds != null) need(Number.isFinite(spec.startSeconds) && spec.startSeconds >= 0 && spec.startSeconds <= 86400, 'custom_html 的 startSeconds 须为 0–86400 秒');
   }
+  const resolution = spec.resolution ?? '1080p';
+  need(['720p', '1080p'].includes(resolution), '动效分辨率须为 720p 或 1080p');
+  if (spec.fps != null) need(Number.isInteger(spec.fps) && spec.fps >= 12 && spec.fps <= 30, '动效帧率须为 12–30 的整数');
   const theme = spec.theme || packTemplate?.theme || 'midnight';
   need(Object.hasOwn(WEB_MOTION_THEMES, theme), '视觉主题须为 ' + Object.keys(WEB_MOTION_THEMES).join(' / '));
   const duration = Number(spec.duration ?? packTemplate?.defaultDuration ?? 3);
@@ -94,12 +99,42 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
   need(['auto', 'builtin', 'chrome'].includes(engine), 'engine 须为 auto、builtin 或 chrome');
   const assetRefs = normalizeAssetRefs(spec.assetId, spec.assets);
   const previewFrames = spec.previewFrames != null ? Math.max(1, Math.min(8, Math.round(Number(spec.previewFrames) || 5))) : undefined;
+  let concurrency;
+  if (spec.concurrency != null) {
+    need(Number.isInteger(spec.concurrency) && spec.concurrency >= 1 && spec.concurrency <= 4, 'concurrency 须为 1–4 的整数');
+    concurrency = spec.concurrency;
+  }
+  let motionBlur;
+  if (spec.motionBlur != null && spec.motionBlur !== false) {
+    if (spec.motionBlur === true) {
+      motionBlur = { samples: 3, shutterAngle: 180 };
+    } else {
+      need(typeof spec.motionBlur === 'object' && !Array.isArray(spec.motionBlur), 'motionBlur 须为布尔值或对象');
+      const samples = spec.motionBlur.samples == null ? 3 : Number(spec.motionBlur.samples);
+      const shutterAngle = spec.motionBlur.shutterAngle == null ? 180 : Number(spec.motionBlur.shutterAngle);
+      need(Number.isInteger(samples) && samples >= 2 && samples <= 4, 'motionBlur.samples 须为 2–4 的整数');
+      need(Number.isFinite(shutterAngle) && shutterAngle >= 30 && shutterAngle <= 360, 'motionBlur.shutterAngle 须为 30–360');
+      motionBlur = { samples, shutterAngle: round(shutterAngle) };
+    }
+  }
+  let audioAssetId;
+  if (spec.audioAssetId != null && spec.audioAssetId !== '') {
+    need(typeof spec.audioAssetId === 'string' && spec.audioAssetId.trim().length <= 80, 'audioAssetId 须为有效素材编号');
+    audioAssetId = spec.audioAssetId.trim();
+  }
+  let audioStart;
+  if (spec.audioStart != null) {
+    need(Number.isFinite(spec.audioStart) && spec.audioStart >= 0 && spec.audioStart <= 86400, 'audioStart 须为 0–86400 秒');
+    audioStart = round(Number(spec.audioStart));
+  }
   return {
     template,
     ...(packTemplate && { packTemplate: packTemplate.ref }),
     theme,
     duration: round(duration),
     engine,
+    resolution,
+    ...(spec.fps != null && { fps: spec.fps }),
     ...(spec.title !== undefined && { title: String(spec.title).slice(0, 160) }),
     ...(spec.subtitle !== undefined && { subtitle: String(spec.subtitle).slice(0, 300) }),
     ...(spec.badge !== undefined && { badge: String(spec.badge).slice(0, 60) }),
@@ -113,6 +148,10 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
     ...(spec.assetId && { assetId: String(spec.assetId) }),
     ...(assetRefs && { assets: assetRefs }),
     ...(previewFrames != null && { previewFrames }),
+    ...(concurrency != null && { concurrency }),
+    ...(motionBlur && { motionBlur }),
+    ...(audioAssetId && { audioAssetId }),
+    ...(audioStart != null && { audioStart }),
     ...(spec.mode && { mode: spec.mode === 'preview' ? 'preview' : 'final' }),
     ...(template === 'custom_html' && { html: resolvedHtml })
   };
@@ -170,7 +209,7 @@ export async function applyMotionOverlaysToVideo({
 
 export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal, homeDir = null }) {
   const action = spec.action || 'add';
-  need(['add', 'update', 'remove'].includes(action), 'motion.action 须为 add、update 或 remove');
+  need(['add', 'update', 'remove', 'frame'].includes(action), 'motion.action 须为 add、update、remove 或 frame');
   const placement = spec.placement || 'clip';
   need(['clip', 'overlay'].includes(placement), 'motion.placement 须为 clip 或 overlay');
 
@@ -192,7 +231,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
 
   // When updating an existing overlay or clip, allow partial overrides merged onto the stored spec.
   let mergedSpec = spec;
-  if (action === 'update') {
+  if (action === 'update' || (action === 'frame' && (placement === 'overlay' ? spec.id != null : spec.clip != null))) {
     if (placement === 'overlay') {
       need(typeof spec.id === 'string' && spec.id, '更新动效层请提供 id');
       const prev = (s.plan.motionOverlays ?? []).find(o => o.id === spec.id);
@@ -205,13 +244,37 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
           ...spec
         };
       }
-    } else if (Number.isInteger(spec.clip) && spec.clip >= 1 && spec.clip <= s.plan.clips.length) {
+    } else {
+      need(Number.isInteger(spec.clip) && spec.clip >= 1 && spec.clip <= s.plan.clips.length, '请提供有效的动效 clip 序号');
       const prevClip = s.plan.clips[spec.clip - 1];
       const prevAsset = s.assets.find(a => a.id === prevClip.id);
+      if (action === 'frame') need(prevAsset?.motionSpec, '未找到片段对应的动效源码', 'NOT_FOUND');
       if (prevAsset?.motionSpec && typeof prevAsset.motionSpec === 'object') {
         mergedSpec = { ...prevAsset.motionSpec, ...spec };
       }
     }
+  }
+
+  // Keep one copy of a long HTML source. References always point directly to the
+  // original asset in this project, even when a later segment is used as a base.
+  let sourceAssetId;
+  if (spec.basedOnAssetId != null) {
+    const base = s.assets.find(a => a.id === spec.basedOnAssetId)?.motionSpec;
+    need(base?.template === 'custom_html', 'basedOnAssetId 须为本作品的 custom_html 动效素材', 'NOT_FOUND');
+    mergedSpec = { ...base, ...spec };
+    sourceAssetId = base.sourceAssetId ?? spec.basedOnAssetId;
+  } else if (mergedSpec !== spec) {
+    sourceAssetId = mergedSpec.sourceAssetId;
+  }
+  if (sourceAssetId && spec.html == null && mergedSpec.template === 'custom_html') {
+    const origin = s.assets.find(a => a.id === sourceAssetId)?.motionSpec;
+    need(origin?.template === 'custom_html' && origin.html, '动效原始素材或源码缺失', 'NOT_FOUND');
+    mergedSpec = { ...mergedSpec, html: origin.html };
+  } else {
+    sourceAssetId = undefined;
+  }
+  if (spec.assetId && spec.assets == null && mergedSpec.assets) {
+    mergedSpec = { ...mergedSpec, assets: { ...mergedSpec.assets, primary: spec.assetId } };
   }
 
   const normalized = validateMotionSpec(mergedSpec, { homeDir });
@@ -224,6 +287,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       : '9:16')
     : s.plan.ratio;
   const aspectRatio = mergedSpec.aspectRatio || ratioToAspect(ratio);
+  need(['portrait', 'landscape', 'square', 'cinema_21_9'].includes(aspectRatio), '动效画幅无效');
 
   const inlineAssets = {};
   if (normalized.assets) {
@@ -247,10 +311,45 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     }
   }
 
+  let audioProfile = null;
+  if (normalized.audioAssetId) {
+    const audioAsset = s.assets.find(a => a.id === normalized.audioAssetId && (a.kind === 'audio' || (a.kind === 'video' && a.hasAudio !== false)));
+    need(audioAsset, `动效引用的音频素材无效（${normalized.audioAssetId}）`);
+    const info = fileOf(audioAsset.id);
+    const fpsTarget = normalized.fps ?? (normalized.mode === 'preview' ? 24 : 30);
+    audioProfile = await extractMotionAudioProfile(info.path, {
+      fps: fpsTarget,
+      duration: normalized.duration,
+      startSeconds: normalized.audioStart ?? 0,
+      signal
+    });
+  }
+
   const id = randomUUID();
-  const checkDir = path.join(p.root, '.openbacklot/cache');
-  const wantSheet = normalized.template === 'custom_html' || normalized.mode === 'preview' || mergedSpec.checkSheet === true;
-  const previewSheet = wantSheet ? path.join(checkDir, `wm-${id.slice(0, 12)}.png`) : null;
+  if (action === 'frame') {
+    const at = spec.at ?? 0;
+    need(Number.isFinite(at) && at >= 0 && at <= 86400, '取帧时间 at 须为 0–86400 秒');
+    const transparent = placement === 'overlay';
+    const output = path.join(folder('动效静帧'), id + '.png');
+    const rendered = await renderWebMotionFrame({
+      spec: { ...normalized, aspectRatio, transparent, engine: transparent && normalized.engine === 'builtin' ? 'chrome' : normalized.engine },
+      output, assets: inlineAssets, audio: audioProfile, at, signal
+    });
+    const time = (normalized.template === 'custom_html' ? normalized.startSeconds ?? 0 : 0) + at;
+    return {
+      placement, engine: rendered.engine,
+      frame: { path: output, at, time, width: rendered.width, height: rendered.height, transparent },
+      ...(rendered.diagnostics && { diagnostics: rendered.diagnostics }),
+      ...(rendered.blockedRequests?.length && { blockedRequests: rendered.blockedRequests })
+    };
+  }
+  const stored = { ...normalized, aspectRatio };
+  if (sourceAssetId) {
+    delete stored.html;
+    stored.sourceAssetId = sourceAssetId;
+  }
+  const wantSheet = mergedSpec.checkSheet ?? (normalized.template === 'custom_html' || normalized.mode === 'preview');
+  const previewSheet = wantSheet ? path.join(folder('动效联看'), `wm-${id}.png`) : null;
 
   if (placement === 'overlay') {
     const start = Number(mergedSpec.start ?? 0);
@@ -263,6 +362,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       spec: { ...normalized, duration: dur, aspectRatio, transparent: true, engine: normalized.engine === 'builtin' ? 'chrome' : normalized.engine },
       output: outFile,
       assets: inlineAssets,
+      audio: audioProfile,
       previewSheet,
       signal
     });
@@ -272,7 +372,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       start: round(start),
       end: round(start + dur),
       file: rel,
-      spec: { ...normalized, duration: dur, aspectRatio, transparent: true }
+      spec: { ...stored, duration: dur, transparent: true }
     };
     const existing = (s.plan.motionOverlays ?? []).slice();
     if (action === 'update') {
@@ -287,6 +387,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     return {
       placement: 'overlay',
       overlay: entry,
+      width: rendered.width, height: rendered.height, fps: rendered.fps,
       engine: rendered.engine,
       ...(rendered.checkSheet && { checkSheet: rendered.checkSheet, checkSheetFrames: rendered.checkSheetFrames }),
       ...(rendered.diagnostics && { diagnostics: rendered.diagnostics }),
@@ -302,13 +403,16 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       spec: { ...normalized, aspectRatio, transparent: false },
       output: outFile,
       assets: inlineAssets,
+      audio: audioProfile,
       previewSheet,
       signal
     });
     const info = await probe(outFile, { signal });
     need(info.video && info.duration > 0, '代码动效视频校验失败');
     const asset = await ingestFile(outFile, `${normalized.template}-${id.slice(0, 6)}.mp4`);
-    asset.motionSpec = { ...normalized, aspectRatio, engine: rendered.engine };
+    // Ingest deduplicates by video bytes. Do not overwrite a shared source
+    // when the next segment happens to render exactly the same pixels.
+    asset.motionSpec ??= { ...stored, engine: rendered.engine };
     const clips = s.plan.clips.slice();
     const newClip = { id: asset.id, start: 0, end: round(asset.duration), speed: 1, volume: 1 };
     if (action === 'update') {
@@ -323,6 +427,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       placement: 'clip',
       assetId: asset.id,
       duration: asset.duration,
+      width: rendered.width, height: rendered.height, fps: rendered.fps,
       totalDuration: seconds(s.plan),
       engine: rendered.engine,
       ...(rendered.checkSheet && { checkSheet: rendered.checkSheet, checkSheetFrames: rendered.checkSheetFrames }),
@@ -332,4 +437,29 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+}
+
+// Plan edit points on one global clock. All segments are staged before the
+// caller commits the single revision, so a cancelled run never inserts a prefix.
+export function sequenceDurations(spec) {
+  need(spec.template === 'custom_html' && typeof spec.html === 'string' && (spec.placement ?? 'clip') === 'clip',
+    '连续动效须提供 custom_html 源码，输出为独立片段');
+  const {duration, cuts = []} = spec;
+  need(Number.isFinite(duration) && duration >= 1 && duration <= 600 && Array.isArray(cuts) && cuts.length < 100,
+    '连续动效时长须为 1–600 秒，最多 99 个切点');
+  const points = [0, ...cuts, duration];
+  const fps = spec.fps ?? (spec.mode === 'preview' ? 24 : 30);
+  need(Number.isInteger(fps) && fps >= 12 && fps <= 30, '动效帧率须为 12–30');
+  const result = [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i-1], b = points[i];
+    need(Number.isFinite(b) && b-a >= 1, '动效切点须按秒递增，每段至少 1 秒');
+    const start = Math.round(a*fps), frames = Math.round(b*fps)-start;
+    const count = Math.ceil(frames/(30*fps));
+    for (let j=0; j<count; j++) {
+      const from = Math.round(j*frames/count), to = Math.round((j+1)*frames/count);
+      result.push({startSeconds: round((start+from)/fps), duration:round((to-from)/fps)});
+    }
+  }
+  return result;
 }

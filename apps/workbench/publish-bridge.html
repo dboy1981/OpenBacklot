@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>OpenBacklot 浏览器发布助手交接</title>
+  <link rel="icon" href="/favicon.svg">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/theme-boot.js"></script>
+</head>
+<body class="publish-bridge-body">
+  <main class="publish-bridge-shell">
+    <section class="card stack publish-bridge-card" id="bridge-root">
+      <div class="row between">
+        <div class="row">
+          <img src="/favicon.svg" width="28" height="28" alt="OpenBacklot">
+          <div>
+            <h1 class="publish-bridge-title">OpenBacklot 浏览器发布助手</h1>
+            <p class="muted small">本地加密单包票据交接 · 绝不经由云端 · 绝不自动点击最终发布</p>
+          </div>
+        </div>
+        <span class="badge info" id="bridge-state">正在连接扩展…</span>
+      </div>
+      <div id="bridge-content" class="stack">
+        <p class="muted small">正在加载发行包信息并检测已安装的 OB 浏览器发布助手扩展…</p>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/publish-bridge.js"></script>
+</body>
+</html>

@@ -16,6 +16,8 @@ import {
   nearestCaptionPosition,
   layerQuickChips,
   assetUsageSummary,
+  annotateDuplicateAssets,
+  filterAssets,
   assetAddActions,
   applyChromaKeyRgba
 } from '../apps/workbench/stage-layer-model.js';
@@ -170,8 +172,8 @@ test('自定义配图位置 pictureRect 校验与真实 FFmpeg 合成、webMotio
   if (!locate().ffmpeg || !locate().ffprobe) return t.skip('需要 FFmpeg');
   const { dir, svc, agent, web } = await boot(t);
 
-  // Verify static serving for both new workbench modules
-  for (const route of ['/stage-layer-model.js', '/stage-layers.js']) {
+  // Verify static serving for workbench stage & real-time preview modules
+  for (const route of ['/stage-layer-model.js', '/stage-layers.js', '/stage-preview-fx.js', '/keyframes.js', '/speed-ramp.js']) {
     const r = await fetch(svc.url + route);
     assert.equal(r.status, 200, `${route} should be served`);
     assert.ok((await r.text()).length > 200);
@@ -316,4 +318,176 @@ test('自定义配图位置 pictureRect 校验与真实 FFmpeg 合成、webMotio
   assert.match(disp.data.fallbackCopyText, /配图 · red\.png/);
   assert.match(disp.data.fallbackCopyText, /把这张产品图再往左移一点/);
   assert.match(disp.data.fallbackCopyText, new RegExp(noteRes.data.note.id));
+});
+
+test('同名素材版本标注、旁白/配色占用识别、按时间线与自然文件名排序及状态筛选', () => {
+  const assets = [
+    { id: 'bgm', kind: 'audio', name: 'score.wav' },
+    { id: 'a1', kind: 'video', name: '06-时间线.mp4' },
+    { id: 'c3', kind: 'video', name: '08-开放片场.mp4' },
+    { id: 'a2', kind: 'video', name: '06-时间线.mp4' },
+    { id: 'c1', kind: 'video', name: '01-打板.mp4' },
+    { id: 'u10', kind: 'video', name: '10-备选.mp4' },
+    { id: 'u2', kind: 'video', name: '2-备选.mp4' },
+    { id: 'vo', kind: 'audio', name: '旁白.wav' },
+    { id: 'vosrt', kind: 'subtitle', name: '旁白.srt' },
+    { id: 'lyr', kind: 'audio', name: 'song.wav' },
+    { id: 'ref', kind: 'image', name: 'color-ref.png' }
+  ];
+  const plan = {
+    music: 'bgm',
+    clips: [
+      { id: 'c1', start: 0, end: 4, speed: 1, volume: 1 },
+      { id: 'a2', start: 0, end: 5, speed: 1, volume: 1, fx: { match: 'ref' } },
+      { id: 'c3', start: 0, end: 4, speed: 1, volume: 1 }
+    ],
+    narration: { assetId: 'vo', subtitleId: 'vosrt', enabled: true, volume: 1, duckDb: 8, cues: [] }
+  };
+  const lyrics = [{ id: 't1', audio: 'lyr' }];
+
+  const dup = annotateDuplicateAssets(assets);
+  assert.deepEqual(dup.get('a1'), { versionIndex: 1, versionTotal: 2, versionTag: 'v1', isDuplicateName: true, isLatestVersion: false });
+  assert.deepEqual(dup.get('a2'), { versionIndex: 2, versionTotal: 2, versionTag: 'v2', isDuplicateName: true, isLatestVersion: true });
+  assert.equal(dup.get('c1').isDuplicateName, false);
+  assert.equal(dup.get('c1').versionTag, '');
+
+  assert.deepEqual(assetUsageSummary(plan, 'vo'), { used: true, badges: ['旁白轨'] });
+  assert.deepEqual(assetUsageSummary(plan, 'vosrt'), { used: true, badges: ['旁白字幕'] });
+  assert.deepEqual(assetUsageSummary(plan, 'ref'), { used: true, badges: ['配色参考 · 第 2 段'] });
+  assert.deepEqual(assetUsageSummary(plan, 'lyr', lyrics), { used: true, badges: ['歌词音轨'] });
+  assert.deepEqual(assetUsageSummary(plan, 'a1', lyrics), { used: false, badges: [] });
+
+  const all = filterAssets(assets, plan, { filter: 'all', lyrics });
+  assert.deepEqual(all.counts, { all: 11, used: 8, unused: 3 });
+  // Main clips in strict timeline order (1, 2, 3), then visual refs, then music/narration/lyrics/subtitles, then unused in natural filename order
+  assert.deepEqual(all.items.map(x => x.asset.id), ['c1', 'a2', 'c3', 'ref', 'bgm', 'vo', 'lyr', 'vosrt', 'u2', 'a1', 'u10']);
+
+  const used = filterAssets(assets, plan, { filter: 'used', lyrics });
+  assert.deepEqual(used.items.map(x => x.asset.id), ['c1', 'a2', 'c3', 'ref', 'bgm', 'vo', 'lyr', 'vosrt']);
+
+  const unused = filterAssets(assets, plan, { filter: 'unused', lyrics });
+  assert.deepEqual(unused.items.map(x => x.asset.id), ['u2', 'a1', 'u10']);
+});
+
+test('remove_assets：保护在用素材、按需清理历史快照并保持撤销链一致且不删外部原文件', async t => {
+  const { dir, svc, agent, web } = await boot(t);
+  const srcDir = path.join(dir, 'src');
+  fs.mkdirSync(srcDir, { recursive: true });
+
+  // Create two SRT files with the same filename in different folders (simulating regenerated v1/v2) + an extra unused SRT
+  const v1Dir = path.join(srcDir, 'v1');
+  const v2Dir = path.join(srcDir, 'v2');
+  fs.mkdirSync(v1Dir, { recursive: true });
+  fs.mkdirSync(v2Dir, { recursive: true });
+  const srtV1 = path.join(v1Dir, '字幕.srt');
+  const srtV2 = path.join(v2Dir, '字幕.srt');
+  const srtIdle = path.join(srcDir, '闲置.srt');
+  fs.writeFileSync(srtV1, '1\n00:00:00,000 --> 00:00:01,500\n第一版字幕\n', 'utf8');
+  fs.writeFileSync(srtV2, '1\n00:00:00,000 --> 00:00:01,500\n第二版字幕\n', 'utf8');
+  fs.writeFileSync(srtIdle, '1\n00:00:00,000 --> 00:00:01,500\n从未入轨\n', 'utf8');
+
+  const created = await agent('manage_project', {
+    action: 'create', mode: 'edit', title: '未用素材清理测试', path: path.join(dir, 'proj')
+  });
+  const pid = created.projectId;
+
+  // Rev 1: import srtV1 (automatically becomes active subtitle)
+  let st = await agent('compose_episode', {
+    projectId: pid, action: 'edit', revision: 0,
+    cutPlan: { op: 'import', sources: [srtV1] }
+  });
+  const aV1 = st.assets[0];
+  assert.equal(st.plan.subtitle, aV1.id);
+
+  // Rev 2: import srtV2 + srtIdle as libraryOnly
+  st = await agent('compose_episode', {
+    projectId: pid, action: 'edit', revision: st.revision,
+    cutPlan: { op: 'import', sources: [srtV2, srtIdle], libraryOnly: true }
+  });
+  const aV2 = st.assets.find(a => a.id !== aV1.id && a.name === '字幕.srt');
+  const aIdle = st.assets.find(a => a.name === '闲置.srt');
+  assert.ok(aV2 && aIdle);
+
+  // Rev 3: switch subtitle track to srtV2 (now srtV1 is unused in current plan, but referenced in rev 1 & 2 history)
+  const sw = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'patch', changes: [{ op: 'settings', subtitle: aV2.id }] }
+  });
+  assert.equal(sw.status, 200, JSON.stringify(sw.data));
+  st = sw.data;
+  assert.deepEqual(st.historyOnlyAssetIds, [aV1.id]);
+
+  // 1) Cannot remove active asset (aV2)
+  const delActive = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'remove_assets', ids: [aV2.id], pruneHistory: true }
+  });
+  assert.equal(delActive.status, 409);
+
+  // 2) Review-only session cannot remove assets
+  const reviewCookie = (await fetch(svc.mintTicket({ scope: 'review_only', projectId: pid }).url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
+  const roRes = await fetch(svc.url + `/api/projects/${pid}/edit`, {
+    method: 'POST',
+    headers: { cookie: reviewCookie, origin: svc.url, 'content-type': 'application/json' },
+    body: JSON.stringify({ revision: st.revision, cutPlan: { op: 'remove_assets', ids: [aIdle.id] } })
+  });
+  assert.equal(roRes.status, 403);
+
+  // 3) Stale revision rejected
+  const staleRes = await web(`/projects/${pid}/edit`, {
+    revision: st.revision - 1,
+    cutPlan: { op: 'remove_assets', ids: [aIdle.id] }
+  });
+  assert.equal(staleRes.status, 409);
+
+  // 4) Removing history-referenced asset by id without pruneHistory is rejected
+  const delHistBlocked = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'remove_assets', ids: [aV1.id] }
+  });
+  assert.equal(delHistBlocked.status, 409);
+
+  // 5) Safe unused cleanup (pruneHistory omitted/false) removes aIdle, skips aV1
+  const safeClean = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'remove_assets', unused: true }
+  });
+  assert.equal(safeClean.status, 200, JSON.stringify(safeClean.data));
+  assert.deepEqual(safeClean.data.removed, [aIdle.id]);
+  assert.deepEqual(safeClean.data.skippedInHistory, [aV1.id]);
+  assert.equal(safeClean.data.prunedHistoryCount, 0);
+  assert.equal(fs.existsSync(path.join(dir, 'proj', '剪辑', '素材', aIdle.id + '.srt')), false);
+  assert.equal(fs.existsSync(srtIdle), true); // External original untouched
+  st = safeClean.data;
+
+  // 6) Cleanup with pruneHistory:true removes aV1, prunes rev 1 & 2, keeps undo chain valid
+  const fullClean = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'remove_assets', unused: true, pruneHistory: true }
+  });
+  assert.equal(fullClean.status, 200, JSON.stringify(fullClean.data));
+  assert.deepEqual(fullClean.data.removed, [aV1.id]);
+  assert.equal(fullClean.data.prunedHistoryCount, 2);
+  assert.equal(fullClean.data.assets.length, 1);
+  assert.equal(fullClean.data.assets[0].id, aV2.id);
+  assert.equal(fullClean.data.historyOnlyAssetIds, undefined);
+  assert.equal(fs.existsSync(path.join(dir, 'proj', '剪辑', '素材', aV1.id + '.srt')), false);
+  assert.equal(fs.existsSync(srtV1), true); // External original untouched
+  st = fullClean.data;
+
+  // 7) Idempotent replay returns removed: []
+  const replay = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'remove_assets', unused: true, pruneHistory: true }
+  });
+  assert.equal(replay.status, 200);
+  assert.deepEqual(replay.data.removed, []);
+
+  // 8) Undo still works cleanly without failing validation (jumps cleanly to rev 0 empty plan)
+  const undoRes = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'undo' }
+  });
+  assert.equal(undoRes.status, 200, JSON.stringify(undoRes.data));
+  assert.equal(undoRes.data.plan.subtitle, null);
 });

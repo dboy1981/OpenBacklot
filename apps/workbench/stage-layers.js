@@ -1,3 +1,5 @@
+import { isBrandStyle, focusWord, safeBand, painter, W, H } from './brand-layout.js';
+import { motionMonitor } from './motion-monitor.js';
 import { msg } from './i18n.js';
 import { h } from './dom.js';
 import { formatClock } from './studio-timeline.js';
@@ -11,6 +13,11 @@ import {
   layerQuickChips,
   applyChromaKeyRgba
 } from './stage-layer-model.js';
+import {
+  evaluateStageEffects,
+  evaluateClipCamera,
+  evaluateClipPlayback
+} from './stage-preview-fx.js';
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const round3 = n => Math.round(n * 1000) / 1000;
@@ -63,6 +70,8 @@ export function createLayeredStage({
   stageVideo,
   stageImg,
   plan,
+  revision,
+  captionLayout = [],
   assets,
   url,
   cues = [],
@@ -78,12 +87,22 @@ export function createLayeredStage({
 }) {
   const stageAr = stageAspectRatio(plan, assets);
   const stageBox = h('div', { class: 'vs-stage-box' });
+  const transOutVideo = h('video', { class: 'vs-stage-trans-media', muted: true, playsInline: true, preload: 'auto', hidden: true });
+  const transOutImg = h('img', { class: 'vs-stage-trans-media', alt: '', hidden: true });
+  const transOutLayer = h('div', { class: 'vs-stage-trans-out', hidden: true }, transOutVideo, transOutImg);
   const blurBgImg = h('img', { class: 'vs-stage-blur-bg', alt: '', hidden: true });
   const keyBgSolid = h('div', { class: 'vs-stage-key-solid', hidden: true });
   const keyBgImg = h('img', { class: 'vs-stage-key-bg', alt: '', hidden: true });
   const keyBgVideo = h('video', { class: 'vs-stage-key-bg', muted: true, loop: true, playsInline: true, preload: 'auto', hidden: true });
   const keyCanvas = h('canvas', { class: 'vs-stage-key-canvas', hidden: true });
-  const mediaWrap = h('div', { class: 'vs-stage-media-wrap' }, blurBgImg, keyBgSolid, keyBgImg, keyBgVideo, stageVideo, stageImg, keyCanvas);
+  const primaryLayer = h('div', { class: 'vs-stage-primary' }, blurBgImg, keyBgSolid, keyBgImg, keyBgVideo, stageVideo, stageImg, keyCanvas);
+  const fxGradeTint = h('div', { class: 'vs-stage-fx-tint', hidden: true });
+  const fxVignette = h('div', { class: 'vs-stage-fx-vignette', hidden: true });
+  const fxScanlines = h('div', { class: 'vs-stage-fx-scanlines', hidden: true });
+  const fxFlash = h('div', { class: 'vs-stage-fx-flash', hidden: true });
+  const fxLetterboxTop = h('div', { class: 'vs-stage-fx-letterbox is-top', hidden: true });
+  const fxLetterboxBot = h('div', { class: 'vs-stage-fx-letterbox is-bottom', hidden: true });
+  const mediaWrap = h('div', { class: 'vs-stage-media-wrap' }, transOutLayer, primaryLayer, fxGradeTint, fxVignette, fxScanlines, fxFlash, fxLetterboxTop, fxLetterboxBot);
   const overlayHost = h('div', { class: 'vs-stage-overlays' });
   const captionCanvas = h('canvas', { class: 'vs-stage-caption-canvas' });
   const interactCanvas = h('canvas', { class: 'vs-stage-interact-canvas' + (pointMode ? ' is-pointing' : '') });
@@ -92,8 +111,9 @@ export function createLayeredStage({
   stageBox.append(mediaWrap, overlayHost, captionCanvas, interactCanvas);
   frame.append(stageBox, popoverHost);
 
-  const words = cues.length
-    ? markEmphasisWords(estimateWordsFromCues(cues), plan.captionStyle?.emphasisWords)
+  let currentCues = Array.isArray(cues) ? cues : [];
+  let words = currentCues.length
+    ? markEmphasisWords(estimateWordsFromCues(currentCues), plan.captionStyle?.emphasisWords)
     : [];
 
   let currentLayers = [];
@@ -313,10 +333,19 @@ export function createLayeredStage({
             ? h('video', { class: 'vs-stage-layer-el', src: url(asset.id), muted: true, playsInline: true, preload: 'metadata' })
             : h('img', { class: 'vs-stage-layer-el', src: url(l.data.layer.assetId), alt: l.label });
         } else {
-          node = h('div', { class: 'vs-stage-motion-ghost' }, h('span', { text: l.label }));
+          const canvas=h('canvas',{class:'vs-stage-motion-pixels','aria-label':l.label});
+          const warning=h('span',{hidden:true,text:msg('动效暂时无法预览')});
+          node=h('div',{class:'vs-stage-motion'},canvas,warning);
+          node.monitor=motionMonitor(canvas,{motion:l.data.motion,url,revision,onError:bad=>{warning.hidden=!bad}});
         }
         overlayDomMap.set(l.key, node);
         overlayHost.append(node);
+      }
+      if(l.kind==='motion'){
+        node.monitor.sync(currentTime);
+        l.visibleAt=node.monitor.hit;
+        l.box={x:0,y:0,w:1,h:1};
+        continue;
       }
       const b = previewRects?.get(l.key) ?? l.box;
       node.style.left = `${round2(b.x * 100)}%`;
@@ -338,12 +367,42 @@ export function createLayeredStage({
     }
     for (const [k, node] of overlayDomMap.entries()) {
       if (!wanted.has(k)) {
+        node.monitor?.dispose();
         node.remove();
         overlayDomMap.delete(k);
       }
     }
   };
 
+  const brandCache=new Map();
+  let brandPaint=null,brandSize='';
+  function paintBrand(cue,layer){
+    const style=plan.captionStyle;
+    const size=captionCanvas.width+'x'+captionCanvas.height;
+    if(size!==brandSize){
+      brandSize=size;
+      brandPaint=painter(captionCanvas.width,captionCanvas.height,captionCanvas);
+    }
+    const saved=captionLayout.find(c=>Math.abs(c.start-cue.start)<.002);
+    let center=saved?.center??brandCache.get(cue.start);
+    if(center==null){
+      // Before the first export estimate placement once per cue from the
+      // current source frame. A completed render records the full-cue result.
+      const source=currentRow?.asset?.kind==='image'?stageImg:stageVideo;
+      let pixels=new Uint8Array();
+      if(source.videoWidth||source.naturalWidth){
+        const small=document.createElement('canvas');small.width=W;small.height=H;
+        const c=small.getContext('2d');
+        c.drawImage(source,0,0,W,H);
+        const rgba=c.getImageData(0,0,W,H).data;
+        pixels=Uint8Array.from({length:W*H},(_,i)=>(rgba[i*4]+2*rgba[i*4+1]+rgba[i*4+2])/4);
+      }
+      center=safeBand(cue,style,pixels,1);
+      if(pixels.length)brandCache.set(cue.start,center);
+    }
+    layer.box={...layer.box,y:center-layer.box.h/2};
+    brandPaint({text:cue.text,focus:saved?.focus??focusWord(cue.text,style),center,accent:style.accentColor,paper:style.preset==='brand_paper'});
+  }
   const paintCaptionsAndCallouts = (time, layers) => {
     const ctx = captionCanvas.getContext('2d');
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -351,7 +410,8 @@ export function createLayeredStage({
 
     const showCaptions = !hiddenKinds.has('caption') && plan.subtitle && plan.burnCaptions !== false;
     const showCallouts = !hiddenKinds.has('callout') && (plan.callouts?.length > 0);
-    const useRichCaption = showCaptions && plan.captionStyle?.preset && plan.captionStyle.preset !== 'none';
+    const brand=showCaptions&&isBrandStyle(plan.captionStyle);
+    const useRichCaption = showCaptions && !brand && plan.captionStyle?.preset && plan.captionStyle.preset !== 'none';
 
     if (useRichCaption || showCallouts) {
       paintCaptionOverlay(captionCanvas, {
@@ -363,7 +423,8 @@ export function createLayeredStage({
     if (showCaptions && !useRichCaption) {
       const capLayer = layers.find(l => l.kind === 'caption');
       if (capLayer?.data?.cue) {
-        paintPlainCaption(captionCanvas, capLayer.data.cue, plan.captionStyle?.position ?? 'bottom');
+        if(brand)paintBrand(capLayer.data.cue,capLayer);
+        else paintPlainCaption(captionCanvas, capLayer.data.cue, plan.captionStyle?.position ?? 'bottom');
       }
     }
   };
@@ -426,7 +487,7 @@ export function createLayeredStage({
     // Highlight hovered layer (skip full-frame base clip unless crop-draggable or pointing)
     if (!drag && hoveredKey && hoveredKey !== activeSelectedKey) {
       const hl = currentLayers.find(l => l.key === hoveredKey && !l.hidden);
-      if (hl && (hl.level > 1 || hl.editableText || hl.draggable)) {
+      if (hl && hl.kind !== 'motion' && (hl.level > 1 || hl.editableText || hl.draggable)) {
         drawRect(hl.box, {
           stroke: pointMode ? '#0fa596' : 'rgba(15,165,150,0.85)',
           fill: pointMode ? 'rgba(15,165,150,0.12)' : 'rgba(15,165,150,0.06)',
@@ -943,14 +1004,139 @@ export function createLayeredStage({
     }
   });
 
-  const sync = (time, row) => {
+  const applyStagePreviewFx = (time, row, { prevRow = null, playing = false } = {}) => {
+    const fx = evaluateStageEffects({ plan, row, prevRow, playhead: time, playing });
+    primaryLayer.style.transform = fx.primaryTransform;
+    primaryLayer.style.opacity = String(fx.primaryOpacity);
+    primaryLayer.style.filter = fx.primaryFilter;
+    primaryLayer.style.clipPath = fx.primaryClipPath;
+
+    const tr = fx.transition;
+    if (tr && prevRow?.asset && prevRow?.clip) {
+      transOutLayer.hidden = false;
+      transOutLayer.classList.toggle('is-on-top', Boolean(tr.outgoingOnTop));
+      const pDur = Math.max(0.04, Number(prevRow.duration) || 1);
+      const pLocal = clamp(time - (Number(prevRow.from) || 0), 0, pDur);
+      const pCam = evaluateClipCamera(prevRow.clip, pLocal, pDur);
+      const pParts = [];
+      if (tr.outgoing.transform) pParts.push(tr.outgoing.transform);
+      if (Math.abs(pCam.x) > 0.0001 || Math.abs(pCam.y) > 0.0001) pParts.push(`translate3d(${round2(pCam.x * 100)}%, ${round2(pCam.y * 100)}%, 0)`);
+      if (Math.abs(pCam.scale - 1) > 0.001) pParts.push(`scale(${pCam.scale})`);
+      if (Math.abs(pCam.rotate) > 0.01) pParts.push(`rotate(${pCam.rotate}deg)`);
+      transOutLayer.style.transform = pParts.join(' ');
+      transOutLayer.style.opacity = String(clamp(pCam.opacity * tr.outgoing.opacity, 0, 1));
+      transOutLayer.style.clipPath = tr.outgoing.clipPath;
+      transOutLayer.style.filter = [fx.gradeFilter, tr.outgoing.filter].filter(Boolean).join(' ');
+
+      const pFit = prevRow.clip.fit ?? 'pad';
+      const pFx = prevRow.clip.focusX ?? 0.5;
+      const pFy = prevRow.clip.focusY ?? 0.5;
+      for (const el of [transOutVideo, transOutImg]) {
+        el.classList.toggle('is-fit-crop', pFit === 'crop');
+        el.classList.toggle('is-fit-pad', pFit !== 'crop');
+        el.style.objectPosition = `${round2(pFx * 100)}% ${round2(pFy * 100)}%`;
+      }
+      const pUrl = url(prevRow.clip.id);
+      if (prevRow.asset.kind === 'video') {
+        transOutImg.hidden = true;
+        transOutVideo.hidden = false;
+        const pPb = evaluateClipPlayback(prevRow.clip, pLocal);
+        if (transOutVideo.dataset.clipKey !== prevRow.clip.id) {
+          transOutVideo.dataset.clipKey = prevRow.clip.id;
+          transOutVideo.src = pUrl;
+        }
+        transOutVideo.playbackRate = clamp(pPb.instantSpeed, 0.25, 4);
+        if (transOutVideo.readyState >= 1) {
+          const cap = Number.isFinite(transOutVideo.duration) && transOutVideo.duration > 0 ? Math.max(0, transOutVideo.duration - 0.02) : pPb.sourceTime;
+          const targetT = Math.min(pPb.sourceTime, cap);
+          if (!playing || Math.abs(transOutVideo.currentTime - targetT) > 0.18) {
+            try { transOutVideo.currentTime = targetT; } catch {}
+          }
+        }
+        if (playing && transOutVideo.paused) transOutVideo.play().catch(() => {});
+        else if (!playing && !transOutVideo.paused) transOutVideo.pause();
+      } else {
+        transOutVideo.pause();
+        transOutVideo.hidden = true;
+        transOutImg.hidden = false;
+        if (transOutImg.dataset.clipKey !== prevRow.clip.id) {
+          transOutImg.dataset.clipKey = prevRow.clip.id;
+          transOutImg.src = pUrl;
+        }
+      }
+    } else {
+      transOutLayer.hidden = true;
+      if (!transOutVideo.paused) transOutVideo.pause();
+    }
+
+    if (fx.gradeTint) {
+      fxGradeTint.hidden = false;
+      fxGradeTint.style.background = fx.gradeTint;
+    } else {
+      fxGradeTint.hidden = true;
+    }
+
+    if (fx.vignette > 0.01) {
+      fxVignette.hidden = false;
+      fxVignette.style.opacity = String(fx.vignette);
+    } else {
+      fxVignette.hidden = true;
+    }
+
+    if (fx.scanlines > 0.01 || fx.chromatic > 0.01) {
+      fxScanlines.hidden = false;
+      fxScanlines.classList.toggle('has-scanlines', fx.scanlines > 0.01);
+      fxScanlines.classList.toggle('has-chromatic', fx.chromatic > 0.01);
+      fxScanlines.style.opacity = String(clamp(Math.max(fx.scanlines, fx.chromatic), 0.15, 0.95));
+    } else {
+      fxScanlines.hidden = true;
+    }
+
+    if (fx.flashOpacity > 0.01 && fx.flashColor) {
+      fxFlash.hidden = false;
+      fxFlash.style.backgroundColor = fx.flashColor;
+      fxFlash.style.opacity = String(fx.flashOpacity);
+    } else {
+      fxFlash.hidden = true;
+    }
+
+    if (fx.letterboxPct > 0.1) {
+      fxLetterboxTop.hidden = false;
+      fxLetterboxBot.hidden = false;
+      fxLetterboxTop.style.height = `${fx.letterboxPct}%`;
+      fxLetterboxBot.style.height = `${fx.letterboxPct}%`;
+    } else {
+      fxLetterboxTop.hidden = true;
+      fxLetterboxBot.hidden = true;
+    }
+
+    stageBox.dataset.fxGrade = fx.gradeName;
+    stageBox.dataset.fxCamera = fx.camera.active ? (row?.clip?.cameraMotion || 'keyframes') : 'none';
+    stageBox.dataset.fxTransition = tr ? tr.type : 'none';
+    stageBox.dataset.fxVfx = fx.vfx.activeTypes.join(',') || 'none';
+    stageBox.dataset.fxSpeedCurve = row?.clip?.speedCurve?.preset || (row?.clip?.speedCurve?.points?.length ? 'custom' : 'none');
+  };
+
+  const sync = (time, row, opts = {}) => {
     currentTime = time;
     currentRow = row;
-    currentLayers = collectStageLayers({ plan, assets, row, time, cues, hiddenKinds });
+    currentLayers = collectStageLayers({ plan, assets, row, time, cues: currentCues, hiddenKinds });
     applyBaseFraming(row);
+    applyStagePreviewFx(time, row, opts);
     syncChromaBackdrop(time, row);
     syncMediaOverlays(currentLayers);
     paintCaptionsAndCallouts(time, currentLayers);
+    paintInteract();
+    callbacks.onLayersChange?.(currentLayers);
+  };
+
+  const setCues = nextCues => {
+    currentCues = Array.isArray(nextCues) ? nextCues : [];
+    words = currentCues.length
+      ? markEmphasisWords(estimateWordsFromCues(currentCues), plan.captionStyle?.emphasisWords)
+      : [];
+    currentLayers = collectStageLayers({ plan, assets, row: currentRow, time: currentTime, cues: currentCues, hiddenKinds });
+    paintCaptionsAndCallouts(currentTime, currentLayers);
     paintInteract();
     callbacks.onLayersChange?.(currentLayers);
   };
@@ -966,11 +1152,18 @@ export function createLayeredStage({
 
   return {
     sync,
+    setCues,
+    pause: () => {
+      if (!transOutVideo.paused) transOutVideo.pause();
+      if (!keyBgVideo.paused) keyBgVideo.pause();
+    },
     setSelectedLayerKey: key => { activeSelectedKey = key; paintInteract(); },
     closePopover,
     getLayers: () => currentLayers,
     destroy: () => {
       destroyed = true;
+      for(const node of overlayDomMap.values())node.monitor?.dispose();
+      overlayDomMap.clear();
       stopKeyLoop();
       stageVideo.removeEventListener('loadeddata', onStageFrameReady);
       stageVideo.removeEventListener('seeked', onStageFrameReady);
@@ -979,6 +1172,7 @@ export function createLayeredStage({
       stageVideo.classList.remove('is-key-source');
       stageImg.classList.remove('is-key-source');
       keyBgVideo.pause();
+      transOutVideo.pause();
       ro.disconnect();
       closePopover();
       stageBox.remove();

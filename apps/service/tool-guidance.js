@@ -338,7 +338,71 @@ export function receiptGuidance(name, args, r, { cindyHost = false } = {}) {
   return { ...guidance, button: { label:'查看处理选项', send: '请帮我处理' + (where || '当前步骤') + '的这个问题：' + guidance.message + '。先核对可用方案，打开相应的审核或设置入口。' }};
 }
 
+function publishGuidance(args, r) {
+  const mode = args?.publish?.mode || 'status';
+  if (mode === 'platforms') {
+    return finished('已列出国内与海外支持的发布平台规格与默认通道。用 publish.mode="prepare" 生成带大字封面的本机发行包。');
+  }
+  if (mode === 'matrix') {
+    return finished(`已汇总全作品发布矩阵（共 ${r?.totals?.episodes ?? 0} 集/工程，已发布 ${r?.totals?.published ?? 0} 条，总播放 ${r?.totals?.views ?? 0}）。`);
+  }
+  if (mode === 'regenerate_cover' && r?.pack) {
+    return finished(`已重新生成 ${r.pack.platformName || r.pack.platform} 发行包（${r.pack.id}）封面图（风格：${r.coverRender?.style || 'raw'}）。`);
+  }
+  if (mode === 'delete_pack' && r?.deleted) {
+    return finished(`已删除发行包（${r.packId}）及其本地发布目录（原母版视频未改动）。`);
+  }
+  if (mode === 'stage_upload' && r?.staged) {
+    return agent(`已将发行包（${r.packId}）零拷贝暂存到已授权工作区（${r.stageDir}）。请立即将 videoPath / coverPath 传入浏览器上传控件；上传成功后调 publish.mode="unstage_upload" 清理临时目录，并继续按 browserHandoff.formGuide 填完整个发布表单。`, 'compose_episode');
+  }
+  if (mode === 'unstage_upload' && r?.unstaged) {
+    return agent(`已清理工作区上传暂存目录（${r.removedDir}）。继续按 browserHandoff.formGuide 填写标题、正文话题与 AI 生成声明，并停在最终发布按钮前。`);
+  }
+  if (mode === 'extension_handoff' && r?.bridgeUrl) {
+    return user(`已签发一次性本地发布助手链接（15 分钟有效）：${r.bridgeUrl}。在已安装 OB 浏览器发布助手的 Chrome / Edge 打开即可自动注入视频、封面与表单并停在最终发布按钮前。`);
+  }
+  if (mode === 'prepare' && r?.pack) {
+    if (!r.preflight?.ok) {
+      return agent(`发行包未通过 ${r.pack.platformName || r.pack.platform} 规格预检（${r.preflight.errorCount} 项阻断）。请按 preflight.errors 修正文案、封面或传 adapt=true 重新打包。`, 'compose_episode');
+    }
+    const ch = r.pack.defaultChannel || 'local_pack';
+    if (ch === 'browser_draft') {
+      return agent(`已生成 ${r.pack.platformName} 本地发行包（${r.pack.id}）。该平台优先走本机浏览器草稿箱（browser_draft）：预约后按 browserHandoff 填到发布页并停在最终发布按钮前由用户亲手发布；也可手动上传本机包。`, 'compose_episode');
+    }
+    if (r.relayAccess && !r.relayAccess.granted) {
+      return user(`已生成 ${r.pack.platformName} 本地发行包（${r.pack.id}），可直接手动上传或走本机浏览器草稿箱。若要通过外部发布服务（${r.relayAccess.provider}）代发，${r.relayAccess.reason}`);
+    }
+    return agent(`已生成 ${r.pack.platformName} 本地发行包（${r.pack.id}）。对外发布不可撤回，向用户确认目标平台、账号与文案后，再调 compose_episode(action="publish", publish={mode:"reserve", ...}) 预约发布。`, 'compose_episode');
+  }
+  if (mode === 'reserve' && r?.record) {
+    const rec = r.record;
+    if (r.duplicate) return agent(`本次预约命中幂等重放（${rec.id}，状态：${rec.state}），不要重复提交外部发布。先核对当前记录状态。`, 'compose_episode');
+    if (rec.channel === 'browser_draft') {
+      const bridgeNote = r.extensionBridge?.bridgeUrl
+        ? `优先把本地发布助手链接（${r.extensionBridge.bridgeUrl}）交给用户在已装 OB 浏览器发布助手的 Chrome / Edge 打开，即可在日常登录态下自动注入视频、封面与全部表单；若未安装扩展，再按 `
+        : '请按 ';
+      return agent(`已登记浏览器草稿箱任务（${rec.id}）。${bridgeNote}browserHandoff.uploadStrategy 上传（Playwright MCP 工作区受限时先调 publish.mode="stage_upload" 到已授权工作区上传并立刻 unstage_upload；若被宿主私有目录沙箱拒绝，请用户在当前页拖入视频后立即续接），再按 browserHandoff.formGuide 填完标题、正文话题、封面与 AI 声明，切勿自动点击最终“发布”按钮；用户发布后用 publish.mode="record" 回填 workUrl。`, 'compose_episode');
+    }
+    if (rec.channel === 'mcp_relay') {
+      return agent(`已锁定外发发布槽位（${rec.id}）。按 mcpAdapter 指引调用外部发布 MCP 提交一次；提交后立即用 publish.mode="record" 登记 submitted 或 awaiting_user（超时记 unknown 并先回查，禁止盲目重发）。`, 'compose_episode');
+    }
+    return finished(`已登记本地发行包记录（${rec.id}），手动上传后可回填作品链接。`);
+  }
+  if (mode === 'record' && r?.record) {
+    const rec = r.record;
+    if (rec.state === 'published') return finished(`已记录发布成功（${rec.platform}${rec.workUrl ? ' · ' + rec.workUrl : ''}）。`);
+    if (rec.state === 'awaiting_user') return user(`发布任务（${rec.id}）正在等待用户确认（扫码或点击创作者后台最终发布）。完成后请告知或回填作品链接。`);
+    if (rec.state === 'unknown') return agent(`发布任务（${rec.id}）结果未知，严禁重复创建新发布流！请按原外部任务编号（${rec.externalTaskId || rec.externalFlowId || '原记录'}）回查后再更新状态。`);
+    if (rec.state === 'failed' || rec.state === 'cancelled') return finished(`发布记录（${rec.id}）已结束（${rec.state}）。如需重发请征得用户确认后新建预约。`);
+    return agent(`已登记发布进度（${rec.id}：${rec.state}）。继续跟进外部状态并更新台账。`, 'compose_episode');
+  }
+  const unk = r?.summary?.needsReconcileCount ?? 0;
+  if (unk > 0) return agent(`有 ${unk} 条发布记录处于状态未知（unknown），先按原外部任务编号回查，禁止重复发布。`, 'compose_episode');
+  return finished(`已读取多平台发布台账（发行包 ${r?.summary?.packCount ?? 0} 个，发布记录 ${r?.summary?.recordCount ?? 0} 条）。`);
+}
+
 function nextFor(name, args, r, cindyHost) {
+  if (name === 'compose_episode' && args?.action === 'publish') return publishGuidance(args, r);
   if(r?.job?.state==='failed'&&r.job.errorCode==='ASR_UNAVAILABLE')return errorGuidance('ASR_UNAVAILABLE');
   if(r?.reference){
     const ref=r.reference;
@@ -368,7 +432,10 @@ function nextFor(name, args, r, cindyHost) {
     if(r.brief===true&&r.job?.state!=='running'&&!r.job?.kind?.startsWith('lyric_')){
       if(r.job?.state==='cancelled'||r.job?.state==='failed')return finished(r.job.error??'任务已停止。');
       if(r.job?.kind==='picture'&&r.lastPreviewId)return call('取回本次试片。','compose_episode',{...scope,cutPlan:{op:'read',previewId:r.lastPreviewId}});
-      return finished(r.job?.state==='done'?'任务已完成。':'已读取剪辑摘要。');
+      const st=r.styling;
+      const unstyled=st&&st.grade==='none'&&!st.transitions&&!st.cameraMotions&&!st.speedCurves&&!st.vfx&&((r.clipCount??0)>1||(st.staticImagesWithoutMotion??0)>0);
+      const styleNote=unstyled?`当前尚未配置转场、运镜、特效或调色${st.staticImagesWithoutMotion>0?`（含 ${st.staticImagesWithoutMotion} 张未配运镜静图，照片类可配 ken_burns/zoom_in）`:''}，可查 effects_catalog 后用一次 patch 批量配置。`:'';
+      return finished((r.job?.state==='done'?'任务已完成。':'已读取剪辑摘要。')+styleNote);
     }
     if(r.hits&&args.cutPlan?.forPicture)return finished('source 可直接作为换画来源。observed 是标注跨度，available 是从该点到原片结束的秒数。');
     if(r.previewId){
@@ -423,6 +490,7 @@ function nextFor(name, args, r, cindyHost) {
     if(r.reused&&r.output?.variant?.story)return agent('已复用同一版粗剪试片，直接查看 output，不重复导出。');
     if(r.job?.state==='running'&&(r.job.kind==='recut'||r.job.multiStory||r.batch&&r.job.kind==='story'))return call('用原批次直接查回比较结果，不用读取整条时间线。','compose_episode',{...scope,cutPlan:{op:'compare',batch:r.job.id}});
     if(r.batch&&['story','recut'].includes(r.job?.kind)&&r.job.state!=='done')return agent('这批试剪已停止，核对 job.error，不自动重提。');
+    if(['promo','narration','score','motion'].includes(r.job?.kind)&&['failed','cancelled'].includes(r.job.state))return agent('本次任务未提交，原时间线已保留。请核对 job.error 后再处理。');
     if(r.job?.state==='running')return call('查询本次任务。','compose_episode',{...scope,cutPlan:{op:'read',jobId:r.job.id,waitMs:5000}});
     if(r.intent)return agent(r.intent.changed?'检查具体变化和未执行项。按同一 brief 和 token 试剪，保留原时间线。':'本次没有可执行的改动，请核对 notes，不要重复渲染。');
     if(r.comparison?.ranks?.length>1&&r.comparison.ranks[0].version)return agent(r.comparison.reason+'。版本号按 version，不按分数。同区间声画一起换用 recut、batch 和 brief。保留原声用 recut、batch 和 change.kind=picture。');
@@ -449,11 +517,33 @@ function nextFor(name, args, r, cindyHost) {
     if(r.key)return agent(r.key.usable?'先看对照图，左边原画、右边抠像后。可用就把 suggest.fx 的 key 加上 background 或 backdrop，用 patch 的 set 写到片段上。warnings 里的问题要先看图确认。':
       r.key.suggest?'这段不像幕布拍摄，对照图按你指定的键色生成，核对后再决定。':'这段不像幕布拍摄，原因见 reason，不要硬抠。确要指定键色，可传 color 再看对照图。');
     if(r.bundle)return finished('发布包已放在作品目录的 '+r.bundle.dir+'。'+(r.bundle.check.failed.length?'规格核对有 '+r.bundle.check.failed.length+' 项未过，见 check.failed。':'规格核对通过。')+'OB 不上传，由用户自行发布。');
+    if(r.catalog)return agent('已返回全部可用转场、运镜、曲线变速、视觉特效、调色、混合模式与导演风格目录。可用 patch 的 set（transitionIn/cameraMotion/keyframes/speedCurve/vfx/fit/fadeIn/fadeOut/picture）与 settings（grade/lut/layers）一次批量写入时间线，或用 direct/beat_sync 自动编排。','compose_episode');
+    if(r.beats)return agent('已分析配乐节拍与能量爆点。可用 beat_sync 预览卡点对齐（apply=true 应用），或用 patch 为重拍片段配转场、曲线变速与视觉特效。','compose_episode');
     if(r.clips&&r.at!=null)return agent('已定位成片时间和原素材时间，可按片段序号或成片秒数提交 patch。');
     if(r.sample)return agent('按本机画面和时间码核对取舍，按当前时间线保存。');
-    if(!r.plan)return call('纯剪辑已就绪。按 workflow/references/edit.md 导入用户素材，不走剧本或生成。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});
-    if(!r.plan.clips.length)return agent('添加用户提供的视频或图片。无需剧本、分镜和拍摄授权。','compose_episode');
-    return agent('一句话试剪用 cutPlan:{op:"auto",brief:用户要求}。未指定剪法时用“推荐剪法”先看建议，时间线不变。','compose_episode');
+    if(r.job?.state==='done'&&['score','motion'].includes(r.job.kind))return agent('已保存到本作品，按新 revision 可用 patch（参数见 effects_catalog）调整转场、运镜、曲线变速、特效与调色，或直接 render 试播。');
+    if(r.motion?.frame)return agent('已保存动效静帧，未改变时间线。可据此检查排版或选择封面。');
+    if(r.promo)return agent('编排预览不会修改作品（已附默认段间转场，可传 transitions:false 关闭或指定转场名）。沿用参数提交 promo.generate，完成后用 render 导出。');
+    if(r.job?.kind==='promo'&&r.job.state==='done')return agent('宣传片时间线已保存（已配段间转场）。可直接 render 试播，或先用 effects_catalog + patch 微调转场、运镜、特效与调色。');
+    if(r.narration?.overrun)return agent('剪辑后旁白超出了画面，请按新片长调整时间窗或停用旁白。');
+    if(r.job?.kind==='narration'&&r.job.state==='done')return agent('旁白已单独入库，原声、配乐和字幕保留。用 render 试播，或在 Studio 文稿面板调整。');
+    if(!r.plan&&!r.brief)return call('纯剪辑已就绪。按 workflow/references/edit.md 导入用户素材，不走剧本或生成。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});
+    const clipTotal=r.plan?r.plan.clips.length:(r.clipCount??0);
+    if(!clipTotal)return agent('添加用户提供的视频或图片。无需剧本、分镜和拍摄授权。','compose_episode');
+    const st=r.styling??(r.plan?{
+      grade:r.plan.grade??'none',
+      transitions:r.plan.clips.filter((c,i)=>i>0&&c.transitionIn?.type&&c.transitionIn.type!=='none').length,
+      cameraMotions:r.plan.clips.filter(c=>c.cameraMotion||c.keyframes?.length).length,
+      speedCurves:r.plan.clips.filter(c=>c.speedCurve).length,
+      vfx:r.plan.clips.filter(c=>c.vfx?.length).length,
+      staticImagesWithoutMotion:r.assets?r.plan.clips.filter(c=>!c.cameraMotion&&!c.keyframes?.length&&r.assets.some(a=>a.id===c.id&&a.kind==='image')).length:0
+    }:null);
+    const unstyled=st&&st.grade==='none'&&!st.transitions&&!st.cameraMotions&&!st.speedCurves&&!st.vfx;
+    if(unstyled&&(clipTotal>1||st.staticImagesWithoutMotion>0)){
+      const stillHint=st.staticImagesWithoutMotion>0?`（含 ${st.staticImagesWithoutMotion} 张未配运镜的静态图片，照片类可配 ken_burns/zoom_in）`:'';
+      return agent(`当前时间线尚未配置转场、运镜、特效或调色${stillHint}。可查 cutPlan:{op:"effects_catalog"} 后用一次 patch 批量配置，或用 auto+brief / direct / beat_sync 自动编排。`,'compose_episode');
+    }
+    return agent('一句话试剪用 cutPlan:{op:"auto",brief:用户要求}；精修转场、运镜、变速、特效与调色可查 effects_catalog 后用 patch 批量写入。','compose_episode');
   }
   switch (name) {
     case 'get_plan': return currentStep(r);

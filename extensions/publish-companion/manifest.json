@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "OpenBacklot Publish Companion",
+  "short_name": "OB Publish",
+  "version": "0.40.83",
+  "description": "Local one-click video, cover, and form filler for OpenBacklot release packs. Connects only to localhost and always stops before final publish.",
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "permissions": [
+    "tabs",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://creator.douyin.com/*",
+    "https://creator.xiaohongshu.com/*",
+    "https://channels.weixin.qq.com/*",
+    "https://member.bilibili.com/*",
+    "https://cp.kuaishou.com/*",
+    "https://www.tiktok.com/*",
+    "https://studio.youtube.com/*",
+    "https://www.instagram.com/*",
+    "https://x.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "OpenBacklot Publish Companion",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://127.0.0.1/publish-bridge*",
+        "http://localhost/publish-bridge*"
+      ],
+      "js": [
+        "bridge-relay.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

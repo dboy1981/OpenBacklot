@@ -1,6 +1,7 @@
 import { msg, locale } from './i18n.js';
 // The shelf never opens a project to get a thumbnail. Remember only the accepted media ID.
 import { h, icon, preferences, moreMenu, when, USE_LABEL, PLAN_STATE, RENDER_STATE } from './dom.js';
+import { openPublishDialog } from './publish-panel.js';
 
 const favoriteKey = id => 'openbacklot.favorite.' + id;
 const stillKey = id => 'openbacklot.still.' + id;
@@ -144,6 +145,7 @@ function projectCard(p, { onTemplate, onExportPack, onMove, onDelete, onOpen, on
       p.available && !isStudioOnly ? link(primaryHref, 'board', msg('进入分镜')) : null,
       p.available && !isStudioOnly ? link('#/p/' + id + '/plan', 'production', msg('制片进度')) : null,
       p.available ? link(isStudioOnly ? primaryHref : '#/studio/drama/' + id + '/1', 'studio', msg('视频 Studio')) : null,
+      p.available ? h('button', { type: 'button', text: msg('多平台发布'), onclick: () => openPublishDialog({ projectId: p.projectId, episode: 1 }) }) : null,
       h('div', { class: 'project-location small muted', text: p.path }),
       p.available && !isStudioOnly ? h('button', { text: msg('设为样板'), onclick: () => onTemplate(p) }) : null,
       p.available && !isStudioOnly && onExportPack ? h('button', { text: msg('导出工程包'), onclick: () => onExportPack(p) }) : null,
@@ -151,7 +153,8 @@ function projectCard(p, { onTemplate, onExportPack, onMove, onDelete, onOpen, on
       h('button', { class: 'danger', text: p.available ? msg('删除作品') : msg('从列表移除'), onclick: () => onDelete(p) })
     ], msg('作品操作 · ') + p.title)),
     h('div', { class: 'project-shortcuts' }, p.available ? (isStudioOnly ? [
-      link(primaryHref, 'studio', cat === 'mv' ? msg('打开 MV 工坊') : cat === 'ad' ? msg('打开买量工坊') : cat === 'oral' ? msg('打开口播精剪') : msg('进入剪辑'))
+      link(primaryHref, 'studio', cat === 'mv' ? msg('打开 MV 工坊') : cat === 'ad' ? msg('打开买量工坊') : cat === 'oral' ? msg('打开口播精剪') : msg('进入剪辑')),
+      h('button', { type: 'button', class: 'btn small', onclick: () => openPublishDialog({ projectId: p.projectId }) }, icon('upload'), msg('发布'))
     ] : [
       link('#/p/' + id + '/plan', 'production', msg('制片进度')), link('#/studio/drama/' + id + '/1', 'studio', msg('剪辑'))
     ]) : h('button', { class: 'small', onclick: onOpen }, icon('folder'), msg('重新打开'))));

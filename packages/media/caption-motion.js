@@ -3,6 +3,7 @@
 
 export const CAPTION_PRESETS = ['none', 'neon_highlight', 'box_pop', 'clean_karaoke', 'minimal_bar'];
 export const CAPTION_POSITIONS = ['bottom', 'lower_third', 'center'];
+export const CAPTION_PAGING_MODES = ['cue', 'rhythm'];
 export const CALLOUT_KINDS = ['badge', 'stat', 'quote', 'bullet_list', 'chapter'];
 export const CALLOUT_ANCHORS = ['top_right', 'top_left', 'lower_third', 'center_card'];
 
@@ -29,7 +30,7 @@ function check(ok, message) {
 export function normalizeCaptionStyle(raw) {
   if (raw == null) return null;
   check(typeof raw === 'object' && !Array.isArray(raw), 'captionStyle 须为对象');
-  const allowed = ['preset', 'position', 'accentColor', 'maxCharsPerLine', 'emphasisWords'];
+  const allowed = ['preset', 'position', 'accentColor', 'maxCharsPerLine', 'emphasisWords', 'paging', 'combineGapMs'];
   for (const k of Object.keys(raw)) check(allowed.includes(k), 'captionStyle 包含未知字段：' + k);
   const preset = raw.preset ?? 'none';
   check(CAPTION_PRESETS.includes(preset), 'captionStyle.preset 须为 ' + CAPTION_PRESETS.join(' / '));
@@ -40,6 +41,13 @@ export function normalizeCaptionStyle(raw) {
   check(typeof accentColor === 'string' && HEX_COLOR.test(accentColor), 'captionStyle.accentColor 须为 #RRGGBB');
   const maxCharsPerLine = raw.maxCharsPerLine ?? 16;
   check(Number.isInteger(maxCharsPerLine) && maxCharsPerLine >= 6 && maxCharsPerLine <= 36, 'captionStyle.maxCharsPerLine 须为 6–36 的整数');
+  const paging = raw.paging ?? 'cue';
+  check(CAPTION_PAGING_MODES.includes(paging), 'captionStyle.paging 须为 ' + CAPTION_PAGING_MODES.join(' / '));
+  let combineGapMs;
+  if (raw.combineGapMs !== undefined) {
+    check(Number.isInteger(raw.combineGapMs) && raw.combineGapMs >= 100 && raw.combineGapMs <= 2000, 'captionStyle.combineGapMs 须为 100–2000 的整数');
+    combineGapMs = raw.combineGapMs;
+  }
   let emphasisWords = [];
   if (raw.emphasisWords !== undefined) {
     check(Array.isArray(raw.emphasisWords) && raw.emphasisWords.length <= 60, 'captionStyle.emphasisWords 须为数组，最多 60 项');
@@ -53,6 +61,8 @@ export function normalizeCaptionStyle(raw) {
     position,
     accentColor,
     maxCharsPerLine,
+    ...(paging !== 'cue' ? { paging } : {}),
+    ...(combineGapMs != null ? { combineGapMs } : {}),
     ...(emphasisWords.length ? { emphasisWords } : {})
   };
 }
@@ -171,6 +181,50 @@ export function markEmphasisWords(words = [], emphasisWords = []) {
   return out;
 }
 
+/**
+ * Group word-level timestamps into kinetic rhythm pages by pause gap, char budget, and max duration.
+ */
+export function groupWordsIntoRhythmPages(words = [], {
+  combineGapMs = 420, maxCharsPerLine = 16, maxPageDurationSec = 3.2
+} = {}) {
+  if (!Array.isArray(words) || !words.length) return [];
+  const gapSec = Math.max(0.1, Math.min(2.0, (Number(combineGapMs) || 420) / 1000));
+  const maxChars = Math.max(6, Math.min(36, Math.round(Number(maxCharsPerLine) || 16)));
+  const maxDur = Math.max(0.8, Number(maxPageDurationSec) || 3.2);
+  const pages = [];
+  let cur = [];
+  let chars = 0;
+
+  const flush = () => {
+    if (!cur.length) return;
+    pages.push({
+      index: pages.length,
+      start: cur[0].start,
+      end: cur[cur.length - 1].end,
+      words: cur
+    });
+    cur = [];
+    chars = 0;
+  };
+
+  for (const w of words) {
+    const len = String(w.text ?? '').length;
+    if (cur.length) {
+      const prev = cur[cur.length - 1];
+      const pause = w.start - prev.end;
+      const span = w.end - cur[0].start;
+      const sentEnd = /[。！？.!?]$/.test(String(prev.text ?? '')) && chars >= Math.max(4, Math.floor(maxChars * 0.45));
+      if (pause > gapSec || chars + len > maxChars || span > maxDur || sentEnd) {
+        flush();
+      }
+    }
+    cur.push(w);
+    chars += len;
+  }
+  flush();
+  return pages;
+}
+
 export function overlayFrameKey({ words = [], callouts = [], captionStyle = null }, t) {
   const parts = [];
   if (captionStyle && captionStyle.preset !== 'none' && words.length) {
@@ -178,9 +232,22 @@ export function overlayFrameKey({ words = [], callouts = [], captionStyle = null
     if (active < 0) parts.push('c:none');
     else {
       const w = words[active];
-      const lineIdx = w.lineIndex ?? 0;
-      const lineEnd = words.reduce((m, x) => ((x.lineIndex ?? 0) === lineIdx ? Math.max(m, x.end) : m), w.end);
-      if (t >= lineEnd) parts.push('c:end:' + lineIdx);
+      let groupEnd;
+      let groupTag;
+      if (captionStyle.paging === 'rhythm') {
+        const rPages = groupWordsIntoRhythmPages(words, {
+          combineGapMs: captionStyle.combineGapMs ?? 420,
+          maxCharsPerLine: captionStyle.maxCharsPerLine ?? 16
+        });
+        const rp = rPages.find(p => p.words.includes(w));
+        groupEnd = rp ? rp.end : w.end;
+        groupTag = 'r' + (rp ? rp.index : 0);
+      } else {
+        const lineIdx = w.lineIndex ?? 0;
+        groupEnd = words.reduce((m, x) => ((x.lineIndex ?? 0) === lineIdx ? Math.max(m, x.end) : m), w.end);
+        groupTag = String(lineIdx);
+      }
+      if (t >= groupEnd) parts.push('c:end:' + groupTag);
       else {
         const dt = t - w.start;
         if (captionStyle.preset === 'clean_karaoke' || dt < 0.24) {
@@ -361,37 +428,72 @@ export function paintCaptionOverlay(canvas, payload, t) {
   const active = words.findLastIndex(w => w.start <= t);
   if (active < 0) return;
   const cur = words[active];
-  const lineIndex = cur.lineIndex ?? 0;
-  const line = words.filter(w => (w.lineIndex ?? 0) === lineIndex);
+  const maxChars = style.maxCharsPerLine || 16;
+  let line;
+  if (style.paging === 'rhythm') {
+    const gapSec = Math.max(0.1, Math.min(2.0, (Number(style.combineGapMs) || 420) / 1000));
+    const groups = [];
+    let bucket = [];
+    let chars = 0;
+    for (const w of words) {
+      const len = String(w.text ?? '').length;
+      if (bucket.length) {
+        const prev = bucket[bucket.length - 1];
+        const sentEnd = /[。！？.!?]$/.test(String(prev.text ?? '')) && chars >= Math.max(4, Math.floor(maxChars * 0.45));
+        if (w.start - prev.end > gapSec || chars + len > maxChars || w.end - bucket[0].start > 3.2 || sentEnd) {
+          groups.push(bucket);
+          bucket = [];
+          chars = 0;
+        }
+      }
+      bucket.push(w);
+      chars += len;
+    }
+    if (bucket.length) groups.push(bucket);
+    line = groups.find(g => g.includes(cur)) || [cur];
+  } else {
+    const lineIndex = cur.lineIndex ?? 0;
+    line = words.filter(w => (w.lineIndex ?? 0) === lineIndex);
+  }
   if (!line.length || t >= line[line.length - 1].end) return;
 
   const isPortrait = fullH > fullW;
   const baseUnit = Math.min(fullW, fullH);
-  const fontSize = Math.round(baseUnit * (isPortrait ? 0.056 : 0.052));
+  let fontSize = Math.round(baseUnit * (isPortrait ? 0.056 : 0.052));
   ctx.font = `800 ${fontSize}px ${FONT_FAMILY}`;
   ctx.textBaseline = 'middle';
   ctx.textAlign = 'center';
   ctx.lineJoin = 'round';
 
   const maxLineW = fullW * 0.86;
-  const maxChars = style.maxCharsPerLine || 16;
-  const pages = [[]];
-  let spanW = 0, charCount = 0;
-  for (const w of line) {
-    const gap = /^[A-Za-z0-9]/.test(w.text) ? fontSize * 0.22 : fontSize * 0.05;
-    const width = ctx.measureText(w.text).width + gap;
-    const wChars = w.text.length;
-    if ((spanW + width > maxLineW || charCount + wChars > maxChars) && spanW > 0) {
-      pages.push([]);
-      spanW = 0;
-      charCount = 0;
+  const measureLine = size => {
+    ctx.font = `800 ${size}px ${FONT_FAMILY}`;
+    const pages = [[]];
+    let spanW = 0, charCount = 0;
+    for (const w of line) {
+      const gap = /^[A-Za-z0-9]/.test(w.text) ? size * 0.22 : size * 0.05;
+      const width = ctx.measureText(w.text).width + gap;
+      const wChars = w.text.length;
+      if ((spanW + width > maxLineW || charCount + wChars > maxChars) && spanW > 0) {
+        pages.push([]);
+        spanW = 0;
+        charCount = 0;
+      }
+      pages[pages.length - 1].push({ w, width });
+      spanW += width;
+      charCount += wChars;
     }
-    pages[pages.length - 1].push({ w, width });
-    spanW += width;
-    charCount += wChars;
+    const page = pages.find(p => p.some(v => v.w === cur)) || pages[0];
+    const totalW = page.reduce((acc, v) => acc + v.width, 0);
+    return { page, totalW };
+  };
+
+  let { page, totalW } = measureLine(fontSize);
+  // Auto fitText shrink when a single token or page exceeds the safe width.
+  if (totalW > maxLineW && totalW > 0) {
+    fontSize = Math.max(18, Math.floor(fontSize * (maxLineW / totalW)));
+    ({ page, totalW } = measureLine(fontSize));
   }
-  const page = pages.find(p => p.some(v => v.w === cur)) || pages[0];
-  const totalW = page.reduce((acc, v) => acc + v.width, 0);
 
   let centerY;
   if (stripMode) {

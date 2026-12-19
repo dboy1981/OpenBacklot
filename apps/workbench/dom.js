@@ -355,7 +355,7 @@ export const POLICY_LABELS = {
   sheetMode: { off: msg('关闭'), lead_only: msg('仅主角'), all: msg('全部角色') },
   sceneViewMode: { by_shot: msg('按镜头补出机位图'), main_only: msg('优先复用主场景图') },
   initialMode: { match_board: msg('随实际分镜数'), custom: msg('固定/先拍前 N 镜') },
-  sampleMode: { none: msg('不试拍（直接全集）'), first: msg('先试拍第 1 镜'), custom: msg('指定试拍镜号') },
+  sampleMode: { none: msg('不试拍（直接全集）'), smart: msg('智能试拍（自动挑高风险代表镜）'), first: msg('先试拍第 1 镜'), custom: msg('指定试拍镜号') },
   aspectRatio: { portrait: msg('竖屏 9:16'), landscape: msg('横屏 16:9'), cinema_21_9: msg('电影宽银幕 21:9'), square: msg('方形 1:1') },
   reviewMode: { minimal: msg('规则过即自动推进'), milestones: msg('大纲与设定人工审'), every_step: msg('每步文字稿人工审'), auto_all: msg('全部文稿与分镜规则过即自动采纳') },
   retakesMode: { default: msg('模板默认'), quarter: msg('25% 镜数'), half: msg('50% 镜数'), full: msg('每镜 1 次'), none: msg('0 次') },

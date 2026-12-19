@@ -20,18 +20,36 @@ export function findChrome() {
   return null;
 }
 
-function createPipeSession({ chrome, args, signal, onEvent }) {
+const RETRYABLE_RM_CODES = new Set(['ENOTEMPTY', 'EBUSY', 'EPERM', 'EMFILE', 'ENFILE']);
+
+export async function removeDirWithRetry(target, { retries = 12, delayMs = 80, rm = fs.promises.rm } = {}) {
+  if (!target) return true;
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return true;
+    } catch (err) {
+      if (!RETRYABLE_RM_CODES.has(err?.code) || attempt === retries) return false;
+      await new Promise(resolve => setTimeout(resolve, delayMs * (attempt + 1)));
+    }
+  }
+  return false;
+}
+
+function createPipeSession({ chrome, args, signal, onEvent, userDataDir }) {
   const child = spawn(chrome, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], signal });
   const pending = new Map();
-  let buffer = '', seq = 0, sessionId = null, closed = null;
+  let buffer = '', seq = 0, sessionId = null, closed = null, closing = null;
   const fail = e => {
     if (closed) return;
     closed = e;
     for (const v of pending.values()) v.reject(e);
     pending.clear();
   };
-  const exit = new Promise(resolve => child.once('close', () => { fail(Error('本机画布已关闭')); resolve(); }));
-  child.on('error', fail);
+  let resolveExit;
+  const exit = new Promise(resolve => { resolveExit = resolve; });
+  child.once('close', () => { fail(Error('本机画布已关闭')); resolveExit(); });
+  child.on('error', err => { fail(err); if (!child.pid) resolveExit(); });
   child.stdio[3].on('error', fail);
   child.stdio[4].on('error', fail).setEncoding('utf8').on('data', chunk => {
     const parts = (buffer + chunk).split('\0');
@@ -56,7 +74,7 @@ function createPipeSession({ chrome, args, signal, onEvent }) {
     }
   });
 
-  function send(method, params = {}, { timeoutMs = 30000, useSession = true } = {}) {
+  function send(method, params = {}, { timeoutMs = 30000, useSession = true, sessionId: explicitSessionId } = {}) {
     if (closed) return Promise.reject(closed);
     return new Promise((resolve, reject) => {
       const id = ++seq;
@@ -65,7 +83,8 @@ function createPipeSession({ chrome, args, signal, onEvent }) {
         resolve: v => { clearTimeout(timer); resolve(v); },
         reject: e => { clearTimeout(timer); reject(e); }
       });
-      const payload = { id, method, params, ...(useSession && sessionId ? { sessionId } : {}) };
+      const sid = explicitSessionId !== undefined ? explicitSessionId : (useSession ? sessionId : null);
+      const payload = { id, method, params, ...(sid ? { sessionId: sid } : {}) };
       try {
         child.stdio[3].write(JSON.stringify(payload) + '\0');
       } catch (err) {
@@ -76,11 +95,35 @@ function createPipeSession({ chrome, args, signal, onEvent }) {
     });
   }
 
-  async function close() {
-    if (child.exitCode !== null || child.signalCode) return exit;
-    child.kill();
-    const timer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 2000);
-    try { await exit; } finally { clearTimeout(timer); }
+  async function doClose() {
+    if (child.pid && child.exitCode === null && !child.signalCode) {
+      const canGraceful = !closed;
+      if (canGraceful) {
+        send('Browser.close', {}, { useSession: false, timeoutMs: 1500 }).catch(() => {});
+      }
+      let killTimer;
+      const termTimer = setTimeout(() => {
+        if (child.exitCode === null && !child.signalCode) {
+          try { child.kill('SIGTERM'); } catch {}
+          killTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 2000);
+        }
+      }, canGraceful ? 1500 : 0);
+      try {
+        await exit;
+      } finally {
+        clearTimeout(termTimer);
+        clearTimeout(killTimer);
+      }
+    } else {
+      await exit;
+    }
+    if (userDataDir) {
+      await removeDirWithRetry(userDataDir);
+    }
+  }
+
+  function close() {
+    return (closing ??= doClose());
   }
 
   return {
@@ -95,14 +138,16 @@ function createPipeSession({ chrome, args, signal, onEvent }) {
 export async function canvasSession(dir, signal, chrome = findChrome()) {
   signal?.throwIfAborted();
   if (!chrome) throw Error('文字渲染需要本机 Chrome 或 Chromium');
+  const userDataDir = path.join(dir, 'canvas');
   const pipe = createPipeSession({
     chrome,
     args: [
       '--headless=new', '--disable-gpu', '--disable-extensions', '--disable-background-networking',
-      '--no-first-run', '--no-default-browser-check', '--user-data-dir=' + path.join(dir, 'canvas'),
-      '--remote-debugging-pipe', 'about:blank'
+      '--disable-crash-reporter', '--no-first-run', '--no-default-browser-check',
+      '--user-data-dir=' + userDataDir, '--remote-debugging-pipe', 'about:blank'
     ],
-    signal
+    signal,
+    userDataDir
   });
   try {
     const { targetId } = await pipe.send('Target.createTarget', { url: 'about:blank' }, { useSession: false });
@@ -119,51 +164,78 @@ export async function canvasSession(dir, signal, chrome = findChrome()) {
 }
 
 const ALLOWED_SCHEMES = /^(?:about:|data:|blob:)/i;
+const SET_HTML_READY_EXPR = '(async()=>{try{if(document.fonts&&document.fonts.ready)await document.fonts.ready}catch{};await Promise.race([new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))),new Promise(r=>setTimeout(r,80))]);if(typeof window.__obWaitReady==="function"){return await window.__obWaitReady()}return {delayedHandles:[]}})()';
 
-// Sandboxed, strictly offline headless Chrome page session for deterministic frame-by-frame HTML/CSS/JS rendering.
+function dedupeCapped(lists, limit) {
+  const seen = new Set();
+  const out = [];
+  for (const list of lists) {
+    for (const item of list) {
+      if (seen.has(item)) continue;
+      seen.add(item);
+      out.push(item);
+      if (out.length >= limit) return out;
+    }
+  }
+  return out;
+}
+
+// Sandboxed, strictly offline headless Chrome multi-tab pool for deterministic frame-by-frame HTML/CSS/JS rendering.
+// Multiplexes N CDP target sessions over a single inherited pipe and one Chrome process.
 // Blocks all network and arbitrary file:// requests via CDP Fetch interception + --proxy-server=127.0.0.1:0.
 // Keeps Chrome's OS sandbox enabled by default; set OPENBACKLOT_CHROME_NO_SANDBOX=1 only in restricted containers.
-export async function pageSession(dir, { width, height, transparent = false, signal, chrome = findChrome() } = {}) {
+export async function pagePool(dir, { concurrency = 1, width, height, transparent = false, signal, chrome = findChrome() } = {}) {
   signal?.throwIfAborted();
   if (!chrome) throw Error('逐帧网页动效渲染需要本机 Chrome 或 Chromium');
+  const count = Math.max(1, Math.min(8, Math.round(Number(concurrency) || 1)));
+  const metrics = {
+    width: Math.max(2, Math.round(width || 1080)),
+    height: Math.max(2, Math.round(height || 1920)),
+    deviceScaleFactor: 1,
+    mobile: false
+  };
+
   const openWith = async noSandbox => {
-    let blockedRequests = [];
-    let runtimeErrors = [];
-    let consoleWarnings = [];
+    const tabs = new Map();
     let pipeRef = null;
+    const userDataDir = path.join(dir, noSandbox ? 'page-ns' : 'page');
     const args = [
       '--headless=new', '--disable-gpu', ...(noSandbox ? ['--no-sandbox'] : []), '--disable-extensions',
-      '--disable-background-networking', '--disable-sync', '--disable-translate',
+      '--disable-background-networking', '--disable-sync', '--disable-translate', '--disable-crash-reporter',
+      '--disable-background-timer-throttling', '--disable-backgrounding-occluded-windows', '--disable-renderer-backgrounding',
       '--hide-scrollbars', '--mute-audio',
       '--proxy-server=http://127.0.0.1:0',
       '--no-first-run', '--no-default-browser-check',
-      '--user-data-dir=' + path.join(dir, noSandbox ? 'page-ns' : 'page'),
+      '--user-data-dir=' + userDataDir,
       '--remote-debugging-pipe', 'about:blank'
     ];
     const pipe = createPipeSession({
       chrome,
       args,
       signal,
-      onEvent(method, params) {
+      userDataDir,
+      onEvent(method, params, sid) {
+        const tab = sid ? tabs.get(sid) : null;
         if (method === 'Fetch.requestPaused' && pipeRef) {
           const url = String(params?.request?.url ?? '');
+          const opts = sid ? { sessionId: sid } : {};
           if (ALLOWED_SCHEMES.test(url)) {
-            pipeRef.send('Fetch.continueRequest', { requestId: params.requestId }).catch(() => {});
+            pipeRef.send('Fetch.continueRequest', { requestId: params.requestId }, opts).catch(() => {});
           } else {
-            if (blockedRequests.length < 30) blockedRequests.push(url.slice(0, 200));
-            pipeRef.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'BlockedByClient' }).catch(() => {});
+            if (tab && tab.blockedRequests.length < 30) tab.blockedRequests.push(url.slice(0, 200));
+            pipeRef.send('Fetch.failRequest', { requestId: params.requestId, errorReason: 'BlockedByClient' }, opts).catch(() => {});
           }
-        } else if (method === 'Runtime.exceptionThrown') {
+        } else if (method === 'Runtime.exceptionThrown' && tab) {
           const details = params?.exceptionDetails;
           const text = details?.exception?.description || details?.text || '页面脚本异常';
-          if (runtimeErrors.length < 20) runtimeErrors.push(String(text).slice(0, 300));
-        } else if (method === 'Runtime.consoleAPICalled') {
+          if (tab.runtimeErrors.length < 20) tab.runtimeErrors.push(String(text).slice(0, 300));
+        } else if (method === 'Runtime.consoleAPICalled' && tab) {
           const type = params?.type;
           if (type === 'error' || type === 'warning') {
             const text = (params?.args || []).map(a => a.value ?? a.description ?? a.type ?? '').filter(Boolean).join(' ').slice(0, 300);
             if (!text) return;
-            if (type === 'error' && runtimeErrors.length < 20) runtimeErrors.push(text);
-            if (type === 'warning' && consoleWarnings.length < 20) consoleWarnings.push(text);
+            if (type === 'error' && tab.runtimeErrors.length < 20) tab.runtimeErrors.push(text);
+            if (type === 'warning' && tab.consoleWarnings.length < 20) tab.consoleWarnings.push(text);
           }
         }
       }
@@ -171,53 +243,86 @@ export async function pageSession(dir, { width, height, transparent = false, sig
     pipeRef = pipe;
 
     try {
-      const { targetId } = await pipe.send('Target.createTarget', { url: 'about:blank' }, { useSession: false });
-      const { sessionId } = await pipe.send('Target.attachToTarget', { targetId, flatten: true }, { useSession: false });
-      pipe.setSessionId(sessionId);
+      const pages = [];
+      for (let i = 0; i < count; i++) {
+        const { targetId } = await pipe.send('Target.createTarget', {
+          url: 'about:blank',
+          ...(i > 0 ? { newWindow: true } : {})
+        }, { useSession: false });
+        const { sessionId: sid } = await pipe.send('Target.attachToTarget', { targetId, flatten: true }, { useSession: false });
+        const state = {
+          blockedRequests: [],
+          runtimeErrors: [],
+          consoleWarnings: [],
+          delayedHandles: []
+        };
+        tabs.set(sid, state);
 
-      await pipe.send('Page.enable');
-      await pipe.send('Runtime.enable');
-      await pipe.send('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
-      await pipe.send('Emulation.setDeviceMetricsOverride', {
-        width: Math.max(2, Math.round(width || 1080)),
-        height: Math.max(2, Math.round(height || 1920)),
-        deviceScaleFactor: 1,
-        mobile: false
-      });
-      if (transparent) {
-        await pipe.send('Emulation.setDefaultBackgroundColorOverride', {
-          color: { r: 0, g: 0, b: 0, a: 0 }
+        const sendTab = (method, params = {}, opts = {}) => pipe.send(method, params, { ...opts, sessionId: sid });
+        await sendTab('Page.enable');
+        await sendTab('Runtime.enable');
+        await sendTab('Fetch.enable', { patterns: [{ urlPattern: '*' }] });
+        await sendTab('Emulation.setDeviceMetricsOverride', metrics);
+        if (transparent) {
+          await sendTab('Emulation.setDefaultBackgroundColorOverride', {
+            color: { r: 0, g: 0, b: 0, a: 0 }
+          });
+        }
+        const { frameTree } = await sendTab('Page.getFrameTree');
+        const frameId = frameTree.frame.id;
+
+        pages.push({
+          blockedRequests: () => [...state.blockedRequests],
+          diagnostics: () => ({
+            runtimeErrors: [...state.runtimeErrors],
+            consoleWarnings: [...state.consoleWarnings],
+            blockedRequests: [...state.blockedRequests],
+            ...(state.delayedHandles.length ? { delayedHandles: [...state.delayedHandles] } : {})
+          }),
+          async setHtml(html) {
+            state.blockedRequests = [];
+            state.runtimeErrors = [];
+            state.consoleWarnings = [];
+            state.delayedHandles = [];
+            await sendTab('Page.setDocumentContent', { frameId, html });
+            const ready = await sendTab('Runtime.evaluate', {
+              expression: SET_HTML_READY_EXPR,
+              awaitPromise: true,
+              returnByValue: true
+            }, { timeoutMs: 30000 });
+            const delayed = ready?.result?.value?.delayedHandles;
+            if (Array.isArray(delayed) && delayed.length) {
+              state.delayedHandles = delayed.slice(0, 20).map(s => String(s).slice(0, 200));
+            }
+          },
+          async evaluate(expression, { awaitPromise = false, timeoutMs = 30000 } = {}) {
+            const res = await sendTab('Runtime.evaluate', { expression, awaitPromise, returnByValue: true }, { timeoutMs });
+            return res.result?.value;
+          },
+          async screenshot({ format = 'png', quality } = {}) {
+            const fmt = format === 'jpeg' ? 'jpeg' : 'png';
+            const params = { format: fmt, fromSurface: true };
+            if (fmt === 'jpeg') params.quality = Math.max(1, Math.min(100, Math.round(Number(quality) || 95)));
+            const { data } = await sendTab('Page.captureScreenshot', params, { timeoutMs: 30000 });
+            return Buffer.from(data, 'base64');
+          }
         });
       }
-      const { frameTree } = await pipe.send('Page.getFrameTree');
-      const frameId = frameTree.frame.id;
 
+      const tabList = [...tabs.values()];
       return {
+        pages,
+        concurrency: pages.length,
         close: pipe.close,
-        blockedRequests: () => [...blockedRequests],
-        diagnostics: () => ({
-          runtimeErrors: [...runtimeErrors],
-          consoleWarnings: [...consoleWarnings],
-          blockedRequests: [...blockedRequests]
-        }),
-        async setHtml(html) {
-          blockedRequests = [];
-          runtimeErrors = [];
-          consoleWarnings = [];
-          await pipe.send('Page.setDocumentContent', { frameId, html });
-          await pipe.send('Runtime.evaluate', {
-            expression: '(async()=>{try{if(document.fonts&&document.fonts.ready)await document.fonts.ready}catch{};await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));return true})()',
-            awaitPromise: true,
-            returnByValue: true
-          }, { timeoutMs: 15000 });
-        },
-        async evaluate(expression, { awaitPromise = false, timeoutMs = 8000 } = {}) {
-          const res = await pipe.send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true }, { timeoutMs });
-          return res.result?.value;
-        },
-        async screenshot() {
-          const { data } = await pipe.send('Page.captureScreenshot', { format: 'png', fromSurface: true }, { timeoutMs: 15000 });
-          return Buffer.from(data, 'base64');
+        blockedRequests: () => dedupeCapped(tabList.map(t => t.blockedRequests), 30),
+        diagnostics: () => {
+          const delayedHandles = dedupeCapped(tabList.map(t => t.delayedHandles), 20);
+          return {
+            runtimeErrors: dedupeCapped(tabList.map(t => t.runtimeErrors), 20),
+            consoleWarnings: dedupeCapped(tabList.map(t => t.consoleWarnings), 20),
+            blockedRequests: dedupeCapped(tabList.map(t => t.blockedRequests), 30),
+            ...(delayedHandles.length ? { delayedHandles } : {})
+          };
         }
       };
     } catch (e) {
@@ -235,6 +340,16 @@ export async function pageSession(dir, { width, height, transparent = false, sig
     }
     throw e;
   }
+}
+
+// Sandboxed, strictly offline single-tab headless Chrome page session.
+export async function pageSession(dir, options = {}) {
+  const pool = await pagePool(dir, { ...options, concurrency: 1 });
+  const page = pool.pages[0];
+  return {
+    ...page,
+    close: pool.close
+  };
 }
 
 // Safely remove a temporary directory that held a headless Chrome --user-data-dir.

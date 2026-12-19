@@ -1,9 +1,10 @@
 import { connectionStatus, routeChain, routeProblem, routeGuidance } from './service-labels.js';
 import { msg, locale } from './i18n.js';
 // Settings, creative preferences, feedback suggestions, routing, and project location views.
-import { S, h, icon, api, opId, toast, act, showError, formDialog, confirmDialog, heading, scopeLabel, go } from './dom.js';
+import { S, h, icon, api, opId, toast, act, showError, formDialog, confirmDialog, heading, scopeLabel, go, copyText } from './dom.js';
 
 import {engineCard} from './engine-setup.js';
+import { creativePresetDrawer } from './preset-drawer.js';
 
 // Keep current fields mounted when switching sections. Quiet page refreshes and
 // links to authorization / local tools both use the same fragment parameter.
@@ -298,6 +299,11 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
       policySelect(msg('单镜自主出片上限'), [
         ['1', msg('1 次')], ['3', msg('3 次（默认）')], ['5', msg('5 次')], ['8', msg('8 次')], ['10', msg('10 次')]
       ], p.retryPolicy?.shotChances ?? 3, v => ({ retryPolicy: { shotChances: Number(v) } })),
+      policySelect(msg('开拍前试拍选镜策略'), [
+        ['none', msg('不试拍（直接全集）')],
+        ['smart', msg('智能试拍（自动挑高风险代表镜，推荐）')],
+        ['first', msg('先试拍第 1 镜')]
+      ], p.planDefaults?.sampleMode === 'custom' ? 'none' : (p.planDefaults?.sampleMode ?? 'none'), v => ({ planDefaults: { sampleMode: v } })),
       policySelect(msg('开拍前细粒度校准闸门'), [
         ['none', msg('零停顿全自动到底（筹备完直接开拍）')],
         ['visual_lock', msg('先出角色定妆照，看图确认 1 次再全自动拍视频（推荐）')],
@@ -487,12 +493,246 @@ export async function deleteDialog(p) {
   });
 }
 
+function setChildren(el, ...nodes) {
+  if (typeof el.replaceChildren === 'function') {
+    el.replaceChildren(...nodes);
+  } else {
+    if (Array.isArray(el.children)) el.children.length = 0;
+    else el.textContent = '';
+    el.append?.(...nodes);
+  }
+}
+
+function fmtBytes(n) {
+  const bytes = Number(n) || 0;
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let val = bytes / 1024;
+  let i = 0;
+  while (val >= 1024 && i < units.length - 1) { val /= 1024; i++; }
+  return `${val >= 100 ? Math.round(val) : val.toFixed(1)} ${units[i]}`;
+}
+
+function projectStorageCard(pid) {
+  const card = h('section', { class: 'card flat stack', id: 'project-storage' });
+  let busy = false;
+  let data = null;
+
+  const paint = () => {
+    if (!data) {
+      setChildren(card,
+        h('h2', { text: msg('工程存储与缓存') }),
+        h('p', { class: 'muted small', text: msg('正在统计本作品占用空间…') })
+      );
+      return;
+    }
+    const safeBytes = (data.staging?.staleBytes ?? 0) + (data.cache?.bytes ?? 0);
+    const retiredBytes = data.retiredMedia?.bytes ?? 0;
+    const retiredCount = data.retiredMedia?.files ?? 0;
+    const runGc = async (opts, label) => {
+      if (busy) return;
+      if (opts.cleanRetiredMedia) {
+        const preview = await api(`/projects/${pid}/storage/gc`, { method: 'POST', body: { ...opts, dryRun: true } }).catch(err => { showError(err); return null; });
+        if (!preview) return;
+        if (!preview.freedFiles) { toast(msg('没有可回收的历史废弃候选')); return; }
+        const ok = await confirmDialog(
+          msg('深度清理历史废弃候选'),
+          msg`将释放约 ${fmtBytes(preview.freedBytes)}（${preview.freedFiles} 个文件），仅删除已被替代或退回且不再被任何时间线/成片引用的旧版本；原片、已采纳版本和当前候选均受保护。确认继续？`,
+          msg('确认清理'),
+          { danger: true }
+        );
+        if (!ok) return;
+      }
+      busy = true;
+      paint();
+      try {
+        const res = await api(`/projects/${pid}/storage/gc`, { method: 'POST', body: { ...opts, dryRun: false } });
+        if (res.after) data = res.after;
+        toast(res.freedFiles ? msg`${label}：已释放 ${fmtBytes(res.freedBytes)}（${res.freedFiles} 个文件）` : msg('没有可清理的文件'));
+      } catch (err) {
+        showError(err);
+      } finally {
+        busy = false;
+        paint();
+      }
+    };
+    const refresh = async () => {
+      if (busy) return;
+      busy = true;
+      paint();
+      try { data = await api(`/projects/${pid}/storage`); }
+      catch (err) { showError(err); }
+      finally { busy = false; paint(); }
+    };
+    setChildren(card,
+      h('div', { class: 'row between' },
+        h('h2', { text: msg('工程存储与缓存') }),
+        h('span', { class: 'muted small', text: msg`总计 ${fmtBytes(data.totalBytes)}` + (data.diskFreeBytes != null ? msg` · 磁盘剩余 ${fmtBytes(data.diskFreeBytes)}` : '') })),
+      h('dl', { class: 'machine-facts' },
+        h('dt', { text: msg('受保护核心资产') }),
+        h('dd', { text: msg`${fmtBytes(data.protected?.bytes)}（${data.protected?.files ?? 0} 个文件：原片、定稿、已采纳与当前候选）` }),
+        h('dt', { text: msg('可重建缓存') }),
+        h('dd', { text: msg`${fmtBytes(data.cache?.bytes)}（${data.cache?.files ?? 0} 个文件：抽帧、预览与审片缓存）` }),
+        h('dt', { text: msg('临时渲染目录') }),
+        h('dd', { text: msg`${fmtBytes(data.staging?.bytes)}（其中超期可清理 ${fmtBytes(data.staging?.staleBytes)}）` }),
+        h('dt', { text: msg('未引用废弃历史候选') }),
+        h('dd', { text: msg`${fmtBytes(retiredBytes)}（${retiredCount} 个文件）` })),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'small', disabled: busy, text: msg('重新盘点'), onclick: refresh }),
+        h('button', {
+          type: 'button', class: 'small primary', disabled: busy || safeBytes <= 0,
+          text: msg`清理缓存与超期临时文件（${fmtBytes(safeBytes)}）`,
+          onclick: () => runGc({ cleanStaleStaging: true, cleanCache: true, cleanRetiredMedia: false, minCacheAgeMs: 0 }, msg('清理缓存完成'))
+        }),
+        h('button', {
+          type: 'button', class: 'small danger', disabled: busy || retiredCount <= 0,
+          text: msg`清理废弃历史候选（${fmtBytes(retiredBytes)}）`,
+          onclick: () => runGc({ cleanStaleStaging: true, cleanCache: false, cleanRetiredMedia: true }, msg('深度清理完成'))
+        }))
+    );
+  };
+
+  paint();
+  api(`/projects/${pid}/storage`).then(res => { data = res; paint(); }).catch(() => {
+    setChildren(card, h('h2', { text: msg('工程存储与缓存') }), h('p', { class: 'muted small', text: msg('暂时无法读取存储统计。') }));
+  });
+  return card;
+}
+
+function workspaceStorageCard() {
+  const card = h('section', { class: 'card flat stack', id: 'workspace-storage' });
+  let busy = false;
+  let data = null;
+  let expanded = false;
+
+  const paint = () => {
+    if (!data) {
+      setChildren(card,
+        h('h2', { text: msg('工作区存储概览') }),
+        h('p', { class: 'muted small', text: msg('正在统计各作品空间占用…') })
+      );
+      return;
+    }
+    const all = data.projects || [];
+    const shown = expanded ? all : all.slice(0, 6);
+    const safeBytes = data.reclaimableBytes ?? 0;
+    const retiredBytes = data.retiredMediaBytes ?? 0;
+
+    const refresh = async () => {
+      if (busy) return;
+      busy = true;
+      paint();
+      try { data = await api('/workspace/storage'); }
+      catch (err) { showError(err); }
+      finally { busy = false; paint(); }
+    };
+
+    const runWorkspaceGc = async (opts, label) => {
+      if (busy) return;
+      if (opts.cleanRetiredMedia) {
+        const preview = await api('/workspace/storage/gc', { method: 'POST', body: { ...opts, dryRun: true } }).catch(err => { showError(err); return null; });
+        if (!preview) return;
+        if (!preview.freedFiles) { toast(msg('没有可回收的历史废弃候选')); return; }
+        const ok = await confirmDialog(
+          msg('一键深度清理全部废弃历史候选'),
+          msg`将清理 ${preview.cleanedProjects} 部作品中约 ${fmtBytes(preview.freedBytes)}（${preview.freedFiles} 个文件），仅删除已被替代或退回且不再被任何时间线/成片引用的旧版本；所有原片、已采纳版本和当前候选均受保护。确认继续？`,
+          msg('确认清理'),
+          { danger: true }
+        );
+        if (!ok) return;
+      }
+      busy = true;
+      paint();
+      try {
+        const res = await api('/workspace/storage/gc', { method: 'POST', body: { ...opts, dryRun: false } });
+        if (res.after) data = res.after;
+        toast(res.freedFiles
+          ? msg`${label}：已清理 ${res.cleanedProjects} 部作品，释放 ${fmtBytes(res.freedBytes)}（${res.freedFiles} 个文件）`
+          : msg('没有可清理的文件'));
+      } catch (err) {
+        showError(err);
+      } finally {
+        busy = false;
+        paint();
+      }
+    };
+
+    const runSingleProjectCacheGc = async (p) => {
+      if (busy) return;
+      busy = true;
+      paint();
+      try {
+        const res = await api(`/projects/${p.projectId}/storage/gc`, {
+          method: 'POST',
+          body: { dryRun: false, cleanStaleStaging: true, cleanCache: true, cleanRetiredMedia: false, minCacheAgeMs: 0 }
+        });
+        toast(res.freedFiles
+          ? msg`已清理「${p.title}」缓存：释放 ${fmtBytes(res.freedBytes)}（${res.freedFiles} 个文件）`
+          : msg`「${p.title}」没有可清理的缓存`);
+        data = await api('/workspace/storage');
+      } catch (err) {
+        showError(err);
+      } finally {
+        busy = false;
+        paint();
+      }
+    };
+
+    setChildren(card,
+      h('div', { class: 'row between' },
+        h('h2', { text: msg('工作区存储概览') }),
+        h('span', {
+          class: 'muted small',
+          text: msg`${data.projectCount} 部作品 · 共 ${fmtBytes(data.totalBytes)} · 可安全回收 ${fmtBytes(safeBytes)}`
+            + (data.diskFreeBytes != null ? msg` · 磁盘剩余 ${fmtBytes(data.diskFreeBytes)}` : '')
+        })),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'small', disabled: busy, text: busy ? msg('处理中…') : msg('重新盘点'), onclick: refresh }),
+        h('button', {
+          type: 'button', class: 'small primary', disabled: busy || safeBytes <= 0,
+          text: msg`一键清理全部缓存与超期临时（${fmtBytes(safeBytes)}）`,
+          onclick: () => runWorkspaceGc({ cleanStaleStaging: true, cleanCache: true, cleanRetiredMedia: false, minCacheAgeMs: 0 }, msg('工作区缓存清理完成'))
+        }),
+        retiredBytes > 0 ? h('button', {
+          type: 'button', class: 'small danger', disabled: busy,
+          text: msg`一键清理废弃历史候选（${fmtBytes(retiredBytes)}）`,
+          onclick: () => runWorkspaceGc({ cleanStaleStaging: true, cleanCache: false, cleanRetiredMedia: true }, msg('工作区深度清理完成'))
+        }) : null),
+      shown.length
+        ? h('dl', { class: 'machine-facts' }, ...shown.flatMap(p => [
+            h('dt', {}, h('a', { href: `#/p/${p.projectId}/settings?section=location`, text: p.title })),
+            h('dd', { class: 'row between' },
+              h('span', { text: msg`${fmtBytes(p.totalBytes)}（缓存与超期临时 ${fmtBytes(p.reclaimableBytes)}，废弃候选 ${fmtBytes(p.retiredMediaBytes)}）` }),
+              p.reclaimableBytes > 0 ? h('button', {
+                type: 'button', class: 'small', disabled: busy,
+                text: msg('清理缓存'),
+                onclick: () => runSingleProjectCacheGc(p)
+              }) : null)
+          ]))
+        : h('p', { class: 'muted small', text: msg('当前工作区还没有作品。') }),
+      all.length > 6 ? h('div', { class: 'row' },
+        h('button', {
+          type: 'button', class: 'link small',
+          text: expanded ? msg('收起，仅显示前 6 部') : msg`展开全部 ${all.length} 部作品`,
+          onclick: () => { expanded = !expanded; paint(); }
+        })) : null
+    );
+  };
+
+  paint();
+  api('/workspace/storage').then(res => { data = res; paint(); }).catch(() => {
+    setChildren(card, h('h2', { text: msg('工作区存储概览') }), h('p', { class: 'muted small', text: msg('暂时无法读取工作区存储统计。') }));
+  });
+  return card;
+}
+
 function projectLocationCard() {
   const p = { projectId: S.project.projectId, title: S.project.title, path: S.project.path, available: true };
   return h('section', { class: 'card flat stack', id: 'project-location' }, h('h2', { text: msg('作品位置') }),
     h('p', { class: 'small' }, msg('当前位置：'), h('code', { text: p.path }), ' ',
       h('button', { class: 'link small', text: msg('在文件夹中显示'), onclick: () => api(`/projects/${p.projectId}/reveal`, { method: 'POST', body: {} }).catch(showError) })),
     h('div', { class: 'row' },
+      h('a', { class: 'btn', href: `/api/projects/${encodeURIComponent(p.projectId)}/share-bundle`, download: '', text: msg('导出脱敏分享包 (.ob.zip)') }),
       h('button', { text: msg('迁移作品'), onclick: () => moveDialog(p) }),
       h('button', { class: 'danger', text: msg('删除作品'), onclick: () => deleteDialog(p) })));
 }
@@ -631,6 +871,181 @@ export function routeOptions(capability, data) {
   return out;
 }
 
+let cachedLocalVoiceCatalog = null;
+let localVoiceAuditionAudio = null;
+
+function stopRouteVoiceAudition() {
+  if (!localVoiceAuditionAudio) return;
+  try {
+    localVoiceAuditionAudio.pause();
+    localVoiceAuditionAudio.removeAttribute('src');
+    localVoiceAuditionAudio.load();
+  } catch {}
+  localVoiceAuditionAudio = null;
+}
+
+function kokoroVoiceGroupText(lang, gender) {
+  if (lang === 'zh' && gender === 'female') return msg('中文女声');
+  if (lang === 'zh' && gender === 'male') return msg('中文男声');
+  if (lang === 'en-US' && gender === 'female') return msg('美式女声');
+  if (lang === 'en-US' && gender === 'male') return msg('美式男声');
+  if (lang === 'en-GB' && gender === 'female') return msg('英式女声');
+  if (lang === 'en-GB' && gender === 'male') return msg('英式男声');
+  return msg('其他音色');
+}
+
+function localVoiceOptionsForEngine(engine, catalog) {
+  const groups = [];
+  if (engine === 'kokoro') {
+    const list = catalog?.kokoro?.available && Array.isArray(catalog.kokoro.voices) ? catalog.kokoro.voices : [];
+    const buckets = new Map();
+    for (const v of list) {
+      const label = kokoroVoiceGroupText(v.lang, v.gender);
+      if (!buckets.has(label)) buckets.set(label, []);
+      buckets.get(label).push([v.id, `${label} ${v.name} (#${v.id})`]);
+    }
+    for (const [label, options] of buckets) groups.push({ label, options });
+  } else if (engine === 'edge-tts') {
+    const list = Array.isArray(catalog?.edgeTts?.voices) ? catalog.edgeTts.voices : [];
+    if (list.length) groups.push({ label: 'edge-tts', options: list.map(v => [v.name, v.label || v.name]) });
+  } else if (engine === 'macos-say') {
+    const list = Array.isArray(catalog?.voices) ? catalog.voices : [];
+    if (list.length) groups.push({ label: msg('系统语音'), options: list.map(v => [v.name, v.language ? `${v.name} (${v.language})` : v.name]) });
+  }
+  return groups;
+}
+
+function localVoiceSummaryText(engine, voice, catalog) {
+  const raw = String(voice ?? '').trim();
+  if (!raw) return msg('引擎默认音色');
+  if (engine === 'kokoro') {
+    const hit = catalog?.kokoro?.voices?.find(v => v.id === raw || v.code === raw);
+    if (hit) return `${kokoroVoiceGroupText(hit.lang, hit.gender)} ${hit.name} (#${hit.id})`;
+    return /^\d{1,5}$/.test(raw) ? '#' + raw : raw;
+  }
+  if (engine === 'edge-tts') {
+    const hit = catalog?.edgeTts?.voices?.find(v => v.name === raw);
+    if (hit?.label) return hit.label;
+  }
+  return raw;
+}
+
+function localVoiceFineControl({ engine, currentVoice, scope, pid, onSave }) {
+  const CUSTOM = '__custom__';
+  const voiceSel = h('select', { class: 'small', 'aria-label': msg('默认配音音色') });
+  const customInput = h('input', {
+    class: 'small',
+    'aria-label': msg('自定义音色名称或编号'),
+    maxlength: 80,
+    placeholder: engine === 'kokoro' ? msg('输入 Kokoro 编号（如 3）') : engine === 'edge-tts' ? msg('输入音色名（如 zh-CN-XiaoxiaoNeural）') : msg('输入系统音色名称')
+  });
+  const saveCustomBtn = h('button', { type: 'button', class: 'small', text: msg('保存音色') });
+  const customRow = h('div', { class: 'row mcp-custom', hidden: true }, customInput, saveCustomBtn);
+  const auditionBtn = h('button', { type: 'button', class: 'small', text: msg('试听') });
+  const summaryEl = h('span', { class: 'muted', text: localVoiceSummaryText(engine, currentVoice, cachedLocalVoiceCatalog) });
+
+  const renderSelect = catalog => {
+    const groups = localVoiceOptionsForEngine(engine, catalog);
+    const cur = String(currentVoice ?? '').trim();
+    summaryEl.textContent = localVoiceSummaryText(engine, cur, catalog);
+    const valid = new Set(['']);
+    const nodes = [h('option', { value: '', text: msg('引擎默认音色') })];
+    for (const g of groups) {
+      const og = h('optgroup', { label: g.label });
+      for (const [val, label] of g.options) {
+        valid.add(val);
+        og.append(h('option', { value: val, text: label }));
+      }
+      nodes.push(og);
+    }
+    if (engine !== 'windows-sapi') nodes.push(h('option', { value: CUSTOM, text: msg('自定义音色…') }));
+    voiceSel.replaceChildren(...nodes);
+    const isCustom = engine !== 'windows-sapi' && cur !== '' && !valid.has(cur);
+    if (isCustom) {
+      voiceSel.value = CUSTOM;
+      customRow.hidden = false;
+      customInput.value = cur;
+    } else {
+      voiceSel.value = valid.has(cur) ? cur : '';
+      customRow.hidden = true;
+      customInput.value = cur;
+    }
+  };
+
+  voiceSel.onchange = () => {
+    stopRouteVoiceAudition();
+    if (voiceSel.value === CUSTOM) {
+      customRow.hidden = false;
+      customInput.focus();
+      return;
+    }
+    customRow.hidden = true;
+    onSave(voiceSel.value || undefined);
+  };
+  const applyCustom = () => {
+    stopRouteVoiceAudition();
+    onSave(customInput.value.trim() || undefined);
+  };
+  saveCustomBtn.onclick = applyCustom;
+  customInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); applyCustom(); }
+  });
+
+  let playingThis = false;
+  auditionBtn.onclick = async () => {
+    if (playingThis) {
+      stopRouteVoiceAudition();
+      playingThis = false;
+      auditionBtn.textContent = msg('试听');
+      return;
+    }
+    stopRouteVoiceAudition();
+    const chosen = voiceSel.value === CUSTOM ? customInput.value.trim() : voiceSel.value;
+    auditionBtn.disabled = true;
+    auditionBtn.textContent = msg('合成中…');
+    try {
+      const res = await api('/local-voices', {
+        method: 'POST',
+        body: { engine, ...(chosen ? { voice: chosen } : {}), ...(pid ? { projectId: pid } : {}) }
+      });
+      if (!res?.dataUrl) throw Error(msg('试听未完成。'));
+      const el = localVoiceAuditionAudio = new Audio(res.dataUrl);
+      playingThis = true;
+      auditionBtn.disabled = false;
+      auditionBtn.textContent = msg('停止');
+      const finish = () => {
+        if (localVoiceAuditionAudio === el) localVoiceAuditionAudio = null;
+        playingThis = false;
+        auditionBtn.textContent = msg('试听');
+      };
+      el.onended = finish;
+      el.onerror = finish;
+      el.play().catch(finish);
+    } catch (error) {
+      auditionBtn.disabled = false;
+      auditionBtn.textContent = msg('试听');
+      showError(error);
+    }
+  };
+
+  renderSelect(cachedLocalVoiceCatalog);
+  const details = h('details', { id: 'route-voice-local-' + scope, 'data-keep': 'route-voice-local-' + scope },
+    h('summary', {}, icon('chevron'), msg('默认音色'), summaryEl),
+    h('div', { class: 'stack small mcp-options', role: 'group', 'aria-label': msg('本机配音默认音色') },
+      h('div', { class: 'row' }, voiceSel, auditionBtn),
+      customRow,
+      h('span', { class: 'muted small', text: msg('同时作用于短剧分镜配音与纯剪辑独立旁白。') })));
+
+  if (!cachedLocalVoiceCatalog) {
+    api(pid ? `/projects/${pid}/local-voices` : '/local-voices').then(cat => {
+      if (!cat) return;
+      cachedLocalVoiceCatalog = cat;
+      if (details.isConnected) renderSelect(cat);
+    }).catch(() => {});
+  }
+  return details;
+}
+
 function routingTable(data, scope, onUpdate) {
   const pid = scope === 'project' ? S.project?.projectId : undefined;
   const container = h('div', { class: 'route-list', id: 'routing-table' });
@@ -721,6 +1136,22 @@ function routingTable(data, scope, onUpdate) {
           submodelCtl,
           tierSel || durSel || audioBox ? h('div', { class: 'row mcp-video' }, tierSel, durSel, audioBox) : null));
     }
+    if (capability === 'voice' && rt?.method === 'local-engine') {
+      const saveVoice = async voice => {
+        const nextVal = { method: 'local-engine', engine: rt.engine, ...(voice ? { voice } : {}) };
+        try {
+          rerender(await api('/routing', { method: 'POST', body: { scope, projectId: pid, capability, value: nextVal } }));
+          toast(msg('已保存默认配音音色'));
+        } catch (error) { showError(error); }
+      };
+      mcpFine = localVoiceFineControl({
+        engine: rt.engine,
+        currentVoice: (own?.method === 'local-engine' && own.engine === rt.engine ? own.voice : rt.voice) ?? '',
+        scope,
+        pid,
+        onSave: saveVoice
+      });
+    }
     if (capability === 'review' && own?.method === 'agent-route') {
       const model = data.agentModels?.find(m => m.modelId === own.modelId && m.providerId === own.providerId);
       if (model?.efforts?.length) {
@@ -807,7 +1238,7 @@ export function toolRepairMessage(text) {
   return msg(text);
 }
 
-function localToolsRepairCard(initialRepair) {
+function localToolsRepairCard(initialRepair, voiceEngines = []) {
   const card = h('section', { class: 'card stack', id: 'sec-local-tools' });
   let busy = false;
   let repair = initialRepair;
@@ -900,7 +1331,14 @@ function localToolsRepairCard(initialRepair) {
       h('dl', { class: 'machine-facts' },
         h('dt', { text: 'FFmpeg' }), h('dd', { text: t.ffmpeg || msg('未找到') }),
         h('dt', { text: 'ffprobe' }), h('dd', { text: t.ffprobe || msg('未找到') }),
-        h('dt', { text: msg('语音合成') }), h('dd', { text: t.say ? 'macOS say' : t.windowsSapi ? 'Windows SAPI' : t.edgeTts ? 'edge-tts' : msg('未检测到，可用模型原声') })),
+        h('dt', { text: msg('语音合成') }), h('dd', {
+          text: [
+            ...(voiceEngines.some(v => v.engine === 'kokoro') ? ['Kokoro'] : []),
+            ...(t.say ? ['macOS say'] : []),
+            ...(t.windowsSapi ? ['Windows SAPI'] : []),
+            ...(t.edgeTts ? ['edge-tts'] : [])
+          ].join(' · ') || msg('未检测到，可用模型原声')
+        })),
       manualNote ? h('p', { class: 'why waiting_grant small', text: toolRepairMessage(manualNote) }) : null,
       advancedBox
     ].filter(Boolean));
@@ -985,14 +1423,26 @@ export async function projectSettingsTab() {
   return h('div', { class: 'manage-settings stack' }, heading(msg('项目设置')), toolsAlert,
     settingsSections(msg('项目设置'), [
       ['shots', msg('镜头策略'), 'sliders', shotOptionsCard(data.projectId, data.shotOptions, data.automationOptions, data.autonomy, data.policies)],
-      ['preferences', msg('创作偏好'), 'director', prefs],
+      ['preferences', msg('创作偏好'), 'director', [prefs, creativePresetDrawer({ projectId: pid, onApplied: () => S.render?.({ quiet: true }) })]],
       ['models', msg('模型与外发授权'), 'lock', models],
-      ['location', msg('作品位置'), 'folder', projectLocationCard()]
+      ['location', msg('作品位置与存储'), 'folder', [projectLocationCard(), projectStorageCard(pid)]]
     ]));
 }
 
-function hostConnections(data) {
-  return h('div', { class: 'manage-settings stack' }, heading(msg('宿主与连接')),
+function hostConnections(data, hub) {
+  const platformCards = (hub?.platforms ?? []).map(p => h('article', { class: 'host-connection stack' },
+    h('div', { class: 'row between' },
+      h('div', { class: 'row' }, h('strong', { text: p.title }),
+        p.configured ? h('span', { class: 'badge ok', text: msg('已配置') })
+          : (p.detected ? h('span', { class: 'badge info', text: msg('已检测到本机配置') }) : h('span', { class: 'badge', text: msg('未配置') }))),
+      h('div', { class: 'row' },
+        h('button', { type: 'button', class: 'small', text: msg('复制命令'), onclick: () => { copyText(p.setupCommand); toast(msg('已复制接入命令')); } }),
+        h('button', { type: 'button', class: 'small', text: msg('复制配置'), onclick: () => { copyText(p.snippet); toast(msg('已复制 MCP 配置模板')); } }))),
+    h('code', { class: 'small', text: p.setupCommand })));
+  const skillCards = (hub?.skills ?? []).map(sk => h('li', { class: 'row between' },
+    h('span', {}, h('code', { text: sk.uri }), ' · ', sk.name),
+    h('button', { type: 'button', class: 'link small', text: msg('复制 URI'), onclick: () => { copyText(sk.uri); toast(msg('已复制资源 URI')); } })));
+  return h('div', { class: 'manage-settings stack' }, heading(msg('宿主与 Agent 接入中心')),
     h('div', { class: 'host-list' },
       data.hosts.length ? data.hosts.map(host => {
         const online = data.online.includes(host.name);
@@ -1009,13 +1459,23 @@ function hostConnections(data) {
               supported?.autoClaim ? msg('支持自动接单') : msg('自动接单待验证')
             ].join(' · ') : msg('待验证') })));
       }) : h('div', { class: 'empty', text: msg('还没有连接到本机的宿主。') })),
+    hub ? h('section', { class: 'card flat stack', 'data-ob-guide': 'host-hub' },
+      h('div', { class: 'row between' },
+        h('h2', { text: msg('通用 MCP 宿主一键接入') }),
+        h('span', { class: 'badge ' + (hub.ok ? 'ok' : 'warn'), text: hub.ok ? msg('运行环境就绪') : msg('需检查运行环境') })),
+      h('p', { class: 'muted small', text: msg('复制下方终端命令自动签发独立凭据并写入配置；网页不显示明文令牌。') }),
+      h('div', { class: 'host-list' }, platformCards),
+      skillCards.length ? h('details', {},
+        h('summary', { text: msg`内置 MCP Resources 与垂类制作 Skill（${skillCards.length} 项）` }),
+        h('ul', { class: 'stack small' }, skillCards)) : null) : null,
     h('p', { class: 'muted small' }, msg('每个宿主使用独立凭据。要撤销连接，请在本机终端执行 '), h('code', { text: msg('openbacklot host revoke <名称>') })));
 }
 
 export async function settingsView(r, frame) {
   let body;
   if (r.page === 'hosts') {
-    body = hostConnections(await api('/hosts'));
+    const [hosts, hub] = await Promise.all([api('/hosts'), api('/hosts/hub').catch(() => null)]);
+    body = hostConnections(hosts, hub);
   } else {
     const [routing, status] = await Promise.all([api('/routing'), api('/tools').catch(() => null)]);
     const tools = status?.repair ?? routing.tools;
@@ -1035,7 +1495,7 @@ export async function settingsView(r, frame) {
       settingsSections(msg('工作区工具设置'), [
         ['models', msg('工具与模型'), 'models', models],
         ['defaults', msg('新作品默认'), 'sliders', defaults],
-        ['local', msg('本机工具'), 'system', [localToolsRepairCard(tools), engineCard(status?.engines)]]
+        ['local', msg('本机工具'), 'system', [localToolsRepairCard(tools, routing.localEngines?.voice ?? []), engineCard(status?.engines), workspaceStorageCard()]]
       ]));
   }
   frame(r, [[msg('设置')], [r.page === 'hosts' ? msg('宿主与连接') : msg('Agent 与媒体工具')]], body);

@@ -72,7 +72,7 @@ test('P0 关键帧引擎：缓动插值精度、预设展开与边界校验', ()
   const compiled = compileClipKeyframeGraph({
     keyframes: kf, width: 320, height: 180, duration: 2.0
   });
-  assert.ok(compiled && compiled.graph.includes('scale=w=') && compiled.graph.includes('rotate=') && compiled.graph.includes('geq='));
+  assert.ok(compiled && compiled.graph.includes('zoompan=') && compiled.graph.includes('rotate=') && compiled.graph.includes('geq='));
 
   assert.throws(() => normalizeKeyframes([{ t: 0, scale: 1 }]), /2–24/);
   assert.throws(() => normalizeKeyframes([{ t: 0, scale: 9 }, { t: 1, scale: 1 }]), /scale/);

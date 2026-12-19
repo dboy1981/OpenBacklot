@@ -10,11 +10,13 @@ import { assetLibraryPanel } from './edit-asset-library.js';
 import { lyricStyles } from './lyric-motion.js';
 import { repairPanel, batchPanel } from './edit-repair.js';
 import { motionTemplateNames, openMotionComposer } from './motion-composer.js';
-import { scriptPanel } from './edit-script.js';
+import { scriptPanel, narrationPanel, brandPanel, editScriptLineDialog } from './edit-script.js';
 import { createStudioTimeline, buildClipLayout, findClipForAsset, formatClock, studioPanes, studioIcon } from './studio-timeline.js';
 import { formatNoteReference, copyClipAttrs, openSlipDialog, openRetimeDialog, openPasteAttrsDialog } from './edit-tools.js';
 import { createLayeredStage } from './stage-layers.js';
-import { assetUsageSummary, assetAddActions } from './stage-layer-model.js';
+import { assetUsageSummary, assetAddActions, filterAssets } from './stage-layer-model.js';
+import { evaluateClipPlayback, evaluateAudioFadeGain, computeEffectPreviewWindow } from './stage-preview-fx.js';
+import { openPublishDialog } from './publish-panel.js';
 import { h, api, apiRaw, icon, showError, toast, formDialog, confirmDialog } from './dom.js';
 
 const kinds = { video: msg('视频'), image: msg('图片'), audio: msg('音频'), subtitle: msg('字幕') };
@@ -212,6 +214,7 @@ export async function editProject(project) {
     ...(template === 'ecommerce' ? { adTemplate: 'ecommerce_seed', adPlatform: 'douyin' } : {})
   };
   const reviews = new Map(), lyricUi = {}, pictureUi = {}, motionUi = {}, libraryUi = {};
+  const narrationUi = {}, promoUi = {}, brandCaptionUi = {};
   const trackPrefs = { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
   let active = 0, playhead = 0, playing = false, playbackRate = 1, loopPlay = false;
   let leftTab = (specialty === 'mv' || specialty === 'ad')
@@ -222,8 +225,10 @@ export async function editProject(project) {
         ? 'ai'
         : 'assets';
   let rightTab = 'clip';
+  let assetFilter = 'all';
   const panes = studioPanes(root, msg('素材栏'));
   let locked = false, timer, rafId = 0, lastTick = 0;
+  let pendingAutoPreview = null, previewStopAt = null, previewKeepActive = null;
   let scriptOpen = true, findOpen = false, query = '', scope = 'all', offset = 0;
   let currentTimeline = null, currentStage = null;
   let copiedAttrs = null, pointMode = false, focusedNoteId = null;
@@ -276,7 +281,7 @@ export async function editProject(project) {
     send('captions', { offset: 0, count: 120 }).then(res => {
       if (cachedCuesKey !== key || !root.isConnected) return;
       cachedCues = Array.isArray(res?.cues) ? res.cues : [];
-      if (currentStage) draw();
+      currentStage?.setCues?.(cachedCues);
     }).catch(() => {});
   };
 
@@ -285,6 +290,8 @@ export async function editProject(project) {
 
   function stopPlayback() {
     playing = false;
+    previewStopAt = null;
+    previewKeepActive = null;
     if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
     root.querySelectorAll('.vs-preview-frame video, .vs-preview-frame audio').forEach(el => { try { el.pause(); } catch {} });
   }
@@ -305,10 +312,10 @@ export async function editProject(project) {
     finally {
       if (before !== state.revision) {
         active = Math.max(0, Math.min(active, state.plan.clips.length - 1));
-        if (previewMode === 'item' && selected && !state.assets.some(a => a.id === selected) && !state.outputs.some(o => o.id === selected)) {
-          previewMode = 'timeline';
-          selected = null;
-        }
+      }
+      if (previewMode === 'item' && selected && !state.assets.some(a => a.id === selected) && !state.outputs.some(o => o.id === selected)) {
+        previewMode = 'timeline';
+        selected = null;
       }
       locked = false;
       root.removeAttribute('aria-busy');
@@ -316,10 +323,14 @@ export async function editProject(project) {
     }
   }
 
-  const patch = (change, nextActive) => perform(async () => {
+  const patch = (change, nextActive, opts = null) => perform(async () => {
     state = await send('patch', { changes: [change] });
     if (nextActive != null) active = Math.max(0, Math.min(nextActive, state.plan.clips.length - 1));
     previewMode = 'timeline';
+    selected = null;
+    if (opts?.preview) {
+      pendingAutoPreview = { clipIndex: nextActive ?? active, ...opts.preview };
+    }
   });
 
   const exportCut = mode => perform(async () => {
@@ -332,11 +343,32 @@ export async function editProject(project) {
     }
   });
 
+  function openNarration() {
+    panes.reveal('left');
+    leftTab = 'captions';
+    narrationUi.open = true;
+    draw();
+    const summary = root.querySelector('.ed-narration > summary');
+    summary?.focus({ preventScroll: true });
+    summary?.scrollIntoView({ block: 'nearest' });
+  }
+
+  function narrationReady() {
+    Object.assign(narrationUi, { open: true, replace: false, draft: null });
+    previewMode = 'timeline';
+    selected = null;
+    toast(msg('旁白已生成，请试播核对混音。'));
+  }
+
   const refresh = () => perform(async () => {
     const was = state.job;
     state = await api(route);
     if (was?.state === 'running' && state.job?.state === 'done') {
-      if (state.job.kind === 'transcribe') { leftTab = 'captions'; toast(msg('原声转写完成，可在文稿中删句')); }
+      if (state.job.kind === 'promo') {
+        previewMode='timeline';selected=null;active=0;playhead=0;
+        toast(msg('编排已生成，请试播核对。'));
+      } else if (state.job.kind === 'narration') narrationReady();
+      else if (state.job.kind === 'transcribe') { leftTab = 'captions'; toast(msg('原声转写完成，可在文稿中删句')); }
       else if (state.job.kind === 'lyric_align') { leftTab = 'ai'; toast(msg('歌词对齐完成，请核对再导出')); }
       else if (state.job.kind === 'batch_qc') { leftTab = 'ai'; toast(msg('批量检查完成')); }
       else if (state.job.results?.length) {
@@ -373,6 +405,7 @@ export async function editProject(project) {
   function draw() {
     clearTimeout(timer);
     stopPlayback();
+    root.querySelector('.ed-narration audio')?.pause();
     document.querySelectorAll('.vs-add-menu').forEach(el => el.remove());
     const prevLeftScroll = root.querySelector('.vs-left-pane .vs-pane-scroll')?.scrollTop ?? 0;
     const prevRightScroll = root.querySelector('.vs-right-pane .vs-pane-scroll')?.scrollTop ?? 0;
@@ -453,6 +486,14 @@ export async function editProject(project) {
           type: 'button', class: 'vs-export-btn', disabled: running || !n,
           onclick: () => exportCut('final')
         }, icon('export'), h('span', { text: msg('导出') })),
+        h('button', {
+          type: 'button', class: 'vs-icon-btn', title: msg('多平台发布与发行包'),
+          disabled: running,
+          onclick: () => {
+            const latestOut = outputs.findLast(o => !o.variant && o.mode === 'final') ?? outputs.findLast(o => !o.variant) ?? outputs.at(-1);
+            openPublishDialog({ projectId: project.projectId, defaultMediaId: latestOut?.id ?? null });
+          }
+        }, icon('upload'), h('span', { text: msg('发布') })),
         panes.button('right'),
         pick
       )
@@ -607,8 +648,18 @@ export async function editProject(project) {
       }
     };
     const selectAssetItem = assetId => {
-      const same = previewMode === 'item' && selected === assetId;
+      const target = asset(assetId);
+      const same = (previewMode === 'item' && selected === assetId)
+        || (previewMode === 'timeline' && plan.clips[active]?.id === assetId);
       const hit = findClipForAsset(plan, layout, assetId, active, { cycle: same });
+      if (target?.kind === 'video' && hit?.source === 'direct') {
+        selected = null;
+        previewMode = 'timeline';
+        active = hit.index;
+        playhead = hit.time;
+        draw();
+        return;
+      }
       selected = assetId;
       previewMode = 'item';
       if (hit) {
@@ -621,7 +672,26 @@ export async function editProject(project) {
     const previewFrame = h('div', { class: 'vs-preview-frame' });
     const stageVideo = h('video', { playsInline: true, preload: 'auto' });
     const stageImg = h('img', { alt: msg('预览画面'), hidden: true });
-    const stageAudio = h('audio', { preload: 'metadata', hidden: true });
+    const narration = plan.narration?.enabled !== false && plan.narration?.volume > 0 ? plan.narration : null;
+    const voiceAudio = narration ? h('audio', { class: 'vs-narration-monitor', preload: 'metadata', hidden: true }) : null;
+    // Native media volume tops out at one. Scale both sides of the monitor
+    // mix together so a boosted voice keeps its balance against the bed.
+    const monitorScale = 1 / Math.max(1, narration?.volume ?? 1);
+    const voiceWindows = [];
+    for (const { start, end } of narration?.cues ?? []) {
+      if (voiceWindows.length && start - voiceWindows.at(-1).end <= 0.18) voiceWindows.at(-1).end = end;
+      else voiceWindows.push({ start, end });
+    }
+    const bedGain = t => {
+      if (!narration?.duckDb) return monitorScale;
+      let phase = 1;
+      for (const { start, end } of voiceWindows) {
+        if (start > t + 0.08) break;
+        phase = Math.min(phase, Math.max(0, (start - t) / 0.08, (t - end) / 0.24));
+      }
+      const low = 10 ** (-narration.duckDb / 20);
+      return monitorScale * (low + (1 - low) * (0.5 - 0.5 * Math.cos(Math.PI * phase)));
+    };
     const bgmAudio = h('audio', { preload: 'metadata', hidden: true });
     const overlayTitle = h('span', { class: 'vs-stage-badge' });
 
@@ -636,7 +706,11 @@ export async function editProject(project) {
 
     const rowAtTime = t => {
       if (!layout.rows.length) return null;
-      return layout.rows.find(r => t >= r.from && t < r.to) ?? layout.rows.at(-1);
+      for (let i = layout.rows.length - 1; i >= 0; i--) {
+        const r = layout.rows[i];
+        if (t >= r.from && t < r.to) return r;
+      }
+      return layout.rows.at(-1);
     };
 
     let drawnActive = active;
@@ -653,14 +727,37 @@ export async function editProject(project) {
         stageImg.hidden = true;
         return;
       }
-      if (row.index !== active) {
+      const prevRow = row.index > 0 ? layout.rows[row.index - 1] : null;
+      if (row.index !== active && previewKeepActive == null) {
         active = row.index;
         currentTimeline?.setActive?.(active);
         syncActiveAssetHighlight();
       }
       currentTimeline?.setPlayhead?.(playhead, { follow: playing || forceSeek });
       overlayTitle.textContent = `${row.index + 1}/${layout.rows.length} · ${row.asset.name}`;
-      const localOffset = row.clip.start + (playhead - row.from) * (row.clip.speed || 1);
+      const localOut = Math.max(0, playhead - row.from);
+      const playback = evaluateClipPlayback(row.clip, localOut);
+      const localOffset = playback.sourceTime;
+      const effSpeed = Math.max(0.1, Math.min(8, playback.instantSpeed * playbackRate));
+      const overlap = Number(row.transitionOverlapIn) || 0;
+      const inTransAudio = overlap >= 0.05 && localOut < overlap && (playing || localOut > 0.001);
+      const transGain = inTransAudio ? Math.max(0, Math.min(1, localOut / overlap)) : 1;
+      const fadeGain = evaluateAudioFadeGain(row.clip, localOut, row.duration);
+      const bed = bedGain(playhead);
+      if (voiceAudio) {
+        // The WAV includes all silent gaps and follows output time, not the
+        // source clip's in-point or speed. Never loop a shorter voice stem.
+        voiceAudio.volume = Math.min(1, narration.volume * monitorScale);
+        voiceAudio.playbackRate = playbackRate;
+        const ended = Number.isFinite(voiceAudio.duration) && playhead >= voiceAudio.duration;
+        if (ended) voiceAudio.pause();
+        else {
+          if (forceSeek || (voiceAudio.readyState && !voiceAudio.seeking && Math.abs(voiceAudio.currentTime - playhead) > 0.12)) {
+            voiceAudio.currentTime = playhead;
+          }
+          if (playing && voiceAudio.paused && !voiceAudio.error) voiceAudio.play().catch(() => {});
+        }
+      }
 
       if (row.asset.kind === 'video') {
         stageImg.hidden = true;
@@ -672,19 +769,21 @@ export async function editProject(project) {
           const cap = Number.isFinite(stageVideo.duration) && stageVideo.duration > 0 ? Math.max(0, stageVideo.duration - 0.02) : target;
           try { stageVideo.currentTime = Math.min(target, cap); } catch {}
         };
+        const clipVol = Math.max(0, Math.min(1, (row.clip.volume ?? 1) * bed * fadeGain * transGain));
         if (stageVideo.dataset.clipKey !== row.clip.id) {
           stageVideo.dataset.clipKey = row.clip.id;
           stageVideo.src = srcUrl;
           stageVideo.onloadedmetadata = () => {
             seekStage();
-            stageVideo.playbackRate = (row.clip.speed || 1) * playbackRate;
-            stageVideo.volume = Math.max(0, Math.min(1, row.clip.volume ?? 1));
-            if (playing) stageVideo.play().catch(() => {});
+            stageVideo.playbackRate = effSpeed;
+            stageVideo.volume = clipVol;
+            if (playing && stageVideo.isConnected && !stageVideo.hidden) stageVideo.play().catch(() => {});
           };
         } else {
-          stageVideo.playbackRate = (row.clip.speed || 1) * playbackRate;
-          stageVideo.volume = Math.max(0, Math.min(1, row.clip.volume ?? 1));
-          if (stageVideo.readyState >= 1 && (forceSeek || Math.abs(stageVideo.currentTime - localOffset) > 0.25)) {
+          stageVideo.playbackRate = effSpeed;
+          stageVideo.volume = clipVol;
+          const driftTol = playback.hasCurve ? 0.16 : 0.25;
+          if (stageVideo.readyState >= 1 && (forceSeek || Math.abs(stageVideo.currentTime - localOffset) > driftTol)) {
             seekStage();
           }
           if (playing && stageVideo.paused) stageVideo.play().catch(() => {});
@@ -706,7 +805,7 @@ export async function editProject(project) {
           bgmAudio.dataset.key = plan.music;
           bgmAudio.src = musicUrl;
         }
-        bgmAudio.volume = Math.max(0, Math.min(1, plan.volume ?? 0.18));
+        bgmAudio.volume = Math.max(0, Math.min(1, (plan.volume ?? 0.18) * bed));
         bgmAudio.playbackRate = playbackRate;
         const mTarget = (plan.musicStart || 0) + playhead;
         if (forceSeek && bgmAudio.readyState >= 1 && Number.isFinite(bgmAudio.duration) && bgmAudio.duration > 0) {
@@ -714,12 +813,13 @@ export async function editProject(project) {
         }
         if (playing && bgmAudio.paused) bgmAudio.play().catch(() => {});
       }
-      currentStage?.sync(playhead, row);
+      currentStage?.sync(playhead, row, { prevRow, playing });
     }
 
     function pauseMonitor() {
       stopPlayback();
       bgmAudio.pause();
+      currentStage?.pause?.();
       playToggleBtn.replaceChildren(icon('play'));
     }
 
@@ -728,6 +828,7 @@ export async function editProject(project) {
       pauseMonitor();
       openMotionComposer({
         projectTitle: project.title, plan, assets, active, trackLocked: trackPrefs.lockedV,
+        previewFrame: data => send('webMotionPreview', data),
         submit: async data => {
           if (locked || !root.isConnected || state.revision !== revision) throw new Error(msg('剪辑已有变化，请重新打开动效窗口。'));
           await perform(async () => {
@@ -748,7 +849,60 @@ export async function editProject(project) {
       });
     }
 
+    function startTimelinePlayback({ from = null, stopAt = null, keepActive = null } = {}) {
+      if (!layout.rows.length) return;
+      root.querySelector('.ed-narration audio')?.pause();
+      if (from != null) playhead = Math.max(0, Math.min(from, layout.total));
+      else if (playhead >= layout.total - 0.03) playhead = 0;
+      playing = true;
+      previewStopAt = stopAt != null ? Math.max(playhead, Math.min(stopAt, layout.total)) : null;
+      previewKeepActive = keepActive;
+      lastTick = performance.now();
+      playToggleBtn.replaceChildren(icon('pause'));
+      syncTimelineMonitor(playhead, { forceSeek: true });
+      const tick = now => {
+        if (!playing || !root.isConnected) { stopPlayback(); return; }
+        const dt = Math.min(0.1, (now - lastTick) / 1000);
+        lastTick = now;
+        const nextT = playhead + dt * playbackRate;
+        if (previewStopAt != null && nextT >= previewStopAt) {
+          const finalT = previewStopAt;
+          const keep = previewKeepActive;
+          stopPlayback();
+          bgmAudio.pause();
+          currentStage?.pause?.();
+          playToggleBtn.replaceChildren(icon('play'));
+          syncTimelineMonitor(finalT, { forceSeek: true });
+          if (keep != null && keep !== active) {
+            active = Math.max(0, Math.min(keep, layout.rows.length - 1));
+            currentTimeline?.setActive?.(active);
+            syncActiveAssetHighlight();
+          }
+          if (active !== drawnActive) draw();
+          return;
+        }
+        if (nextT >= layout.total) {
+          if (loopPlay && previewStopAt == null) {
+            syncTimelineMonitor(0, { forceSeek: true });
+          } else {
+            syncTimelineMonitor(layout.total, { forceSeek: true });
+            stopPlayback();
+            bgmAudio.pause();
+            currentStage?.pause?.();
+            playToggleBtn.replaceChildren(icon('play'));
+            if (active !== drawnActive) draw();
+            return;
+          }
+        } else {
+          syncTimelineMonitor(nextT, { forceSeek: false });
+        }
+        rafId = requestAnimationFrame(tick);
+      };
+      rafId = requestAnimationFrame(tick);
+    }
+
     function togglePlay() {
+      root.querySelector('.ed-narration audio')?.pause();
       if (previewMode === 'item') {
         const el = previewFrame.querySelector('video, audio');
         if (!el) return;
@@ -760,37 +914,12 @@ export async function editProject(project) {
       if (playing) {
         stopPlayback();
         bgmAudio.pause();
+        currentStage?.pause?.();
         playToggleBtn.replaceChildren(icon('play'));
         if (active !== drawnActive) draw();
         return;
       }
-      if (playhead >= layout.total - 0.03) playhead = 0;
-      playing = true;
-      lastTick = performance.now();
-      playToggleBtn.replaceChildren(icon('pause'));
-      syncTimelineMonitor(playhead, { forceSeek: true });
-      const tick = now => {
-        if (!playing || !root.isConnected) { stopPlayback(); return; }
-        const dt = Math.min(0.1, (now - lastTick) / 1000);
-        lastTick = now;
-        const nextT = playhead + dt * playbackRate;
-        if (nextT >= layout.total) {
-          if (loopPlay) {
-            syncTimelineMonitor(0, { forceSeek: true });
-          } else {
-            syncTimelineMonitor(layout.total, { forceSeek: true });
-            stopPlayback();
-            bgmAudio.pause();
-            playToggleBtn.replaceChildren(icon('play'));
-            if (active !== drawnActive) draw();
-            return;
-          }
-        } else {
-          syncTimelineMonitor(nextT, { forceSeek: false });
-        }
-        rafId = requestAnimationFrame(tick);
-      };
-      rafId = requestAnimationFrame(tick);
+      startTimelinePlayback();
     }
 
     playToggleBtn.onclick = togglePlay;
@@ -884,7 +1013,11 @@ export async function editProject(project) {
       }
     } else if (layout.rows.length) {
       ensureCuesLoaded();
-      previewFrame.append(stageAudio, bgmAudio, overlayTitle);
+      if (voiceAudio) {
+        voiceAudio.src = url(narration.assetId);
+        previewFrame.append(voiceAudio);
+      }
+      previewFrame.append(bgmAudio, overlayTitle);
       layerBar = h('div', { class: 'vs-layer-bar', role: 'toolbar', 'aria-label': msg('当前画面图层') });
       const renderLayerBar = layers => {
         layerBar.replaceChildren(h('span', { class: 'vs-layer-bar-label', text: msg('图层') }));
@@ -924,6 +1057,8 @@ export async function editProject(project) {
 
       currentStage?.destroy();
       currentStage = createLayeredStage({
+        revision: state.revision,
+        captionLayout: state.outputs.findLast(o=>o.revision===state.revision&&!o.variant&&o.captionLayout)?.captionLayout,
         frame: previewFrame,
         stageVideo,
         stageImg,
@@ -1035,7 +1170,16 @@ export async function editProject(project) {
       scrubRange.onchange = () => {
         if (!playing && active !== drawnActive) draw();
       };
-      syncTimelineMonitor(playhead, { forceSeek: true });
+      const autoReq = pendingAutoPreview;
+      pendingAutoPreview = null;
+      const autoWin = autoReq ? computeEffectPreviewWindow(layout, autoReq.clipIndex, autoReq, playhead) : null;
+      if (autoWin?.play) {
+        startTimelinePlayback({ from: autoWin.start, stopAt: autoWin.stopAt, keepActive: autoReq.clipIndex });
+      } else if (autoWin) {
+        syncTimelineMonitor(autoWin.start, { forceSeek: true });
+      } else {
+        syncTimelineMonitor(playhead, { forceSeek: true });
+      }
     } else {
       currentStage?.destroy();
       currentStage = null;
@@ -1079,6 +1223,7 @@ export async function editProject(project) {
       ),
       h('div', { class: 'vs-preview-bar-right' },
         panes.button('focus'),
+        src?.kind === 'output' ? button(msg('多平台发布'), () => openPublishDialog({ projectId: project.projectId, defaultMediaId: src.id }), running, 'small') : null,
         src?.kind === 'output' ? h('a', { class: 'btn small', href: url(src.id), download: project.title + '-' + label(src) + '.mp4', text: msg('下载 MP4') }) : null
       )
     );
@@ -1223,25 +1368,89 @@ export async function editProject(project) {
           }
         };
       };
+      const { items: filteredAssets, counts: assetCounts } = filterAssets(assets, plan, {
+        filter: assetFilter,
+        lyrics: state.lyrics
+      });
+      const historyOnlySet = new Set(state.historyOnlyAssetIds ?? []);
+      const removeSingleUnused = async (a, dup) => {
+        const displayName = dup?.isDuplicateName ? `${a.name} (${dup.versionTag})` : a.name;
+        const inHistory = historyOnlySet.has(a.id);
+        const body = inHistory
+          ? msg`将从本工程移除未用素材「${displayName}」。该素材被早期撤销记录引用，移除后将同步清理依赖它的历史快照；当前时间线、已导出成片与项目外的原文件不受影响。`
+          : msg`将从本工程移除未用素材「${displayName}」。当前时间线、已导出成片与项目外的原文件不受影响。`;
+        const ok = await confirmDialog(msg('移除未用素材'), body, msg('确认移除'), { danger: true });
+        if (!ok) return;
+        await perform(async () => {
+          const out = await send('remove_assets', { ids: [a.id], pruneHistory: inHistory });
+          state = out;
+          if (out.removed?.length) toast(msg`已移除 ${out.removed.length} 份未用素材`);
+        });
+      };
+      const pruneAllUnused = async () => {
+        const unusedCount = assetCounts.unused;
+        if (!unusedCount) return;
+        const histCount = assets.filter(a => !assetUsageSummary(plan, a.id, state.lyrics).used && historyOnlySet.has(a.id)).length;
+        const body = histCount
+          ? msg`将从本工程移除 ${unusedCount} 份未用素材（其中 ${histCount} 份被早期撤销记录引用，移除后将同步清理依赖它们的历史快照）。当前时间线、已导出成片与项目外的原文件不受影响。`
+          : msg`将从本工程移除 ${unusedCount} 份未用素材。当前时间线、已导出成片与项目外的原文件不受影响。`;
+        const ok = await confirmDialog(msg('清理未用素材'), body, msg('确认移除'), { danger: true });
+        if (!ok) return;
+        await perform(async () => {
+          const out = await send('remove_assets', { unused: true, pruneHistory: histCount > 0 });
+          state = out;
+          if (assetFilter === 'unused') assetFilter = 'all';
+          if (out.removed?.length) toast(msg`已移除 ${out.removed.length} 份未用素材`);
+        });
+      };
       leftBody.append(
         h('div', { class: 'vs-pane-actions' },
           h('button', { type: 'button', class: 'small', disabled: running, onclick: () => pick.click() }, icon('upload'), msg('导入素材')),
-          h('button', { type: 'button', class: 'small', disabled: running, onclick: createMotionClip }, icon('spark'), msg('添加动效'))
+          h('button', { type: 'button', class: 'small', disabled: running, onclick: createMotionClip }, icon('spark'), msg('添加动效')),
+          assetCounts.unused > 0 ? h('button', {
+            type: 'button', class: 'small quiet', disabled: running,
+            title: msg('移除当前未使用的旧版本或闲置素材'),
+            text: msg`清理未用 (${assetCounts.unused})`,
+            onclick: pruneAllUnused
+          }) : null
         ),
-        assets.length ? h('div', { class: 'vs-asset-list' }, assets.map(a => {
-          const usage = assetUsageSummary(plan, a.id);
+        assets.length ? h('div', { class: 'vs-asset-filter', role: 'group', 'aria-label': msg('素材筛选') },
+          [
+            ['all', msg`全部 ${assetCounts.all}`],
+            ['used', msg`已用 ${assetCounts.used}`],
+            ['unused', msg`未用 ${assetCounts.unused}`]
+          ].map(([key, labelText]) => h('button', {
+            type: 'button',
+            class: 'vs-filter-pill' + (assetFilter === key ? ' is-active' : ''),
+            'aria-pressed': String(assetFilter === key),
+            text: labelText,
+            onclick: () => { assetFilter = key; draw(); }
+          }))
+        ) : null,
+        assets.length ? (filteredAssets.length ? h('div', { class: 'vs-asset-list' }, filteredAssets.map(({ asset: a, usage, dup }) => {
+          const cardTitle = dup?.isDuplicateName
+            ? `${a.name} · ${msg`同名素材第 ${dup.versionIndex} 版（共 ${dup.versionTotal} 版）`} (#${a.id.slice(0, 8)})`
+            : a.name;
           const card = h('div', {
             class: 'vs-asset-card' + (isAssetCardActive(a) ? ' is-active' : '')
           },
             h('button', {
               type: 'button', class: 'vs-asset-main', disabled: a.kind === 'subtitle',
+              title: cardTitle,
               onclick: () => selectAssetItem(a.id)
             },
               h('span', { class: 'vs-asset-kind', title: a.webMotion ? msg('动效') : kinds[a.kind] },
                 a.kind === 'image' ? h('img', { loading: 'lazy', src: url(a.id), alt: '' })
                   : icon(a.webMotion ? 'code' : a.kind === 'video' ? 'final' : a.kind === 'audio' ? 'music' : 'captions')),
               h('span', { class: 'vs-asset-info' },
-                h('strong', { text: a.name }),
+                h('span', { class: 'vs-asset-title' },
+                  h('strong', { text: a.name }),
+                  dup?.isDuplicateName ? h('span', {
+                    class: 'vs-version-pill' + (dup.isLatestVersion ? ' is-latest' : ''),
+                    title: msg`同名素材第 ${dup.versionIndex} 版（共 ${dup.versionTotal} 版）`,
+                    text: dup.versionTag
+                  }) : null
+                ),
                 h('small', { text: a.duration ? sec(a.duration) + (a.width ? ` · ${a.width}×${a.height}` : '') : msg`${a.count ?? 0} 条字幕` }),
                 h('span', { class: 'vs-asset-usage' },
                   usage.used
@@ -1250,22 +1459,35 @@ export async function editProject(project) {
                 )
               )
             ),
-            ['video', 'image'].includes(a.kind)
-              ? h('button', {
-                type: 'button', class: 'vs-icon-btn',
-                title: n ? msg`合并到第 ${active + 1} 段或加入时间线` : msg('加入时间线'),
-                disabled: running, text: '+',
-                onclick: e => showAddMenu(e.currentTarget, a)
-              })
-              : (a.kind === 'audio'
-                ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为背景音乐'), disabled: running, text: msg('配乐'), onclick: () => patch({ op: 'settings', music: a.id }) })
-                : h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为字幕轨'), disabled: running, text: msg('选用'), onclick: () => patch({ op: 'settings', subtitle: a.id }) }))
+            h('span', { class: 'vs-asset-card-actions' },
+              ['video', 'image'].includes(a.kind)
+                ? h('button', {
+                  type: 'button', class: 'vs-icon-btn',
+                  title: n ? msg`合并到第 ${active + 1} 段或加入时间线` : msg('加入时间线'),
+                  disabled: running, text: '+',
+                  onclick: e => showAddMenu(e.currentTarget, a)
+                })
+                : (a.kind === 'audio'
+                  ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为背景音乐'), disabled: running, text: msg('配乐'), onclick: () => patch({ op: 'settings', music: a.id }) })
+                  : h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为字幕轨'), disabled: running, text: msg('选用'), onclick: () => patch({ op: 'settings', subtitle: a.id }) })),
+              !usage.used ? h('button', {
+                type: 'button', class: 'vs-icon-btn is-danger',
+                title: msg('移除未用素材'),
+                'aria-label': msg('移除未用素材'),
+                disabled: running,
+                onclick: () => removeSingleUnused(a, dup)
+              }, icon('close')) : null
+            )
           );
           assetCardEls.set(a.id, card);
           return card;
+        })) : h('div', {
+          class: 'vs-pane-empty muted small',
+          text: assetFilter === 'used' ? msg('当前没有已使用的素材') : msg('当前没有未使用的素材')
         })) : h('div', { class: 'vs-pane-empty muted small', text: msg('支持拖入 MP4、MOV、WebM、图片、音频和 SRT 字幕。原文件不会被覆盖。') })
       );
     } else if (leftTab === 'special') {
+      leftBody.append(brandPanel({state,ui:promoUi,send,perform,running,onState:next=>{state=next}}));
       leftBody.append(mvAdStudioPanel({
         state, send, perform, button, choose, wrap, running, ui: specialUi,
         onState: next => { state = next; draw(); },
@@ -1307,10 +1529,29 @@ export async function editProject(project) {
         })) : h('div', { class: 'vs-pane-empty muted small', text: msg('添加过的动效会保存在这里，点 ＋ 可以再次使用。') })
       );
     } else if (leftTab === 'captions') {
+      const narration = narrationPanel({
+        state, ui: narrationUi, url, pause: pauseMonitor, render: exportCut,
+        settingsHref: '#/settings/routing',
+        loadVoices: () => api(`/projects/${project.projectId}/local-voices`).catch(() => null),
+        auditionVoice: body => api(`/projects/${project.projectId}/local-voices`, { method: 'POST', body }),
+        change: args => perform(async () => {
+          state = await send('narration', args);
+          if (args.action === 'generate') {
+            if (state.job?.state === 'done') narrationReady();
+          } else {
+            if (args.action === 'remove') Object.assign(narrationUi, { draft: null, replace: false });
+            previewMode = 'timeline';
+            selected = null;
+          }
+        })
+      });
       const script = scriptPanel({
         pause: pauseMonitor,
         state, url, send, open: scriptOpen, onToggle: v => { scriptOpen = v; },
-        change: (op, args) => perform(async () => { state = await send(op, args); })
+        change: (op, args) => perform(async () => {
+          state = await send(op, args);
+          if (op === 'narration' && args?.action === 'generate' && state.job?.state === 'done') narrationReady();
+        })
       });
       const finder = h('details', { class: 'ed-script ed-finder', open: findOpen }, h('summary', { text: msg('查找画面和对白') }));
       const box = h('input', { type: 'search', placeholder: msg('例如 抬眼、红色车票'), 'aria-label': msg('画面或对白关键词'), value: query });
@@ -1388,7 +1629,8 @@ export async function editProject(project) {
         results
       );
       finder.ontoggle = () => { findOpen = finder.open; };
-      leftBody.append(script, finder);
+      leftBody.append(narration,brandPanel({state,ui:brandCaptionUi,send,perform,running,captions:true,
+        onState:next=>{state=next;selected=null;previewMode='timeline';toast(msg('请试播核对字幕位置。'))}}),script,finder);
     } else if (leftTab === 'ai') {
       const lyrics = lyricsPanel({
         state, send, url, button, choose, wrap, running, ui: lyricUi,
@@ -1579,9 +1821,13 @@ export async function editProject(project) {
       if (n) {
         const clip = plan.clips[active], a = asset(clip.id);
         const clipLocked = Boolean(plan.lockedTrack || clip.locked);
-        const field = (text, key, min, max, step) => wrap(text, h('input', {
+        const field = (text, key, min, max, step, previewKind = null) => wrap(text, h('input', {
           type: 'number', min, max, step, value: clip[key] ?? 0,
-          onchange: e => { const val = e.target.valueAsNumber; patch({ op: 'set', clip: active + 1, [key]: val }); }
+          onchange: e => {
+            const val = e.target.valueAsNumber;
+            const opts = previewKind ? { preview: { kind: previewKind, value: val } } : null;
+            patch({ op: 'set', clip: active + 1, [key]: val }, active, opts);
+          }
         }));
         const isVideo = a?.kind === 'video';
         const canSlipClip = Boolean(isVideo && !clipLocked && (a.duration - (clip.end - clip.start)) > 0.05);
@@ -1719,37 +1965,37 @@ export async function editProject(project) {
               onchange: e => patch({ op: 'set', clip: active + 1, start: 0, end: e.target.valueAsNumber, speed: 1 })
             })),
             wrap(msg('画面适配'), choose([['pad', msg('保留全画面')], ['crop', msg('裁切填满')], ['blur', msg('虚化铺底')]], clip.fit ?? 'pad',
-              fit => patch({ op: 'set', clip: active + 1, fit }))),
-            clip.fit === 'crop' ? field(msg('左右焦点 0–1'), 'focusX', 0, 1, 0.05) : null,
-            clip.fit === 'crop' ? field(msg('上下焦点 0–1'), 'focusY', 0, 1, 0.05) : null,
-            isVideo ? field(msg('播放速度 / 倍'), 'speed', 0.25, 4, 0.05) : null,
+              fit => patch({ op: 'set', clip: active + 1, fit }, active, { preview: { kind: 'focus' } }))),
+            clip.fit === 'crop' ? field(msg('左右焦点 0–1'), 'focusX', 0, 1, 0.05, 'focus') : null,
+            clip.fit === 'crop' ? field(msg('上下焦点 0–1'), 'focusY', 0, 1, 0.05, 'focus') : null,
+            isVideo ? field(msg('播放速度 / 倍'), 'speed', 0.25, 4, 0.05, 'speed') : null,
             isVideo ? wrap(msg('曲线变速'), choose(speedCurveOptions, clip.speedCurve?.preset ?? 'none', v =>
-              patch({ op: 'set', clip: active + 1, speedCurve: v === 'none' ? null : { preset: v } }))) : null,
+              patch({ op: 'set', clip: active + 1, speedCurve: v === 'none' ? null : { preset: v } }, active, v === 'none' ? null : { preview: { kind: 'speedCurve' } }))) : null,
             active > 0 ? wrap(msg('入场转场'), choose(editTransitions, clip.transitionIn?.type ?? 'none', v =>
-              patch({ op: 'set', clip: active + 1, transitionIn: v === 'none' ? null : { type: v, duration: clip.transitionIn?.duration ?? 0.35 } }))) : null,
+              patch({ op: 'set', clip: active + 1, transitionIn: v === 'none' ? null : { type: v, duration: clip.transitionIn?.duration ?? 0.35 } }, active, v === 'none' ? null : { preview: { kind: 'transition' } }))) : null,
             active > 0 && clip.transitionIn?.type && clip.transitionIn.type !== 'none' ? wrap(msg('转场时长 / 秒'), h('input', {
               type: 'number', min: 0.1, max: 2, step: 0.05, value: clip.transitionIn.duration ?? 0.35,
-              onchange: e => patch({ op: 'set', clip: active + 1, transitionIn: { type: clip.transitionIn.type, duration: e.target.valueAsNumber } })
+              onchange: e => patch({ op: 'set', clip: active + 1, transitionIn: { type: clip.transitionIn.type, duration: e.target.valueAsNumber } }, active, { preview: { kind: 'transition' } })
             })) : null,
             wrap(msg('运镜关键帧'), choose(cameraMotionOptions, clip.cameraMotion ?? 'none', v =>
-              patch({ op: 'set', clip: active + 1, cameraMotion: v === 'none' ? null : v }))),
+              patch({ op: 'set', clip: active + 1, cameraMotion: v === 'none' ? null : v }, active, v === 'none' ? null : { preview: { kind: 'camera' } }))),
             wrap(msg('添加视觉特效'), choose([['', msg('选择特效叠加…')], ...vfxOptions], '', v => {
               if (!v) return;
               const list = [...(clip.vfx ?? []), { type: v }];
-              patch({ op: 'set', clip: active + 1, vfx: list.slice(0, 6) });
+              patch({ op: 'set', clip: active + 1, vfx: list.slice(0, 6) }, active, { preview: { kind: 'vfx', vfxType: v } });
             })),
             clip.vfx?.length ? h('div', { class: 'vs-chip-row' }, clip.vfx.map((fxItem, fi) =>
               button((vfxLabels[fxItem.type] || fxItem.type) + ' ×', () => {
                 const next = clip.vfx.filter((_, idx) => idx !== fi);
-                patch({ op: 'set', clip: active + 1, vfx: next.length ? next : null });
+                patch({ op: 'set', clip: active + 1, vfx: next.length ? next : null }, active);
               }, running, 'small')
             )) : null,
             a?.hasAudio ? field(msg('原声音量 / 倍'), 'volume', 0, 2, 0.1) : null,
-            a?.hasAudio ? field(msg('声音淡入 / 秒'), 'fadeIn', 0, 30, 0.05) : null,
-            a?.hasAudio ? field(msg('声音淡出 / 秒'), 'fadeOut', 0, 30, 0.05) : null,
+            a?.hasAudio ? field(msg('声音淡入 / 秒'), 'fadeIn', 0, 30, 0.05, 'fadeIn') : null,
+            a?.hasAudio ? field(msg('声音淡出 / 秒'), 'fadeOut', 0, 30, 0.05, 'fadeOut') : null,
             isVideo && assets.some(x => x.kind === 'image') ? wrap(msg('画中画'), choose(
               [['', msg('无配图')], ...assets.filter(x => x.kind === 'image').map(x => [x.id, x.name])],
-              clip.picture, v => patch({ op: 'set', clip: active + 1, picture: v || null })
+              clip.picture, v => patch({ op: 'set', clip: active + 1, picture: v || null }, active, { preview: { kind: 'focus' } })
             )) : null
           ),
           repairPanel({
@@ -1778,6 +2024,7 @@ export async function editProject(project) {
           button(msg('全片等比变速'), openRetime, running || Boolean(plan.lockedTrack), 'small'),
           button(msg('一键校准人声响度'), runLoudnessCalibrate, running || Boolean(plan.lockedTrack), 'small')
         ) : null,
+        button(plan.narration ? msg('管理旁白') : msg('添加旁白'), openNarration, false, 'small'),
         wrap(msg('背景音乐'), selectAsset('audio', 'music', msg('无配乐'))),
         plan.music ? wrap(msg('音乐音量 · ') + Math.round(plan.volume * 100) + '%', h('input', {
           type: 'range', min: 0, max: 100, value: Math.round(plan.volume * 100),
@@ -1877,6 +2124,7 @@ export async function editProject(project) {
               }, false, 'small'),
               o.variant && !o.variant.repair?.original && o.variant.polish?.style !== 'original' && o.revision === revision
                 ? button(msg('应用此版'), () => perform(async () => { state = await send('adopt', { id: o.id }); active = 0; previewMode = 'timeline'; }), running, 'small primary') : null,
+              button(msg('发布'), () => openPublishDialog({ projectId: project.projectId, defaultMediaId: o.id }), running, 'small'),
               h('a', { class: 'btn small', href: url(o.id), download: project.title + '-' + label(o) + '.mp4', text: msg('下载') })
             )
           ));
@@ -1945,6 +2193,17 @@ export async function editProject(project) {
       running,
       dimSelection: Boolean(previewMode === 'item' && src && src.kind !== 'output' && !itemClipMatch),
       trackPrefs,
+      onNarration: openNarration,
+      onEditNarrationCue: (index, cue) => {
+        pauseMonitor();
+        editScriptLineDialog({
+          state, line: index + 1, start: cue.start, end: cue.end, text: cue.text, target: 'narration', running,
+          change: (op, args) => perform(async () => {
+            state = await send(op, args);
+            if (op === 'narration' && args?.action === 'generate' && state.job?.state === 'done') narrationReady();
+          })
+        });
+      },
       onSelectClip: (idx, atTime) => {
         active = idx;
         selected = null;

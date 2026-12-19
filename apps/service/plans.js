@@ -11,6 +11,7 @@ import { reviewHandoffInstruction } from './review-handoff.js';
 // State that can be derived (what to do next, why it waits) is computed on read, so a restart finds the same plan and task.
 import { contentTarget, ProjectError, shotSlot, episodeSlot, activeSlotCandidates, computeDefaultMaxRetakes } from '../../packages/project/index.js';
 import { SHOT_CHANCES, buildExceptionBatchSummary } from '../../packages/production/autonomy.js';
+import { pickSmartSampleShot } from '../../packages/production/sample-shot.js';
 import { deliveryState } from './delivery-plan.js';
 import { selectBestDegradedCandidate } from './cut-selection.js';
 import { readStoryboard, resolveDeliveryTargets, resolveAssetsRevisionId, descendsFrom, shotNeedsFirstFrame, shotNeedsTailFrame } from './plan-storyboard.js';
@@ -45,6 +46,17 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     if (!id) return null;
     const value = JSON.parse(decoder.decode(project.read(id).bytes));
     return (value.shots ?? []).map((s, i) => ({ ...s, seq: s.seq ?? i + 1, id: shotIdOf(s, i) }));
+  }
+  function resolveSmartSample(project, shots, assetsRevisionId = null) {
+    if (!Array.isArray(shots) || !shots.length) return null;
+    let assets = [];
+    try {
+      const rev = assetsRevisionId
+        ? content.getRevisionContent(project, assetsRevisionId)
+        : content.accepted(project, 'assets');
+      if (Array.isArray(rev?.value)) assets = rev.value;
+    } catch {}
+    return pickSmartSampleShot(shots, assets);
   }
   function episodeNumbers(project) {
     const outline = content.accepted(project, 'outline');
@@ -97,10 +109,22 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     }
     const scriptRevision = template === 'delivery' && !shots.length ? accepted(project, 'episode', episode) : null;
     if (template === 'delivery' && !shots.length) need(scriptRevision, '请先提供本集已定稿的剧本或分镜');
+    const requestedSampleMode = template === 'delivery' && input.sampleSeq == null
+      ? (input.sampleMode ?? planDefaults.sampleMode ?? 'none')
+      : null;
+    if (requestedSampleMode != null) need(['none', 'first', 'smart', 'custom'].includes(requestedSampleMode), '试拍策略无效');
+    const smartSample = requestedSampleMode === 'smart' && shots.length ? resolveSmartSample(project, shots) : null;
     const defaultSampleSeq = template === 'delivery' && input.sampleSeq == null
-      ? (planDefaults.sampleMode === 'first' ? 1 : planDefaults.sampleMode === 'custom' ? (planDefaults.sampleSeqCustom ?? 1) : null)
+      ? (requestedSampleMode === 'smart'
+          ? (smartSample?.seq ?? null)
+          : requestedSampleMode === 'first'
+            ? 1
+            : requestedSampleMode === 'custom'
+              ? (planDefaults.sampleSeqCustom ?? 1)
+              : null)
       : input.sampleSeq;
     const sampleSeq = defaultSampleSeq == null ? null : int(defaultSampleSeq, 1, shots.length || 999, '试拍镜号 ');
+    const sampleReason = smartSample?.reason ?? null;
     const fromSeq = input.fromSeq == null ? 1 : int(input.fromSeq, 1, 999, 'fromSeq ');
     const fallbackInitial = planDefaults.maxInitialMode === 'custom' ? Math.max(1, planDefaults.maxInitialCustom ?? 8) : 8;
     const throughSeq = input.throughSeq == null ? Math.max(fromSeq, shots.length || (scriptRevision ? fallbackInitial : 0)) : int(input.throughSeq, fromSeq, 999, 'throughSeq ');
@@ -113,7 +137,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       ? (template === 'delivery' && planDefaults.maxInitialMode === 'custom' ? int(planDefaults.maxInitialCustom ?? paidShots, 1, 1000, '首拍额度 ') : paidShots)
       : int(input.maxInitial, 0, 1000, '首拍额度 ');
     const maxRetakes = input.maxRetakes == null ? computeDefaultMaxRetakes(planDefaults, paidShots, template) : int(input.maxRetakes, 0, 1000, '重拍额度 ');
-    return { episode, fromSeq, throughSeq, maxInitial, maxRetakes, ...(autoMatchInitial && { autoMatchInitial: true }), ...(autoAdvance && { autoAdvance: true }), ...(template === 'delivery' ? { voiceMode, ...(input.motionComic && { motionComic: true }), ...(input.directorPilot === true && { directorPilot: true }), ...(scriptRevision ? { scriptRevision } : {}), ...(sampleSeq ? { sampleSeq, sampleShot: shots[sampleSeq - 1]?.id ?? null } : {}) } : {}) };
+    return { episode, fromSeq, throughSeq, maxInitial, maxRetakes, ...(autoMatchInitial && { autoMatchInitial: true }), ...(autoAdvance && { autoAdvance: true }), ...(template === 'delivery' ? { voiceMode, ...(input.motionComic && { motionComic: true }), ...(input.directorPilot === true && { directorPilot: true }), ...(scriptRevision ? { scriptRevision } : {}), ...(requestedSampleMode === 'smart' ? { sampleMode: 'smart' } : {}), ...(sampleSeq ? { sampleSeq, sampleShot: smartSample?.shotId ?? shots[sampleSeq - 1]?.id ?? null, ...(sampleReason ? { sampleReason } : {}) } : {}) } : {}) };
   }
 
   // ── Content plans: which step is where ──
@@ -362,7 +386,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
         ...(template === 'delivery' ? {
           episode: nextEp,
           autoAdvance: true,
-          sampleSeq: calFirstSample ? 1 : null,
+          ...(calFirstSample ? (pd.sampleMode === 'smart' ? { sampleMode: 'smart' } : { sampleSeq: 1 }) : { sampleSeq: null }),
           voiceMode: finishedPlan.spec?.voiceMode ?? pd.voiceMode ?? 'original'
         } : {
           autoAdvance: true,
@@ -590,14 +614,24 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     const loaded = readStoryboard(project, plan.spec.episode, plan.id, { resolved });
     const shots = loaded.shots;
     const shotIds = shots.map(s => s.id);
-    const sampleShot = plan.spec.sampleSeq ? (shotIds[plan.spec.sampleSeq - 1] ?? null) : (plan.spec.sampleShot ?? null);
+    const smartPick = plan.spec.sampleMode === 'smart' && !plan.spec.sampleConfirmed
+      ? resolveSmartSample(project, shots, resolved.assetsRevisionId)
+      : null;
+    const sampleSeq = smartPick ? smartPick.seq : (plan.spec.sampleSeq ?? null);
+    const sampleShot = smartPick
+      ? smartPick.shotId
+      : (sampleSeq ? (shotIds[sampleSeq - 1] ?? null) : (plan.spec.sampleShot ?? null));
+    const sampleReason = smartPick ? smartPick.reason : (plan.spec.sampleReason ?? null);
     const sameShots = Array.isArray(plan.spec.shotIds)
       && plan.spec.shotIds.length === shotIds.length
       && plan.spec.shotIds.every((id, i) => id === shotIds[i]);
     const assetsChanged = resolved.assetsRevisionId !== (plan.spec.assetsRevisionId ?? null);
     const boardChanged = resolved.boardRevision !== (plan.spec.boardRevision ?? null);
     const changed = assetsChanged || boardChanged || !sameShots
-      || plan.spec.throughSeq !== shots.length || (sampleShot ?? null) !== (plan.spec.sampleShot ?? null);
+      || plan.spec.throughSeq !== shots.length
+      || (sampleSeq ?? null) !== (plan.spec.sampleSeq ?? null)
+      || (sampleShot ?? null) !== (plan.spec.sampleShot ?? null)
+      || (sampleReason ?? null) !== (plan.spec.sampleReason ?? null);
     if (!changed) return { plan, resolved, shots };
     const planDefaults = project.policy?.('planDefaults') ?? {};
     const paidShots = shots.filter(s => s.code_template !== 'motion').length;
@@ -614,7 +648,9 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       boardRevision: resolved.boardRevision,
       shotIds,
       throughSeq: shots.length,
-      ...(sampleShot !== undefined ? { sampleShot } : {})
+      ...(sampleSeq != null ? { sampleSeq } : {}),
+      ...(sampleShot !== undefined ? { sampleShot } : {}),
+      ...(sampleReason != null ? { sampleReason } : {})
     };
     const updated = readOnly
       ? { ...plan, spec }
@@ -883,8 +919,13 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       need(!current || current === rev.id || (rev.state === 'candidate' && descendsFrom(boardView.revisions, rev.id, current)), '请使用本集当前采纳分镜或其有效候选');
       need(!rev.checks.errors.some(e => e.code === 'INSPECTION_FAILED'), '本版分镜检查未完成，先复检再绑定');
       if (rev.state === 'candidate') need(!rev.checks.errors.length && !rev.checks.warnings.some(w => w.message.startsWith('规则检查未完成')), '分镜有待修正项，请修订后再绑定', rev.checks);
-      const shotIds = rev.value.shots.map(shotIdOf);
-      need(shotIds.length && (!plan.spec.sampleSeq || plan.spec.sampleSeq <= shotIds.length), '试拍镜号超出分镜范围，或分镜为空');
+      const boundShots = rev.value.shots.map((s, i) => ({ ...s, seq: s.seq ?? i + 1, id: shotIdOf(s, i) }));
+      const shotIds = boundShots.map(s => s.id);
+      const smartPick = plan.spec.sampleMode === 'smart' && !plan.spec.sampleConfirmed
+        ? resolveSmartSample(project, boundShots, assetId)
+        : null;
+      const nextSampleSeq = smartPick ? smartPick.seq : plan.spec.sampleSeq;
+      need(shotIds.length && (!nextSampleSeq || nextSampleSeq <= shotIds.length), '试拍镜号超出分镜范围，或分镜为空');
       const rebinding = Boolean(plan.spec.boardRevision);
       const planDefaults = project.policy?.('planDefaults') ?? {};
       const paidShots = rev.value.shots.filter(s => s.code_template !== 'motion').length;
@@ -894,7 +935,15 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
             maxRetakes: computeDefaultMaxRetakes(planDefaults, paidShots, 'delivery')
           }
         : {};
-      const spec = { ...plan.spec, ...autoBudget, boardRevision: rev.id, assetsRevisionId: assetId, shotIds, throughSeq: shotIds.length, sampleShot: shotIds[plan.spec.sampleSeq - 1] ?? null };
+      const spec = {
+        ...plan.spec,
+        ...autoBudget,
+        boardRevision: rev.id,
+        assetsRevisionId: assetId,
+        shotIds,
+        throughSeq: shotIds.length,
+        ...(smartPick ? { sampleSeq: smartPick.seq, sampleShot: smartPick.shotId, sampleReason: smartPick.reason } : { sampleShot: shotIds[plan.spec.sampleSeq - 1] ?? null })
+      };
       return evaluate(project, project.plans.setPlan(plan.id, { spec }, { event: rebinding ? 'board-rebound' : 'board-bound', detail: { revisionId: rev.id, assetsRevisionId: assetId, scriptRevision }, actor: caller?.actor }), caller);
     },
     planStatus(input, caller, options = {}) {

@@ -18,6 +18,7 @@ import {
   mediaElement, acceptedOf, latestOf, pendingCandidates, shotMediaCell, shotMediaStatus, shotPanel, assetPanel
 } from './media-panel.js';
 import { planTab } from './plan-view.js';
+import { localizedNextMessage } from './production-progress.js';
 import { rememberFeedback, moveDialog, deleteDialog, projectSettingsTab, settingsView } from './settings-view.js';
 import { finalTab, deliveredVersion } from './delivery-view.js';
 import { renderDirectorDashboard } from './director-view.js';
@@ -2381,9 +2382,13 @@ function progressCapsule(r) {
   const pid = S.project.projectId;
   const next = S.project.next;
   const planBadge = S.project.tabBadges?.plan;
-  const statusText = String(next?.message || '').replace(/\s+/g, ' ').trim()
-    .replace(/^(第\s*\d+\s*集)\s*·\s*\1/, '$1')
-    .split(/[。！？]/u).find(sentence => sentence && !/\b[a-z]+_\w+\b|\w+\s*=/.test(sentence));
+  const rawLocalized = localizedNextMessage(next);
+  const cleaned = String(rawLocalized || '').replace(/\s+/g, ' ').trim()
+    .replace(/^(第\s*\d+\s*集)\s*·\s*\1/, '$1');
+  const statusText = cleaned
+    .split(/[。！？]/u)
+    .map(s => s.trim())
+    .find(sentence => sentence && !/\b[a-z]+_\w+\b|\w+\s*=/.test(sentence)) || '';
   if (!statusText && !planBadge?.count) return null;
   const tone = planBadge?.tone === 'bad' ? 'bad' : (next?.action === 'done' ? 'ok' : (planBadge?.count ? 'warn' : 'info'));
   return h('a', { class: 'progress-capsule ' + tone, href: `#/p/${pid}/plan`, title: statusText || msg('查看制片进度') },

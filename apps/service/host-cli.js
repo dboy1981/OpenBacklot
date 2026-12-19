@@ -221,6 +221,36 @@ function inspectHostConfigFile(platform, spec) {
   }
 }
 
+export function browserUploadGuidance({ projectsRoot, platform = null } = {}) {
+  const root = projectsRoot || path.join(os.homedir(), 'OpenBacklot');
+  const all = {
+    playwrightMcp: {
+      appliesTo: ['claude-code', 'codex', 'cursor', 'opencode', 'hermes', 'antigravity'],
+      restriction: 'Playwright MCP 默认只允许 browser_file_upload 读取当前工作区根目录内的文件，可能拒读外部 OpenBacklot 目录。',
+      resolution: `方式 1（零配置自动）：Agent 调 compose_episode(action="publish", publish={mode:"stage_upload", packId, targetDir:"<当前已授权工作区目录>"}) 零拷贝暂存到工作区上传并立刻 unstage_upload 清理；方式 2：在客户端/Playwright MCP 允许的工作区根目录中加入 ${root}。`
+    },
+    openclaw: {
+      appliesTo: ['openclaw'],
+      restriction: 'OpenClaw 浏览器运行时默认仅允许上传其 inbound 媒体目录内的文件。',
+      resolution: `可在 OpenClaw 自身配置中将 ${root} 加入允许的本地媒体根目录（mediaLocalRoots），或使用两阶段模式：用户拖入视频后由 Agent 自动填完创作者后台表单。`
+    },
+    cindy: {
+      appliesTo: ['cindy'],
+      restriction: 'Cindy cindy_browser 将上传路径限制在其私有 media/inbound 目录，OB 严禁向宿主私有目录写入以绕过限制。',
+      resolution: '在浏览器草稿箱模式下采用两阶段自动填表：打开并聚焦创作者上传页后请用户拖入视频（1 步），进入表单页后 Agent 立即按 browserHandoff.formGuide 自动填完标题、正文话题与 AI 声明并停在发布前；B站/快手/YouTube/TikTok 等也可直接走 mcp_relay。'
+    },
+    cdpMcp: {
+      appliesTo: ['chrome-devtools-mcp', 'puppeteer-mcp'],
+      restriction: '无额外目录白名单限制（受操作系统文件权限约束）。',
+      resolution: `可直接传入 ${root} 下发行包的绝对路径完成全自动上传与填表。`
+    }
+  };
+  if (!platform) return all;
+  if (platform === 'openclaw') return { openclaw: all.openclaw };
+  if (platform === 'cindy') return { cindy: all.cindy };
+  return { playwrightMcp: all.playwrightMcp, cdpMcp: all.cdpMcp };
+}
+
 export async function runHostDoctor({ workspace, homeDir = os.homedir(), repoRoot = REPO_ROOT } = {}) {
   let sqliteAvailable = false;
   try { await import('node:sqlite'); sqliteAvailable = true; }
@@ -251,6 +281,9 @@ export async function runHostDoctor({ workspace, homeDir = os.homedir(), repoRoo
     client: h.client?.title ?? null
   }));
 
+  const projectsRoot = workspace.projectsRoot();
+  const companionExtensionDir = path.join(repoRoot, 'extensions/publish-companion');
+  const hasCompanionExtension = fs.existsSync(path.join(companionExtensionDir, 'manifest.json'));
   return {
     ok: nodeOk && (pluginCheck?.ok ?? true),
     runtime: {
@@ -262,9 +295,15 @@ export async function runHostDoctor({ workspace, homeDir = os.homedir(), repoRoo
     },
     workspace: {
       home: workspace.home,
-      projectsRoot: workspace.projectsRoot(),
+      projectsRoot,
       serviceRunning: Boolean(service),
       serviceUrl: service?.url ?? null
+    },
+    browserUpload: {
+      projectsRoot,
+      companionExtensionDir: hasCompanionExtension ? companionExtensionDir : null,
+      workspaceStageMode: 'publish.mode="stage_upload" / "unstage_upload"',
+      guidance: browserUploadGuidance({ projectsRoot })
     },
     mediaTools: {
       ffmpeg: media.ffmpeg ?? null,
@@ -304,6 +343,9 @@ export function formatDoctorReport(report) {
     for (const e of report.cindyPlugin.errors) lines.push(`  ✗ ${e}`);
   }
   lines.push(`- 已登记有效宿主 (${report.hosts.active.length}): ${report.hosts.active.map(h => `${h.name}[${h.level}]`).join('、') || '无'}`);
+  if (report.browserUpload) {
+    lines.push(`- 浏览器上传适配: 推荐加载本地 OB 发布助手扩展（${report.browserUpload.companionExtensionDir || 'extensions/publish-companion'}）在日常登录态一键注入视频与表单；未装扩展时，Playwright MCP 支持 publish.mode="stage_upload" 暂存到当前工作区上传后清理，或加入 ${report.browserUpload.projectsRoot}`);
+  }
   if (report.hosts.detectedConfigs.length) {
     lines.push('- 已检测到的宿主配置文件:');
     for (const c of report.hosts.detectedConfigs) {

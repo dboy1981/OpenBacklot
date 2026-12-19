@@ -269,7 +269,7 @@ export function compactMcpBody(toolName, args = {}, body) {
     return {projectId,mode,revision,qcBatch,job,guidance};
   }
   if(body.mode==='edit' && body.plan && toolName==='compose_episode' && args.includeDetails!==true &&
-     ['rough','repair','patch','undo','redo','pauses','cutLines','transcribe','variants','adopt','highlight','assemble','polish','intent','story','recut'].includes(args.cutPlan?.op)){
+     ['rough','repair','patch','undo','redo','pauses','cutLines','editLine','transcribe','variants','adopt','highlight','assemble','polish','intent','story','recut'].includes(args.cutPlan?.op)){
     const {projectId,mode,revision,duration,canUndo,canRedo,guidance}=body;
     return {projectId,mode,revision,duration,canUndo,canRedo,clipCount:body.plan.clips.length,
       ...(body.plan.subtitle && {subtitleMode:body.plan.subtitleMode??'fixed'}),

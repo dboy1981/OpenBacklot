@@ -42,7 +42,7 @@ function makeSineWav(file, { freq = 440, sampleRate = 22050, duration = 0.25 } =
   fs.writeFileSync(file, Buffer.concat([hdr, data]));
 }
 
-test('六种转场/情绪 Stinger 均为 48kHz 立体声 PCM、首尾静音、可复现，支持 CC0 采样包替换并拒绝符号链接', async t => {
+test('转场与场景 Stinger 均为 48kHz 立体声 PCM、首尾静音、可复现，支持 CC0 采样包替换并拒绝符号链接', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-sbank-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 

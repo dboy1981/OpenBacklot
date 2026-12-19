@@ -47,8 +47,9 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
   const sample = allowSample && board.find(s => s.id === plan.spec.sampleShot);
   const sampleTake = sample && cutSlot(project, episode, sample, 'video', plan).selected;
   const awaitingSample = Boolean(sample && (!sampleTake || sampleTake.id !== plan.spec.sampleConfirmed));
-  if (awaitingSample && sampleTake) view.blockers.push({ reason: 'sample_review', message: '请看片确认第 ' + sample.seq + ' 镜，再继续整集制作',
-    seq: sample.seq, mediaId: sampleTake.id });
+  if (awaitingSample && sampleTake) view.blockers.push({ reason: 'sample_review',
+    message: '请看片确认第 ' + sample.seq + ' 镜' + (plan.spec.sampleReason ? '（智能试拍：' + plan.spec.sampleReason + '）' : '') + '，再继续整集制作',
+    seq: sample.seq, mediaId: sampleTake.id, ...(plan.spec.sampleReason && { sampleReason: plan.spec.sampleReason }) });
   const refOutcome = (step, e, keepFullPrep) => {
     const prep = e.details?.preparation;
     if (prep?.owner === 'agent') {

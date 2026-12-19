@@ -49,6 +49,16 @@ export function selectLines(lines,ids,duration){
   return {changes:ranges.reverse(),removed,count:selected.size};
 }
 
+export function replaceLineText(lines,line,text){
+  need(Array.isArray(lines)&&lines.length>0,'当前时间线没有可编辑的文稿');
+  need(Number.isInteger(line)&&line>=1&&line<=lines.length,'请按当前文稿的有效句子编号选择要编辑的句子');
+  need(typeof text==='string'&&!/\0/.test(text),'请填写 1–500 字的文稿文字');
+  const clean=text.replace(/\s*\r?\n\s*/g,' ').trim();
+  need(clean.length>=1&&clean.length<=500,'每句文稿须为 1–500 字');
+  const cues=lines.map((c,i)=>({start:c.start,end:c.end,text:i+1===line?clean:c.text}));
+  return {cues,text:clean};
+}
+
 // Decode each audible source once. Repeated cuts reuse the same measured times.
 // Ignore partial phrases at trim points rather than inventing words on a cut.
 export async function recognizeTimeline(p,s,file,job,language){

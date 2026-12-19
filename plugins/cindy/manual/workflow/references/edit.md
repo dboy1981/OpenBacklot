@@ -1,14 +1,15 @@
 # 纯剪辑项目
 
-用户已经提供视频、照片、音乐或 SRT，要直接剪辑时用此模式。无需剧本、分镜、开拍、模型或审核。仅使用用户选定素材，不生成缺失镜头。
+剪已有素材或制作本机代码动效、宣传片时用此模式。无需剧本和分镜。按请求使用素材、制作动效、合成配乐与旁白，不自动外发或生成缺失实拍镜头。
 
 ## 最短操作路径
 
 1. `manage_project(action="create",mode="edit",title="项目名称")` 创建。续作先用 `get_plan(projectId,includeSteps=false)` 查修订、片长和当前任务。已有本版回执可直接用。
 2. 下列操作都用 `compose_episode(projectId,episode=1,action="edit",revision=当前版本,cutPlan={...})`。episode 固定填 1，无需创建分集。读回用 `{op:"read"}`。每次写入后沿用返回的新 revision。冲突时取新状态，不覆盖别人刚保存的内容。
-3. 导入用 `{op:"import",sources:["本机绝对路径", ...]}`。聊天收到受管素材先由 Cindy resolve_local_path 取得本机路径。必要时把获准的文件复制到作品目录。支持 MP4、MOV、WebM、PNG、JPEG、WebP、WAV、MP3、M4A、UTF-8 SRT（最多 120 条）。文件按内容去重，视频、图片自动顺排，默认第一份音乐和字幕启用。可选图片停留时间，默认三秒。听不到的声音不要猜。
-4. 未指定剪法用 `{op:"auto",brief:"推荐剪法"}`，按 auto.state 和 guidance 续接。用户已说明意图时可传其原话。只换画面保留原声用 recut 的 change.kind="picture"，见下表。
-5. `{op:"render"}` 的外层 mode 用 preview 试播或 final 导出。按输出 file 在本作品中核对成片。复用同版结果，未完成时查原任务。基本剪辑、取帧、搜相似、测原声均在本机完成。
+3. 导入用 `{op:"import",sources:["本机绝对路径", ...]}`。聊天受管素材先用 resolve_local_path 取本机路径。支持常见音视频、图片及 UTF-8 SRT（≤120 条）。按内容去重，默认音画顺排，首份音乐/字幕自动启用；备选素材或旁白 SRT 用 libraryOnly:true 仅入库；图片默认 3 秒；听不到的声音不猜。
+4. 未指定剪法用 `{op:"auto",brief:"推荐剪法"}`，按 auto.state 和 guidance 续接。只换画面保留原声用 recut 的 change.kind="picture"。
+5. **导出前按需精修（勿留给用户手工逐段配）**：先读 `{op:"effects_catalog"}` 查转场/运镜/变速/特效/调色，再一次 `{op:"patch",changes:[...]}` 批量配 `transitionIn`、`cameraMotion`/`keyframes`、`speedCurve`、`vfx`、`fit`、`fadeIn`/`fadeOut`、`picture` 与 `settings.grade`。有音乐可用 `{op:"beats"}`/`{op:"beat_sync"}` 卡点，混剪/买量可用 `{op:"direct"}`。详参 `edit-timeline.md`。
+6. `{op:"render"}` 的外层 mode 用 preview 试播或 final 导出。按输出 file 在本作品中核对成片。复用同版结果，未完成时查原任务。基本剪辑、取帧、搜相似、测原声均在本机完成。
 
 ## 只取需要的数据
 
@@ -22,9 +23,10 @@
 
 | 要做的事 | workflow/references/ 下的文件 |
 | --- | --- |
+| 宣传片、整片动效与封面、纯剪配乐、定时旁白、独立人声和交付 | `edit-promo.md` |
 | 找相似画面、看代表帧、双机位对齐、保留原声换画、按标注组接 | `edit-picture.md` |
 | 缩短停顿、按句剪口播、转写、文稿多版试剪 | `edit-speech.md` |
-| 裁切重排、字幕、音乐、画幅、导出 | `edit-timeline.md` |
+| 裁切重排、转场/运镜/曲线变速/视觉特效/调色、多层合成、节拍卡点、AI 导演、字幕与导出 | `edit-timeline.md` |
 | 推荐剪法、一句话操作、精剪、调整节奏 | `edit-auto.md` |
 | 多版开场、叙事粗剪、声画一起返剪 | `edit-story.md` |
 | 质检、对照、溯源、联看、修复、参考片、荧光字幕、代码动效与节奏蓝图 | `edit-quality.md` |
