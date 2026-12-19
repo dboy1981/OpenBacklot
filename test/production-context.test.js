@@ -21,7 +21,7 @@ test('纯剪辑短入口可以直接查任务和素材，每个专题独立可�
 
 test('按需读取试拍等专题，默认流程不加载口播、剪辑等完整操作', () => {
   const references = [...workflow.matchAll(/path:"(workflow\/references\/[a-z-]+\.md)"/g)].map(match => match[1]);
-  const topics = ['avatar', 'director', 'finishing', 'motion-comic', 'music-video', 'oral', 'score', 'trial'];
+  const topics = ['avatar', 'director', 'finishing', 'motion-comic', 'music-video', 'oral', 'publish', 'score', 'trial'];
   assert.deepEqual([...new Set(references)].sort(), topics.map(name => 'workflow/references/' + name + '.md'));
   for (const path of references) {
     const topic = read('manual/' + path);

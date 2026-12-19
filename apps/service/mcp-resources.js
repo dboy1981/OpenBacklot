@@ -58,7 +58,7 @@ export function listMcpResourceTemplates() {
     {
       uriTemplate: 'openbacklot://skills/{slug}',
       name: 'OpenBacklot Production Skills',
-      description: 'Read built-in OpenBacklot production SOPs (short-drama, motion-comic, adaptation, preflight-audit, commercial-ad, setup).',
+      description: 'Read built-in OpenBacklot production SOPs (short-drama, motion-comic, adaptation, preflight-audit, commercial-ad, publish, setup).',
       mimeType: 'text/markdown'
     },
     {

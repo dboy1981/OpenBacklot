@@ -72,6 +72,9 @@ const staticFiles = {
   '/mention-picker.js': ['mention-picker.js', 'text/javascript; charset=utf-8'],
   '/guide-mode.js': ['guide-mode.js', 'text/javascript; charset=utf-8'],
   '/delivery-view.js': ['delivery-view.js', 'text/javascript; charset=utf-8'],
+  '/publish-panel.js': ['publish-panel.js', 'text/javascript; charset=utf-8'],
+  '/publish-bridge': ['publish-bridge.html', 'text/html; charset=utf-8'],
+  '/publish-bridge.js': ['publish-bridge.js', 'text/javascript; charset=utf-8'],
   '/score-panel.js': ['score-panel.js', 'text/javascript; charset=utf-8'],
   '/director-view.js': ['director-view.js', 'text/javascript; charset=utf-8'],
   '/import-wizard.js': ['import-wizard.js', 'text/javascript; charset=utf-8'],
@@ -96,6 +99,10 @@ const statusOf = { PLAN_NOT_RUNNING: 409, PLAN_CURSOR: 409, PLAN_QUOTA: 409, COM
   RESULT_UNKNOWN: 409, AUTONOMY_EXHAUSTED: 409, PREFLIGHT_FAILED: 409, ROUTE_MISSING: 409, ROUTE_UNVERIFIED: 409, ROUTE_UNAVAILABLE: 409, PRIVACY_BLOCKED: 409, ROUTE_OTHER_HOST: 409,
   UNAVAILABLE: 503, FETCH_FAILED: 502 };
 const TICKET_TTL = 5 * 60_000;
+const PUBLISH_BRIDGE_TTL = 15 * 60_000;
+const PUBLISH_BRIDGE_MAX = 64;
+const PUBLISH_BRIDGE_STATES = new Set(['pending', 'claimed', 'uploading', 'filled', 'ready_for_review', 'published', 'error']);
+const PUBLISH_COMPANION_DIR = fileURLToPath(new URL('../../extensions/publish-companion', import.meta.url));
 const SESSION_TTL = 30 * 24 * 3600_000;
 
 class HttpError extends Error {
@@ -141,14 +148,14 @@ function cookies(req) {
 }
 
 // Serve one registered media file; supports a single Range so <video> can seek.
-function sendFile(req, res, { path: file, mime, size }) {
-  const headers = { 'content-type': mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff' };
+function sendFile(req, res, { path: file, mime, size }, extraHeaders = {}) {
+  const headers = { 'content-type': mime, 'accept-ranges': 'bytes', 'cache-control': 'private, max-age=31536000, immutable', 'x-content-type-options': 'nosniff', ...extraHeaders };
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
   if (range && (range[1] || range[2])) {
     let start = range[1] ? Number(range[1]) : size - Number(range[2]);
     let end = range[1] && range[2] ? Number(range[2]) : size - 1;
     if (start < 0) start = 0;
-    if (start >= size || end < start) { res.writeHead(416, { 'content-range': `bytes */${size}` }); return res.end(); }
+    if (start >= size || end < start) { res.writeHead(416, { ...extraHeaders, 'content-range': `bytes */${size}` }); return res.end(); }
     end = Math.min(end, size - 1);
     res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${size}`, 'content-length': end - start + 1 });
     return fs.createReadStream(file, { start, end }).pipe(res);
@@ -226,8 +233,97 @@ export async function startService({
   const workspace = openWorkspace(home);
   const useCases = createUseCases(workspace, { presenceMs, now, staleReserveMs, mediaHooks });
   const tickets = new Map();   // ticket -> { expires, next }
+  const publishBridgeTickets = new Map(); // ticket -> scoped single-pack handoff entry
   const streams = new Set();
   let origin = null;
+
+  function resolveExtensionDir() {
+    return fs.existsSync(path.join(PUBLISH_COMPANION_DIR, 'manifest.json')) ? PUBLISH_COMPANION_DIR : null;
+  }
+
+  function prunePublishBridgeTickets() {
+    const t = Date.now();
+    for (const [k, entry] of publishBridgeTickets) {
+      if (entry.expires <= t) publishBridgeTickets.delete(k);
+    }
+    while (publishBridgeTickets.size >= PUBLISH_BRIDGE_MAX) {
+      const oldest = publishBridgeTickets.keys().next().value;
+      if (!oldest) break;
+      publishBridgeTickets.delete(oldest);
+    }
+  }
+
+  function mintPublishBridgeTicket({ projectId, packId, recordId = null } = {}) {
+    const desc = useCases.publishBridgeDescriptor({ projectId, packId, recordId });
+    prunePublishBridgeTickets();
+    const t = Date.now();
+    const ticket = 'obpb_' + randomBytes(24).toString('base64url');
+    const entry = {
+      ticket,
+      ...desc,
+      status: 'pending',
+      statusNote: null,
+      filledFields: [],
+      missingFields: [],
+      createdAt: t,
+      updatedAt: t,
+      expires: t + PUBLISH_BRIDGE_TTL
+    };
+    publishBridgeTickets.set(ticket, entry);
+    const extDir = resolveExtensionDir();
+    return {
+      ticket,
+      bridgeUrl: `${origin}/publish-bridge?ticket=${ticket}`,
+      serviceUrl: origin,
+      packId: desc.packId,
+      recordId: desc.recordId,
+      platform: desc.platform,
+      platformName: desc.platformName,
+      creatorUrl: desc.creatorUrl,
+      expiresInSeconds: PUBLISH_BRIDGE_TTL / 1000,
+      ...(extDir ? { extensionDir: extDir } : {}),
+      note: '在已安装 OB 浏览器发布助手扩展的 Chrome / Edge 中打开 bridgeUrl，即可在用户日常登录态下自动注入视频、封面与表单（绝不自动点击最终发布）。'
+    };
+  }
+
+  function checkPublishBridgeOrigin(req, { requireExtensionHeader = false } = {}) {
+    const reqOrigin = String(req.headers.origin || '').trim();
+    const actualPort = new URL(origin).port;
+    const localOrigins = new Set([origin, `http://127.0.0.1:${actualPort}`, `http://localhost:${actualPort}`]);
+    const isExtOrigin = /^(chrome-extension|moz-extension|extension):\/\/[a-zA-Z0-9._-]+$/i.test(reqOrigin);
+    if (reqOrigin) {
+      if (!isExtOrigin && !localOrigins.has(reqOrigin)) {
+        throw new HttpError('FORBIDDEN', '仅允许本机工作台或已安装的 OB 浏览器发布助手扩展访问桥接接口');
+      }
+    } else if (req.headers['sec-fetch-site'] === 'cross-site') {
+      throw new HttpError('FORBIDDEN', '拒绝跨站访问发布助手桥接接口');
+    }
+    if (requireExtensionHeader && req.headers['x-openbacklot-extension'] !== '1') {
+      throw new HttpError('FORBIDDEN', '缺少扩展标识请求头');
+    }
+    if (isExtOrigin) {
+      return {
+        'access-control-allow-origin': reqOrigin,
+        'access-control-allow-methods': 'GET, POST, OPTIONS',
+        'access-control-allow-headers': 'content-type, range, x-openbacklot-extension',
+        'access-control-expose-headers': 'content-length, content-range, accept-ranges',
+        vary: 'Origin'
+      };
+    }
+    return {};
+  }
+
+  function getPublishBridgeEntry(rawTicket) {
+    prunePublishBridgeTickets();
+    const ticket = String(rawTicket || '').trim();
+    if (!/^obpb_[A-Za-z0-9_-]{16,80}$/.test(ticket)) throw new HttpError('NOT_FOUND', '发布桥接票据无效或已过期');
+    const entry = publishBridgeTickets.get(ticket);
+    if (!entry || entry.expires <= Date.now()) {
+      publishBridgeTickets.delete(ticket);
+      throw new HttpError('NOT_FOUND', '发布桥接票据无效或已过期，请从 OB 重新生成');
+    }
+    return entry;
+  }
   // Cookies are shared by every port on 127.0.0.1; name the session after this service's port so two services never log each other out.
   const cookieName = () => 'ob_session_' + new URL(origin).port;
 
@@ -374,9 +470,137 @@ export async function startService({
       const who = caller(req);
       if (who.kind !== 'host') throw new HttpError('FORBIDDEN', 'MCP 仅接受宿主凭据');
       const message = await readJson(req);
-      const reply = await handleMcp(message, { useCases, caller: who, workbenchLink: mintTicket });
+      const reply = await handleMcp(message, { useCases, caller: who, workbenchLink: mintTicket, publishBridge: mintPublishBridgeTicket });
       if (!reply) { res.writeHead(202); return res.end(); }
       return send(res, 200, reply);
+    }
+
+    // Scoped single-pack publish companion bridge (no full session/cookie access; loopback + extension origin only).
+    if (pathname.startsWith('/api/publish-bridge/')) {
+      const bParts = pathname.slice('/api/publish-bridge/'.length).split('/').map(decodeURIComponent);
+      if (req.method === 'OPTIONS') {
+        const corsHeaders = checkPublishBridgeOrigin(req);
+        res.writeHead(204, corsHeaders);
+        return res.end();
+      }
+      if (req.method === 'GET' && bParts.length === 1 && bParts[0] === 'pending') {
+        const corsHeaders = checkPublishBridgeOrigin(req, { requireExtensionHeader: true });
+        prunePublishBridgeTickets();
+        const jobs = [...publishBridgeTickets.values()].map(e => ({
+          ticket: e.ticket,
+          projectId: e.projectId,
+          projectTitle: e.projectTitle,
+          packId: e.packId,
+          recordId: e.recordId,
+          platform: e.platform,
+          platformName: e.platformName,
+          platformEnName: e.platformEnName,
+          creatorUrl: e.creatorUrl,
+          title: e.title,
+          videoFilename: e.videoFilename,
+          videoSize: e.videoSize,
+          hasCover: e.hasCover,
+          coverFilename: e.coverFilename,
+          status: e.status,
+          statusNote: e.statusNote,
+          filledFields: e.filledFields,
+          missingFields: e.missingFields,
+          createdAt: e.createdAt,
+          updatedAt: e.updatedAt,
+          expiresAt: e.expires
+        })).sort((a, b) => b.createdAt - a.createdAt);
+        return send(res, 200, {
+          ok: true,
+          version: APP_VERSION,
+          serviceUrl: origin,
+          extensionDir: resolveExtensionDir(),
+          jobs
+        }, corsHeaders);
+      }
+      const corsHeaders = checkPublishBridgeOrigin(req);
+      if (bParts.length === 2 && bParts[1] === 'meta' && req.method === 'GET') {
+        const entry = getPublishBridgeEntry(bParts[0]);
+        return send(res, 200, {
+          ok: true,
+          ticket: entry.ticket,
+          projectId: entry.projectId,
+          projectTitle: entry.projectTitle,
+          packId: entry.packId,
+          recordId: entry.recordId,
+          episode: entry.episode,
+          platform: entry.platform,
+          platformName: entry.platformName,
+          platformEnName: entry.platformEnName,
+          creatorUrl: entry.creatorUrl,
+          title: entry.title,
+          body: entry.body,
+          packedBody: entry.packedBody,
+          tags: entry.tags,
+          aiDisclosure: entry.aiDisclosure,
+          videoFilename: entry.videoFilename,
+          videoSize: entry.videoSize,
+          hasCover: entry.hasCover,
+          coverFilename: entry.coverFilename,
+          coverSize: entry.coverSize,
+          hasSubtitle: entry.hasSubtitle,
+          subtitleFilename: entry.subtitleFilename,
+          formGuide: entry.formGuide,
+          status: entry.status,
+          statusNote: entry.statusNote,
+          filledFields: entry.filledFields,
+          missingFields: entry.missingFields,
+          expiresAt: entry.expires,
+          extensionDir: resolveExtensionDir()
+        }, corsHeaders);
+      }
+      if (bParts.length === 3 && bParts[1] === 'file' && req.method === 'GET') {
+        const entry = getPublishBridgeEntry(bParts[0]);
+        const kind = bParts[2];
+        if (!['video', 'cover', 'subtitle'].includes(kind)) {
+          throw new HttpError('INVALID', '桥接文件类型仅支持 video / cover / subtitle');
+        }
+        const file = useCases.publishPackFile({ projectId: entry.projectId, packId: entry.packId, kind });
+        return sendFile(req, res, file, { ...corsHeaders, 'cache-control': 'no-store' });
+      }
+      if (bParts.length === 2 && bParts[1] === 'status' && req.method === 'POST') {
+        const entry = getPublishBridgeEntry(bParts[0]);
+        const patch = await readJson(req, 256 * 1024);
+        if (patch.status != null) {
+          if (!PUBLISH_BRIDGE_STATES.has(String(patch.status))) {
+            throw new HttpError('INVALID', '无效的桥接状态：' + patch.status);
+          }
+          entry.status = String(patch.status);
+        }
+        if (patch.statusNote !== undefined) entry.statusNote = patch.statusNote ? String(patch.statusNote).slice(0, 500) : null;
+        if (Array.isArray(patch.filledFields)) entry.filledFields = patch.filledFields.slice(0, 20).map(s => String(s).slice(0, 60));
+        if (Array.isArray(patch.missingFields)) entry.missingFields = patch.missingFields.slice(0, 20).map(s => String(s).slice(0, 60));
+        entry.updatedAt = Date.now();
+        let recorded = null;
+        if (patch.action === 'record_published' && patch.workUrl && entry.recordId) {
+          recorded = useCases.recordPublish({
+            projectId: entry.projectId,
+            recordId: entry.recordId,
+            state: 'published',
+            workUrl: String(patch.workUrl).trim()
+          }, { kind: 'user', actor: 'user:publish-companion' });
+          entry.status = 'published';
+        }
+        return send(res, 200, {
+          ok: true,
+          status: entry.status,
+          statusNote: entry.statusNote,
+          filledFields: entry.filledFields,
+          missingFields: entry.missingFields,
+          updatedAt: entry.updatedAt,
+          ...(recorded ? { record: recorded.record } : {})
+        }, corsHeaders);
+      }
+      if (bParts.length === 2 && bParts[1] === 'revoke' && req.method === 'POST') {
+        const entry = getPublishBridgeEntry(bParts[0]);
+        publishBridgeTickets.delete(entry.ticket);
+        return send(res, 200, { ok: true, revoked: true }, corsHeaders);
+      }
+      throw new HttpError('NOT_FOUND', '没有这个桥接接口');
     }
 
     if (!pathname.startsWith('/api/')) throw new HttpError('NOT_FOUND', '没有这个地址');
@@ -485,6 +709,9 @@ export async function startService({
     if (pathname === '/api/kickoff/preflight' && req.method === 'GET') return send(res, 200, useCases.kickoffPreflight());
     if (pathname === '/api/templates' && req.method === 'GET') return send(res, 200, useCases.listTemplates());
     if (pathname === '/api/presets' && req.method === 'GET') return send(res, 200, useCases.listCreativePresets({ category: url.searchParams.get('category') || null }));
+    if (pathname === '/api/publish/platforms' && req.method === 'GET') {
+      return send(res, 200, useCases.listPublishPlatforms({ region: url.searchParams.get('region') || null }));
+    }
     if (pathname === '/api/adaptations' && req.method === 'GET') return send(res, 200, useCases.adaptListSources());
     if (pathname === '/api/adaptations/analyze' && req.method === 'POST') return send(res, 200, await useCases.adaptAnalyze(await readJson(req), who));
     if (pathname === '/api/projects/import-bundle' && req.method === 'POST') {
@@ -564,6 +791,9 @@ export async function startService({
     }
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'notes' && parts[4] === 'overlay' && parts.length === 5) {
       return sendFile(req, res, useCases.noteOverlayFile({ projectId: parts[1], noteId: parts[3] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'publish' && parts[3] === 'packs' && parts.length === 6) {
+      return sendFile(req, res, useCases.publishPackFile({ projectId: parts[1], packId: parts[4], kind: parts[5] }));
     }
     if (req.method === 'GET' && parts[0] === 'templates' && parts[2] === 'media' && parts.length === 4) {
       return sendFile(req, res, useCases.templateMediaFile({ templateId: parts[1], fileKey: parts[3] }));
@@ -764,6 +994,44 @@ export async function startService({
         if (req.method === 'GET') return call('getCutPlan', { projectId, episode: parts[3], timeline: url.searchParams.get('timeline') === '1', alignSeq: url.searchParams.get('alignSeq') });
         if (req.method === 'POST') return call(body.auto ? 'planCut' : 'saveCutPlan', { ...body, projectId, episode: parts[3] });
       }
+      if (parts[2] === 'publish') {
+        if (parts.length === 3 && req.method === 'GET') {
+          return call('getPublishStatus', { projectId, episode: url.searchParams.get('episode') ?? 1 });
+        }
+        if (parts.length === 4 && parts[3] === 'matrix' && req.method === 'GET') {
+          return call('getPublishMatrix', { projectId });
+        }
+        if (parts.length === 4 && parts[3] === 'packs' && req.method === 'POST') {
+          return call('preparePublishPack', { ...body, projectId });
+        }
+        if (parts.length === 5 && parts[3] === 'packs' && req.method === 'DELETE') {
+          return call('deletePublishPack', { projectId, packId: parts[4] });
+        }
+        if (parts.length === 6 && parts[3] === 'packs' && parts[5] === 'cover' && req.method === 'POST') {
+          return call('regeneratePublishCover', { ...body, projectId, packId: parts[4] });
+        }
+        if (parts.length === 6 && parts[3] === 'packs' && parts[5] === 'stage' && req.method === 'POST') {
+          return call('stagePublishPack', { ...body, projectId, packId: parts[4] });
+        }
+        if (parts.length === 6 && parts[3] === 'packs' && parts[5] === 'unstage' && req.method === 'POST') {
+          return call('unstagePublishPack', { ...body, projectId, packId: parts[4] });
+        }
+        if (parts.length === 6 && parts[3] === 'packs' && parts[5] === 'extension-handoff' && req.method === 'POST') {
+          return send(res, 200, mintPublishBridgeTicket({ projectId, packId: parts[4], recordId: body.recordId ?? null }));
+        }
+        if (parts.length === 6 && parts[3] === 'packs' && parts[5] === 'reveal' && req.method === 'POST') {
+          if (who.kind !== 'user') throw new HttpError('FORBIDDEN', '仅工作台可打开文件夹');
+          const dir = useCases.publishPackDirPath({ projectId, packId: parts[4] });
+          reveal(dir, false);
+          return send(res, 200, { ok: true, path: dir });
+        }
+        if (parts.length === 4 && parts[3] === 'reserve' && req.method === 'POST') {
+          return call('reservePublish', { ...body, projectId });
+        }
+        if (parts.length === 5 && parts[3] === 'records' && req.method === 'POST') {
+          return call('recordPublish', { ...body, projectId, recordId: parts[4] });
+        }
+      }
       if (parts.length === 5 && parts[2] === 'renders' && parts[4] === 'cancel' && req.method === 'POST') return call('cancelRender', { projectId, renderId: parts[3] });
       if (parts[2] === 'media') {
         if (parts.length === 5 && parts[3] === 'episodes' && req.method === 'GET') return call('getEpisodeMedia', { projectId, episode: parts[4] });
@@ -878,6 +1146,7 @@ export async function startService({
     adminKey,
     workspace,
     mintTicket,
+    mintPublishBridgeTicket,
     async close() {
       for (const { res, timer } of streams) { clearInterval(timer); res.end(); }
       streams.clear();

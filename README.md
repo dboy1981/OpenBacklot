@@ -3,13 +3,15 @@
   OpenBacklot
 </h1>
 
-<p align="center"><strong>Make short films with an AI agent. Direct in chat and edit on your own machine.</strong></p>
+<p align="center"><strong>From one-line idea to multi-platform release — local AI film, short drama &amp; video studio.</strong></p>
 
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="https://github.com/dboy1981/OpenBacklot/releases/latest">Download</a> ·
+  <a href="#end-to-end-workflow">End-to-end flow</a> ·
   <a href="#get-started">Quick start</a> ·
   <a href="#console-tour">Screenshots</a> ·
+  <a href="#multi-platform-publishing-and-feedback-loop">Publish &amp; analytics</a> ·
   <a href="#connect-an-agent">Connect an agent</a> ·
   <a href="#run-from-source">Run from source</a>
 </p>
@@ -22,148 +24,165 @@
   <a href="#connect-an-agent"><img src=".github/readme/mcp.svg" alt="MCP · stdio"></a>
 </p>
 
-OpenBacklot is a local workspace for scripts, storyboards, footage and edit history. Start with a story idea or bring your own clips. You choose which takes make the final cut.
+OpenBacklot (OB) is a local, open-source production and editing workspace that runs on your own machine. Take a project all the way from **a one-line story idea, script, and storyboard through asset review, filming, Video Studio editing, styled multi-platform release packs, publishing, and post-release analytics** in one local folder. Already have footage or a finished cut? Import clips straight into Video Studio to edit, package, and publish without a script.
+
+## End-to-end workflow
+
+**Your agent makes creative judgments. OB handles the repetitive assembly and state tracking. You keep final sign-off.** Multiple MCP clients connected to the same local workspace share versions, pending orders, and review history so any chat can pick up where you left off.
+
+```mermaid
+flowchart LR
+  A["1. Develop<br/>Script · Look · Board"] --> B["2. Film & Review<br/>Cast · Takes · Blind QC"]
+  B --> C["3. Video Studio<br/>Cut · Captions · Score · Motion"]
+  C --> D["4. Pack & Publish<br/>Poster Covers · 10 Platforms"]
+  D --> E["5. Review Metrics<br/>Save Lessons · Next Episode"]
+  E -. "Auto-applied next ep" .-> A
+```
+
+| Stage | What you do | What your agent does | What OB handles locally |
+| --- | --- | --- | --- |
+| **1. Develop** | Share a one-line premise, import a script, or feed a reference clip for 1-to-N adaptation | Writes the outline, direction, script, and storyboard; sets reveal timing and pacing | Versions every draft and diff; checks runtime, dialogue pacing, and shot numbers; supports animatics and zero-GPU 3D blockout |
+| **2. Film & Review** | Pick your level of control (Full Auto / Co-Director / Pro Control) and approve key steps | Locks character look, plans shots, inspects takes, and decides what to keep, recut, or reshoot | Organizes reference stills and previous tail frames, tracks orders and budgets, runs blind QC, and logs continuity evidence |
+| **3. Video Studio** | Fine-tune cuts, trim speech pauses, preview motion cards and music, approve the final cut | Splices strong moments across takes, designs motion overlays, and syncs beats | Export-aligned 5-layer timeline, smart obstacle-avoiding captions, local voice/music mix, and exports to MP4/SRT, FCPXML, OTIO, or Jianying draft |
+| **4. Pack & Publish** | Generate platform release packs, re-roll covers or redo packs, and confirm before posting | Writes platform-fit titles, captions, and tags; runs browser drafts or external MCP publishing | Builds self-contained packs (optional FFmpeg aspect adaptation without altering the master + offline Chrome poster covers + spec preflight) with anti-duplicate ledgers |
+| **5. Feedback Loop** | Record views, completion rate, drop-off seconds, and viewer comments | Reads past lessons and shot pass rates before writing or casting the next episode | Tracks a cross-episode publish matrix and promotes post-release takeaways directly into project creative preferences |
+
+> **You do not have to start from a drama script.** Bring talking-head clips, product footage, a song, or an already-rendered video—start right at **Stage 3 (Video Studio)** or jump straight to **Stage 4 (Pack & Publish)**.
 
 ## Get started
 
-Choose a client on the computer where you keep your footage. Clients connected to the same local workspace share projects, versions, and review decisions.
+Choose a client on the computer where you keep your footage:
 
 | Client | How to get started |
 | --- | --- |
-| [Cindy Desktop](plugins/cindy/GUIDE.md) | Import the [`.cindy` file](https://github.com/dboy1981/OpenBacklot/releases/latest) under **Plugins** and enable OpenBacklot. Cindy supports review cards and background jobs. |
-| [DeepSeek Harness](plugins/deepseek/README.md) | Extract the [plugin ZIP](https://github.com/dboy1981/OpenBacklot/releases/latest) to a permanent folder. Under **Plugins → Add plugin → Install third-party plugin**, select the `dsh-plugin-openbacklot` folder containing `package.json`. Enable it and open a standard chat. |
-| Other MCP clients (Claude Code, Codex, Cursor, …) | Install the setup skill with `npx skills add dboy1981/OpenBacklot --skill openbacklot` and ask your agent to set up OpenBacklot, or [connect manually over stdio](#connect-an-agent). |
+| [Cindy Desktop](plugins/cindy/GUIDE.md) | Import the [`.cindy` file](https://github.com/dboy1981/OpenBacklot/releases/latest) under **Plugins** and enable OpenBacklot. Bundled with Node.js and background task dispatch. |
+| [DeepSeek Harness](plugins/deepseek/README.md) | Extract the [plugin ZIP](https://github.com/dboy1981/OpenBacklot/releases/latest) to a permanent folder. Under **Plugins → Add plugin → Install third-party plugin**, pick the `dsh-plugin-openbacklot` folder containing `package.json` and enable it. |
+| Other MCP clients (Claude Code, Codex, Cursor, Antigravity, …) | Install the setup skill via `npx skills add dboy1981/OpenBacklot --skill openbacklot` and ask your agent to install and connect OB, or [connect manually over stdio](#connect-an-agent). |
 
-Try this in chat. Your agent can write the script and storyboard before you set up any image or video models.
+Open chat and send this prompt to start your first project. **Writing the script and storyboard only uses your current agent—you can configure image and video models later when you are ready to shoot.**
 
 > Use OpenBacklot to start a short film called *The Last Tram*. On a rainy night, a conductor finds a ticket dated tomorrow beside the last tram. Write a one-minute suspense story. Stop at the script so I can review it before we generate images or video.
 
-Open the one-time review link on the computer running OpenBacklot, or use the review card in Cindy. Accept the draft or ask for a change, such as “Let us hear the ticket punch first. Wait until the conductor looks up before showing the date.”
+Open the one-time review link on the computer running OpenBacklot to accept the draft or return notes such as “Let us hear the ticket punch first. Wait until the conductor looks up before showing the date.”
 
-<details>
-<summary>View a script review in Cindy</summary>
+[![Episode 1 script of The Last Tram awaiting review in the OpenBacklot workbench with Approve latest, View changes, and Return controls](.github/readme/en/review.webp)](.github/readme/en/review.webp)
 
-![A script review card for The Last Tram, with the draft and review controls in Chinese.](plugins/cindy/assets/readme/review.webp)
-
-</details>
+**Already have a script, character sheets, or filmed clips?** Share them with your agent and state what to keep, or import them in the workbench, map existing clips to shots, and let the agent fill in the remaining shots.
 
 ## Console tour
 
-Follow *The Last Tram* from the project gallery to the edit. The sample project uses different crops of [one concept still](plugins/cindy/assets/readme/last-tram.webp) for its shots. Click any screenshot to enlarge it.
+Follow *The Last Tram* along the end-to-end pipeline. The sample project uses different crops of [one concept still](plugins/cindy/assets/readme/last-tram.webp) for its shots. Click any screenshot to enlarge it.
 
-| Choose a project | Review the storyboard |
+### 1. Pick a project, review the storyboard, and direct at your pace
+
+| Project gallery & templates | Shot-by-shot storyboard |
 | --- | --- |
 | [![Six projects and two starter stories in the gallery](.github/readme/en/gallery.webp)](.github/readme/en/gallery.webp) | [![Six shots from The Last Tram with framing, duration and approval status](.github/readme/en/storyboard.webp)](.github/readme/en/storyboard.webp) |
-| Open a project by its cover or start with the *Last Tram* template. | Compare framing and timing. Which shot should finally reveal the ticket? |
+| Open a project by its cover, start from *The Last Tram*, or jump straight into Video Studio and Publishing. | Compare framing, timing, and first-frame approvals before spending video credits. |
 
-### Try a cut on the timeline
+**Choose how much control you want:**
+- **Full Auto**: Runs within your granted permissions and budget with zero mid-run pauses, finishing with a blind review of the whole film (any fallback takes are flagged clearly on delivery).
+- **Co-Director**: Pauses once to approve character looks and visual style, then films in batch and runs a blind whole-film review before delivery.
+- **Pro Control**: Approve every draft and shot yourself. In every mode, work pauses automatically when new permissions or more budget are required.
 
-> I like the way she picks up the ticket in take one and looks up in take two. Can we cut those moments together? Keep the original sound and show me a preview.
-
-Your agent checks the marked ranges, hand positions and eyelines across the cut. The preview keeps both originals intact. In Video Studio, adjust the cut, listen for the music cue and check the subtitle timing.
-
-[![The Last Tram in Video Studio with seven clips, a music waveform and a subtitle track](.github/readme/en/studio.webp)](.github/readme/en/studio.webp)
-
-| Edit by transcript | Add an opening title |
-| --- | --- |
-| [![The transcript panel with sentence selection, timing and audio playback](.github/readme/en/transcript.webp)](.github/readme/en/transcript.webp) | [![An amber opening title with editable text, duration and insertion point](.github/readme/en/motion.webp)](.github/readme/en/motion.webp) |
-| Listen to each line. Select a sentence to cut the corresponding picture and sound together. | Pick a template, edit the text and play it back. Insert it at the start or between clips. |
-
-## Work on an episode
-
-Choose **Full Auto** to let the agent work within your permissions and budget, or **Co-Director** to approve the characters and visual style before filming starts. Both require a blind review of the whole film before delivery. The delivery card flags any shots selected after reaching the retry limit. Choose **Pro Control** to approve each draft and take yourself. Work pauses when the agent needs new permissions or more budget.
-
-- **Plan the shots.** Turn the approved script into a storyboard. Preview the timing as an animatic and adjust the reveal before generating footage.
-- **Compare takes.** Review frames, mark usable ranges, and try a different cut. Ask the agent to find a moment by what happens in it; a search for “looks back” also finds footage logged as “turns her head” and says which wording matched. A preview can include a take you’re still considering. For the final episode render, each shot needs an approved video that matches the current storyboard.
-- **Resume in a new chat.** Ask “Resume episode one of *The Last Tram*. Check pending jobs and show me what needs my approval.” The production sheet tracks accepted versions, jobs and open decisions.
-- **Deliver the cut.** Find the first episode’s MP4 and SRT files in `04-交付/E001/` inside the project. For further editing, export FCPXML, OpenTimelineIO (OTIO), or a Jianying draft.
+**Resume in any new chat:** Ask *“Resume episode one of The Last Tram. Check pending jobs and show me what needs my approval.”* The production sheet restores accepted versions, in-flight orders, and open decisions without duplicating orders.
 
 <details>
-<summary>See how the production sheet tracks decisions and reshoots</summary>
+<summary>Production sheet, continuity tracking, motion comic preview &amp; craft notes</summary>
 
-- **Track the shoot.** The shot strip shows jobs in progress, takes awaiting approval, problems and video orders per shot. Shots without footage use placeholders. Orders with unknown outcomes stay flagged for verification.
-- **Estimate the remaining work.** Ask how many shots are reusable, pending review or likely to need another generation. These are counts of video orders. Prices depend on your provider.
-- **Check continuity.** For a required action like releasing the ticket, the report identifies the take and time range where the action was seen. It distinguishes shots that show only the result from unreviewed footage. After rendering, it flags missing seconds and suggests where to extend the cut.
-- **Trace a change.** Compare revisions and review notes, including any missing reasons. Past fixes show whether a recut or reshoot worked and whether it took another video order. Model history shows counts for comparable shots; anonymized pass counts also accumulate locally across workspace projects by shot risk to guide model routing on new works once enough samples exist. Small samples never trigger an automatic model switch.
-
-These summaries use existing orders and reviews. Turn off project suggestions under creative preferences to hide them.
+- **Track jobs & budgets** — The shot strip shows active jobs, takes awaiting review, issues, and order counts per shot. Orders with unknown outcomes stay flagged for verification instead of retrying blindly. Includes economy / balanced / flagship episode cost estimates.
+- **Verify continuity & trace changes** — Search for a moment like “looks back” and OB also matches footage logged as “turns her head” while showing which wording matched. Compare revisions and review notes; anonymized local pass rates also accumulate across workspace projects by shot risk to guide model choice once enough samples exist.
+- **Motion comic preview** — Ask your agent to preview an episode as a motion comic (or pass `motionComic=true` in `production_plan`): check numbered contact sheets, lighting hints, and dialogue timings first, then apply local camera moves to suitable inserts without spending video generation credits.
 
 ![The production sheet shows the episode script awaiting review and the steps that depend on it.](plugins/cindy/assets/readme/production.webp)
 
 </details>
 
-### Preview a motion comic
+### 2. Unified Video Studio (drama episodes and freeform editing)
 
-Ask the agent to “Make episode 1 as a motion comic. Preview the artwork and dialogue first, and use local camera moves for inserts.” With an approved script or board, call `production_plan` with the project ID, `action="propose", template="delivery", episode=1, motionComic=true`. The option applies to that plan only.
+> I like the way she picks up the ticket in take one and looks up in take two. Can we cut those moments together? Keep the original sound and show me a preview.
 
-The plan follows the project's frame settings. If first-frame generation is off, import artwork where needed. Missing pictures appear as slates. Follow the plan to render a preview, then read `motionComic` in `production_plan(action="status")` for numbered contact sheets, similarity and lighting checks, speech timings and shot routes. Dialogue uses the selected recording or an offline scratch voice. Missing audio stays unmeasured. Resolve overruns with a draft revision or a new recording before shooting.
+Before reshooting, your agent checks marked ranges, hand positions, and eyelines across takes and saves a separate preview while keeping every original untouched. Open **Video Studio** from any episode or the home page to refine picture, music, voice-over, motion overlays, and captions on an **export-aligned 5-layer stage**.
 
-Usable takes are reused. Suitable stills and reaction inserts get local camera motion and return as review candidates. Action, continuity and lip sync retain video generation. Preview and local motion incur no video orders. Existing permissions, budgets and review settings still apply.
+[![The Last Tram in Video Studio with seven clips, a music waveform and a subtitle track](.github/readme/en/studio.webp)](.github/readme/en/studio.webp)
 
-## Find your way around the console
-
-**Choose your language.** OpenBacklot follows your browser’s language preferences and supports English, Simplified Chinese, Traditional Chinese, Japanese and Korean. Use the globe in the top bar or the Video Studio sidebar to change it. Save your work first. The page reloads at the same project and episode, and this browser remembers your choice. Scripts, captions, project names and media stay in their original language.
-
-On **Projects**, choose **New project** to start with a story idea or **Import script** to use a script. Star a project to keep it in the sidebar. Open its cover to see the storyboard, or use **…** for production progress and Video Studio. Favorites and the grid or list preference stay in this browser. After you visit episode 1, the gallery can show an approved first frame in place of the built-in artwork.
-
-Switch among script, outline, direction and originals under **Story**. Use the episode number in the top bar to find or add episodes. The storyboard's **…** menu includes batch upload and animatic preview. On **Final cut**, use **Playback version** to select the version for playback, download and approval. Under **Project settings**, you can enable smart sample shot selection (automatically picking the highest-risk independent shot to verify before batch generation), review **Models and sharing permissions**, and inspect or safely clean rebuildable caches, stale staging directories, and unreferenced retired candidates while keeping originals and approved takes protected.
-
-Inside Video Studio, **Projects** opens the project switcher. Collapse either side panel independently, or use **Focus mode** on the monitor to hide both until you exit focus mode.
-
-## Edit existing footage & drama episodes in Video Studio
-
-**Timeline preview.** Studio displays rendered alpha overlays and animated captions at the playhead, including in existing projects. It reads video frames without running project scripts. Smart caption placement uses the current frame until a render of the same revision provides exact positions.
-
-**Build a brand film from copy.** In a free edit, open the specialty tab and choose **Brand film**. Enter the brand and script, optionally select a logo and images, then preview the shot plan. Generate the timeline and preview or export it. **Transcript → Smart captions** highlights key terms and looks for quieter areas of the frame. This uses local Chrome or Chromium and FFmpeg. The [Agent workflow](plugins/cindy/manual/workflow/references/edit-promo.md) needs no custom HTML.
-
-**Add a voice-over to an existing cut.** In a free edit, open **Transcript → Narration** to paste copy or choose an imported SRT. Listen to the A2 voice track on its own or scrub the timeline to hear it with music. Adjust how much the underlying audio dips, then preview or export the mix. The voice follows absolute time. If you shorten the cut, retime the affected lines or disable narration before exporting. Original music and earlier exports remain available.
-
-An Agent can also score a cut to its edit points, render 1080p Web Motion from one HTML source across multiple clips, and extract a PNG at a precise time. [Timed narration, sound and motion commands](plugins/cindy/manual/workflow/references/edit-promo.md) cover imported recordings and optional offline Kokoro setup. Models and Python dependencies are separate from the plugin.
-
-Open the standalone **Video Studio** module (`#/studio`) from the workbench sidebar or home page, or jump straight in from any episode's storyboard or final delivery page (`#/studio/drama/<projectId>/<episode>`). Video Studio is the unified editor for both drama episodes (multi-track cut-plan timeline, single-shot trimming/stage/voice/mask tools, local score, SRT subtitle editing, AI auto-cut, and episode rendering) and standalone edit projects (importing video, images, music, SRT subtitles, or rendering HTML motion cards).
-
-In a standalone edit, choose **Media → Add motion**. Pick a title, chapter, conversation, or countdown, edit the text, and press **Play preview**. Choose a position and press **Add to timeline**, or select **Save to media only** to check the rendered clip first. Built-in templates require no HTML.
-
-Under **Transcript**, use **Listen** to listen to a sentence. Check the lines to remove and press **Cut N lines**. The selection survives searches. Confirm to cut the matching picture and sound together, with a single undo.
-
-In Video Studio, the timeline monitor renders an **export-aligned 5-layer stage** (L1 base clip with live pad/crop/blur framing, L2 picture-in-picture & multi-layer overlays, L3 transparent motion overlays, L4 callout cards, L5 live captions) with a live layer bar so you can **click to select layers, drag/resize PiP and overlays, drag callouts and captions to snap positions, drag crop focus, and double-click callouts or HTML motion titles to edit text in place**. You can also use the non-blocking **floating Point & pin popover** (auto-identifies hit layers or custom boxes, dispatches directly to the connected agent or copies a structured reference, and displays clickable pins on screen), **lock individual clips or the main video track**, **slip-trim**, **retime the whole cut**, **copy/paste selected clip attributes** (`⌘⇧C` / `⌘⇧V`), and run **one-click loudness calibration**.
-
-| What you want to change | What to try |
+| Edit by transcript | Add 1080p Web Motion & titles |
 | --- | --- |
-| A reaction comes too late | Replace two seconds of picture with another take while keeping the dialogue, music, and subtitles. |
-| Two cameras started at different times | Choose **Sync by audio** to align by shared audio. Drag over a continuous, normal-speed section and preview the other angle with the original sound and subtitles. |
-| You have a still or a frame in mind | Ask your agent to find similar frames in other clips by layout and color, without tagging them. Check the actual shot before using it. |
-| An interview runs long | Preview pauses measured against room noise. Timed captions, marked reactions and previously replaced picture protect important beats. |
-| The opening feels slow | Compare cuts that start with the setting, a question, or a reaction. Preview each opening against the original. |
-| You like how another video is cut | Tell the agent to study it as a reference, not to cut it. OB measures where it cuts, holds, and brings sound in, with timecodes, and says what it could not see (no audio track, a cover image only). You can save the extracted pacing as an editable local `Blueprint.md` template and apply it across projects. The reference never enters your material or your exports. |
-| Talking-head, edit, or drama shots need crisp UI, text, or overlays | Enable animated word-level captions (`neon_highlight`, `box_pop`, `clean_karaoke`, `minimal_bar`, plus pause-based `paging: "rhythm"` and auto fit-text), corner callout cards, or frame-accurate Web Motion clips and transparent shot overlays (12 schema-driven built-in templates plus offline-sandboxed `custom_html` with multi-tab concurrent rendering, built-in `window.ob` interpolation/spring/segment/fitText/`delayRender` primitives, safe single-frame workbench preview, `audioAssetId` audio-reactive envelopes, optional sub-frame `motionBlur`, multi-image injection, persisted source revisioning, 5-frame check sheets with runtime diagnostics, `skills/openbacklot-web-motion/SKILL.md`, and automatic `code_template="motion"` routing) rendered locally via headless Chrome and FFmpeg. |
-| High-energy cuts, Music MVs, or performance UA ads | Use the local Pro Editing Engine (universal transform keyframes & 7 camera motions, 19 transitions, 14 zero-asset VFX, 11 color grades, 24-layer PiP compositor with shape masks & blend modes, 0.25–4x curve speed ramps, and beat/drop auto-sync), open the **Studios** tab for the **Music MV Studio** and **UA Ad Studio**, or manage reusable **Open Asset Library (`ob-asset/v1`)** packs (standard Adobe `.cube` 3D LUTs, parameterized stickers/Lottie/images, black-bg `screen` light overlays, and `fx_preset` stacks designed by your agent, authored locally, or safely imported via HTTPS). [MV & Ad Studio guide](plugins/cindy/manual/workflow/references/edit-mv-ad.md) · [Open Asset Library guide](plugins/cindy/manual/workflow/references/edit-library.md) |
-| Lyrics drift out of sync | Import LRC lyrics or align them to the vocal track. Correct individual words and reuse the timing across visual styles. |
-| The music starts late or runs out early | Ask the agent to fit the music. OB measures loudness per second and bar lines, suggests an in-point past a near-silent intro, loops on bar lines when the track is short, or skips bars so the song's own ending lands on the last frame. Preview the joins before you export. |
-| A clip was shot against a green or blue screen | Ask the agent to check the key first. OB samples five frames, reports screen coverage, uneven lighting and subject colors close to the screen, and renders a before/after image. Then pick another clip, an image, or a flat color as the background. |
-| You are ready to post | Ask the agent for a publish bundle of a final export: the video, subtitles for that cut, chapters, a paste-ready description and a cover frame in one folder, checked against a delivery profile. OB does not upload anything. |
+| [![The transcript panel with sentence selection, timing and audio playback](.github/readme/en/transcript.webp)](.github/readme/en/transcript.webp) | [![An amber opening title with editable text, duration and insertion point](.github/readme/en/motion.webp)](.github/readme/en/motion.webp) |
+| Listen line by line, check pauses or false starts to remove, and cut picture and sound together with one undo. | Choose from 12 built-in templates or offline-sandboxed custom HTML, preview, and drop straight onto the timeline. |
 
-Audio matching checks up to 60 seconds for a stable offset within ±15 seconds. If the sound is missing or ambiguous, set the in-point manually. Shot scans use frame timestamps and suppress short flashes. These operations run locally. Music fitting relies on measured loudness and beat estimates, and the key check looks at sampled frames only, so preview the joins and the full keyed clip. [Editing commands and short progress queries](plugins/cindy/manual/workflow/references/edit.md) are grouped by task.
+Approved episode renders write MP4 and SRT files to `04-交付/E001/` inside the project folder. For finishing in external NLEs, export **FCPXML, OpenTimelineIO (OTIO), or a Jianying draft**.
 
-Use the translated shortcuts for quick cuts. The local parser recognizes free-form commands in Chinese. For instructions in other languages, describe the edit to your agent in chat. See the [English guide](plugins/cindy/GUIDE.md) for more examples.
+## Multi-platform publishing and feedback loop
+
+Once your cut is ready, you do not have to manually reframe, redesign covers, or retype captions per site. The episode **Final cut** tab, the **Video Studio** top bar, homepage project cards, and `compose_episode(action="publish")` all drive the same publishing system:
+
+[![Multi-platform Publishing and Release Packs in the OpenBacklot workbench with styled poster covers and Regenerate cover, Redo, and Delete controls](.github/readme/en/publish.webp)](.github/readme/en/publish.webp)
+
+### 1. Self-contained release packs for 10 platforms (CN + Global)
+
+Covers **Douyin, Xiaohongshu (RedNote), WeChat Channels, Bilibili, Kuaishou, TikTok, YouTube Shorts, YouTube, Instagram Reels, and X**. Freeform Video Studio projects can package either exported cuts or imported source clips directly.
+
+Every pack is written to its own folder under `04-交付/发布包/` without modifying the original master:
+- **Platform-ready video**: Copies the master losslessly by default, or pass `adapt=true` for local FFmpeg aspect/codec transcoding (`pad` or `crop`).
+- **Styled poster covers**: Extracts an aspect-matched frame and renders bold title/badge layouts via offline headless Chrome (`drama_poster`, `editorial`, `bold_hook`, `cinematic`, or `raw` frame fallback when Chrome is absent).
+- **Subtitles, copy sheet & spec preflight**: Bundles `subtitles.srt`, `COPY.txt`, and `publish.json`, checking duration, aspect ratio, file size, title/body/tag limits, and AI content disclosure fields.
+- **Regenerate cover, redo & safe delete**:
+  - Click any cover thumbnail or **Regenerate cover…** to pick a random fresh frame, enter an exact timestamp, or switch poster style/headline in place (keeping the same pack ID and linked records);
+  - Click **Redo…** to reopen the dialog pre-filled with the pack's settings and optionally replace the old pack (protected automatically if the old pack already has published or in-flight records);
+  - Click **Delete** to remove unused packs and their local release directories while protecting any pack tied to active or published records.
+
+### 2. Three decoupled delivery channels (explicit consent, never bypasses logins/CAPTCHAs)
+
+| Channel | Recommended for | How it works & safety boundaries |
+| --- | --- | --- |
+| **Local pack (`local_pack`)** | All 10 platforms | Copy captions, open the release folder, and jump to the creator studio from the workbench, then record the live URL after posting. |
+| **Browser draft (`browser_draft`)** | Xiaohongshu, WeChat Channels, Douyin | Works with the local [OB Publish Companion Chrome/Edge extension](extensions/publish-companion/README.md) (one-click **Fill via Browser Companion** or Agent `bridgeUrl`, streaming video/cover over a 15-minute single-pack `127.0.0.1` ticket directly inside your signed-in browser) or falls back to Agent browser control (`stage_upload` for workspace-scoped Playwright MCP, or drop-then-autofill for inbound-sandboxed browsers). **Always stops before the final Publish button and never bypasses logins or CAPTCHAs.** |
+| **External MCP relay (`mcp_relay`)** | Bilibili, Kuaishou, YouTube, TikTok, Instagram, X & scheduled queues | Works with external publishing MCP servers such as AiToEarn. Requires an explicit `capability="publish"` outbound grant plus user confirmation, enforces idempotent `operationId` anti-duplicate locks, supports Douyin two-step QR handoff, and logs timeouts as `unknown` for reconciliation before any retry. |
+
+### 3. Cross-episode matrix and analytics feedback into the next episode
+
+- **Series publish matrix**: Expand the collapsible **Project publish matrix** (or call `publish.mode="matrix"`) to inspect pack, draft, published status, and total views across every episode and platform.
+- **Promote lessons into creative preferences**: Click **Analytics…** on any published record to log views, likes, completion rate, drop-off second, viewer feedback, and next-episode lessons—and optionally save the takeaway directly into the project's `creative_preferences` so upcoming episodes inherit it automatically. [Publishing guide](plugins/cindy/manual/workflow/references/publish.md)
+
+## More than short dramas: supported workflows
+
+| Workflow | Example prompt | Highlights |
+| --- | --- | --- |
+| **AI short drama & motion comic** | “Start *The Last Tram*, draft the script and storyboard, and run Co-Director mode.” | Versioned scripts/boards, character/scene anchors, 3D blockout, 3-tier cost ledger, blind QC, cross-chat resume |
+| **Talking-head & podcast cuts** | “Trim false starts and long pauses, keep natural pacing, add b-roll and highlight captions.” | Local Whisper transcription, cut video/audio by checking transcript lines, animated word-level captions & callouts |
+| **Brand films & UA ads** | “Build a 15s vertical product promo from this copy with timed narration and smart captions.” | Brand film / UA Ad Studio orchestration, 19 transitions, 14 zero-asset VFX, 24-layer PiP, Open Asset Library (`.cube` LUTs, stickers, presets) |
+| **1080p Web Motion & overlays** | “Render a 1080p text-message close-up and layer a transparent call card over shot 3.” | 12 schema-driven templates + offline-sandboxed `custom_html`, audio-reactive envelopes, transparent overlays on drama shots |
+| **Music MVs & synced lyrics** | “Analyze the beats, cut to the wide platform shot on the chorus drop, and add word-synced lyrics.” | Local beat/section detection, word-level lyric styles, clear-beat & split-screen modes, local score auditioning |
+| **Reference adaptation & localization** | “Break down this reference clip's structure into two adaptation branches and export EN/JA dub manifests.” | 1-to-N reference adaptation (reference clips never enter your library), parameterized remix, sanitized `.ob.zip` bundles, multi-language SRT & dub manifests |
+
+<details>
+<summary>Expand details: Video Studio advanced tools, synced lyrics, presenter engine, console &amp; local ASR</summary>
+
+- **Workbench & 5 UI languages** — Supports English, Simplified Chinese, Traditional Chinese, Japanese, and Korean via the top-bar or Video Studio globe switcher (keeps scripts, captions, and media in their original language). Project settings include smart sample-shot selection, model/outbound permissions, and safe workspace storage cleanup (originals and approved takes stay protected).
+- **Brand films, timed narration & smart captions** — Build brand films from copy and images without HTML, layer timed voice-over or SRT narration with automatic music ducking, and place smart captions away from busy regions. [Promo & narration guide](plugins/cindy/manual/workflow/references/edit-promo.md)
+- **Pro editing, MV / Ad Studios & Open Asset Library** — Audio-sync multi-cam clips, cut detection and similar-frame search, reusable `Blueprint.md` pacing extraction, bar-aligned music fitting, 5-frame green-screen key diagnostics, 24-layer PiP with shape masks, curve speed ramps, and `ob-asset/v1` asset packs. [Editing guide](plugins/cindy/manual/workflow/references/edit.md) · [MV & Ad Studio guide](plugins/cindy/manual/workflow/references/edit-mv-ad.md) · [Open Asset Library guide](plugins/cindy/manual/workflow/references/edit-library.md)
+- **Synced lyrics & split-screen** — Auto-transcribe vocals or import TXT/LRC, fix individual word timings, and export karaoke/pop styles or clean-beat / split-screen lyric reconstructions for clips up to 96 seconds while keeping originals intact.
+- **Consent-based presenter engine (personal / research only)** — Solo presenter or two-person Q&A using consented audio/video samples on an Apple silicon Mac (macOS 15+). Commercial use is prohibited. [Presenter guide](plugins/cindy/manual/workflow/references/avatar.md)
+- **Local media & ASR tools** — Cindy bundles Node.js; check FFmpeg/ffprobe, install offline Whisper (Apple silicon macOS 14+ / Windows x64, Tiny through Large-v3), or connect separately installed MLX Whisper, faster-whisper, or WhisperX with speaker diarization under **Agent and media tools**.
+
+</details>
 
 ## Run from source
 
-With **Node.js 22.13 or later**, start the workbench from the repository root.
+With **Node.js 22.13 or later** (zero third-party npm dependencies), start the workbench from the repository root and open the one-time URL printed in the terminal:
 
 ```sh
 node bin/openbacklot.js web
 ```
 
-Open the one-time URL printed in the terminal. The command starts a local service or reuses one that’s already running. Run it again for a fresh link.
-
-### Connect an agent
+## Connect an agent
 
 Connect Claude Code, Codex, Cursor, OpenCode, OpenClaw, Hermes, Antigravity, or any stdio Model Context Protocol (MCP) client to your local OpenBacklot workspace.
 
-#### Install in your agent (recommended)
+### Option 1: Install in your agent via Skills CLI (recommended)
 
-Install the [setup skill](skills/openbacklot/SKILL.md) with the Skills CLI:
+Install the repository [setup skill](skills/openbacklot/SKILL.md):
 
 ```sh
 npx skills add dboy1981/OpenBacklot --skill openbacklot
@@ -173,52 +192,36 @@ Then ask your agent in chat:
 
 > Install and connect OpenBacklot for me.
 
-Your agent checks Node.js 22.13+, clones this repository into a permanent folder (zero npm dependencies), runs `host setup` for your client, and verifies the environment with `host doctor`. Restart or open a new agent session afterward so the `openbacklot` MCP tools load.
+Your agent checks Node.js 22.13+, clones this repository into a permanent folder, runs `host setup` for your client, and verifies the setup with `host doctor`. Restart or open a new agent session so the `openbacklot` MCP tools load.
 
-#### Manual setup from source
+### Option 2: Manual setup from source
 
-If you prefer running the commands yourself, clone the repository to a permanent folder (the MCP config points directly to `bin/openbacklot.js`):
+Clone the repository into a permanent folder (the MCP config points directly to `bin/openbacklot.js`), preview the change, and apply:
 
 ```sh
 git clone --depth 1 https://github.com/dboy1981/OpenBacklot.git ~/.local/share/openbacklot
 cd ~/.local/share/openbacklot
 node bin/openbacklot.js host setup claude-code --dry-run
-```
-
-Setup issues a local credential and updates the MCP configuration (backing up the existing config to `.bak`). OpenBacklot works without runtime workflow skills—the repository skill above is only an optional installer/onboarding helper. Older skill copies in external clients remain untouched, including any personal edits, and the legacy flags `--skill-dir` and `--no-skill` have no effect.
-
-Use `get_plan(resume=true)` to recover an existing project. Generation receipts identify active orders and applicable preferences. Blind inspections return a checklist and a review template. The agent chooses how to divide the work and handle revisions within the granted permissions.
-
-Apply setup, check the connection, and then restart your agent client:
-
-```sh
 node bin/openbacklot.js host setup claude-code
 node bin/openbacklot.js host doctor
 ```
 
-Replace `claude-code` with `codex`, `cursor`, `opencode`, `openclaw`, `hermes`, or `antigravity` for other clients. To revoke access, use the same client name in `node bin/openbacklot.js host revoke claude-code`.
+Replace `claude-code` with `codex`, `cursor`, `opencode`, `openclaw`, `hermes`, or `antigravity`. Setup backs up your existing config to `.bak` without touching other skills; revoke access with `node bin/openbacklot.js host revoke <client>`. For other stdio MCP clients, run `node bin/openbacklot.js host add my-agent`.
 
-For other stdio clients, run `node bin/openbacklot.js host add my-agent`. The terminal shows the credential once. Save it in the client’s local configuration using the printed instructions.
+### MCP Resources and extensible workspace
 
-### MCP Resources, Remixable Templates, Adaptation & Localization
+- **On-demand vertical SOPs & snapshots**: Exposes `openbacklot://skills/*` (`short-drama`, `motion-comic`, `adaptation`, `preflight-audit`, `commercial-ad`, `publish`) and read-only snapshots at `openbacklot://project/{projectId}/snapshot`, paired with 20 compact core tools and atomic batch storyboard edits (`edit_storyboard(action="batch")`). Copy ready-to-run client commands from the workbench Host Hub.
+- **Remixable & shareable projects**: Parameterized cast/scene/style remix, sanitized `.ob.zip` project bundles (stripping tokens, local paths, and rejected takes), 6-dimension creative presets, zero-dependency SVG asset-to-shot lineage graphs, and read-only Guide Mode.
 
-- **MCP Resources & Vertical Skills**: Exposes `openbacklot://skills/*` (`short-drama`, `motion-comic`, `adaptation`, `preflight-audit`, `commercial-ad`) and live read-only snapshots at `openbacklot://project/{projectId}/snapshot`, plus atomic mixed storyboard updates via `edit_storyboard(action="batch")` and a sanitized Host Hub panel in the workbench.
-- **Parameterized Remix, `.ob.zip` Share Bundles & 6-Dimension Presets**: Swap cast, scenes, and art style while keeping shot pacing intact; export/import sanitized `.ob.zip` project bundles (stripping tokens, local paths, conversations, and rejected takes with Zip Slip protection); apply 6-dimension creative presets directly to project preferences.
-- **1-to-N Reference Adaptation**: SSRF-guarded reference ingestion with same-source `.adaptations/` caching, dramatic causality breakdown, multi-branch adaptation drafts, and one-click compilation into fresh projects without importing reference footage.
-- **Lineage Graph, 3-Tier Cost Ledger, Localization & Zero-GPU Blockout**: Zero-dependency SVG asset-to-shot lineage graph with `@` mentions, economy/balanced/flagship episode cost estimates, multi-language SRT & lip-sync dubbing manifests in isolated delivery folders, zero-GPU declarative 3D white-box SVG projections, and a read-only Guide Mode overlay.
+## Media tools, storage, and permissions
 
-## Media tools and project files
-
-- **Rendering** requires FFmpeg and ffprobe. Check for both with `node bin/openbacklot.js host doctor`. If FFmpeg lacks its subtitles filter, OB renders the entire SRT track in a single isolated Chrome or Chromium session and reuses repeated captions. Lyric effects can also use this browser.
-- **Transcription** is optional. The built-in Whisper installer supports Apple silicon Macs running macOS 14 or later and Windows x64. You can also import timed subtitles.
-- **Cloud generation** can incur charges. Choose your providers and review which scripts, images, and other materials you authorize them to receive.
-- **Backups** should include the entire project folder under `~/OpenBacklot/`, including the hidden `.openbacklot/` directory with its version history, jobs, and review records.
+- **Local-first storage**: Projects live in `~/OpenBacklot/` by default. Back up the entire project folder including its hidden `.openbacklot/` directory to preserve version history, jobs, review records, and publish ledgers.
+- **Explicit sharing permissions**: Cloud media models and external publishing services can incur charges and require your explicit approval before scripts, reference stills, or videos leave your machine. Enabling **Local-only mode** blocks all external transfers.
+- **Local media tools**: Frame extraction, transcoding, and rendering require FFmpeg and ffprobe (`node bin/openbacklot.js host doctor`). Styled poster covers, Web Motion clips, and animated subtitles render offline via local Chrome or Chromium.
 
 ## Build and test
 
-With Node.js 22.13+ and `zip`, run `npm run build:deepseek` to create `dist/dsh-plugin-openbacklot-<version>.zip`. The ZIP includes the local service and workbench.
-
-For the full test suite, install FFmpeg and ffprobe and build both plugins. The release tests check both archives.
+With Node.js 22.13+, `zip`, FFmpeg, and ffprobe installed, build both plugin archives and run the full test suite in order:
 
 ```sh
 npm run build:cindy -- --no-bump
@@ -226,10 +229,8 @@ npm run build:deepseek
 npm test -- --test-concurrency=2
 ```
 
-The Cindy build writes `plugins/cindy/openbacklot-<version>.cindy`.
-
-See [CONTRIBUTING.md](CONTRIBUTING.md) for the fork/branch workflow, PR checklist, and review process.
+Artifacts are written to `plugins/cindy/openbacklot-<version>.cindy` and `dist/dsh-plugin-openbacklot-<version>.zip`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the fork/branch workflow and PR checklist.
 
 ## License
 
-OpenBacklot is available under the [MIT License](LICENSE). Bundled components retain their own notices for [whisper.cpp](packages/media/runtime/whisper-cpp-LICENSE) and [Whisper](packages/media/runtime/whisper-LICENSE). Separately downloaded tools and models have their own terms. The optional avatar engine is for personal or research use only and requires the subject’s consent.
+OpenBacklot is available under the [MIT License](LICENSE). Bundled components retain their own notices for [whisper.cpp](packages/media/runtime/whisper-cpp-LICENSE) and [Whisper](packages/media/runtime/whisper-LICENSE). Separately downloaded tools and models have their own terms. The optional presenter engine is for personal or research use only and requires the subject’s consent.

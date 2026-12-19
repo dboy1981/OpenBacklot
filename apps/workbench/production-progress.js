@@ -3,22 +3,52 @@
 import { locale, msg } from './i18n.js';
 import { planMessage, planTitle, planStepLabel as stageLabel } from './production-labels.js';
 
-function progressMessage(text) {
-  if (!text) return text;
-  let match = /^本集已有草稿制作单「(.+)」，需先确认授权与额度后启动。$/s.exec(text);
+const AGENT_RUNNER_TAIL_RE = /\s*(?:逐镜隔离执行：[^。]+?直至需要用户决定。?|多张设定图或场景机位视图优先按[^。]+?主会话。?|在当前对话完成后刷新制作单，继续下一步，直至需要用户决定。?)\s*$/u;
+
+function stripAgentRunnerTail(text) {
+  let out = String(text ?? '').trim();
+  while (AGENT_RUNNER_TAIL_RE.test(out)) {
+    const next = out.replace(AGENT_RUNNER_TAIL_RE, '').trim();
+    if (!next || next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+function progressMessage(rawText) {
+  if (!rawText) return rawText;
+  const trimmed = String(rawText).trim();
+  if (/^在当前对话完成后刷新制作单，继续下一步，直至需要用户决定。?$/.test(trimmed)) {
+    return msg('在当前对话完成后刷新制作单，继续下一步，直至需要用户决定');
+  }
+  const text = stripAgentRunnerTail(trimmed);
+  let match = /^本集已有草稿制作单「(.+)」，需先确认授权与额度后启动。?$/s.exec(text);
   if (match) return msg`本集已有草稿制作单「${planTitle(match[1])}」，需先确认授权与额度后启动。`;
-  match = /^继续制作计划「(.+)」，按已确认的范围处理下一步。$/s.exec(text);
+  match = /^继续制作计划「(.+)」，按已确认的范围处理下一步。?$/s.exec(text);
   if (match) return msg`继续制作计划「${planTitle(match[1])}」，按已确认的范围处理下一步。`;
-  match = /^制作单「(.+)」已暂停。回复“继续”即可恢复，已完成的镜头会保留。$/s.exec(text);
+  match = /^制作单「(.+)」已暂停。回复“继续”即可恢复，已完成的镜头会保留。?$/s.exec(text);
   if (match) return msg`制作单「${planTitle(match[1])}」已暂停。回复“继续”即可恢复，已完成的镜头会保留。`;
-  match = /^请交给 Agent 编写(.+)。$/.exec(text);
+  match = /^请交给 Agent 编写(.+)。?$/.exec(text);
   if (match) return msg`请交给 Agent 编写${stageLabel(match[1])}。`;
-  match = /^(.+)待你审核。打开这一版，满意就采纳，需要调整就退回并写下意见。$/.exec(text);
+  match = /^(.+)待你审核。打开这一版，满意就采纳，需要调整就退回并写下意见。?$/.exec(text);
   if (match) return msg`${stageLabel(match[1])}待你审核。打开这一版，满意就采纳，需要调整就退回并写下意见。`;
-  match = /^(.+)已保存中间稿，下一步由 Agent 复检并送审。$/.exec(text);
+  match = /^(.+)已保存中间稿，下一步由 Agent 复检并送审。?$/.exec(text);
   if (match) return msg`${stageLabel(match[1])}已保存中间稿，下一步由 Agent 复检并送审。`;
-  match = /^(.+)已派给 Agent，可在任务列表查看领取和交稿进度。$/.exec(text);
+  match = /^(.+)已派给 Agent，可在任务列表查看领取和交稿进度。?$/.exec(text);
   if (match) return msg`${stageLabel(match[1])}已派给 Agent，可在任务列表查看领取和交稿进度。`;
+  match = /^准备第 (\d+) 镜的(视频|首帧|尾帧)。?/.exec(text);
+  if (match) return msg`准备第 ${match[1]} 镜的${msg(match[2])}`;
+  match = /^先准备第 (\d+) 镜的白模预演，挂载后再准备出片。?/.exec(text);
+  if (match) return msg`先准备第 ${match[1]} 镜的白模预演，挂载后再准备出片`;
+  match = /^先核对第 (\d+) 镜的文字检查，通过后继续。?/.exec(text);
+  if (match) return msg`先核对第 ${match[1]} 镜的文字检查，通过后继续`;
+  match = /^读取第 (\d+) 镜，按原意修订并复检。?/.exec(text);
+  if (match) return msg`读取第 ${match[1]} 镜，按原意修订并复检`;
+  match = /^在对话里展示第 (\d+) 镜试拍卡，等待用户看片后选择继续或重拍。?/.exec(text);
+  if (match) return msg`请看片确认第 ${match[1]} 镜，再继续整集制作`;
+  match = /^在对话中请用户(.+)。采纳后再继续制作。?/.exec(text);
+  if (match) return msg`等待你确认：${msg(match[1])}`;
+  if (/^同一问题已修订两次。/.test(text)) return msg('同一问题已修订两次，等待你确认处理方式');
   match = /^(\d+) 个错误、(\d+) 个待核验问题，待 Agent 复检$/.exec(text);
   if (match) return msg`${match[1]} 个错误、${match[2]} 个待核验问题，待 Agent 复检`;
   match = /^有 (\d+) 条待确认的创作偏好建议$/.exec(text);
@@ -26,7 +56,7 @@ function progressMessage(text) {
   match = /^有 (\d+) 条独立反馈可整理为创作偏好$/.exec(text);
   if (match) return msg`有 ${match[1]} 条独立反馈可整理为创作偏好`;
   match = /^第 (\d+) 集 · (.+)$/s.exec(text);
-  if (match) return msg`第 ${match[1]} 集` + ' · ' + planMessage(match[2]);
+  if (match) return msg`第 ${match[1]} 集` + ' · ' + progressMessage(match[2]);
   return planMessage(text);
 }
 
@@ -144,6 +174,12 @@ function nextLabel(next, step) {
   if (step && next.label === '查看' + step.label) return msg`查看${stageLabel(step.label)}`;
   const shot = /^查看第 (\d+) 镜$/.exec(next.label);
   return shot ? msg`查看${msg`第 ${shot[1]} 镜`}` : msg(next.label);
+}
+
+export function localizedNextMessage(next) {
+  if (!next?.message) return '';
+  if (locale === 'zh-CN') return stripAgentRunnerTail(next.message);
+  return nextMessage(next);
 }
 
 export function localizedProgress(plan) {

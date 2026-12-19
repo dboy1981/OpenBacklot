@@ -6,12 +6,12 @@
 
 **Optional engines**　MLX Whisper, faster-whisper and WhisperX require separate local environments and weights. The faster-whisper adapter tries CUDA and falls back to CPU. WhisperX needs a local alignment model for each language. A local diarization pipeline adds anonymous speaker labels to dialogue edits and protects replies from duplicate removal.
 
-**OpenBacklot (OB) is a local production workspace for short dramas in Cindy.** Start with an idea, a script, or footage you already have. Work with your agent in chat all the way to a finished episode with subtitles.
+**OpenBacklot (OB) is a local, end-to-end AI film and short-drama workspace in Cindy.** Go from a one-line story idea, script, and storyboard to asset review, filming, Video Studio editing, styled multi-platform release packs, publishing, and post-release analytics in one local folder. Already have clips or a finished cut? Import them directly to edit and publish.
 
 **OB handles the repetitive work. Your agent makes creative judgments.** You set the direction and choose what to review.
 
-- **Your agent** writes scenes, plans shots, directs performances, and watches takes to decide what to keep or reshoot.
-- **OB** organizes media by episode and shot, tracks versions and generation jobs, then assembles the picture, sound, and subtitles from the edit.
+- **Your agent** writes scenes, plans shots, directs performances, reviews takes, prepares platform-fit captions, and turns analytics into next-episode improvements.
+- **OB** organizes media by episode and shot, tracks versions and orders, assembles picture/sound/captions/motion in Video Studio, and builds self-contained multi-platform release packs with styled poster covers and anti-duplicate publish ledgers.
 
 ## Try this in chat
 
@@ -19,9 +19,9 @@
 
 Your current agent can write the script and storyboard before you set up media models. If you already have a script, character references, or video, share them and say what to keep.
 
-Read the script in its review card. Accept it and let the agent continue, or return it with a note like “Let us hear the ticket punch. Wait until the conductor looks up before we see the date.”
+Open the one-time review link in the OpenBacklot workbench. Click **Approve latest** to continue, or click **Return** with a note like “Let us hear the ticket punch. Wait until the conductor looks up before we see the date.”
 
-![Script review card for episode one of The Last Tram in the Chinese interface](assets/readme/review.webp)
+![Episode one script of The Last Tram awaiting review in the OpenBacklot workbench](assets/readme/review.webp)
 
 ## From first take to final cut
 
@@ -33,7 +33,7 @@ Read the script in its review card. Accept it and let the agent continue, or ret
 
 ![The production sheet shows a script awaiting review and the steps that depend on it](assets/readme/production.webp)
 
-**Export.** A preview can include unapproved takes. Once each shot has an approved video matching the current storyboard, render the final cut. Episode one's MP4 and SRT files go in `04-交付/E001/` inside the project. You can also export FCPXML, OpenTimelineIO, or a Jianying draft.
+**Export and multi-platform publishing**　A preview can include unapproved takes. Once each shot has an approved video matching the current storyboard, render the final cut. Episode one's MP4 and SRT files go in `04-交付/E001/` inside the project, with exports to FCPXML, OpenTimelineIO, or a Jianying draft. From Final cut, Video Studio, or homepage cards, generate self-contained release packs with styled poster covers (supporting cover regeneration, redo, and safe deletion) and spec preflight for 10 CN and global platforms (Douyin, Xiaohongshu, WeChat Channels, Bilibili, Kuaishou, TikTok, YouTube / Shorts, Instagram Reels, and X), post via local pack, browser draft (stopping before final publish), or external publishing MCP, and promote post-publish analytics lessons into project creative preferences for upcoming episodes.
 
 ## Other ways to start
 

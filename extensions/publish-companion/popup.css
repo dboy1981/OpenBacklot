@@ -1,0 +1,55 @@
+* { box-sizing: border-box; }
+body {
+  width: 360px;
+  margin: 0;
+  padding: 12px;
+  background: #12151d;
+  color: #eef2f8;
+  font: 12px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+}
+.head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand-title { font-size: 13px; font-weight: 700; color: #fff; }
+.brand-sub { font-size: 11px; color: #94a3b8; }
+.dot { width: 9px; height: 9px; border-radius: 50%; background: #475569; }
+.dot.ok { background: #10b981; box-shadow: 0 0 0 3px rgba(16, 185, 129, .2); }
+.dot.err { background: #ef4444; }
+.panel { background: #191e2a; border: 1px solid #293142; border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+.label { display: block; font-size: 11px; color: #94a3b8; margin-bottom: 6px; }
+.row { display: flex; gap: 6px; align-items: center; }
+.between { justify-content: space-between; }
+input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid #334057;
+  background: #0f131b;
+  color: #eef2f8;
+  font-size: 12px;
+}
+button {
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid #364158;
+  background: #232b3b;
+  color: #eef2f8;
+  font-size: 11px;
+  white-space: nowrap;
+}
+button:hover { background: #2d374c; }
+button.primary { background: #2563eb; border-color: #2563eb; color: #fff; }
+button.primary:hover { background: #1d4ed8; }
+.list { display: grid; gap: 8px; max-height: 280px; overflow: auto; }
+.job { padding: 8px; border-radius: 8px; border: 1px solid #2b3447; background: #131822; display: grid; gap: 5px; }
+.job-head { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+.job-title { font-weight: 600; color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge { padding: 1px 6px; border-radius: 999px; font-size: 10px; background: #243350; color: #93c5fd; }
+.badge.ok { background: #123728; color: #6ee7b7; }
+.badge.warn { background: #3b2d12; color: #fcd34d; }
+.muted { color: #94a3b8; }
+.small { font-size: 11px; }
+.empty { color: #94a3b8; padding: 12px 4px; text-align: center; }
+.hidden { display: none; }
+.foot { color: #64748b; font-size: 11px; text-align: center; }

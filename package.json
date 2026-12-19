@@ -19,6 +19,7 @@
     "test": "node --test",
     "build:cindy": "node --no-warnings distribution/build-cindy-plugin.mjs",
     "build:deepseek": "node distribution/build-deepseek-plugin.mjs",
+    "build:extension": "node distribution/build-browser-extension.mjs",
     "release:patch": "node --no-warnings distribution/build-cindy-plugin.mjs --bump patch",
     "release:minor": "node --no-warnings distribution/build-cindy-plugin.mjs --bump minor",
     "release:github": "node --no-warnings distribution/publish-github-release.mjs"

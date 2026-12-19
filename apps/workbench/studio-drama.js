@@ -15,6 +15,7 @@ import { planEpisodeDirection, dialogueTargets } from './episode-direction.js';
 import { askDirector } from './director-advisor.js';
 import { scorePanel } from './score-panel.js';
 import { openStageEditorDialog } from './stage-editor.js';
+import { openPublishDialog } from './publish-panel.js';
 import { formatTimecode, formatClock, studioPanes, studioIcon, timelineColors, drawFilmstripTiles } from './studio-timeline.js';
 
 const setChildren = (el, ...kids) => el.replaceChildren(...kids.flat(Infinity).filter(k => k != null && k !== false));
@@ -1054,6 +1055,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         isTimeline ? h('button', { type: 'button', class: 'vs-icon-btn' + (dirty() ? ' is-active' : ''), disabled: busy || !plan, text: msg('保存'), onclick: () => savePlan() }) : null,
         h('button', { type: 'button', class: 'vs-icon-btn', disabled: busy || !rows.length, text: msg('预览'), title: msg('合成整集预览版'), onclick: () => composeEpisode('preview') }),
         h('button', { type: 'button', class: 'vs-export-btn', disabled: busy || !rows.length, title: msg('合成整集正式成片'), onclick: () => composeEpisode('final') }, icon('export'), h('span', { text: msg('导出') })),
+        h('button', { type: 'button', class: 'vs-icon-btn', disabled: busy, title: msg('多平台发布与发行包'), onclick: () => openPublishDialog({ projectId: pid, episode }) }, icon('upload'), h('span', { text: msg('发布') })),
         isTimeline ? panes.button('right') : null
       )
     );

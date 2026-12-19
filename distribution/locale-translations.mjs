@@ -117,7 +117,8 @@ export const jaLocale = {
     aspectFit: 'アスペクト補正：pad（黒帯付加、既定）または crop（黒帯なしトリミング）',
     loudnorm: '配信向けラウドネス正規化（EBU R128）を適用',
     mcpServer: '能力一覧を同期する MCP サーバー名（既定 mivo-tool）',
-    mcpCapabilities: 'discover_capabilities で取得した実際の MCP サブモデル一覧をワークベンチに同期'
+    mcpCapabilities: 'discover_capabilities で取得した実際の MCP サブモデル一覧をワークベンチに同期',
+    publish: 'SNS・ショート動画向けリリースパック生成、ブラウザ下書き引き継ぎ、外部 MCP 配信台帳（mode=platforms|status|prepare|reserve|record）'
   }
 };
 
@@ -237,6 +238,7 @@ export const koLocale = {
     aspectFit: '화면 비율 맞춤: pad(레터박스, 기본) 또는 crop(여백 없이 채우기)',
     loudnorm: '최종 회차 음량을 EBU R128 방송 표준으로 정규화',
     mcpServer: '능력 목록을 동기화할 MCP 서버 이름(기본값 mivo-tool)',
-    mcpCapabilities: 'discover_capabilities로 조회한 실제 MCP 하위 모델 목록을 워크벤치 드롭다운에 동기화'
+    mcpCapabilities: 'discover_capabilities로 조회한 실제 MCP 하위 모델 목록을 워크벤치 드롭다운에 동기화',
+    publish: '다중 플랫폼 배포 패키지 생성, 브라우저 초안 인계 및 외부 MCP 게시 원장(mode=platforms|status|prepare|reserve|record)'
   }
 };

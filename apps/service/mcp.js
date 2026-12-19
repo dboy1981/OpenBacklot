@@ -381,10 +381,11 @@ export const tools = [
   },
   {
     name: 'compose_episode', useCase: 'composeEpisode',
-    description: 'edit cutPlan: promo(plan/generate brand + text, transitions), narration(generate text/cues/subtitleId, set/remove), score(local music), motion(1080p, frame, sequence), import(libraryOnly), auto+brief, read(jobId,waitMs), effects_catalog, patch(set transitionIn/cameraMotion/keyframes/speedCurve/vfx/fit/fadeIn/fadeOut/picture, settings grade/lut/layers, slip/retime/locked), beats/beat_sync, direct, mv/ad, loudness, note, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). score: music, select id+expectedSelectedId. Compose/verify/export. Direct interactive timeline editing to open_workbench.',
+    description: 'edit cutPlan: promo(plan/generate brand + text, transitions), narration(generate text/cues/subtitleId, set/remove), score(local music), motion(1080p, frame, sequence), import(libraryOnly), auto+brief, read(jobId,waitMs), effects_catalog, patch(set transitionIn/cameraMotion/keyframes/speedCurve/vfx/fit/fadeIn/fadeOut/picture, settings grade/lut/layers, slip/retime/locked), beats/beat_sync, direct, mv/ad, loudness, note, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music(fit to length), key(green screen), bundle. viewer_cut: audience feedback. action=avatar: local presenter. action=oral_cut: raw speech, oral.mode=analyze + sources (workflow manual). score: music, select id+expectedSelectedId. action=publish: release packs & publish ledger. Compose/verify/export. Direct interactive timeline editing to open_workbench.',
     inputSchema: read({
-      action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit'] },
+      action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit', 'publish'] },
       includeDetails:{ type:'boolean' },
+      publish: { type:'object', description:'mode: platforms|status|matrix|prepare|regenerate_cover|delete_pack|stage_upload|unstage_upload|extension_handoff|reserve|record. See openbacklot://skills/publish.' },
       audience:{ type:'object', description:'mode=plan(viewId,watched,story,emotion,issues),read,preview(planKey),compare(viewId,watched,prefer,evidence). See workflow/references/finishing.md.' },
       avatar: { type:'object', description:'Local presenter. mode: check/list/register/remove/plan/render/status/cancel. See workflow.' },
       oral: { type: 'object', description: 'mode: analyze(sources,images?), status, read, sample, revise, render or cancel. Reuse sessionId and revision.' },
@@ -464,7 +465,7 @@ function rpcError(id, code, message) {
 }
 
 // Returns a JSON-RPC response, or null for notifications.
-export async function handleMcp(message, { useCases, caller, workbenchLink }) {
+export async function handleMcp(message, { useCases, caller, workbenchLink, publishBridge }) {
   if (message?.method === 'initialize' || message?.method === 'tools/list') {
     useCases.recordDiscovery?.(caller, message.method, message.params ?? {});
   }
@@ -519,7 +520,29 @@ export async function handleMcp(message, { useCases, caller, workbenchLink }) {
           else if (['review', 'compare', 'focus'].includes(args.action)) result = await useCases.workbenchUi(args, caller);
           else result = workbenchLink(args);
         }
-        else result = await useCases[tool.useCase]({ ...args, ...(tool.fixed ?? {}) }, caller);
+        else if (tool.name === 'compose_episode' && args.action === 'publish' && args.publish?.mode === 'extension_handoff') {
+          if (!publishBridge) throw Object.assign(new Error('当前运行环境未启用本地浏览器发布助手桥接服务'), { code: 'UNAVAILABLE' });
+          result = publishBridge({
+            projectId: args.projectId,
+            packId: args.publish?.packId,
+            recordId: args.publish?.recordId ?? null
+          });
+        }
+        else {
+          result = await useCases[tool.useCase]({ ...args, ...(tool.fixed ?? {}) }, caller);
+          if (tool.name === 'compose_episode' && args.action === 'publish' && args.publish?.mode === 'reserve' && result?.record?.channel === 'browser_draft' && publishBridge) {
+            try {
+              result = {
+                ...result,
+                extensionBridge: publishBridge({
+                  projectId: args.projectId,
+                  packId: result.pack?.id || args.publish?.packId,
+                  recordId: result.record?.id || null
+                })
+              };
+            } catch {}
+          }
+        }
         const guidance = receiptGuidance(tool.name, args, result, { cindyHost: caller?.actor === 'agent:cindy' });
         const body = guidance ? { ...wrap(result), guidance } : wrap(result);
         const compact = Array.isArray(result) ? result : compactMcpBody(tool.name, args, body);

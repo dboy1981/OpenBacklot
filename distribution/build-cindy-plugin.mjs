@@ -43,7 +43,7 @@ function bumpSemver(ver, kind = 'patch') {
   return `${maj}.${min}.${pat}`;
 }
 
-const dirs = ['apps/service', 'apps/workbench', 'packages/project', 'packages/production', 'packages/media'];
+const dirs = ['apps/service', 'apps/workbench', 'packages/project', 'packages/production', 'packages/media', 'extensions/publish-companion'];
 const excludedDirectories = new Set(['doc', 'docs', '__pycache__', 'node_modules']);
 function listFiles(rootDir) {
   if (!fs.existsSync(rootDir)) return [];
@@ -274,7 +274,7 @@ const en = {
   inspect_review_media: 'evidence=blind returns checklist and reviewTemplate. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B).',
   record_review: 'Record timed checks, optional usable highlights and tokenReceipt; use reviewId with tokenReceipt for late usage.',
   synthesize_voice: 'Synthesize offline macOS TTS candidate for a shot.',
-  compose_episode: 'Local FFmpeg compose (preview/trial/final), mixing voice, BGM, subtitles, and loudnorm.',
+  compose_episode: 'Local FFmpeg compose (preview/trial/final), editing, local score, oral cut, avatar, and multi-platform publishing packs/ledger (action=publish).',
   get_delivery: 'Read episode delivery versions/renders and optionally export fcpxml/otio/jianying.',
   production_plan: 'Propose, inspect status, bind_board, pause, reopen, or confirm production plans. For delivery, motionComic previews artwork and speech before shooting.',
   open_workbench: 'Generate a one-time local workbench URL (supports tab=kickoff|import).'
@@ -361,7 +361,8 @@ const enParams = {
   subtitleMode: 'Subtitle mode: soft (default), burn_in (hard subtitles), or off',
   burnSubtitles: 'Burn hard subtitles into composed video (equivalent to subtitleMode=burn_in)',
   aspectFit: 'Frame aspect fitting: pad (letterbox/pillarbox, default) or crop (fill without black bars)',
-  loudnorm: 'Normalize final episode loudness to EBU R128 broadcast standard'
+  loudnorm: 'Normalize final episode loudness to EBU R128 broadcast standard',
+  publish: 'Multi-platform release packs, browser draft handoff, and external MCP relay ledger (mode=platforms|status|prepare|reserve|record)'
 };
 
 // manage_project already describes set_path consent. Keep the full path guidance in the locales.
@@ -427,7 +428,7 @@ const shortDescriptions = {
   attach_media: 'File + jobId. Authorized dispatchPerception.',
   inspect_review_media: 'blind: reviewTemplate. A/B, qc/pair(sync)/seam.',
   record_review: 'Checks or usage receipt.',
-  compose_episode: 'Compose/export; edit cutPlan(promo,narration,score,motion,effects_catalog,patch transitionIn/cameraMotion/speedCurve/vfx/grade,beat_sync,direct); viewer_cut/oral_cut/avatar.',
+  compose_episode: 'Compose/export; edit cutPlan(promo,narration,score,motion,patch,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.',
   open_workbench: 'Workbench for review, timeline & annotations.'
 };
 const manifestTools = exposed.map(t => {

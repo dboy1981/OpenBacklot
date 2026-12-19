@@ -16,6 +16,7 @@ import { formatNoteReference, copyClipAttrs, openSlipDialog, openRetimeDialog, o
 import { createLayeredStage } from './stage-layers.js';
 import { assetUsageSummary, assetAddActions, filterAssets } from './stage-layer-model.js';
 import { evaluateClipPlayback, evaluateAudioFadeGain, computeEffectPreviewWindow } from './stage-preview-fx.js';
+import { openPublishDialog } from './publish-panel.js';
 import { h, api, apiRaw, icon, showError, toast, formDialog, confirmDialog } from './dom.js';
 
 const kinds = { video: msg('视频'), image: msg('图片'), audio: msg('音频'), subtitle: msg('字幕') };
@@ -485,6 +486,14 @@ export async function editProject(project) {
           type: 'button', class: 'vs-export-btn', disabled: running || !n,
           onclick: () => exportCut('final')
         }, icon('export'), h('span', { text: msg('导出') })),
+        h('button', {
+          type: 'button', class: 'vs-icon-btn', title: msg('多平台发布与发行包'),
+          disabled: running,
+          onclick: () => {
+            const latestOut = outputs.findLast(o => !o.variant && o.mode === 'final') ?? outputs.findLast(o => !o.variant) ?? outputs.at(-1);
+            openPublishDialog({ projectId: project.projectId, defaultMediaId: latestOut?.id ?? null });
+          }
+        }, icon('upload'), h('span', { text: msg('发布') })),
         panes.button('right'),
         pick
       )
@@ -1214,6 +1223,7 @@ export async function editProject(project) {
       ),
       h('div', { class: 'vs-preview-bar-right' },
         panes.button('focus'),
+        src?.kind === 'output' ? button(msg('多平台发布'), () => openPublishDialog({ projectId: project.projectId, defaultMediaId: src.id }), running, 'small') : null,
         src?.kind === 'output' ? h('a', { class: 'btn small', href: url(src.id), download: project.title + '-' + label(src) + '.mp4', text: msg('下载 MP4') }) : null
       )
     );
@@ -2114,6 +2124,7 @@ export async function editProject(project) {
               }, false, 'small'),
               o.variant && !o.variant.repair?.original && o.variant.polish?.style !== 'original' && o.revision === revision
                 ? button(msg('应用此版'), () => perform(async () => { state = await send('adopt', { id: o.id }); active = 0; previewMode = 'timeline'; }), running, 'small primary') : null,
+              button(msg('发布'), () => openPublishDialog({ projectId: project.projectId, defaultMediaId: o.id }), running, 'small'),
               h('a', { class: 'btn small', href: url(o.id), download: project.title + '-' + label(o) + '.mp4', text: msg('下载') })
             )
           ));
