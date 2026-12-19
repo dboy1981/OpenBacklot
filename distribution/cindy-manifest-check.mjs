@@ -10,6 +10,9 @@ const MAX_SCHEMA_BYTES = 16384;
 const MAX_STARTUP_SCHEMA_BYTES = 4096;
 const MAX_LOCALE_BYTES = 64 * 1024;
 const MAX_ICON_BYTES = 184320;
+// OpenBacklot's own budget for JSON.stringify(ghost.tools), not a Cindy host rule (the host limits are above).
+// The manifest is sent with every task, so it stays bounded; the build and the tests both read this value.
+export const TOOLS_BUDGET_BYTES = 20000;
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 const ID_RE = /^[a-z0-9-]{1,32}$/;
 const GITHUB_RELEASE_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;

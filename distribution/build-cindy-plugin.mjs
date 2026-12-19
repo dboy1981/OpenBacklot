@@ -14,7 +14,7 @@ import { writingGuide } from '../packages/production/guides.js';
 import { REVIEW_KIT_VERSION, MACHINE_RULES, JUDGED_RULES, rubricText } from '../packages/production/review-kit.js';
 import { craftKnowledgeManual } from '../packages/production/craft-knowledge.js';
 import { modelKnowledgeManual } from '../packages/production/model-prompt.js';
-import { validateCindyPlugin } from './cindy-manifest-check.mjs';
+import { validateCindyPlugin, TOOLS_BUDGET_BYTES as MAX_TOOLS_BYTES } from './cindy-manifest-check.mjs';
 import { jaLocale, koLocale } from './locale-translations.mjs';
 
 const repo = fileURLToPath(new URL('..', import.meta.url));
@@ -371,26 +371,14 @@ const OMIT_CINDY_PROPS = {
   attach_media: new Set(['frames', 'frameCount', 'denseFrames', 'transcribe', 'transcriptText', 'includeRubric', 'knownChecklistDigest']),
   inspect_review_media: new Set(['knownChecklistDigest'])
 };
-// These tools only point at media that already exists, so `use` stays a plain string here. The full value list
-// remains on the tools that create or attach media (prepare_generation, record_generation, attach_media,
-// complete_task), and the service rejects an unknown value with the allowed ones.
-const PLAIN_STRING_CINDY_PROPS = {
-  record_review: new Set(['use']),
-  inspect_review_media: new Set(['use']),
-  open_workbench: new Set(['use'])
-};
-// Budget for JSON.stringify(ghost.tools). The manifest is sent with every task, so growth needs a deliberate trim.
-const MAX_TOOLS_BYTES = 18000;
 function slimSchemaForCindy(toolName, schema) {
   if (!schema || typeof schema !== 'object') return schema;
   const props = schema.properties;
   if (!props || typeof props !== 'object') return schema;
   const omit = OMIT_CINDY_PROPS[toolName];
-  const plain = PLAIN_STRING_CINDY_PROPS[toolName];
   const slimProps = {};
   for (const [name, def] of Object.entries(props)) {
     if (omit?.has(name)) continue;
-    if (plain?.has(name)) { slimProps[name] = { type: 'string' }; continue; }
     if (name === 'score') {
       // Keep typed fields and enums for Cindy. The service validates numeric bounds.
       slimProps[name] = slimSchemaForCindy('score', def);

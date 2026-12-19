@@ -6,6 +6,7 @@ import path from 'node:path';
 import { startService } from '../apps/service/server.js';
 import { writingGuide } from '../packages/production/guides.js';
 import { openProject } from '../packages/project/index.js';
+import { TOOLS_BUDGET_BYTES } from '../distribution/cindy-manifest-check.mjs';
 
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const png2 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8BQzwAEjDAGACfMAwH1n2mOAAAAAElFTkSuQmCC';
@@ -659,7 +660,7 @@ test('Phase C：Shot Worker 单次打包、20 核心工具收口与旧 MCP 别�
   const ghost = JSON.parse(fs.readFileSync(path.resolve('plugins/cindy/ghost.json'), 'utf8'));
   assert.equal(ghost.tools.length, 20, `ghost.json 工具数应收敛为 20，实际 ${ghost.tools.length}`);
   const toolsBytes = Buffer.byteLength(JSON.stringify(ghost.tools));
-  assert.ok(toolsBytes < 18000, `ghost.json tools 定义应 < 18 KB（原 22.5 KB / 29 工具），实际 ${toolsBytes} B`);
+  assert.ok(toolsBytes < TOOLS_BUDGET_BYTES, `ghost.json tools 定义应 < ${TOOLS_BUDGET_BYTES} B（原 22.5 KB / 29 工具），实际 ${toolsBytes} B`);
   assert.equal(ghost.skill, undefined);
   assert.equal(fs.existsSync(path.resolve('plugins/cindy/skills')), false);
   assert.ok(ghost.manual.items.some(m => m.name === 'review-rubric'));
