@@ -265,7 +265,7 @@ const en = {
   manage_tasks: 'Workbench tasks: list (status=open), claim (takeover=true, knownRevisions), renew, or release.',
   complete_task: 'Submit for review, fetch user decision options (confirm_plan, ask_own_assets, confirm_image, show_choices, submit_for_review), or deliver a claimed task. Summarize concisely in chat and share the workbench link.',
   get_routing: 'Read effective agent/image/video/voice/review routes and readiness.',
-  get_media: 'Read media state: scope=shot (auto-scans 外部编辑/), episode, or asset.',
+  get_media: 'Read media state: scope=shot (auto-scans 外部编辑/), episode, or asset. scope=library lists the shared library (ids for bgm/sfx).',
   prepare_generation: 'Use next for one shot with episode and shot. autoReserve only when authorized. director.prompt sets exact video text.',
   record_generation: 'Reserve and report jobs. submitted accepts submission={asPrepared:true or prompt,params?}. receipt adds a late report.',
   attach_media: 'Attach file, webMotion, localRepair or previz. With generationId omit operationId. Synchronous file and jobId may include submission.',
@@ -351,7 +351,7 @@ const enParams = {
   knownRevisions: 'List of already-read finalized revisionIds in this session to skip resending full content',
   knownRevisionId: 'Already-read revisionId to skip resending unchanged finalized content',
   takeover: 'Allow claiming a task lease from an interrupted session',
-  scope: 'Scope: shot/episode/asset (for get_media) or full/review_only (for open_workbench)',
+  scope: 'Scope: shot/episode/asset/library (for get_media) or full/review_only (for open_workbench)',
   summary: 'One-line checkpoint summary for set_checkpoint',
   assetNames: 'Filter asset names when mode=slice and kind=assets, or when action=inherit_assets',
   sourceProjectId: 'Source project ID to inherit accepted assets and portrait/voice samples from',
@@ -453,7 +453,7 @@ en.service_status = 'Show local OpenBacklot service status, workspace dir, host 
 en.manage_project = 'Projects & config: list, open, create(title,mode=edit for editing supplied footage), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete.';
 en.compose_episode = 'edit cutPlan.op=promo (brand + text, plan/generate, transitions), narration (local voice from text, timed cues or SRT), score, motion (1080p, still frames, sequence), import (libraryOnly), auto + brief, read(jobId,waitMs), effects_catalog, patch (set transitionIn/cameraMotion/keyframes/speedCurve/vfx/fit/fadeIn/fadeOut/picture, settings grade/lut/layers), beats/beat_sync, direct, mv/ad, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music (fit to length), key (green screen) and bundle. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). Direct interactive timeline editing to open_workbench. Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
 en.open_workbench = 'Workbench link & UI: action=open(default, tab=settings|import|kickoff, scope=full|review_only), review|compare(a,b)|focus, or add_note(mediaId+text).';
-en.get_media = 'Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns shot context; scans 外部编辑/), episode (format=toon|json), or asset.';
+en.get_media = 'Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns shot context; scans 外部编辑/), episode (format=toon|json), or asset. scope=library (query?: a category id such as bgm/sfx/voice, or a keyword) lists the shared cross-project library read-only: item ids for compose bgm and cutPlan sfx, plus built-in presets.';
 
 const allTools = manifestTools.map(t => ({ name: t.name, inputSchema: t.parameters }));
 function buildLocaleTools(descMap, paramMap, lang) {

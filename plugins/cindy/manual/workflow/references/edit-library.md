@@ -20,3 +20,6 @@
    - 删除自定义包：`{op:"library",action:"remove",id:"...",kind:"lut",scope:"global|project"}`（内置包不可删除）。
 5. **与 MV / 买量工坊联动**：
    - 调用 `op:"mv"` 或 `op:"ad"` 时可传 `lutId:"你的-lut-id"` 与 `lutIntensity:0.9`，批量生成的全部 MV / 买量变体自动套用该 `.cube` 3D LUT。
+6. **在工作台查看与维护**：
+   - 内置包和保存到 `scope:"global"` 的资源包会显示在工作台侧栏「全局资源库」，与用户的音效、配乐、参考素材同页。用户可在那里移除自己的全局包，内置包只读。
+   - 需要同时了解用户的共享媒体素材时，用 `get_media(scope="library")`，返回里的 `presets` 即这里的内置包、全局包和蓝图。

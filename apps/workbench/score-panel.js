@@ -1,6 +1,7 @@
 import { msg } from './i18n.js';
 // Per-episode local score. Previewing a take never changes the selected mix.
 import { h, api } from './dom.js';
+import { suggestSaveToLibrary } from './library-suggest.js';
 
 const styles = {
   auto: msg('跟随分镜'), funk: msg('律动放克'), lofi: msg('舒缓 Lo-Fi'), suspense: msg('悬疑'),
@@ -8,7 +9,7 @@ const styles = {
 };
 const label = (text, input) => h('label', { class: 'field' }, text, input);
 
-export function scorePanel(projectId, episode, request = api) {
+export function scorePanel(projectId, episode, request = api, suggest = suggestSaveToLibrary) {
   const path = `/projects/${projectId}/score/${episode}`;
   let state, busy = false;
   const badge = h('span', { class: 'badge', hidden: true });
@@ -107,6 +108,15 @@ export function scorePanel(projectId, episode, request = api) {
       status.hidden = !body;
       status.textContent = !body ? '' : body.mode === 'generate' ? msg('新版本可试听，本集设置未变。')
         : body.id ? msg('已保存本集配乐。') : msg('已取消使用，试听版本已保留。');
+      const chosen = body?.mode === 'select' && body.id ? data.items.find(x => x.id === body.id) : null;
+      // Offering to keep the track must never disturb the saved selection.
+      if (chosen?.file && suggest) try {
+        suggest({
+          key: 'score:' + chosen.id,
+          text: msg('已用于本集。把这段配乐收藏起来，其他作品也能直接用。'),
+          body: { path: chosen.file, category: 'bgm', name: `${chosen.name}-${chosen.bpm}BPM.wav`, tags: [styles[chosen.style] ?? chosen.style].filter(Boolean) }
+        });
+      } catch {}
     } catch (err) {
       status.textContent = msg('配乐操作未完成。') + err.message;
       refresh.hidden = false;

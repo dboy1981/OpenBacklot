@@ -34,7 +34,7 @@
       "description": "審査提出・ユーザー確認選択肢取得（confirm_plan / ask_own_assets / confirm_image / show_choices / submit_for_review）または受注タスク納品。チャットで簡潔に要約しワークベンチのリンクを案内します。"
     },
     "get_media": {
-      "description": "scope=shot と generationId で生成履歴を確認。メディア状態の取得：scope=shot（外部编辑を自動登録）、episode、または asset。"
+      "description": "scope=shot と generationId で生成履歴を確認。メディア状態の取得：scope=shot（外部编辑を自動登録）、episode、または asset。scope=library は共有ライブラリを読み取り専用で一覧（bgm / sfx に使う項目 id と内蔵プリセット）。"
     },
     "prepare_generation": {
       "description": "use=next でカットの次の手順を確認。許可済みの場合のみ autoReserve。director.prompt で原文を使用。"

@@ -156,13 +156,22 @@ export const when = iso => iso ? new Date(iso).toLocaleString(locale) : '';
 const openModals = () => [...(document.querySelectorAll?.('dialog[open]') ?? [])];
 const topLayerHost = () => openModals().at(-1) ?? document.body;
 
-export function toast(text) {
+// Plain toasts vanish quickly. With `actions` ([{label, onclick, quiet?}]) the toast stays longer and
+// shows buttons; clicking one dismisses it first.
+export function toast(text, { actions = [], duration = actions.length ? 9000 : 2500 } = {}) {
   let t = $('#toast');
   if (!t) t = h('div', { id: 'toast', hidden: true });
   const host = topLayerHost();
   if (t.parentNode !== host) host?.append?.(t);
-  t.textContent = text; t.hidden = false;
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, 2500);
+  if (actions.length) {
+    t.replaceChildren(h('span', { text }), ...actions.map(a => h('button', {
+      type: 'button', class: 'toast-action' + (a.quiet ? ' quiet' : ''), text: a.label,
+      onclick: () => { clearTimeout(toast.timer); t.hidden = true; a.onclick?.(); }
+    })));
+  } else t.textContent = text;
+  t.classList?.toggle('has-actions', actions.length > 0);
+  t.hidden = false;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => { t.hidden = true; }, duration);
 }
 
 export function clickable(node, onToggle, label = msg('展开'), { expands = true } = {}) {

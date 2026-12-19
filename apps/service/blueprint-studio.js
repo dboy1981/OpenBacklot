@@ -72,6 +72,22 @@ function summarize(entry) {
   };
 }
 
+// Cross-project view for the global library page: built-in masters plus the user's saved library blueprints.
+export function listLibraryBlueprints(explicitHome) {
+  return [
+    ...BUILTIN_BLUEPRINTS.map(b => ({ scope: 'builtin', blueprint: b })),
+    ...readDirBlueprints(globalBlueprintsDir(explicitHome), 'library')
+  ].map(summarize);
+}
+
+export function removeLibraryBlueprint(explicitHome, id) {
+  need(typeof id === 'string' && !id.startsWith('builtin:'), '内置母版不能删除');
+  const target = safeSlugFile(globalBlueprintsDir(explicitHome), id);
+  need(fs.existsSync(target), '找不到要删除的蓝图：' + id, 'NOT_FOUND');
+  fs.rmSync(target, { force: true });
+  return { removed: true, id, category: 'blueprint' };
+}
+
 function findBlueprint(p, id, explicitHome) {
   need(typeof id === 'string' && id.trim(), '缺少蓝图 id');
   const wanted = id.trim();

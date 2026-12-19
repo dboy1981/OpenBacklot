@@ -818,7 +818,8 @@
             "enum": [
               "shot",
               "episode",
-              "asset"
+              "asset",
+              "library"
             ]
           },
           "generationId": {

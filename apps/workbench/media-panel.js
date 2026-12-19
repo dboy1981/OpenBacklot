@@ -1,5 +1,6 @@
 import { libraryCategories, routeChain, routeProblem } from './service-labels.js';
 import { msg } from './i18n.js';
+import { suggestSaveToLibrary } from './library-suggest.js';
 // Media slots, side-by-side player, timecoded notes, generation settlement/release, and review panel.
 import {
   S, h, api, opId, fileBase64, when, toast, clickable, showError, act, formDialog, copyText, formatContextMention, go, icon,
@@ -405,6 +406,13 @@ export async function openMediaPanel({ title, load, focus = {}, onDone }) {
       reopen: msg('已恢复为待审'),
       clear: use === 'voice' ? msg('已取消配音，将沿用视频原声') : msg('已取消采纳')
     }[verdict]);
+    // A character's voice sample is the take most likely to be reused in another project.
+    if (verdict === 'approve' && use === 'voice_sample') suggestSaveToLibrary({
+      key: 'media:' + m.id,
+      text: msg('已采纳。把这段音色样本收藏起来，其他作品也能直接用。'),
+      body: { projectId: S.project.projectId, mediaId: m.id, category: 'voice',
+        name: [S.project.title, data.address?.asset, USE_LABEL[use]].filter(Boolean).join('-'), tags: [S.project.title].filter(Boolean) }
+    });
     await reload(); onDone?.();
   });
 
