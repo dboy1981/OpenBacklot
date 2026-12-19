@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
+import { resolveLibraryMotionTemplate } from '../../packages/project/asset-pack.js';
 import { renderWebMotion, renderWebMotionFrame, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
 import { extractMotionAudioProfile } from '../../packages/media/song-analysis.js';
 import { probe, run } from '../../packages/media/tools.js';
@@ -70,20 +71,29 @@ export function normalizeMotionOverlays(raw) {
   });
 }
 
-export function validateMotionSpec(spec) {
+export function validateMotionSpec(spec, { homeDir = null } = {}) {
   need(spec && typeof spec === 'object' && !Array.isArray(spec), '动效参数须为对象');
-  const template = spec.template || 'kinetic_title';
-  need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / '));
+  const rawTemplate = spec.template || 'kinetic_title';
+  let template = rawTemplate;
+  let packTemplate = null;
+  let resolvedHtml = spec.html;
+  if (typeof rawTemplate === 'string' && rawTemplate.startsWith('pack:')) {
+    packTemplate = resolveLibraryMotionTemplate(homeDir, rawTemplate);
+    need(packTemplate, `找不到已安装的资源包动效模板：${rawTemplate}`, 'NOT_FOUND');
+    template = 'custom_html';
+    resolvedHtml = packTemplate.html;
+  }
+  need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / ') + ' 或已安装的 pack:<id>');
   if (template === 'custom_html') {
-    need(typeof spec.html === 'string' && spec.html.trim().length > 0 && spec.html.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
+    need(typeof resolvedHtml === 'string' && resolvedHtml.trim().length > 0 && resolvedHtml.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
     if (spec.startSeconds != null) need(Number.isFinite(spec.startSeconds) && spec.startSeconds >= 0 && spec.startSeconds <= 86400, 'custom_html 的 startSeconds 须为 0–86400 秒');
   }
   const resolution = spec.resolution ?? '1080p';
   need(['720p', '1080p'].includes(resolution), '动效分辨率须为 720p 或 1080p');
   if (spec.fps != null) need(Number.isInteger(spec.fps) && spec.fps >= 12 && spec.fps <= 30, '动效帧率须为 12–30 的整数');
-  const theme = spec.theme || 'midnight';
+  const theme = spec.theme || packTemplate?.theme || 'midnight';
   need(Object.hasOwn(WEB_MOTION_THEMES, theme), '视觉主题须为 ' + Object.keys(WEB_MOTION_THEMES).join(' / '));
-  const duration = Number(spec.duration ?? 3);
+  const duration = Number(spec.duration ?? packTemplate?.defaultDuration ?? 3);
   need(Number.isFinite(duration) && duration >= 1 && duration <= 30, '动效时长须为 1–30 秒');
   const engine = spec.engine || 'auto';
   need(['auto', 'builtin', 'chrome'].includes(engine), 'engine 须为 auto、builtin 或 chrome');
@@ -119,6 +129,7 @@ export function validateMotionSpec(spec) {
   }
   return {
     template,
+    ...(packTemplate && { packTemplate: packTemplate.ref }),
     theme,
     duration: round(duration),
     engine,
@@ -142,7 +153,7 @@ export function validateMotionSpec(spec) {
     ...(audioAssetId && { audioAssetId }),
     ...(audioStart != null && { audioStart }),
     ...(spec.mode && { mode: spec.mode === 'preview' ? 'preview' : 'final' }),
-    ...(template === 'custom_html' && { html: spec.html })
+    ...(template === 'custom_html' && { html: resolvedHtml })
   };
 }
 
@@ -196,7 +207,7 @@ export async function applyMotionOverlaysToVideo({
   }
 }
 
-export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal }) {
+export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal, homeDir = null }) {
   const action = spec.action || 'add';
   need(['add', 'update', 'remove', 'frame'].includes(action), 'motion.action 须为 add、update、remove 或 frame');
   const placement = spec.placement || 'clip';
@@ -266,7 +277,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     mergedSpec = { ...mergedSpec, assets: { ...mergedSpec.assets, primary: spec.assetId } };
   }
 
-  const normalized = validateMotionSpec(mergedSpec);
+  const normalized = validateMotionSpec(mergedSpec, { homeDir });
   const ratio = s.plan.ratio === 'auto'
     ? (s.plan.clips.length
       ? (() => {

@@ -127,7 +127,9 @@
               "adapt_list",
               "adapt_draft",
               "adapt_compile",
-              "cost_summary"
+              "cost_summary",
+              "asset_packs",
+              "project_pack"
             ]
           },
           "projectId": {
