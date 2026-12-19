@@ -520,6 +520,9 @@ function nextFor(name, args, r, cindyHost) {
     if(r.catalog)return agent('已返回全部可用转场、运镜、曲线变速、视觉特效、调色、混合模式与导演风格目录。可用 patch 的 set（transitionIn/cameraMotion/keyframes/speedCurve/vfx/fit/fadeIn/fadeOut/picture）与 settings（grade/lut/layers）一次批量写入时间线，或用 direct/beat_sync 自动编排。','compose_episode');
     if(r.beats)return agent('已分析配乐节拍与能量爆点。可用 beat_sync 预览卡点对齐（apply=true 应用），或用 patch 为重拍片段配转场、曲线变速与视觉特效。','compose_episode');
     if(r.clips&&r.at!=null)return agent('已定位成片时间和原素材时间，可按片段序号或成片秒数提交 patch。');
+    if(r.scope==='overlays')return agent(r.overlay?'已读取单个动效层信息；批量修改可用 motion(action="batch_update")。':r.continuity?.gaps?.length?`已列出 ${r.total} 个动效层（发现 ${r.continuity.gaps.length} 处空档，详见 continuity）。可用 motion(action="batch_update") 后台批量改版，或用 contact_sheet(mode="overlay_seams") 一次验收切点。`:`已列出 ${r.total} 个动效层；可用 motion(action="batch_update") 后台批量改版，或用 contact_sheet(mode="overlay_seams") 一次验收切点。`);
+    if(r.contactSheet)return agent('已生成单张联系表（见 contactSheet.path），可直接读取此图核对全片构图或全部切点边界。');
+    if(r.mixAudit)return agent(r.mixAudit.mode==='compare'?'已对比两版混音（见 delta 的说话段/停顿段与真峰值变化）。':r.mixAudit.mode==='plan'?'已测算原声与配乐响度平衡（见 planBalance.balance.recommendedVolumeRange）；调整配乐音量可用 patch settings.volume。':'已实测成片全片响度与说话/停顿段电平，可传 compareId 对比另一版导出。');
     if(r.sample)return agent('按本机画面和时间码核对取舍，按当前时间线保存。');
     if(r.job?.state==='done'&&['score','motion'].includes(r.job.kind))return agent('已保存到本作品，按新 revision 可用 patch（参数见 effects_catalog）调整转场、运镜、曲线变速、特效与调色，或直接 render 试播。');
     if(r.motion?.frame)return agent('已保存动效静帧，未改变时间线。可据此检查排版或选择封面。');

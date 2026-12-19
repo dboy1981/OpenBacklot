@@ -7,7 +7,9 @@
     - 两版录下相同原声时，传 `{op:"pair",id,compareId,sync:true}`，省略 offsetSeconds。取最多 60 秒共同录音，查找 ±15 秒内的固定偏移。sync.checked 是左侧核对范围。多段不一致、静音或重复节拍会返回 uncertain，此时手选共同事件定位。不会自动裁片。
 3. **查原片**。用 `{op:"trace",id:导出编号,start:2,end:4}`，也可用 at 替换起止时间查播放头前后各半秒。不传 id 查当前时间线。parts 按片段列出成片区间、原片编号、变速换算后的原片秒数和配图。offset、count 可翻页。候选按试剪时的剪辑记录查，旧记录缺失时不猜测。
 4. **长片与批量后台检查**。用 `{op:"batch_qc",ids:[a,b]}`，省略 ids 检查项目中的视频、音频和导出文件。每批最多 500 份。用 `{op:"batch_status",offset:0,count:12}` 查看进度、失败数和每份的区间数，按 nextOffset 翻页，每页最多 50 份。详细时间点用qc 查询。运行中按 job.id 取消，重开项目后按 `{op:"batch_qc",resumeId:qcBatch.id}` 接续中断、失败或取消的批次。保留最近一批的续查记录。长片每 120 秒保存一次区间检测结果，复查文件完整性，整轨响度仍按完整文件测量。
-5. **切点联看**。用 `{op:"seam",id:导出编号,clip:1,radius:1.5}`，clip 从 1 开始，表示切点左侧的片段。两侧各取 0.1–6 秒，默认各 1.5 秒。seam.preview 是本机带实际混音的 MP4，cutInPreview 是短片内的切点秒数，parts 来自该版剪辑记录。工作台可选中试片或成片，展开「技术检查与版本对照」后点「连看切点」。
+5. **切点联看、联系表与混音诊断**。片段切点用 `{op:"seam",id,clip:1,radius:1.5}`（clip 为左侧序号，两侧 0.1–6 秒），返回带混音的 MP4 与 `cutInPreview`。
+    - **单张联系表**：`{op:"contact_sheet",id?,mode?:"overview"|"overlay_seams"|"clip_seams"|"custom",times?,count?,columns?,tileWidth?,seamSpread?}`（省略 `id` 取最新导出；`overlay_seams` 自动抽动效层切点与空档并附 `continuity`）。
+    - **混音诊断**：`{op:"mix_audit",id?,compareId?,speechWindow?,pauseWindow?}`。省略 `id` 测原声与 BGM 的 LUFS 平衡及 `recommendedVolumeRange`；传 `id` 测整片 LUFS/真峰值/说话段与停顿段电平；同传 `compareId` 输出两版 `delta`。
 6. **局部修复**。用 `{op:"repair",clip:1}` 生成修复前、后两版完整试片，默认降噪锐化并对有声片段降噪。用 read 查 job.results，依次是前后两版编号。完全相同的请求可复用。只将选定的修复后版本交给 adopt。原始素材不变。直接确定要修改时间线时可用 patch 中的 `{op:"set",clip:1,fx:{enhance:true}}`，fx:null 清除本段处理。显式 fx 替换该段的整组处理。
     - `{op:"repair",clip:2,fx:{stabilize:true,enhance:true,match:参考素材编号,amount:0.5}}` 防抖、降噪锐化，按另一段视频或图片的采样颜色调整。amount 为 0–1，默认 0.65。
     - `fx:{voice:"dialogue",denoise:true}` 从双声道提取对白并降噪。center 取中置，side 取侧声，非双声道只能用 denoise。分离可能残留伴奏或丢失人声，试听后再决定。
@@ -20,7 +22,7 @@
     - 这一条在短剧作品里同样可用：`compose_episode(action="edit",projectId,episode,cutPlan={op:"reference",…})`，其他剪辑操作仍只限纯剪辑项目。
 8. **纯剪辑荧光逐词字幕与要点弹卡**。在 `patch` 的 `settings` 中可设 `captionStyle:{preset:"neon_highlight"|"box_pop"|"clean_karaoke"|"minimal_bar", position?, accentColor?, maxCharsPerLine?, emphasisWords?}`（设为 `null` 恢复静态字幕）和 `callouts:[{start,end,kind,title,body?,items?,anchor?,theme?}]`（成片秒数）。启用荧光字幕时会自动跳过传统 ASS 硬烧避免双字幕重叠。
 9. **逐帧代码动效镜头与透明叠层（Web Motion）**。支持 8 套母版与离线沙箱 `custom_html`（`window.__obRender(t, meta)` 或 CSS `@keyframes`，支持 `assets` 多图注入，默认输出 5 帧 `checkSheet` 与运行时 `diagnostics`）。
-    - 纯剪独立片/叠层：`{op:"motion",action:"add"|"update"|"remove",placement:"clip"|"overlay",template,title,assets?,start?,end?,duration?,to?}`（`update` 支持局部覆盖原参）。
+    - 纯剪独立片/叠层：`{op:"motion",action:"add"|"update"|"remove"|"batch_update",placement:"clip"|"overlay",template,title,assets?,start?,end?,duration?,to?}`（`update` 局部覆盖原参；`batch_update` 支持 `items` 或 `ids?+patch?+replacements` 后台批改并单次原子提交；无缝叠层合成自动按 `start` 排序并克隆尾帧防黑闪）。
     - 短剧单镜与透明叠层：分镜标 `code_template="motion"` 由制作单免费派发；单镜调 `attach_media(use="video"|"motion_overlay",projectId,episode,shot,webMotion:{template?,title?,assets?,html?,start?,duration?,mode?,basedOnMediaId?})`。源码自动落盘，可用 `get_media(scope="shot",includeMotionSource=true)` 读回并用 `basedOnMediaId` 微调；`motion_overlay` 合成时自动叠在镜头上。
 10. **参考片节奏蓝图（Blueprint.md）与本地蓝图库**（纯剪辑与短剧通用，通过 `cutPlan={op:"blueprint",…}`）。蓝图只存抽象时长、段落角色、声画落点与动效槽位，不含原片画面。
     - `{op:"blueprint",action:"list",category?:"launch"|"oral"|"trailer"|"qa"|"recap"|"custom"}` 列出内置 5 套母版、全局用户库（`~/.openbacklot/library/blueprints`）和本作品快照。`{op:"blueprint",action:"read",id}` 读回完整结构与 Markdown。
