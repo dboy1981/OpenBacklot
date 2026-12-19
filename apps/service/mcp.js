@@ -61,10 +61,10 @@ export const tools = [
   {
     name: 'manage_project', useCase: 'manageProject',
     title: 'Manage Projects, Routing, and Workspace Tools',
-    description: 'Create, open, list, configure, export, move, or delete OpenBacklot projects, model routing, external sharing grants, adaptation pipelines, and local media tool paths. Use get_plan for episode execution progress and save_content for scripts or assets. action="delete" permanently removes or unregisters a project, and repair_tools(set_path|install) requires userConfirmation and operationId.',
+    description: 'Create, open, list, configure, export, move, or delete OpenBacklot projects, model routing, external sharing grants, local asset/project packs, adaptation pipelines, and local media tool paths. Use get_plan for episode execution progress and save_content for scripts or assets. action="delete" permanently removes or unregisters a project, and repair_tools(set_path|install) requires userConfirmation and operationId.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song', 'remix_template', 'export_bundle', 'import_bundle', 'presets', 'adapt_analyze', 'adapt_list', 'adapt_draft', 'adapt_compile', 'cost_summary'], description: 'Project or workspace management operation to execute.' },
+      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song', 'remix_template', 'export_bundle', 'import_bundle', 'presets', 'adapt_analyze', 'adapt_list', 'adapt_draft', 'adapt_compile', 'cost_summary', 'asset_packs', 'project_pack'], description: 'Project or workspace management operation to execute.' },
       projectId,
       path: str('Absolute local folder or file path for open, create, move, originals, or bundle actions.'),
       title: str('Human-readable project title; required when creating a project without path.'),

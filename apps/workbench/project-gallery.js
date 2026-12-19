@@ -109,7 +109,7 @@ export function checkpointText({ checkpointSummary: text, checkpointSource: sour
   return text;
 }
 
-function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
+function projectCard(p, { onTemplate, onExportPack, onMove, onDelete, onOpen, onFavorite }) {
   const id = encodeURIComponent(p.projectId);
   const cat = projectCategory(p);
   const isStudioOnly = p.mode === 'edit';
@@ -148,6 +148,7 @@ function projectCard(p, { onTemplate, onMove, onDelete, onOpen, onFavorite }) {
       p.available ? h('button', { type: 'button', text: msg('多平台发布'), onclick: () => openPublishDialog({ projectId: p.projectId, episode: 1 }) }) : null,
       h('div', { class: 'project-location small muted', text: p.path }),
       p.available && !isStudioOnly ? h('button', { text: msg('设为样板'), onclick: () => onTemplate(p) }) : null,
+      p.available && !isStudioOnly && onExportPack ? h('button', { text: msg('导出工程包'), onclick: () => onExportPack(p) }) : null,
       p.available ? h('button', { text: msg('迁移位置'), onclick: () => onMove(p) }) : null,
       h('button', { class: 'danger', text: p.available ? msg('删除作品') : msg('从列表移除'), onclick: () => onDelete(p) })
     ], msg('作品操作 · ') + p.title)),
