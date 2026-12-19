@@ -24,7 +24,7 @@ function parseStampSec(s) {
   const m = /^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})$/.exec(String(s || '').trim());
   if (!m) return null;
   const ms = Number(m[4].padEnd(3, '0'));
-  return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) + ms / 1000;
+  return ((Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3])) * 1000 + ms) / 1000;
 }
 
 export function parseSrtEntries(srtText = '') {

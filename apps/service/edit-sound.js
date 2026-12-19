@@ -30,7 +30,7 @@ export function syncClips(clips,mode){
 export function mappedCues(plan,cues){
   const times=clipTimes(plan.clips);
   const duration=times.at(-1)?.to??0;
-  if(plan.subtitleMode!=='follow')return cues.filter(q=>q.start<duration).map(q=>({...q,end:Math.min(q.end,duration)}));
+  if(plan.subtitleMode!=='follow')return cues.filter(q=>q.start<duration).map(q=>({...q,start:ms(q.start),end:ms(Math.min(q.end,duration))}));
   const out=[];
   // Merge adjacent fragments of the same original line after a split or cut.
   for(const q of cues){

@@ -19,6 +19,11 @@ const POSITION_OPTIONS = [
   ['center', msg('画面居中')]
 ];
 
+const PAGING_OPTIONS = [
+  ['cue', msg('按原字幕句分页')],
+  ['rhythm', msg('按语速停顿节奏分页')]
+];
+
 const CALLOUT_KIND_OPTIONS = [
   ['badge', msg('角标提示')],
   ['stat', msg('大字数据卡')],
@@ -335,6 +340,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
     const draft = ui.captionDraft ?? {
       preset: captionStyle?.preset ?? 'none',
       position: captionStyle?.position ?? 'bottom',
+      paging: captionStyle?.paging ?? 'cue',
       accentColor: captionStyle?.accentColor ?? '#facc15',
       emphasisText: (captionStyle?.emphasisWords ?? []).join('，')
     };
@@ -366,6 +372,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
           : {
             preset: draft.preset,
             position: draft.position,
+            ...(draft.paging === 'rhythm' ? { paging: 'rhythm' } : {}),
             accentColor: /^#[0-9a-fA-F]{6}$/.test(draft.accentColor) ? draft.accentColor : '#facc15',
             maxCharsPerLine: 16,
             emphasisWords: draft.emphasisText.split(/[,，、\s]+/).map(x => x.trim()).filter(Boolean)
@@ -422,6 +429,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
         captionStyle: {
           preset: draft.preset,
           position: draft.position,
+          ...(draft.paging === 'rhythm' ? { paging: 'rhythm' } : {}),
           accentColor: /^#[0-9a-fA-F]{6}$/.test(draft.accentColor) ? draft.accentColor : '#facc15',
           ...(emphasisWords.length ? { emphasisWords } : {})
         }
@@ -437,7 +445,8 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
       !plan.subtitle ? h('p', { class: 'em-notice', text: msg('当前尚未选择字幕文件：请先在上方「字幕」栏导入 SRT 或执行「按文稿剪辑 → 转写」，荧光字幕才会在导出时生效（要点弹卡可独立使用）。') }) : null,
       h('div', { class: 'em-form-grid' },
         wrap(msg('字幕动效预设'), choose(PRESET_OPTIONS, draft.preset, v => { draft.preset = v; renderBody(); })),
-        wrap(msg('字幕显示位置'), choose(POSITION_OPTIONS, draft.position, v => { draft.position = v; }))
+        wrap(msg('字幕显示位置'), choose(POSITION_OPTIONS, draft.position, v => { draft.position = v; })),
+        wrap(msg('字幕分页方式'), choose(PAGING_OPTIONS, draft.paging, v => { draft.paging = v; }))
       ),
       h('div', { class: 'em-field' }, h('span', { class: 'muted small', text: msg('荧光高亮色') }), swatchRow),
       wrap(msg('强调关键词（自动加粗变色）'), emphasisInput),

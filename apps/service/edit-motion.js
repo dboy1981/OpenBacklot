@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
 import { renderWebMotion, renderWebMotionFrame, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
+import { extractMotionAudioProfile } from '../../packages/media/song-analysis.js';
 import { probe, run } from '../../packages/media/tools.js';
 
 const need = (ok, msg, code = 'INVALID') => { if (!ok) throw new ProjectError(code, msg); };
@@ -88,6 +89,34 @@ export function validateMotionSpec(spec) {
   need(['auto', 'builtin', 'chrome'].includes(engine), 'engine 须为 auto、builtin 或 chrome');
   const assetRefs = normalizeAssetRefs(spec.assetId, spec.assets);
   const previewFrames = spec.previewFrames != null ? Math.max(1, Math.min(8, Math.round(Number(spec.previewFrames) || 5))) : undefined;
+  let concurrency;
+  if (spec.concurrency != null) {
+    need(Number.isInteger(spec.concurrency) && spec.concurrency >= 1 && spec.concurrency <= 4, 'concurrency 须为 1–4 的整数');
+    concurrency = spec.concurrency;
+  }
+  let motionBlur;
+  if (spec.motionBlur != null && spec.motionBlur !== false) {
+    if (spec.motionBlur === true) {
+      motionBlur = { samples: 3, shutterAngle: 180 };
+    } else {
+      need(typeof spec.motionBlur === 'object' && !Array.isArray(spec.motionBlur), 'motionBlur 须为布尔值或对象');
+      const samples = spec.motionBlur.samples == null ? 3 : Number(spec.motionBlur.samples);
+      const shutterAngle = spec.motionBlur.shutterAngle == null ? 180 : Number(spec.motionBlur.shutterAngle);
+      need(Number.isInteger(samples) && samples >= 2 && samples <= 4, 'motionBlur.samples 须为 2–4 的整数');
+      need(Number.isFinite(shutterAngle) && shutterAngle >= 30 && shutterAngle <= 360, 'motionBlur.shutterAngle 须为 30–360');
+      motionBlur = { samples, shutterAngle: round(shutterAngle) };
+    }
+  }
+  let audioAssetId;
+  if (spec.audioAssetId != null && spec.audioAssetId !== '') {
+    need(typeof spec.audioAssetId === 'string' && spec.audioAssetId.trim().length <= 80, 'audioAssetId 须为有效素材编号');
+    audioAssetId = spec.audioAssetId.trim();
+  }
+  let audioStart;
+  if (spec.audioStart != null) {
+    need(Number.isFinite(spec.audioStart) && spec.audioStart >= 0 && spec.audioStart <= 86400, 'audioStart 须为 0–86400 秒');
+    audioStart = round(Number(spec.audioStart));
+  }
   return {
     template,
     theme,
@@ -108,6 +137,10 @@ export function validateMotionSpec(spec) {
     ...(spec.assetId && { assetId: String(spec.assetId) }),
     ...(assetRefs && { assets: assetRefs }),
     ...(previewFrames != null && { previewFrames }),
+    ...(concurrency != null && { concurrency }),
+    ...(motionBlur && { motionBlur }),
+    ...(audioAssetId && { audioAssetId }),
+    ...(audioStart != null && { audioStart }),
     ...(spec.mode && { mode: spec.mode === 'preview' ? 'preview' : 'final' }),
     ...(template === 'custom_html' && { html: spec.html })
   };
@@ -267,6 +300,20 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     }
   }
 
+  let audioProfile = null;
+  if (normalized.audioAssetId) {
+    const audioAsset = s.assets.find(a => a.id === normalized.audioAssetId && (a.kind === 'audio' || (a.kind === 'video' && a.hasAudio !== false)));
+    need(audioAsset, `动效引用的音频素材无效（${normalized.audioAssetId}）`);
+    const info = fileOf(audioAsset.id);
+    const fpsTarget = normalized.fps ?? (normalized.mode === 'preview' ? 24 : 30);
+    audioProfile = await extractMotionAudioProfile(info.path, {
+      fps: fpsTarget,
+      duration: normalized.duration,
+      startSeconds: normalized.audioStart ?? 0,
+      signal
+    });
+  }
+
   const id = randomUUID();
   if (action === 'frame') {
     const at = spec.at ?? 0;
@@ -275,7 +322,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     const output = path.join(folder('动效静帧'), id + '.png');
     const rendered = await renderWebMotionFrame({
       spec: { ...normalized, aspectRatio, transparent, engine: transparent && normalized.engine === 'builtin' ? 'chrome' : normalized.engine },
-      output, assets: inlineAssets, at, signal
+      output, assets: inlineAssets, audio: audioProfile, at, signal
     });
     const time = (normalized.template === 'custom_html' ? normalized.startSeconds ?? 0 : 0) + at;
     return {
@@ -304,6 +351,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       spec: { ...normalized, duration: dur, aspectRatio, transparent: true, engine: normalized.engine === 'builtin' ? 'chrome' : normalized.engine },
       output: outFile,
       assets: inlineAssets,
+      audio: audioProfile,
       previewSheet,
       signal
     });
@@ -344,6 +392,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       spec: { ...normalized, aspectRatio, transparent: false },
       output: outFile,
       assets: inlineAssets,
+      audio: audioProfile,
       previewSheet,
       signal
     });

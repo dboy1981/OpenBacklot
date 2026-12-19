@@ -23,7 +23,7 @@ export function routeChain(info) {
   if (chain.startsWith('宿主 Agent 平台隔离感知 → ')) {
     return msg('宿主 Agent 平台隔离感知') + chain.slice('宿主 Agent 平台隔离感知'.length);
   }
-  const local = chain.match(/^本机 → (macOS 系统语音|Windows 系统语音|edge-tts 本地语音)(?:（(.+)）)? → (不外发|微软语音合成)$/);
+  const local = chain.match(/^本机 → (Kokoro 本机神经语音|macOS 系统语音|Windows 系统语音|edge-tts 本地语音)(?:（(.+)）)? → (不外发|微软语音合成)$/);
   if (local) {
     const name = local[2] ? msg`${msg(local[1])}（${local[2]}）` : msg(local[1]);
     return [msg('本机'), name, msg(local[3])].join(' → ');

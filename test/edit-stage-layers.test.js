@@ -172,8 +172,8 @@ test('自定义配图位置 pictureRect 校验与真实 FFmpeg 合成、webMotio
   if (!locate().ffmpeg || !locate().ffprobe) return t.skip('需要 FFmpeg');
   const { dir, svc, agent, web } = await boot(t);
 
-  // Verify static serving for both new workbench modules
-  for (const route of ['/stage-layer-model.js', '/stage-layers.js']) {
+  // Verify static serving for workbench stage & real-time preview modules
+  for (const route of ['/stage-layer-model.js', '/stage-layers.js', '/stage-preview-fx.js', '/keyframes.js', '/speed-ramp.js']) {
     const r = await fetch(svc.url + route);
     assert.equal(r.status, 200, `${route} should be served`);
     assert.ok((await r.text()).length > 200);

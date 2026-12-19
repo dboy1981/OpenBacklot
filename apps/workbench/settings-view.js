@@ -871,6 +871,181 @@ export function routeOptions(capability, data) {
   return out;
 }
 
+let cachedLocalVoiceCatalog = null;
+let localVoiceAuditionAudio = null;
+
+function stopRouteVoiceAudition() {
+  if (!localVoiceAuditionAudio) return;
+  try {
+    localVoiceAuditionAudio.pause();
+    localVoiceAuditionAudio.removeAttribute('src');
+    localVoiceAuditionAudio.load();
+  } catch {}
+  localVoiceAuditionAudio = null;
+}
+
+function kokoroVoiceGroupText(lang, gender) {
+  if (lang === 'zh' && gender === 'female') return msg('中文女声');
+  if (lang === 'zh' && gender === 'male') return msg('中文男声');
+  if (lang === 'en-US' && gender === 'female') return msg('美式女声');
+  if (lang === 'en-US' && gender === 'male') return msg('美式男声');
+  if (lang === 'en-GB' && gender === 'female') return msg('英式女声');
+  if (lang === 'en-GB' && gender === 'male') return msg('英式男声');
+  return msg('其他音色');
+}
+
+function localVoiceOptionsForEngine(engine, catalog) {
+  const groups = [];
+  if (engine === 'kokoro') {
+    const list = catalog?.kokoro?.available && Array.isArray(catalog.kokoro.voices) ? catalog.kokoro.voices : [];
+    const buckets = new Map();
+    for (const v of list) {
+      const label = kokoroVoiceGroupText(v.lang, v.gender);
+      if (!buckets.has(label)) buckets.set(label, []);
+      buckets.get(label).push([v.id, `${label} ${v.name} (#${v.id})`]);
+    }
+    for (const [label, options] of buckets) groups.push({ label, options });
+  } else if (engine === 'edge-tts') {
+    const list = Array.isArray(catalog?.edgeTts?.voices) ? catalog.edgeTts.voices : [];
+    if (list.length) groups.push({ label: 'edge-tts', options: list.map(v => [v.name, v.label || v.name]) });
+  } else if (engine === 'macos-say') {
+    const list = Array.isArray(catalog?.voices) ? catalog.voices : [];
+    if (list.length) groups.push({ label: msg('系统语音'), options: list.map(v => [v.name, v.language ? `${v.name} (${v.language})` : v.name]) });
+  }
+  return groups;
+}
+
+function localVoiceSummaryText(engine, voice, catalog) {
+  const raw = String(voice ?? '').trim();
+  if (!raw) return msg('引擎默认音色');
+  if (engine === 'kokoro') {
+    const hit = catalog?.kokoro?.voices?.find(v => v.id === raw || v.code === raw);
+    if (hit) return `${kokoroVoiceGroupText(hit.lang, hit.gender)} ${hit.name} (#${hit.id})`;
+    return /^\d{1,5}$/.test(raw) ? '#' + raw : raw;
+  }
+  if (engine === 'edge-tts') {
+    const hit = catalog?.edgeTts?.voices?.find(v => v.name === raw);
+    if (hit?.label) return hit.label;
+  }
+  return raw;
+}
+
+function localVoiceFineControl({ engine, currentVoice, scope, pid, onSave }) {
+  const CUSTOM = '__custom__';
+  const voiceSel = h('select', { class: 'small', 'aria-label': msg('默认配音音色') });
+  const customInput = h('input', {
+    class: 'small',
+    'aria-label': msg('自定义音色名称或编号'),
+    maxlength: 80,
+    placeholder: engine === 'kokoro' ? msg('输入 Kokoro 编号（如 3）') : engine === 'edge-tts' ? msg('输入音色名（如 zh-CN-XiaoxiaoNeural）') : msg('输入系统音色名称')
+  });
+  const saveCustomBtn = h('button', { type: 'button', class: 'small', text: msg('保存音色') });
+  const customRow = h('div', { class: 'row mcp-custom', hidden: true }, customInput, saveCustomBtn);
+  const auditionBtn = h('button', { type: 'button', class: 'small', text: msg('试听') });
+  const summaryEl = h('span', { class: 'muted', text: localVoiceSummaryText(engine, currentVoice, cachedLocalVoiceCatalog) });
+
+  const renderSelect = catalog => {
+    const groups = localVoiceOptionsForEngine(engine, catalog);
+    const cur = String(currentVoice ?? '').trim();
+    summaryEl.textContent = localVoiceSummaryText(engine, cur, catalog);
+    const valid = new Set(['']);
+    const nodes = [h('option', { value: '', text: msg('引擎默认音色') })];
+    for (const g of groups) {
+      const og = h('optgroup', { label: g.label });
+      for (const [val, label] of g.options) {
+        valid.add(val);
+        og.append(h('option', { value: val, text: label }));
+      }
+      nodes.push(og);
+    }
+    if (engine !== 'windows-sapi') nodes.push(h('option', { value: CUSTOM, text: msg('自定义音色…') }));
+    voiceSel.replaceChildren(...nodes);
+    const isCustom = engine !== 'windows-sapi' && cur !== '' && !valid.has(cur);
+    if (isCustom) {
+      voiceSel.value = CUSTOM;
+      customRow.hidden = false;
+      customInput.value = cur;
+    } else {
+      voiceSel.value = valid.has(cur) ? cur : '';
+      customRow.hidden = true;
+      customInput.value = cur;
+    }
+  };
+
+  voiceSel.onchange = () => {
+    stopRouteVoiceAudition();
+    if (voiceSel.value === CUSTOM) {
+      customRow.hidden = false;
+      customInput.focus();
+      return;
+    }
+    customRow.hidden = true;
+    onSave(voiceSel.value || undefined);
+  };
+  const applyCustom = () => {
+    stopRouteVoiceAudition();
+    onSave(customInput.value.trim() || undefined);
+  };
+  saveCustomBtn.onclick = applyCustom;
+  customInput.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); applyCustom(); }
+  });
+
+  let playingThis = false;
+  auditionBtn.onclick = async () => {
+    if (playingThis) {
+      stopRouteVoiceAudition();
+      playingThis = false;
+      auditionBtn.textContent = msg('试听');
+      return;
+    }
+    stopRouteVoiceAudition();
+    const chosen = voiceSel.value === CUSTOM ? customInput.value.trim() : voiceSel.value;
+    auditionBtn.disabled = true;
+    auditionBtn.textContent = msg('合成中…');
+    try {
+      const res = await api('/local-voices', {
+        method: 'POST',
+        body: { engine, ...(chosen ? { voice: chosen } : {}), ...(pid ? { projectId: pid } : {}) }
+      });
+      if (!res?.dataUrl) throw Error(msg('试听未完成。'));
+      const el = localVoiceAuditionAudio = new Audio(res.dataUrl);
+      playingThis = true;
+      auditionBtn.disabled = false;
+      auditionBtn.textContent = msg('停止');
+      const finish = () => {
+        if (localVoiceAuditionAudio === el) localVoiceAuditionAudio = null;
+        playingThis = false;
+        auditionBtn.textContent = msg('试听');
+      };
+      el.onended = finish;
+      el.onerror = finish;
+      el.play().catch(finish);
+    } catch (error) {
+      auditionBtn.disabled = false;
+      auditionBtn.textContent = msg('试听');
+      showError(error);
+    }
+  };
+
+  renderSelect(cachedLocalVoiceCatalog);
+  const details = h('details', { id: 'route-voice-local-' + scope, 'data-keep': 'route-voice-local-' + scope },
+    h('summary', {}, icon('chevron'), msg('默认音色'), summaryEl),
+    h('div', { class: 'stack small mcp-options', role: 'group', 'aria-label': msg('本机配音默认音色') },
+      h('div', { class: 'row' }, voiceSel, auditionBtn),
+      customRow,
+      h('span', { class: 'muted small', text: msg('同时作用于短剧分镜配音与纯剪辑独立旁白。') })));
+
+  if (!cachedLocalVoiceCatalog) {
+    api(pid ? `/projects/${pid}/local-voices` : '/local-voices').then(cat => {
+      if (!cat) return;
+      cachedLocalVoiceCatalog = cat;
+      if (details.isConnected) renderSelect(cat);
+    }).catch(() => {});
+  }
+  return details;
+}
+
 function routingTable(data, scope, onUpdate) {
   const pid = scope === 'project' ? S.project?.projectId : undefined;
   const container = h('div', { class: 'route-list', id: 'routing-table' });
@@ -961,6 +1136,22 @@ function routingTable(data, scope, onUpdate) {
           submodelCtl,
           tierSel || durSel || audioBox ? h('div', { class: 'row mcp-video' }, tierSel, durSel, audioBox) : null));
     }
+    if (capability === 'voice' && rt?.method === 'local-engine') {
+      const saveVoice = async voice => {
+        const nextVal = { method: 'local-engine', engine: rt.engine, ...(voice ? { voice } : {}) };
+        try {
+          rerender(await api('/routing', { method: 'POST', body: { scope, projectId: pid, capability, value: nextVal } }));
+          toast(msg('已保存默认配音音色'));
+        } catch (error) { showError(error); }
+      };
+      mcpFine = localVoiceFineControl({
+        engine: rt.engine,
+        currentVoice: (own?.method === 'local-engine' && own.engine === rt.engine ? own.voice : rt.voice) ?? '',
+        scope,
+        pid,
+        onSave: saveVoice
+      });
+    }
     if (capability === 'review' && own?.method === 'agent-route') {
       const model = data.agentModels?.find(m => m.modelId === own.modelId && m.providerId === own.providerId);
       if (model?.efforts?.length) {
@@ -1047,7 +1238,7 @@ export function toolRepairMessage(text) {
   return msg(text);
 }
 
-function localToolsRepairCard(initialRepair) {
+function localToolsRepairCard(initialRepair, voiceEngines = []) {
   const card = h('section', { class: 'card stack', id: 'sec-local-tools' });
   let busy = false;
   let repair = initialRepair;
@@ -1140,7 +1331,14 @@ function localToolsRepairCard(initialRepair) {
       h('dl', { class: 'machine-facts' },
         h('dt', { text: 'FFmpeg' }), h('dd', { text: t.ffmpeg || msg('未找到') }),
         h('dt', { text: 'ffprobe' }), h('dd', { text: t.ffprobe || msg('未找到') }),
-        h('dt', { text: msg('语音合成') }), h('dd', { text: t.say ? 'macOS say' : t.windowsSapi ? 'Windows SAPI' : t.edgeTts ? 'edge-tts' : msg('未检测到，可用模型原声') })),
+        h('dt', { text: msg('语音合成') }), h('dd', {
+          text: [
+            ...(voiceEngines.some(v => v.engine === 'kokoro') ? ['Kokoro'] : []),
+            ...(t.say ? ['macOS say'] : []),
+            ...(t.windowsSapi ? ['Windows SAPI'] : []),
+            ...(t.edgeTts ? ['edge-tts'] : [])
+          ].join(' · ') || msg('未检测到，可用模型原声')
+        })),
       manualNote ? h('p', { class: 'why waiting_grant small', text: toolRepairMessage(manualNote) }) : null,
       advancedBox
     ].filter(Boolean));
@@ -1297,7 +1495,7 @@ export async function settingsView(r, frame) {
       settingsSections(msg('工作区工具设置'), [
         ['models', msg('工具与模型'), 'models', models],
         ['defaults', msg('新作品默认'), 'sliders', defaults],
-        ['local', msg('本机工具'), 'system', [localToolsRepairCard(tools), engineCard(status?.engines), workspaceStorageCard()]]
+        ['local', msg('本机工具'), 'system', [localToolsRepairCard(tools, routing.localEngines?.voice ?? []), engineCard(status?.engines), workspaceStorageCard()]]
       ]));
   }
   frame(r, [[msg('设置')], [r.page === 'hosts' ? msg('宿主与连接') : msg('Agent 与媒体工具')]], body);

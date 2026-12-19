@@ -7,6 +7,7 @@ import { startService } from '../apps/service/server.js';
 import { run, locate, probe } from '../packages/media/tools.js';
 import {brandStyle,focusWord,safeBand} from '../packages/media/brand-captions.js';
 import {promoPlan} from '../apps/service/edit-promo.js';
+import {clipTimes} from '../apps/service/edit-timeline.js';
 import {findChrome} from '../packages/media/headless-page.js';
 import {brandHtml} from '../packages/media/brand-motion.js';
 
@@ -32,6 +33,13 @@ test('品牌编排按文字识别对比，约束素材与模板输入',()=>{
   const result=promoPlan(args,scene);
   assert.deepEqual(result.shots.map(s=>s.template),['brand_intro','brand_compare','brand_outro']);
   assert.equal(result.shots[1].assets.secondary,'b');
+  assert.equal(result.shots[0].transitionIn,undefined);
+  assert.deepEqual(result.shots[1].transitionIn,{type:'fade',duration:0.3});
+  assert.deepEqual(promoPlan({...args,look:'pulse'},scene).shots[1].transitionIn,{type:'smoothleft',duration:0.3});
+  assert.deepEqual(promoPlan({...args,look:'paper'},scene).shots[1].transitionIn,{type:'dissolve',duration:0.3});
+  assert.equal(promoPlan({...args,transitions:false},scene).shots[1].transitionIn,undefined);
+  assert.deepEqual(promoPlan({...args,transitions:'fadewhite'},scene).shots[1].transitionIn,{type:'fadewhite',duration:0.35});
+  assert.throws(()=>promoPlan({...args,transitions:'bad_transition'},scene));
   assert.throws(()=>promoPlan({...args,images:['other']},scene));
   assert.throws(()=>promoPlan({...args,look:'bad'},scene));
   assert.ok(!brandHtml({title:'</script><script>alert(1)'},{width:100,height:100}).includes('</script><script>'));
@@ -68,6 +76,16 @@ test('MCP 宣传片只读编排、原生镜头和字幕、背景音乐、导出�
   assert.equal(built.revision,1);
   const read=await edit(1,{op:'read'});
   assert.equal(read.plan.clips.length,3);
+  assert.equal(read.plan.clips[0].transitionIn,undefined);
+  assert.deepEqual(read.plan.clips[1].transitionIn,{type:'smoothleft',duration:0.3});
+  assert.deepEqual(read.plan.clips[2].transitionIn,{type:'smoothleft',duration:0.3});
+  const times=clipTimes(read.plan.clips);
+  for(let i=0;i<times.length;i++){
+    assert.ok(Math.abs(times[i].from-plan.promo.shots[i].start)<0.05,`第 ${i+1} 段起始对齐：${times[i].from} vs ${plan.promo.shots[i].start}`);
+  }
+  assert.ok(Math.abs(times.at(-1).to-plan.promo.duration)<0.05,`总时长对齐：${times.at(-1).to} vs ${plan.promo.duration}`);
+  const brief=await edit(1,{op:'read',brief:true});
+  assert.equal(brief.styling?.transitions,2);
   assert.equal(read.plan.captionStyle.preset,'brand_ice');
   assert.equal(read.plan.sfxCues.length,3);
   assert.ok(read.plan.music&&read.plan.subtitle);

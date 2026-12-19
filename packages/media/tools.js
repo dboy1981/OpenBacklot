@@ -6,6 +6,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { synthesizeKokoroLine } from './kokoro.js';
+
+export const EDGE_TTS_VOICES = Object.freeze([
+  { name: 'zh-CN-XiaoxiaoNeural', label: '晓晓（中文女声 · 温和自然）', language: 'zh-CN', gender: 'female' },
+  { name: 'zh-CN-YunxiNeural', label: '云希（中文男声 · 阳光叙述）', language: 'zh-CN', gender: 'male' },
+  { name: 'zh-CN-YunjianNeural', label: '云健（中文男声 · 沉稳解说）', language: 'zh-CN', gender: 'male' },
+  { name: 'zh-CN-XiaoyiNeural', label: '晓伊（中文女声 · 活泼灵动）', language: 'zh-CN', gender: 'female' },
+  { name: 'zh-CN-YunyangNeural', label: '云扬（中文男声 · 新闻播报）', language: 'zh-CN', gender: 'male' },
+  { name: 'zh-CN-liaoning-XiaobeiNeural', label: '晓北（东北女声）', language: 'zh-CN', gender: 'female' },
+  { name: 'zh-TW-HsiaoChenNeural', label: '曉臻（台湾女声）', language: 'zh-TW', gender: 'female' },
+  { name: 'zh-HK-HiuMaanNeural', label: '曉曼（粤语女声）', language: 'zh-HK', gender: 'female' },
+  { name: 'en-US-AriaNeural', label: 'Aria (English Female)', language: 'en-US', gender: 'female' },
+  { name: 'en-US-GuyNeural', label: 'Guy (English Male)', language: 'en-US', gender: 'male' },
+  { name: 'ja-JP-NanamiNeural', label: 'Nanami (日本語女性)', language: 'ja-JP', gender: 'female' }
+]);
 
 export class MediaError extends Error {
   constructor(code, message, details = {}) { super(message); this.code = code; this.details = details; }
@@ -440,14 +455,23 @@ export async function sayToFile({ text, voice, output, signal }) {
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-// Cross-platform local voice synthesis: macos-say, edge-tts CLI, or Windows SAPI.
+// Cross-platform local voice synthesis: Kokoro, macos-say, edge-tts CLI, or Windows SAPI.
 export async function synthesizeLocalVoice({ text, voice = null, engine = 'auto', output, signal }) {
   const tools = locate();
   const picked = engine === 'auto'
     ? (tools.say ? 'macos-say' : tools.edgeTts ? 'edge-tts' : tools.windowsSapi ? 'windows-sapi' : null)
     : engine;
   if (!picked) {
-    throw new MediaError('TOOL_MISSING', '本机没有可用的离线语音引擎（macOS say / edge-tts / Windows SAPI）', { step: 'voice' });
+    throw new MediaError('TOOL_MISSING', '本机没有可用的离线语音引擎（Kokoro / macOS say / edge-tts / Windows SAPI）', { step: 'voice' });
+  }
+  if (picked === 'kokoro') {
+    return synthesizeKokoroLine({
+      text,
+      voice,
+      output,
+      signal,
+      makeError: (code, message, details) => new MediaError(code, message, { step: 'voice', ...details })
+    });
   }
   if (picked === 'macos-say') {
     const res = await sayToFile({ text, voice, output, signal });

@@ -416,6 +416,7 @@ export function createStudioTimeline({
   hasCopiedAttrs,
   onToggleTrackLock,
   onNarration,
+  onEditNarrationCue,
   onDropFiles,
   trackPrefs
 }) {
@@ -709,7 +710,9 @@ export function createStudioTimeline({
         const isSel = !dimSelection && row.index === activeIndex;
         const isMotion = Boolean(row.asset?.webMotion);
 
+        const isDraggingSelf = drag?.kind === 'move' && drag.index === row.index;
         ctx.save();
+        if (isDraggingSelf) ctx.globalAlpha = 0.42;
         roundRect(ctx, x, V_Y + 2, w, V_H - 4, 6);
         ctx.clip();
 
@@ -777,12 +780,41 @@ export function createStudioTimeline({
         }
       }
 
-      // Drop indicator while reordering
-      if (drag?.kind === 'move' && Number.isInteger(drag.targetIndex)) {
-        const ref = layout.rows[drag.targetIndex];
-        const dropX = ref ? timeToX(drag.targetIndex > drag.index ? ref.to : ref.from, pxPerSec) : timeToX(layout.total, pxPerSec);
-        ctx.fillStyle = activeCol;
-        ctx.fillRect(dropX - 1.5, V_Y - 2, 3, V_H + 4);
+      // Drop indicator and ghost pill while reordering
+      if (drag?.kind === 'move' && Number.isInteger(drag.targetSlot)) {
+        if (drag.targetSlot !== drag.index && drag.targetSlot !== drag.index + 1) {
+          const dropTime = drag.targetSlot < layout.rows.length ? layout.rows[drag.targetSlot].from : layout.total;
+          const dropX = clamp(timeToX(dropTime, pxPerSec), 4, cssW - 4);
+          ctx.save();
+          ctx.fillStyle = activeCol;
+          ctx.fillRect(dropX - 1.5, V_Y - 3, 3, V_H + 6);
+          ctx.beginPath();
+          ctx.moveTo(dropX - 6, V_Y - 5);
+          ctx.lineTo(dropX + 6, V_Y - 5);
+          ctx.lineTo(dropX, V_Y + 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+        const draggedRow = layout.rows[drag.index];
+        if (draggedRow && Number.isFinite(drag.curX)) {
+          const label = `${draggedRow.index + 1}. ${draggedRow.asset?.name || msg('片段')}`;
+          ctx.save();
+          ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+          const pillW = Math.min(180, Math.max(64, ctx.measureText(label).width + 18));
+          const pillX = clamp(drag.curX - pillW / 2, 6, Math.max(6, cssW - pillW - 6));
+          const pillY = V_Y + 12;
+          ctx.fillStyle = dark ? 'rgba(15,23,42,0.9)' : 'rgba(255,255,255,0.95)';
+          ctx.strokeStyle = activeCol;
+          ctx.lineWidth = 1.5;
+          roundRect(ctx, pillX, pillY, pillW, 24, 6);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = textCol;
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, pillX + 9, pillY + 12, pillW - 18);
+          ctx.restore();
+        }
       }
     }
 
@@ -902,6 +934,15 @@ export function createStudioTimeline({
         }
       }
     }
+    if (narration && layout.total > 0 && y >= N_Y && y <= N_Y + N_H) {
+      for (const [index, cue] of (narration.cues ?? []).entries()) {
+        const rx = timeToX(cue.start, pxPerSec);
+        const end = timeToX(Math.min(layout.total, cue.end), pxPerSec);
+        if (end <= rx) continue;
+        const rw = Math.max(1, end - rx - 1);
+        if (x >= rx && x <= rx + rw) return { zone: 'narration-cue', index, cue, x, y, t };
+      }
+    }
     return { zone: 'empty', x, y, t };
   }
 
@@ -909,7 +950,7 @@ export function createStudioTimeline({
     if (e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     const hit = hitTest(e.clientX, e.clientY);
-    if (hit.zone === 'ruler' || hit.zone === 'empty') {
+    if (hit.zone === 'ruler' || hit.zone === 'empty' || hit.zone === 'narration-cue') {
       drag = { kind: 'scrub' };
       curTime = hit.t;
       timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}`;
@@ -930,15 +971,30 @@ export function createStudioTimeline({
       return;
     }
     if (hit.zone === 'clip') {
-      if (hit.row.index !== activeIndex || dimSelection) onSelectClip?.(hit.row.index, hit.t);
+      const needsSelect = hit.row.index !== activeIndex || dimSelection;
+      if (!lockedV && !hit.row.clip.locked && !running) {
+        activeIndex = hit.row.index;
+        curTime = hit.t;
+        timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}`;
+        updateSplitButton();
+        drag = {
+          kind: 'maybe-move',
+          index: hit.row.index,
+          startX: hit.x,
+          curX: hit.x,
+          targetSlot: hit.row.index,
+          selectOnUp: needsSelect,
+          clickTime: hit.t
+        };
+        paint();
+        return;
+      }
+      if (needsSelect) onSelectClip?.(hit.row.index, hit.t);
       else {
         curTime = hit.t;
         timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}`;
         updateSplitButton();
         onSeek?.(curTime);
-      }
-      if (!lockedV && !hit.row.clip.locked && !running) {
-        drag = { kind: 'maybe-move', index: hit.row.index, startX: hit.x, targetIndex: hit.row.index };
       }
       paint();
     }
@@ -952,7 +1008,7 @@ export function createStudioTimeline({
       const hit = hitTest(e.clientX, e.clientY);
       canvas.dataset.cursor = (hit.zone === 'trim-left' || hit.zone === 'trim-right') ? 'ew-resize'
         : hit.zone === 'clip' ? 'grab'
-        : hit.zone === 'ruler' ? 'pointer' : '';
+        : (hit.zone === 'ruler' || hit.zone === 'narration-cue') ? 'pointer' : '';
       return;
     }
     if (drag.kind === 'scrub') {
@@ -986,13 +1042,15 @@ export function createStudioTimeline({
       paint();
       return;
     }
-    if (drag.kind === 'maybe-move' && Math.abs(x - drag.startX) > 8) {
+    if (drag.kind === 'maybe-move' && Math.abs(x - drag.startX) > 6) {
       drag.kind = 'move';
+      canvas.dataset.cursor = 'grabbing';
     }
     if (drag.kind === 'move') {
+      drag.curX = x;
       const t = xToTime(x, pxPerSec);
       const hitIdx = layout.rows.findIndex(r => t <= (r.from + r.to) / 2);
-      drag.targetIndex = hitIdx === -1 ? layout.rows.length - 1 : hitIdx;
+      drag.targetSlot = hitIdx === -1 ? layout.rows.length : hitIdx;
       paint();
     }
   });
@@ -1001,8 +1059,15 @@ export function createStudioTimeline({
     if (!drag) return;
     const d = drag;
     drag = null;
+    canvas.dataset.cursor = '';
     if (d.kind === 'scrub') {
       onSeekEnd?.(curTime);
+    } else if (d.kind === 'maybe-move') {
+      if (d.selectOnUp) onSelectClip?.(d.index, d.clickTime);
+      else {
+        onSeek?.(d.clickTime);
+        onSeekEnd?.(d.clickTime);
+      }
     } else if (d.kind === 'trim-left') {
       const deltaTimeline = d.previewFrom - d.row.from;
       const nextStart = round3(clamp(d.row.clip.start + deltaTimeline * d.row.clip.speed, 0, d.row.clip.end - 0.05));
@@ -1012,13 +1077,23 @@ export function createStudioTimeline({
       const maxEnd = d.row.asset?.kind === 'image' ? 3600 : (d.row.asset?.duration ?? d.row.clip.end);
       const nextEnd = round3(clamp(d.row.clip.end + deltaTimeline * d.row.clip.speed, d.row.clip.start + 0.05, maxEnd));
       if (Math.abs(nextEnd - d.row.clip.end) >= 0.02) onTrim?.(d.index, { end: nextEnd });
-    } else if (d.kind === 'move' && d.targetIndex !== d.index) {
-      onMove?.(d.index, d.targetIndex);
+    } else if (d.kind === 'move') {
+      if (d.targetSlot !== d.index && d.targetSlot !== d.index + 1) {
+        const dest = d.targetSlot > d.index ? d.targetSlot - 1 : d.targetSlot;
+        onMove?.(d.index, dest);
+      } else if (d.selectOnUp) {
+        onSelectClip?.(d.index, d.clickTime);
+      }
     }
     paint();
   };
   canvas.addEventListener('pointerup', finishDrag);
   canvas.addEventListener('pointercancel', finishDrag);
+  canvas.addEventListener('dblclick', e => {
+    if (running) return;
+    const hit = hitTest(e.clientX, e.clientY);
+    if (hit.zone === 'narration-cue') onEditNarrationCue?.(hit.index, hit.cue);
+  });
 
   canvas.addEventListener('wheel', e => {
     if (e.ctrlKey || e.metaKey) {
