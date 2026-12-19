@@ -858,9 +858,6 @@
           "includePrevizKit": {
             "type": "boolean"
           },
-          "includePrevizSource": {
-            "type": "boolean"
-          },
           "includeMotionSource": {
             "type": "boolean"
           },
@@ -1215,15 +1212,7 @@
             ]
           },
           "use": {
-            "enum": [
-              "first_frame",
-              "last_frame",
-              "video",
-              "voice",
-              "portrait",
-              "sheet",
-              "voice_sample"
-            ]
+            "type": "string"
           },
           "mode": {
             "enum": [
@@ -1278,8 +1267,7 @@
             "type": "array",
             "items": {
               "type": "string"
-            },
-            "maxItems": 12
+            }
           },
           "offsetSeconds": {
             "type": "number"
@@ -1361,15 +1349,7 @@
             ]
           },
           "use": {
-            "enum": [
-              "first_frame",
-              "last_frame",
-              "video",
-              "voice",
-              "portrait",
-              "sheet",
-              "voice_sample"
-            ]
+            "type": "string"
           },
           "mode": {
             "enum": [
@@ -1401,8 +1381,7 @@
                   "type": "string"
                 }
               }
-            },
-            "maxItems": 6
+            }
           },
           "aestheticScores": {
             "type": "object"
@@ -1480,7 +1459,6 @@
           },
           "score": {
             "type": "object",
-            "additionalProperties": false,
             "required": [
               "mode"
             ],
@@ -1797,15 +1775,7 @@
             ]
           },
           "use": {
-            "enum": [
-              "first_frame",
-              "last_frame",
-              "video",
-              "voice",
-              "portrait",
-              "sheet",
-              "voice_sample"
-            ]
+            "type": "string"
           },
           "mediaId": {
             "type": "string"

@@ -371,18 +371,31 @@ const OMIT_CINDY_PROPS = {
   attach_media: new Set(['frames', 'frameCount', 'denseFrames', 'transcribe', 'transcriptText', 'includeRubric', 'knownChecklistDigest']),
   inspect_review_media: new Set(['knownChecklistDigest'])
 };
+// These tools only point at media that already exists, so `use` stays a plain string here. The full value list
+// remains on the tools that create or attach media (prepare_generation, record_generation, attach_media,
+// complete_task), and the service rejects an unknown value with the allowed ones.
+const PLAIN_STRING_CINDY_PROPS = {
+  record_review: new Set(['use']),
+  inspect_review_media: new Set(['use']),
+  open_workbench: new Set(['use'])
+};
+// Budget for JSON.stringify(ghost.tools). The manifest is sent with every task, so growth needs a deliberate trim.
+const MAX_TOOLS_BYTES = 18000;
 function slimSchemaForCindy(toolName, schema) {
   if (!schema || typeof schema !== 'object') return schema;
   const props = schema.properties;
   if (!props || typeof props !== 'object') return schema;
   const omit = OMIT_CINDY_PROPS[toolName];
+  const plain = PLAIN_STRING_CINDY_PROPS[toolName];
   const slimProps = {};
   for (const [name, def] of Object.entries(props)) {
     if (omit?.has(name)) continue;
+    if (plain?.has(name)) { slimProps[name] = { type: 'string' }; continue; }
     if (name === 'score') {
       // Keep typed fields and enums for Cindy. The service validates numeric bounds.
       slimProps[name] = slimSchemaForCindy('score', def);
       delete slimProps[name].description;
+      delete slimProps[name].additionalProperties;
       continue;
     }
     if (name === 'audience') {
@@ -399,7 +412,7 @@ function slimSchemaForCindy(toolName, schema) {
       continue;
     }
     if (!def || typeof def !== 'object') { slimProps[name] = def; continue; }
-    const { minimum: _min, maximum: _max, minLength: _ml, maxLength: _xl, description, ...rest } = def;
+    const { minimum: _min, maximum: _max, minLength: _ml, maxLength: _xl, minItems: _mi, maxItems: _xi, description, ...rest } = def;
     // Strip verbose nested item descriptions from Cindy's compact manifest; full docs stay in MCP tools/list & locales.
     if (rest.items && typeof rest.items === 'object') {
       const { description: _id, ...itemRest } = rest.items;
@@ -483,6 +496,12 @@ ghost.locales = {
   ja: 'locales/ja.json',
   ko: 'locales/ko.json'
 };
+const toolsBytes = Buffer.byteLength(JSON.stringify(manifestTools));
+if (toolsBytes >= MAX_TOOLS_BYTES) {
+  const largest = manifestTools.map(t => [t.name, Buffer.byteLength(JSON.stringify(t))]).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  throw Error(`Cindy 工具清单 ${toolsBytes} B，须小于 ${MAX_TOOLS_BYTES} B。最大的几个工具：${largest.map(([n, b]) => `${n} ${b} B`).join('、')}。` +
+    '先精简参数或说明（见 slimSchemaForCindy 与 shortDescriptions），再重新构建。');
+}
 ghost.tools = manifestTools;
 ghost.manual = {
   items: [
@@ -553,4 +572,4 @@ const archiveFiles = listFiles(plugin).filter(file =>
 execFileSync('zip', ['-q', currentArchive, ...archiveFiles], { cwd: plugin });
 fs.mkdirSync(path.dirname(historyFile), { recursive: true });
 fs.writeFileSync(historyFile, JSON.stringify({ lastVersion: pkg.version, lastContentHash: contentHash, builtAt: new Date().toISOString() }, null, 2) + '\n');
-console.log(`已生成：${runtimeFiles.length} 个运行文件，${manifestTools.length} 个工具，版本 ${pkg.version}，打包 ${currentArchive}，任务启动即可用：${[...startup].join('、')}`);
+console.log(`已生成：${runtimeFiles.length} 个运行文件，${manifestTools.length} 个工具（清单 ${toolsBytes} / ${MAX_TOOLS_BYTES} B），版本 ${pkg.version}，打包 ${currentArchive}，任务启动即可用：${[...startup].join('、')}`);
