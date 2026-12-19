@@ -9,8 +9,15 @@ const recordTarget = document.getElementById('record-target');
 const workUrlInput = document.getElementById('work-url');
 const recordBtn = document.getElementById('btn-record');
 const recordFeedback = document.getElementById('record-feedback');
+const activePanel = document.getElementById('active-panel');
+const activeStatus = document.getElementById('active-status');
+const activeTarget = document.getElementById('active-target');
+const activePauseBtn = document.getElementById('btn-active-pause');
+const activeStopBtn = document.getElementById('btn-active-stop');
 
 let selectedRecordJob = null;
+let currentTabId = null;
+let currentTabJob = null;
 
 function fmtSize(bytes) {
   const n = Number(bytes) || 0;
@@ -65,13 +72,14 @@ function renderJobs(jobs) {
     title.className = 'job-title';
     title.textContent = `${job.platformName} · ${job.title || job.projectTitle}`;
     const badge = document.createElement('span');
-    badge.className = 'badge' + (job.status === 'ready_for_review' || job.status === 'published' ? ' ok' : job.status === 'error' ? ' warn' : '');
+    badge.className = 'badge' + (job.status === 'ready_for_review' || job.status === 'published' ? ' ok' : (job.status === 'error' || job.status === 'paused') ? ' warn' : '');
     badge.textContent = ({
       pending: '待填表',
       claimed: '已接管',
       uploading: '注入中',
       filled: '填表中',
       ready_for_review: '待用户发布',
+      paused: '已暂停',
       published: '已发布',
       error: '需人工协助'
     })[job.status] || job.status;
@@ -131,13 +139,30 @@ function renderJobs(jobs) {
   }
 }
 
+function renderActiveTabJob(activeTabJobs) {
+  const job = currentTabId != null ? activeTabJobs?.[String(currentTabId)] : null;
+  currentTabJob = job || null;
+  if (!job) {
+    activePanel.classList.add('hidden');
+    return;
+  }
+  activePanel.classList.remove('hidden');
+  activeTarget.textContent = `${job.platformName} · ${job.title || job.projectTitle}`;
+  activeStatus.textContent = job.paused ? '已暂停' : (job.status === 'ready_for_review' ? '待发布' : '运行中');
+  activeStatus.className = 'badge ' + (job.paused ? 'warn' : (job.status === 'ready_for_review' ? 'ok' : ''));
+  activePauseBtn.textContent = job.paused ? '继续' : '暂停';
+}
+
 async function refresh() {
   connDot.className = 'dot';
   try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    currentTabId = tab?.id ?? null;
     const res = await send({ type: 'OB_LIST_PENDING', serviceUrl: serviceInput.value.trim() });
     connDot.className = 'dot ok';
     serviceInput.value = res.serviceUrl;
     serviceMeta.textContent = `已连接本机 OpenBacklot v${res.version || ''}`;
+    renderActiveTabJob(res.activeTabJobs || {});
     renderJobs(res.jobs || []);
   } catch (err) {
     connDot.className = 'dot err';
@@ -151,6 +176,32 @@ async function refresh() {
 }
 
 refreshBtn.addEventListener('click', refresh);
+
+activePauseBtn.addEventListener('click', async () => {
+  if (currentTabId == null || !currentTabJob) return;
+  activePauseBtn.disabled = true;
+  try {
+    await send({ type: 'OB_SET_PAUSED', tabId: currentTabId, paused: !currentTabJob.paused });
+    await refresh();
+  } catch (err) {
+    serviceMeta.textContent = err.message;
+  } finally {
+    activePauseBtn.disabled = false;
+  }
+});
+
+activeStopBtn.addEventListener('click', async () => {
+  if (currentTabId == null) return;
+  activeStopBtn.disabled = true;
+  try {
+    await send({ type: 'OB_CLEAR_JOB', tabId: currentTabId });
+    await refresh();
+  } catch (err) {
+    serviceMeta.textContent = err.message;
+  } finally {
+    activeStopBtn.disabled = false;
+  }
+});
 
 recordBtn.addEventListener('click', async () => {
   if (!selectedRecordJob) return;

@@ -101,7 +101,7 @@ const statusOf = { PLAN_NOT_RUNNING: 409, PLAN_CURSOR: 409, PLAN_QUOTA: 409, COM
 const TICKET_TTL = 5 * 60_000;
 const PUBLISH_BRIDGE_TTL = 15 * 60_000;
 const PUBLISH_BRIDGE_MAX = 64;
-const PUBLISH_BRIDGE_STATES = new Set(['pending', 'claimed', 'uploading', 'filled', 'ready_for_review', 'published', 'error']);
+const PUBLISH_BRIDGE_STATES = new Set(['pending', 'claimed', 'uploading', 'filled', 'ready_for_review', 'paused', 'published', 'error']);
 const PUBLISH_COMPANION_DIR = fileURLToPath(new URL('../../extensions/publish-companion', import.meta.url));
 const SESSION_TTL = 30 * 24 * 3600_000;
 

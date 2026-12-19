@@ -1,5 +1,6 @@
 // OpenBacklot Publish Companion — On-demand Creator Studio Form Filler & Shadow-DOM HUD.
 // Streams video/cover chunks from the background worker, injects into file inputs, fills title/body/tags/AI disclosure,
+// supports instant Pause/Resume & Hard Stop, enforces single-attempt auto-upload (no infinite loops),
 // and HARD STOPS before any final Publish button.
 
 (() => {
@@ -9,6 +10,10 @@
   const A = globalThis.__OB_PUBLISH_ADAPTERS__;
   let currentJob = null;
   let running = false;
+  let paused = false;
+  let stopped = false;
+  let runEpoch = 0;
+  let activePort = null;
   let hud = null;
   let formWatchTimer = null;
 
@@ -19,16 +24,49 @@
     return bytes;
   }
 
-  function fetchFileFromBackground(job, kind, onProgress) {
+  function isAborted(epoch) {
+    return stopped || paused || epoch !== runEpoch;
+  }
+
+  function abortInFlight() {
+    runEpoch++;
+    if (formWatchTimer) {
+      clearInterval(formWatchTimer);
+      formWatchTimer = null;
+    }
+    if (activePort) {
+      try { activePort.disconnect(); } catch {}
+      activePort = null;
+    }
+  }
+
+  function sleepCancellable(ms, epoch) {
+    return new Promise(resolve => {
+      const timer = setTimeout(resolve, ms);
+      const check = setInterval(() => {
+        if (isAborted(epoch)) {
+          clearTimeout(timer);
+          clearInterval(check);
+          resolve();
+        }
+      }, 120);
+      setTimeout(() => clearInterval(check), ms + 20);
+    });
+  }
+
+  function fetchFileFromBackground(job, kind, epoch, onProgress) {
     return new Promise((resolve, reject) => {
+      if (isAborted(epoch)) return reject(Object.assign(new Error('已暂停'), { aborted: true }));
       const requestId = `${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const port = chrome.runtime.connect({ name: 'ob-file-stream' });
+      activePort = port;
       const parts = [];
       let settled = false;
 
       const finish = (err, file) => {
         if (settled) return;
         settled = true;
+        if (activePort === port) activePort = null;
         try { port.disconnect(); } catch {}
         if (err) reject(err);
         else resolve(file);
@@ -36,6 +74,11 @@
 
       port.onMessage.addListener(msg => {
         if (!msg || msg.requestId !== requestId) return;
+        if (isAborted(epoch)) {
+          parts.length = 0;
+          finish(Object.assign(new Error('已暂停读取'), { aborted: true }));
+          return;
+        }
         if (msg.type === 'CHUNK') {
           parts.push(base64ToUint8(msg.base64));
           const pct = msg.total > 0 ? Math.min(100, Math.round((msg.loaded / msg.total) * 100)) : 100;
@@ -49,12 +92,20 @@
           parts.length = 0;
           finish(null, file);
         } else if (msg.type === 'ERROR') {
+          parts.length = 0;
           finish(new Error(msg.message || '读取发行包文件失败'));
         }
       });
 
       port.onDisconnect.addListener(() => {
-        if (!settled) finish(new Error('与发布助手后台连接中断，请点击「重试」'));
+        parts.length = 0;
+        if (!settled) {
+          finish(
+            isAborted(epoch)
+              ? Object.assign(new Error('已暂停读取'), { aborted: true })
+              : new Error('与发布助手后台连接中断，可手动点按钮重试')
+          );
+        }
       });
 
       port.postMessage({
@@ -73,6 +124,42 @@
     chrome.runtime.sendMessage({ type: 'OB_JOB_PROGRESS', ...patch }).catch(() => {});
   }
 
+  function pauseWorkflow(fromBg = false) {
+    paused = true;
+    abortInFlight();
+    running = false;
+    const ui = ensureHud();
+    ui.setPaused(true);
+    ui.set(null, '已暂停', 'warn', '已暂停自动注入与填表。需要继续时点「继续」或下方手动按钮，点「停止」可彻底结束本页任务。');
+    if (!fromBg) {
+      chrome.runtime.sendMessage({ type: 'OB_SET_PAUSED', paused: true }).catch(() => {});
+    }
+  }
+
+  function resumeWorkflow(fromBg = false) {
+    paused = false;
+    stopped = false;
+    const ui = ensureHud();
+    ui.setPaused(false);
+    ui.set(null, '已恢复', '', '已恢复就绪，请点「自动填表」或「注入视频」按需操作（不会自动循环重试）。');
+    if (!fromBg) {
+      chrome.runtime.sendMessage({ type: 'OB_SET_PAUSED', paused: false }).catch(() => {});
+    }
+  }
+
+  function stopAndDetach(fromBg = false) {
+    stopped = true;
+    paused = true;
+    abortInFlight();
+    running = false;
+    if (hud?.host) hud.host.remove();
+    hud = null;
+    currentJob = null;
+    if (!fromBg) {
+      chrome.runtime.sendMessage({ type: 'OB_CLEAR_JOB' }).catch(() => {});
+    }
+  }
+
   function ensureHud() {
     if (hud && document.documentElement.contains(hud.host)) return hud;
     const host = document.createElement('div');
@@ -82,7 +169,7 @@
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
       <style>
-        .box{width:min(336px, calc(100vw - 36px));background:#14171f;color:#eef2f8;border:1px solid #2b3242;border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);padding:10px 12px;font-size:12px;line-height:1.45;box-sizing:border-box}
+        .box{width:min(344px, calc(100vw - 36px));background:#14171f;color:#eef2f8;border:1px solid #2b3242;border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);padding:10px 12px;font-size:12px;line-height:1.45;box-sizing:border-box}
         .box.collapsed{width:auto;padding:7px 11px;border-radius:999px}
         .box.collapsed .body{display:none}
         .head{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:move;user-select:none}
@@ -107,6 +194,10 @@
         button:hover{background:#283044}
         button.primary{background:#2563eb;border-color:#2563eb;color:#fff}
         button.primary:hover{background:#1d4ed8}
+        button.warn{background:#3b2d12;border-color:#785a1c;color:#fde68a}
+        button.warn:hover{background:#4d3b17}
+        button.danger{background:#3f1820;border-color:#7f1d1d;color:#fecaca}
+        button.danger:hover{background:#55202b}
         .guard{margin-top:8px;padding-top:7px;border-top:1px solid #242b3a;color:#94a3b8;font-size:11px}
       </style>
       <div class="box" id="ob-box">
@@ -117,8 +208,9 @@
           </div>
           <div class="head-right">
             <span class="badge" id="ob-badge">准备中</span>
+            <button type="button" class="icon-btn" id="btn-pause-top" title="暂停/继续">⏸</button>
             <button type="button" class="icon-btn" id="btn-collapse" title="收起/展开">—</button>
-            <button type="button" class="icon-btn" id="btn-close-top" title="隐藏浮窗">×</button>
+            <button type="button" class="icon-btn" id="btn-stop-top" title="停止并关闭本页任务">×</button>
           </div>
         </div>
         <div class="body">
@@ -129,9 +221,10 @@
             <button type="button" class="primary" id="btn-refill">自动填表</button>
             <button type="button" id="btn-video">注入视频</button>
             <button type="button" id="btn-cover">注入封面</button>
+            <button type="button" class="warn" id="btn-pause">暂停</button>
+            <button type="button" class="danger" id="btn-stop">停止</button>
             <button type="button" id="btn-copy-title">复制标题</button>
             <button type="button" id="btn-copy-body">复制正文</button>
-            <button type="button" id="btn-close">隐藏</button>
           </div>
           <div class="guard">安全停止点：OB 不会自动点击最终发布，请复核画面与文案后亲手发布。</div>
         </div>
@@ -171,10 +264,22 @@
       const collapsed = box.classList.toggle('collapsed');
       $('btn-collapse').textContent = collapsed ? '+' : '—';
     });
-    $('btn-close-top').addEventListener('click', () => host.remove());
+
+    const togglePause = () => {
+      if (paused) resumeWorkflow(false);
+      else pauseWorkflow(false);
+    };
+    $('btn-pause').addEventListener('click', togglePause);
+    $('btn-pause-top').addEventListener('click', togglePause);
+    $('btn-stop').addEventListener('click', () => stopAndDetach(false));
+    $('btn-stop-top').addEventListener('click', () => stopAndDetach(false));
 
     hud = {
       host,
+      setPaused(isPaused) {
+        $('btn-pause').textContent = isPaused ? '继续' : '暂停';
+        $('btn-pause-top').textContent = isPaused ? '▶' : '⏸';
+      },
       set(title, badgeText, badgeTone, statusText, { progress = null, filled = [], missing = [] } = {}) {
         if (title) $('ob-title').textContent = title;
         $('ob-badge').textContent = badgeText;
@@ -204,10 +309,18 @@
       }
     };
 
-    $('btn-close').addEventListener('click', () => host.remove());
-    $('btn-refill').addEventListener('click', () => runFormFillOnly());
-    $('btn-video').addEventListener('click', () => injectMedia('video', true));
-    $('btn-cover').addEventListener('click', () => injectMedia('cover', true));
+    $('btn-refill').addEventListener('click', () => {
+      if (paused) resumeWorkflow(false);
+      runFormFillOnly();
+    });
+    $('btn-video').addEventListener('click', () => {
+      if (paused) resumeWorkflow(false);
+      injectMedia('video', true);
+    });
+    $('btn-cover').addEventListener('click', () => {
+      if (paused) resumeWorkflow(false);
+      injectMedia('cover', true);
+    });
     $('btn-copy-title').addEventListener('click', () => copyHelper(currentJob?.title || '', $('btn-copy-title'), '已复制'));
     $('btn-copy-body').addEventListener('click', () => copyHelper(currentJob?.packedBody || currentJob?.body || '', $('btn-copy-body'), '已复制'));
     return hud;
@@ -222,7 +335,7 @@
     } catch {}
   }
 
-  async function ensureUploadWidgetReady(adapter, kind) {
+  async function ensureUploadWidgetReady(adapter, kind, epoch) {
     const selectors = kind === 'video' ? adapter.videoInputSelectors : adapter.coverInputSelectors;
     let inputEl = A.findFileInput(kind, selectors, document);
     if (inputEl || kind !== 'video' || !adapter.openUploadModal) return inputEl;
@@ -231,11 +344,13 @@
     ui.set(null, '打开上传窗口', '', '正在自动点击「上传视频」以弹出上传窗口…');
     const triggerRes = adapter.openUploadModal(document);
     if (triggerRes === 'opened_menu') {
-      await new Promise(r => setTimeout(r, 450));
+      await sleepCancellable(450, epoch);
+      if (isAborted(epoch)) return null;
       adapter.openUploadModal(document);
     }
     for (let i = 0; i < 10; i++) {
-      await new Promise(r => setTimeout(r, 450));
+      await sleepCancellable(450, epoch);
+      if (isAborted(epoch)) return null;
       inputEl = A.findFileInput(kind, selectors, document);
       if (inputEl) return inputEl;
     }
@@ -244,6 +359,8 @@
 
   async function injectMedia(kind, manual = false) {
     if (!currentJob) return false;
+    if (!manual && (paused || stopped)) return false;
+    const epoch = ++runEpoch;
     const adapter = A.getAdapter(currentJob.platform);
     const ui = ensureHud();
     if (kind === 'cover' && !currentJob.hasCover) {
@@ -254,8 +371,10 @@
     const selectors = kind === 'video' ? adapter.videoInputSelectors : adapter.coverInputSelectors;
     let inputEl = A.findFileInput(kind, selectors, document);
     if (!inputEl && kind === 'video') {
-      inputEl = await ensureUploadWidgetReady(adapter, 'video');
+      inputEl = await ensureUploadWidgetReady(adapter, 'video', epoch);
     }
+    if (isAborted(epoch)) return false;
+
     const dropZone = !inputEl && kind === 'video' && adapter.dropZoneSelectors?.length
       ? A.findFirstVisible(adapter.dropZoneSelectors, document)
       : null;
@@ -267,26 +386,34 @@
           'warn',
           kind === 'cover'
             ? '请先在页面点击「上传封面 / 上传文件」打开上传控件，再点一次「注入封面」。'
-            : '当前页未检测到视频上传控件，请先点击页面上的「上传视频」按钮弹出上传窗口后再点「注入视频」。'
+            : '当前页未检测到视频上传控件，请先进入上传页后再点「注入视频」。'
         );
       }
       return false;
     }
 
     const label = kind === 'video' ? '视频' : '封面';
+    // Lock single auto-attempt BEFORE streaming so SPA navigations can never trigger a duplicate upload loop.
+    if (kind === 'video') {
+      reportProgress({ autoVideoAttempted: true, status: 'uploading', statusNote: '正在从本机注入视频…' });
+    } else {
+      reportProgress({ status: 'uploading', statusNote: '正在从本机注入封面…' });
+    }
     ui.set(null, `注入${label}中`, '', `正在从本机 OB 发行包流式读取${label}…`, { progress: 5 });
-    reportProgress({ status: 'uploading', statusNote: `正在从本机注入${label}…` });
 
     try {
-      const file = await fetchFileFromBackground(currentJob, kind, pct => {
-        ui.set(null, `注入${label} ${pct}%`, '', `正在读取本机${label}（${pct}%）…`, { progress: pct });
+      const file = await fetchFileFromBackground(currentJob, kind, epoch, pct => {
+        if (!isAborted(epoch)) {
+          ui.set(null, `注入${label} ${pct}%`, '', `正在读取本机${label}（${pct}%）…`, { progress: pct });
+        }
       });
+      if (isAborted(epoch)) return false;
       const ok = inputEl ? A.attachFileToInput(inputEl, file) : A.dropFileOnZone(dropZone, file);
       if (!ok) throw new Error('页面未接受文件注入，可手动拖入发行包文件');
       if (kind === 'video') {
-        reportProgress({ videoInjected: true, status: 'uploading', statusNote: '视频已注入上传框，等待表单页面展开…' });
+        reportProgress({ videoInjected: true, autoVideoAttempted: true, status: 'uploading', statusNote: '视频已注入上传框，等待表单页面展开…' });
         ui.set(null, '视频已注入', 'ok', '视频已注入上传框！等待页面切入表单后自动填写标题、正文话题与 AI 声明…', { filled: ['视频'] });
-        scheduleFormFillWatcher();
+        scheduleFormFillWatcher(epoch);
       } else {
         const nextFilled = [...new Set([...(currentJob.filledFields || []), '封面'])];
         const nextMissing = (currentJob.missingFields || []).filter(m => !m.includes('封面'));
@@ -295,19 +422,22 @@
       }
       return true;
     } catch (err) {
-      ui.set(null, `注入${label}失败`, 'warn', err?.message || `注入${label}失败，可点按钮重试或手动选入。`);
+      if (err?.aborted || isAborted(epoch)) return false;
+      ui.set(null, `注入${label}失败`, 'warn', `${err?.message || `注入${label}失败`}（已停止自动重试，可点按钮手动重试或拖入文件）。`);
       reportProgress({ status: 'error', statusNote: err?.message || `注入${label}失败` });
       return false;
     }
   }
 
   async function runFormFillOnly() {
-    if (!currentJob) return false;
+    if (!currentJob || paused || stopped) return false;
+    const epoch = runEpoch;
     const adapter = A.getAdapter(currentJob.platform);
     const ui = ensureHud();
 
     if (adapter.expandAdvancedSection?.(document)) {
-      await new Promise(r => setTimeout(r, 450));
+      await sleepCancellable(450, epoch);
+      if (isAborted(epoch)) return false;
     }
 
     const { filled, missing } = A.fillFormFields(adapter, currentJob, document);
@@ -325,7 +455,7 @@
       if (coverInput) {
         const okCover = await injectMedia('cover', false);
         if (okCover) allFilled.push('封面');
-        else allMissing.push('封面（点「选择封面 → 上传封面」后再点「注入封面」）');
+        else allMissing.push('封面（点页面上传封面后再点「注入封面」）');
       } else {
         allMissing.push('封面（点页面上传封面后再点「注入封面」）');
       }
@@ -337,6 +467,7 @@
     const dedupMissing = [...new Set(allMissing)];
     const note = `表单已自动填写完成，请核对画面与文案后亲手点击「${adapter.neverClick || '发布'}」。`;
     reportProgress({
+      autoFormFilled: true,
       status: 'ready_for_review',
       statusNote: note,
       filledFields: dedupFilled,
@@ -352,12 +483,12 @@
     return true;
   }
 
-  function scheduleFormFillWatcher() {
+  function scheduleFormFillWatcher(epoch) {
     if (formWatchTimer) clearInterval(formWatchTimer);
     let attempts = 0;
     formWatchTimer = setInterval(async () => {
       attempts++;
-      if (!currentJob || attempts > 35) {
+      if (!currentJob || isAborted(epoch) || currentJob.autoFormFilled || attempts > 35) {
         clearInterval(formWatchTimer);
         formWatchTimer = null;
         return;
@@ -374,11 +505,21 @@
 
   async function runWorkflow(job, forceRetry = false) {
     if (running && !forceRetry) return;
+    if (stopped && !forceRetry) return;
     running = true;
+    stopped = false;
     currentJob = { ...job };
+    paused = Boolean(job.paused);
+    const epoch = ++runEpoch;
     const adapter = A.getAdapter(job.platform);
     const ui = ensureHud();
-    ui.set(`OB 发布助手 · ${job.platformName}`, '已接管', '', '正在检查创作者后台页面状态…');
+    ui.setPaused(paused);
+    ui.set(`OB 发布助手 · ${job.platformName}`, paused ? '已暂停' : '已接管', paused ? 'warn' : '', paused ? '当前任务处于暂停状态，点「继续」或下方按钮按需操作。' : '正在检查创作者后台页面状态…');
+
+    if (paused) {
+      running = false;
+      return;
+    }
 
     try {
       if (A.detectLoginWall(location.href, document)) {
@@ -395,36 +536,43 @@
 
       adapter.ensureVideoTab?.(document);
 
-      // Step 1: If form is already visible AND video already injected (or post-SPA transition), fill form directly!
+      // Step 1: If form is already open and we already attempted/injected video, just fill form once and stop.
       const formAlreadyOpen = A.findFirstVisible([...(adapter.titleSelectors || []), ...(adapter.bodySelectors || [])], document);
-      if (currentJob.videoInjected && formAlreadyOpen) {
-        await runFormFillOnly();
+      if ((currentJob.videoInjected || currentJob.autoVideoAttempted) && formAlreadyOpen) {
+        if (!currentJob.autoFormFilled || forceRetry) await runFormFillOnly();
         return;
       }
 
-      // Step 2: Inject video if not yet injected.
-      if (!currentJob.videoInjected) {
-        let injected = await injectMedia('video', false);
-        if (!injected) {
-          // Wait briefly for SPA upload widget to mount.
-          for (let i = 0; i < 6 && !injected; i++) {
-            await new Promise(r => setTimeout(r, 900));
-            adapter.ensureVideoTab?.(document);
-            injected = await injectMedia('video', false);
-          }
+      // Step 2: Single-attempt automatic video injection (ONLY wait for DOM input, NEVER retry streaming in a loop).
+      if (!currentJob.videoInjected && (!currentJob.autoVideoAttempted || forceRetry)) {
+        let inputReady = A.findFileInput('video', adapter.videoInputSelectors, document);
+        if (!inputReady && adapter.openUploadModal) {
+          inputReady = await ensureUploadWidgetReady(adapter, 'video', epoch);
         }
-        if (!injected && !formAlreadyOpen) {
+        for (let i = 0; i < 5 && !inputReady && !isAborted(epoch); i++) {
+          await sleepCancellable(700, epoch);
+          adapter.ensureVideoTab?.(document);
+          inputReady = A.findFileInput('video', adapter.videoInputSelectors, document);
+        }
+        if (isAborted(epoch)) return;
+
+        if (inputReady) {
+          const ok = await injectMedia('video', false);
+          if (!ok || isAborted(epoch)) return;
+        } else if (!formAlreadyOpen) {
           ui.set(null, '等待上传页', 'warn', '暂未检测到视频上传框，请进入「发布视频」页后点击下方「注入视频」，或手动拖入视频后点击「自动填表」。');
           return;
         }
       }
 
+      if (isAborted(epoch)) return;
+
       // Step 3: Fill form now if visible, otherwise watch for SPA form transition.
       const formNow = A.findFirstVisible([...(adapter.titleSelectors || []), ...(adapter.bodySelectors || [])], document);
       if (formNow) {
-        await runFormFillOnly();
-      } else {
-        scheduleFormFillWatcher();
+        if (!currentJob.autoFormFilled || forceRetry) await runFormFillOnly();
+      } else if (currentJob.videoInjected) {
+        scheduleFormFillWatcher(epoch);
       }
     } finally {
       running = false;
@@ -432,6 +580,13 @@
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+    if (msg?.type === 'OB_CONTROL') {
+      if (msg.action === 'pause') pauseWorkflow(true);
+      else if (msg.action === 'resume') resumeWorkflow(true);
+      else if (msg.action === 'stop') stopAndDetach(true);
+      sendResponse({ ok: true });
+      return false;
+    }
     if (msg?.type === 'OB_RUN_FILL' && msg.job) {
       runWorkflow(msg.job, Boolean(msg.forceRetry))
         .then(() => sendResponse({ ok: true }))

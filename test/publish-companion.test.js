@@ -193,6 +193,11 @@ test('platform-adapters 覆盖全部 10 个平台、正确填表并硬拦截最�
   assert.equal(ytDesc.textContent, 'Suspense short film');
   assert.equal(ytAlteredClicked, true, 'YouTube 应勾选经过修改的内容「是」');
   assert.deepEqual([...ytFill.filled].sort(), ['AI声明', '标题', '标签', '正文'].sort());
+
+  // Verify X (Twitter) adapter prefers the active [role="dialog"] compose modal over background feed.
+  const xAdapter = A.getAdapter('x');
+  assert.equal(xAdapter.videoInputSelectors[0], '[role="dialog"] input[data-testid="fileInput"]');
+  assert.equal(xAdapter.bodySelectors[0], '[role="dialog"] [data-testid="tweetTextarea_0"][contenteditable="true"]');
 });
 
 test('publish-bridge 单包票据签发、扩展流式分块下载、跨域拦截、状态回写与撤销全链路', async t => {
@@ -302,7 +307,15 @@ test('publish-bridge 单包票据签发、扩展流式分块下载、跨域拦�
   const badKind = await fetch(`${service.url}/api/publish-bridge/${ticket}/file/manifest`, { headers: { origin: extOrigin } });
   assert.equal(badKind.status, 400);
 
-  // 6) Status update + recording published workUrl closes the OB ledger loop.
+  // 6) Status update (paused -> ready_for_review) + recording published workUrl closes the OB ledger loop.
+  const pauseRes = await fetch(`${service.url}/api/publish-bridge/${ticket}/status`, {
+    method: 'POST',
+    headers: { origin: extOrigin, 'content-type': 'application/json' },
+    body: JSON.stringify({ status: 'paused', statusNote: '用户已暂停' })
+  });
+  assert.equal(pauseRes.status, 200);
+  assert.equal((await pauseRes.json()).status, 'paused');
+
   const stRes = await fetch(`${service.url}/api/publish-bridge/${ticket}/status`, {
     method: 'POST',
     headers: { origin: extOrigin, 'content-type': 'application/json' },
