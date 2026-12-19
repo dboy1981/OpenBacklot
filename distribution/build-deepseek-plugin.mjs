@@ -33,6 +33,11 @@ try {
   for (const directory of ['apps/service', 'apps/workbench', 'packages/project', 'packages/production', 'packages/media']) {
     copyRuntime(directory);
   }
+  for (const rel of [
+    'manifest.json', 'background.js', 'bridge-relay.js', 'platform-adapters.js', 'content-fill.js',
+    'popup.html', 'popup.css', 'popup.js', 'README.md',
+    'icons/icon-16.png', 'icons/icon-48.png', 'icons/icon-128.png'
+  ]) copy('extensions/publish-companion/' + rel);
   // Runtime JSON is opt-in. Do not include arbitrary workspace or project data.
   for (const lang of ['zh-TW', 'en', 'ja', 'ko']) copy('apps/workbench/locales/' + lang + '.json');
   for (const file of [
@@ -57,7 +62,7 @@ try {
       './locale/*.json': './locale/*.json',
       './icon': './icon.png'
     },
-    files: ['plugins', 'apps', 'packages', 'bin', 'locale', 'cordis.patch.yml', 'icon.png', 'README.md', 'LICENSE'],
+    files: ['plugins', 'apps', 'packages', 'extensions', 'bin', 'locale', 'cordis.patch.yml', 'icon.png', 'README.md', 'LICENSE'],
     dsh: { bundle: { patch: './cordis.patch.yml' } }
   };
   fs.writeFileSync(path.join(bundle, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');

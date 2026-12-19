@@ -8,6 +8,7 @@ import { suggestionStore, suggestionSchema } from './preference-suggestions.js';
 import { preferenceStore, preferenceSchema } from './preferences.js';
 import { createPlanStore, planSchema } from './plans.js';
 import { createLineageStore, lineageSchema, lineageV21Schema, lineageV22Schema, lineageV23Schema, lineageV26Schema } from './lineage.js';
+import { createPublishStore, publishSchema } from './publish.js';
 import { POLICY_KEYS, normalizePolicy, validatePolicyPatch } from './policies.js';
 export { createGlobalLibrary, LIBRARY_CATEGORIES } from './library.js';
 export { shotSlot, assetSlot, episodeSlot, parseSlot, shotFolder, activeSlotCandidates, SHOT_SLOTS, ASSET_SLOTS, EPISODE_SLOTS, REFERENCE_ONLY } from './media.js';
@@ -59,7 +60,7 @@ export function targetInfo(target) {
 }
 
 // Additive schema for format 1. Projects written by 0.1.0 gain these on open.
-const schemaVersion = 29;
+const schemaVersion = 31;
 function migrate(db) {
   const version = () => db.prepare('PRAGMA user_version').get().user_version;
   if (version() >= schemaVersion) return;
@@ -217,6 +218,15 @@ function migrate(db) {
       );
       PRAGMA user_version=29;
     `);
+    if (version() < 30) {
+      db.exec(publishSchema);
+      db.exec('PRAGMA user_version=30');
+    }
+    if (version() < 31) {
+      const pubCols = db.prepare('PRAGMA table_info(publish_records)').all().map(c => c.name);
+      if (!pubCols.includes('metrics')) db.exec('ALTER TABLE publish_records ADD COLUMN metrics TEXT');
+      db.exec('PRAGMA user_version=31');
+    }
   });
 }
 
@@ -864,5 +874,6 @@ export function openProject(directory, { now = () => Date.now() } = {}) {
     }
   };
   projectHandle.lineage = createLineageStore({ db, transaction, emit, now });
+  projectHandle.publish = createPublishStore({ db, transaction, emit, ProjectError, now });
   return projectHandle;
 }

@@ -338,7 +338,71 @@ export function receiptGuidance(name, args, r, { cindyHost = false } = {}) {
   return { ...guidance, button: { label:'查看处理选项', send: '请帮我处理' + (where || '当前步骤') + '的这个问题：' + guidance.message + '。先核对可用方案，打开相应的审核或设置入口。' }};
 }
 
+function publishGuidance(args, r) {
+  const mode = args?.publish?.mode || 'status';
+  if (mode === 'platforms') {
+    return finished('已列出国内与海外支持的发布平台规格与默认通道。用 publish.mode="prepare" 生成带大字封面的本机发行包。');
+  }
+  if (mode === 'matrix') {
+    return finished(`已汇总全作品发布矩阵（共 ${r?.totals?.episodes ?? 0} 集/工程，已发布 ${r?.totals?.published ?? 0} 条，总播放 ${r?.totals?.views ?? 0}）。`);
+  }
+  if (mode === 'regenerate_cover' && r?.pack) {
+    return finished(`已重新生成 ${r.pack.platformName || r.pack.platform} 发行包（${r.pack.id}）封面图（风格：${r.coverRender?.style || 'raw'}）。`);
+  }
+  if (mode === 'delete_pack' && r?.deleted) {
+    return finished(`已删除发行包（${r.packId}）及其本地发布目录（原母版视频未改动）。`);
+  }
+  if (mode === 'stage_upload' && r?.staged) {
+    return agent(`已将发行包（${r.packId}）零拷贝暂存到已授权工作区（${r.stageDir}）。请立即将 videoPath / coverPath 传入浏览器上传控件；上传成功后调 publish.mode="unstage_upload" 清理临时目录，并继续按 browserHandoff.formGuide 填完整个发布表单。`, 'compose_episode');
+  }
+  if (mode === 'unstage_upload' && r?.unstaged) {
+    return agent(`已清理工作区上传暂存目录（${r.removedDir}）。继续按 browserHandoff.formGuide 填写标题、正文话题与 AI 生成声明，并停在最终发布按钮前。`);
+  }
+  if (mode === 'extension_handoff' && r?.bridgeUrl) {
+    return user(`已签发一次性本地发布助手链接（15 分钟有效）：${r.bridgeUrl}。在已安装 OB 浏览器发布助手的 Chrome / Edge 打开即可自动注入视频、封面与表单并停在最终发布按钮前。`);
+  }
+  if (mode === 'prepare' && r?.pack) {
+    if (!r.preflight?.ok) {
+      return agent(`发行包未通过 ${r.pack.platformName || r.pack.platform} 规格预检（${r.preflight.errorCount} 项阻断）。请按 preflight.errors 修正文案、封面或传 adapt=true 重新打包。`, 'compose_episode');
+    }
+    const ch = r.pack.defaultChannel || 'local_pack';
+    if (ch === 'browser_draft') {
+      return agent(`已生成 ${r.pack.platformName} 本地发行包（${r.pack.id}）。该平台优先走本机浏览器草稿箱（browser_draft）：预约后按 browserHandoff 填到发布页并停在最终发布按钮前由用户亲手发布；也可手动上传本机包。`, 'compose_episode');
+    }
+    if (r.relayAccess && !r.relayAccess.granted) {
+      return user(`已生成 ${r.pack.platformName} 本地发行包（${r.pack.id}），可直接手动上传或走本机浏览器草稿箱。若要通过外部发布服务（${r.relayAccess.provider}）代发，${r.relayAccess.reason}`);
+    }
+    return agent(`已生成 ${r.pack.platformName} 本地发行包（${r.pack.id}）。对外发布不可撤回，向用户确认目标平台、账号与文案后，再调 compose_episode(action="publish", publish={mode:"reserve", ...}) 预约发布。`, 'compose_episode');
+  }
+  if (mode === 'reserve' && r?.record) {
+    const rec = r.record;
+    if (r.duplicate) return agent(`本次预约命中幂等重放（${rec.id}，状态：${rec.state}），不要重复提交外部发布。先核对当前记录状态。`, 'compose_episode');
+    if (rec.channel === 'browser_draft') {
+      const bridgeNote = r.extensionBridge?.bridgeUrl
+        ? `优先把本地发布助手链接（${r.extensionBridge.bridgeUrl}）交给用户在已装 OB 浏览器发布助手的 Chrome / Edge 打开，即可在日常登录态下自动注入视频、封面与全部表单；若未安装扩展，再按 `
+        : '请按 ';
+      return agent(`已登记浏览器草稿箱任务（${rec.id}）。${bridgeNote}browserHandoff.uploadStrategy 上传（Playwright MCP 工作区受限时先调 publish.mode="stage_upload" 到已授权工作区上传并立刻 unstage_upload；若被宿主私有目录沙箱拒绝，请用户在当前页拖入视频后立即续接），再按 browserHandoff.formGuide 填完标题、正文话题、封面与 AI 声明，切勿自动点击最终“发布”按钮；用户发布后用 publish.mode="record" 回填 workUrl。`, 'compose_episode');
+    }
+    if (rec.channel === 'mcp_relay') {
+      return agent(`已锁定外发发布槽位（${rec.id}）。按 mcpAdapter 指引调用外部发布 MCP 提交一次；提交后立即用 publish.mode="record" 登记 submitted 或 awaiting_user（超时记 unknown 并先回查，禁止盲目重发）。`, 'compose_episode');
+    }
+    return finished(`已登记本地发行包记录（${rec.id}），手动上传后可回填作品链接。`);
+  }
+  if (mode === 'record' && r?.record) {
+    const rec = r.record;
+    if (rec.state === 'published') return finished(`已记录发布成功（${rec.platform}${rec.workUrl ? ' · ' + rec.workUrl : ''}）。`);
+    if (rec.state === 'awaiting_user') return user(`发布任务（${rec.id}）正在等待用户确认（扫码或点击创作者后台最终发布）。完成后请告知或回填作品链接。`);
+    if (rec.state === 'unknown') return agent(`发布任务（${rec.id}）结果未知，严禁重复创建新发布流！请按原外部任务编号（${rec.externalTaskId || rec.externalFlowId || '原记录'}）回查后再更新状态。`);
+    if (rec.state === 'failed' || rec.state === 'cancelled') return finished(`发布记录（${rec.id}）已结束（${rec.state}）。如需重发请征得用户确认后新建预约。`);
+    return agent(`已登记发布进度（${rec.id}：${rec.state}）。继续跟进外部状态并更新台账。`, 'compose_episode');
+  }
+  const unk = r?.summary?.needsReconcileCount ?? 0;
+  if (unk > 0) return agent(`有 ${unk} 条发布记录处于状态未知（unknown），先按原外部任务编号回查，禁止重复发布。`, 'compose_episode');
+  return finished(`已读取多平台发布台账（发行包 ${r?.summary?.packCount ?? 0} 个，发布记录 ${r?.summary?.recordCount ?? 0} 条）。`);
+}
+
 function nextFor(name, args, r, cindyHost) {
+  if (name === 'compose_episode' && args?.action === 'publish') return publishGuidance(args, r);
   if(r?.job?.state==='failed'&&r.job.errorCode==='ASR_UNAVAILABLE')return errorGuidance('ASR_UNAVAILABLE');
   if(r?.reference){
     const ref=r.reference;

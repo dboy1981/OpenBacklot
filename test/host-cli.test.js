@@ -102,9 +102,13 @@ test('host doctor 汇总运行时、Cindy 插件门禁与 CLI 输出', async t =
   const parsed = JSON.parse(cli);
   assert.equal(parsed.ok, true);
   assert.equal(parsed.hosts.active.length, 1);
+  assert.ok(parsed.browserUpload?.guidance?.playwrightMcp);
+  assert.ok(parsed.browserUpload?.guidance?.cindy);
+  assert.ok(parsed.browserUpload?.guidance?.openclaw);
 
   const text = formatDoctorReport(parsed);
   assert.doesNotMatch(text, /\[object Object\]/);
+  assert.match(text, /stage_upload/);
 });
 
 test('仓库自带的 skills/openbacklot/SKILL.md 符合 Agent Skills 规范并与支持平台同步', () => {

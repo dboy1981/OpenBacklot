@@ -28,6 +28,7 @@ import { collectProjectStatus, enrichProductionNext } from './project-status.js'
 import { productionReport, saveObservation } from './production-report.js';
 import { floorView } from './production-floor.js';
 import { createDelivery } from './delivery.js';
+import { createPublishService } from './publish.js';
 import { createSongService } from './song.js';
 import { createOralEditor } from './oral-edit.js';
 import { createScoreService } from './local-score.js';
@@ -406,6 +407,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
   });
   const songs = createSongService({ handle: id => handle(id), resolveAudio: (project, spec) => delivery.resolveAudioSource?.(project, spec) ?? null, now });
   const scores = createScoreService({ handle: id => handle(id), readCutPlan: delivery.readCutPlan, now });
+  const publisher = createPublishService({ handle: id => handle(id), delivery, edits, media, content, savePreference: store.savePreference, now });
   const advisor = createDirectorAdvisor({ now });
   const stageService = createStageService({
     handle: id => handle(id),
@@ -536,7 +538,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     need(input.allowed == null || typeof input.allowed === 'boolean', 'allowed 须为布尔值');
     if (input.allowed !== false && project.policy('kickoff')?.localOnly)
       throw new ProjectError('PRIVACY_BLOCKED', '本作品只用本机素材，不能开启外发。', { localOnly: true, nextStep: '可以直接导入已有素材。如需使用云端工具，请先明确确认关闭本作品的仅本机模式。' });
-    need(Object.hasOwn(capabilities, input.capability) && input.capability !== 'agent', 'capability 须为出图/出片/配音/实片审查之一');
+    need((Object.hasOwn(capabilities, input.capability) && input.capability !== 'agent') || input.capability === 'publish', 'capability 须为出图/出片/配音/实片审查/发布（publish）之一');
     need(typeof input.provider === 'string' && /^[\w.-]{1,64}:[^\s]{1,128}$/.test(input.provider), 'provider 格式为 宿主:providerId 或 mcp:服务名');
     return { capability: input.capability, provider: input.provider, allowed: input.allowed !== false };
   }
@@ -2233,6 +2235,8 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     editFilmstrip: input=>edits.filmstrip(input),
     uploadEdit: (input,caller,upload)=>edits.edit(input,caller,upload),
     async composeEpisode(input, caller) {
+      if (input?.action === 'publish') return publisher.run(input, caller);
+      if (input?.publish != null) throw new ProjectError('INVALID', '多平台发布请指定 action=publish');
       if(input.action==='edit')return edits.edit(input,caller);
       if(input.projectId && handle(input.projectId).manifest.mode==='edit')
         throw new ProjectError('INVALID','纯剪辑项目请使用 compose_episode(action=edit)');
@@ -2262,6 +2266,19 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       return out;
     },
     verifyDelivery: (input, caller) => delivery.verifyDelivery(input, caller),
+    listPublishPlatforms: input => publisher.listPlatforms(input ?? {}),
+    getPublishStatus: input => publisher.status(input),
+    getPublishMatrix: input => publisher.matrix(input),
+    preparePublishPack: (input, caller) => publisher.preparePack(input, caller),
+    regeneratePublishCover: (input, caller) => publisher.regenerateCover(input, caller),
+    deletePublishPack: (input, caller) => publisher.deletePack(input, caller),
+    stagePublishPack: input => publisher.stageUpload(input),
+    unstagePublishPack: input => publisher.unstageUpload(input),
+    reservePublish: (input, caller) => publisher.reserve(input, caller),
+    recordPublish: (input, caller) => publisher.record(input, caller),
+    publishPackFile: input => publisher.packFile(input),
+    publishPackDirPath: input => publisher.packDirPath(input),
+    publishBridgeDescriptor: input => publisher.packBridgeDescriptor(input),
     cancelRender: (input, caller) => delivery.cancelRender(input, caller),
     getDelivery(input) {
       const out = delivery.getDelivery(input);
