@@ -77,16 +77,24 @@
     if (hud && document.documentElement.contains(hud.host)) return hud;
     const host = document.createElement('div');
     host.id = 'ob-publish-companion-hud';
-    host.style.cssText = 'position:fixed;right:18px;bottom:18px;z-index:2147483647;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;';
+    // Dock bottom-left above platform footer bars so bottom-right Next/Publish buttons are never blocked.
+    host.style.cssText = 'position:fixed;left:18px;bottom:72px;z-index:2147483647;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;max-width:calc(100vw - 36px);';
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = `
       <style>
-        .box{width:340px;background:#14171f;color:#eef2f8;border:1px solid #2b3242;border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);padding:12px 14px;font-size:12px;line-height:1.45}
-        .row{display:flex;align-items:center;justify-content:space-between;gap:8px}
-        .title{font-weight:700;font-size:13px;color:#fff}
-        .badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;background:#23314f;color:#93c5fd}
+        .box{width:min(336px, calc(100vw - 36px));background:#14171f;color:#eef2f8;border:1px solid #2b3242;border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);padding:10px 12px;font-size:12px;line-height:1.45;box-sizing:border-box}
+        .box.collapsed{width:auto;padding:7px 11px;border-radius:999px}
+        .box.collapsed .body{display:none}
+        .head{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:move;user-select:none}
+        .head-left{display:flex;align-items:center;gap:6px;min-width:0}
+        .head-right{display:flex;align-items:center;gap:5px;flex-shrink:0}
+        .grip{color:#64748b;font-size:12px;letter-spacing:-1px}
+        .title{font-weight:700;font-size:12px;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .badge{display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;background:#23314f;color:#93c5fd;white-space:nowrap}
         .badge.ok{background:#123728;color:#6ee7b7}
         .badge.warn{background:#3b2d12;color:#fcd34d}
+        .icon-btn{cursor:pointer;border:1px solid #354056;background:#1d2331;color:#cbd5e1;border-radius:6px;padding:1px 6px;font-size:11px;line-height:1.4}
+        .icon-btn:hover{background:#283044;color:#fff}
         .status{margin:8px 0 6px;color:#cbd5e1}
         .bar{height:5px;border-radius:99px;background:#252c3b;overflow:hidden;margin:6px 0;display:none}
         .bar>i{display:block;height:100%;width:0;background:#38bdf8;transition:width .18s ease}
@@ -101,28 +109,70 @@
         button.primary:hover{background:#1d4ed8}
         .guard{margin-top:8px;padding-top:7px;border-top:1px solid #242b3a;color:#94a3b8;font-size:11px}
       </style>
-      <div class="box">
-        <div class="row">
-          <span class="title" id="ob-title">OpenBacklot 发布助手</span>
-          <span class="badge" id="ob-badge">准备中</span>
+      <div class="box" id="ob-box">
+        <div class="head" id="ob-head" title="按住可拖动位置">
+          <div class="head-left">
+            <span class="grip">⋮⋮</span>
+            <span class="title" id="ob-title">OB 发布助手</span>
+          </div>
+          <div class="head-right">
+            <span class="badge" id="ob-badge">准备中</span>
+            <button type="button" class="icon-btn" id="btn-collapse" title="收起/展开">—</button>
+            <button type="button" class="icon-btn" id="btn-close-top" title="隐藏浮窗">×</button>
+          </div>
         </div>
-        <div class="status" id="ob-status">正在连接本机发行包…</div>
-        <div class="bar" id="ob-bar"><i id="ob-bar-fill"></i></div>
-        <div class="chips" id="ob-chips"></div>
-        <div class="actions" id="ob-actions">
-          <button type="button" class="primary" id="btn-refill">自动填表</button>
-          <button type="button" id="btn-video">注入视频</button>
-          <button type="button" id="btn-cover">注入封面</button>
-          <button type="button" id="btn-copy-title">复制标题</button>
-          <button type="button" id="btn-copy-body">复制正文</button>
-          <button type="button" id="btn-close">隐藏</button>
+        <div class="body">
+          <div class="status" id="ob-status">正在连接本机发行包…</div>
+          <div class="bar" id="ob-bar"><i id="ob-bar-fill"></i></div>
+          <div class="chips" id="ob-chips"></div>
+          <div class="actions" id="ob-actions">
+            <button type="button" class="primary" id="btn-refill">自动填表</button>
+            <button type="button" id="btn-video">注入视频</button>
+            <button type="button" id="btn-cover">注入封面</button>
+            <button type="button" id="btn-copy-title">复制标题</button>
+            <button type="button" id="btn-copy-body">复制正文</button>
+            <button type="button" id="btn-close">隐藏</button>
+          </div>
+          <div class="guard">安全停止点：OB 不会自动点击最终发布，请复核画面与文案后亲手发布。</div>
         </div>
-        <div class="guard">安全停止点：OB 不会自动点击最终发布，请复核画面与文案后亲手发布。</div>
       </div>
     `;
     document.documentElement.appendChild(host);
 
     const $ = id => shadow.getElementById(id);
+
+    // Drag-to-move HUD by header bar, clamped strictly inside viewport.
+    let drag = null;
+    const headEl = $('ob-head');
+    headEl.addEventListener('pointerdown', e => {
+      if (e.target.closest?.('button')) return;
+      const rect = host.getBoundingClientRect();
+      drag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+      headEl.setPointerCapture?.(e.pointerId);
+    });
+    headEl.addEventListener('pointermove', e => {
+      if (!drag) return;
+      const rect = host.getBoundingClientRect();
+      const maxX = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxY = Math.max(8, window.innerHeight - rect.height - 8);
+      const x = Math.min(maxX, Math.max(8, e.clientX - drag.dx));
+      const y = Math.min(maxY, Math.max(8, e.clientY - drag.dy));
+      host.style.left = `${Math.round(x)}px`;
+      host.style.top = `${Math.round(y)}px`;
+      host.style.right = 'auto';
+      host.style.bottom = 'auto';
+    });
+    const endDrag = () => { drag = null; };
+    headEl.addEventListener('pointerup', endDrag);
+    headEl.addEventListener('pointercancel', endDrag);
+
+    $('btn-collapse').addEventListener('click', () => {
+      const box = $('ob-box');
+      const collapsed = box.classList.toggle('collapsed');
+      $('btn-collapse').textContent = collapsed ? '+' : '—';
+    });
+    $('btn-close-top').addEventListener('click', () => host.remove());
+
     hud = {
       host,
       set(title, badgeText, badgeTone, statusText, { progress = null, filled = [], missing = [] } = {}) {
