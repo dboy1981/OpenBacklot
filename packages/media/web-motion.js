@@ -571,7 +571,7 @@ async function renderMotion({
   const fps = Math.min(30, Math.max(12, Math.round(Number(spec.fps) || (mode === 'preview' ? 24 : 30))));
   const format = { ...baseFmt, fps };
   const template = WEB_MOTION_TEMPLATES.includes(spec.template) ? spec.template : 'title_card';
-  const transparent = Boolean(spec.transparent ?? (template === 'lower_third_callout'));
+  const transparent = Boolean(spec.transparent ?? (template === 'lower_third_callout' || template === 'knowledge_stage'));
   const previewFrames = spec.previewFrames != null ? Number(spec.previewFrames) : 5;
   const startSeconds = template === 'custom_html' ? Number(spec.startSeconds ?? 0) : 0;
   if (!Number.isFinite(startSeconds) || startSeconds < 0 || startSeconds > 86400) {

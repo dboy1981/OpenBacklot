@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ProjectError } from '../../packages/project/index.js';
 import { locate, probe, run } from '../../packages/media/tools.js';
-import { COVER_STYLES, normalizeCoverStyle, renderPublishCover } from '../../packages/media/publish-cover.js';
+import { COVER_STYLES, COVER_PLACEMENTS, normalizeCoverStyle, normalizeCoverPlacement, renderPublishCover } from '../../packages/media/publish-cover.js';
 import {
   PUBLISH_CHANNELS,
   PUBLISH_PLATFORM_CATALOG_VERSION,
@@ -525,6 +525,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
     coverAtSec = null,
     coverPath = null,
     coverStyle = null,
+    coverPlacement = null,
     coverTitle = null,
     coverSubtitle = null,
     coverBadge = null,
@@ -537,6 +538,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
     const requestedStyle = coverStyle != null
       ? normalizeCoverStyle(coverStyle)
       : (coverPath ? 'raw' : (platformSpec.id === 'xiaohongshu' ? 'editorial' : 'drama_poster'));
+    const requestedPlacement = normalizeCoverPlacement(coverPlacement);
 
     const defaultBadge = scope.isEdit
       ? ({ mv: '音乐 MV', ad: '精选推荐', oral: '干货分享' }[project.manifest.specialty] ?? '精选短片')
@@ -544,9 +546,9 @@ export function createPublishService({ handle, delivery, edits, media, content, 
     const resolvedCoverTitle = (coverTitle != null && String(coverTitle).trim())
       ? String(coverTitle).trim()
       : (finalTitle || project.manifest.title || '');
-    const resolvedCoverBadge = (coverBadge != null && String(coverBadge).trim())
+    const resolvedCoverBadge = coverBadge !== null && coverBadge !== undefined
       ? String(coverBadge).trim()
-      : defaultBadge;
+      : (requestedStyle === 'split_bottom' ? '' : defaultBadge);
     const resolvedCoverSub = coverSubtitle != null
       ? String(coverSubtitle).trim()
       : (finalBody && finalBody !== resolvedCoverTitle ? finalBody.split(/[。\n!?！？]/)[0].trim().slice(0, 34) : '');
@@ -572,6 +574,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
             width: platformSpec.cover.width,
             height: platformSpec.cover.height,
             style: requestedStyle,
+            placement: requestedPlacement,
             title: resolvedCoverTitle,
             subtitle: resolvedCoverSub,
             badge: resolvedCoverBadge,
@@ -589,6 +592,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
         coverRender,
         coverConfig: {
           style: requestedStyle,
+          placement: requestedPlacement,
           title: resolvedCoverTitle,
           subtitle: resolvedCoverSub,
           badge: resolvedCoverBadge,
@@ -627,6 +631,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
           width: platformSpec.cover.width,
           height: platformSpec.cover.height,
           style: requestedStyle,
+          placement: requestedPlacement,
           title: resolvedCoverTitle,
           subtitle: resolvedCoverSub,
           badge: resolvedCoverBadge,
@@ -640,6 +645,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
         coverRender,
         coverConfig: {
           style: requestedStyle,
+          placement: requestedPlacement,
           title: resolvedCoverTitle,
           subtitle: resolvedCoverSub,
           badge: resolvedCoverBadge,
@@ -700,6 +706,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
         channels: PUBLISH_CHANNELS,
         states: PUBLISH_STATES,
         coverStyles: COVER_STYLES,
+        coverPlacements: COVER_PLACEMENTS,
         platforms: items
       };
     },
@@ -849,6 +856,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
       coverAtSec = null,
       coverPath = null,
       coverStyle = null,
+      coverPlacement = null,
       coverTitle = null,
       coverSubtitle = null,
       coverBadge = null,
@@ -923,6 +931,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
         coverAtSec,
         coverPath,
         coverStyle,
+        coverPlacement,
         coverTitle,
         coverSubtitle,
         coverBadge,
@@ -1098,6 +1107,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
       coverAtSec = null,
       coverPath = null,
       coverStyle = null,
+      coverPlacement = null,
       coverTitle = null,
       coverSubtitle = null,
       coverBadge = null,
@@ -1134,9 +1144,10 @@ export function createPublishService({ handle, delivery, edits, media, content, 
 
       const scope = resolveScope(project, pack.episode ?? 1);
       const effectiveStyle = coverStyle === '' ? null : (coverStyle != null ? coverStyle : (prevCover.style ?? null));
+      const effectivePlacement = coverPlacement === '' ? null : (coverPlacement != null ? coverPlacement : (prevCover.placement ?? null));
       const effectiveTitle = coverTitle !== undefined ? (String(coverTitle ?? '').trim() || null) : (prevCover.title ?? pack.title);
       const effectiveSub = coverSubtitle !== undefined ? String(coverSubtitle ?? '').trim() : (prevCover.subtitle ?? null);
-      const effectiveBadge = coverBadge !== undefined ? (String(coverBadge ?? '').trim() || null) : (prevCover.badge ?? null);
+      const effectiveBadge = coverBadge !== undefined ? (coverBadge === null ? null : String(coverBadge).trim()) : (prevCover.badge ?? null);
       const effectiveAccent = coverAccent !== undefined ? (String(coverAccent ?? '').trim() || null) : (prevCover.accent ?? null);
       const effectiveAtSec = coverAtSec !== undefined && coverAtSec !== null && coverAtSec !== ''
         ? coverAtSec
@@ -1154,6 +1165,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
         coverAtSec: effectiveAtSec,
         coverPath: coverPath || null,
         coverStyle: effectiveStyle,
+        coverPlacement: effectivePlacement,
         coverTitle: effectiveTitle,
         coverSubtitle: effectiveSub,
         coverBadge: effectiveBadge,
@@ -1651,6 +1663,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
           coverAtSec: spec.coverAtSec ?? null,
           coverPath: spec.coverPath ?? null,
           coverStyle: spec.coverStyle ?? null,
+          coverPlacement: spec.coverPlacement ?? null,
           coverTitle: spec.coverTitle ?? null,
           coverSubtitle: spec.coverSubtitle ?? null,
           coverBadge: spec.coverBadge ?? null,
@@ -1669,6 +1682,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
           coverAtSec: spec.coverAtSec,
           coverPath: spec.coverPath ?? null,
           coverStyle: spec.coverStyle,
+          coverPlacement: spec.coverPlacement,
           coverTitle: spec.coverTitle,
           coverSubtitle: spec.coverSubtitle,
           coverBadge: spec.coverBadge,

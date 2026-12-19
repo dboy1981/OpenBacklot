@@ -126,7 +126,7 @@ Covers **Douyin, Xiaohongshu (RedNote), WeChat Channels, Bilibili, Kuaishou, Tik
 
 Every pack is written to its own folder under `04-交付/发布包/` without modifying the original master:
 - **Platform-ready video**: Copies the master losslessly by default, or pass `adapt=true` for local FFmpeg aspect/codec transcoding (`pad` or `crop`).
-- **Styled poster covers**: Extracts an aspect-matched frame and renders bold title/badge layouts via offline headless Chrome (`drama_poster`, `editorial`, `bold_hook`, `cinematic`, or `raw` frame fallback when Chrome is absent).
+- **Styled poster covers**: Extracts an aspect-matched frame and renders bold title/badge layouts via offline headless Chrome (`drama_poster`, `editorial`, `bold_hook`, `split_bottom`, `cinematic`, or `raw` frame fallback when Chrome is absent, with `coverPlacement` control for face-safe bottom titles).
 - **Subtitles, copy sheet & spec preflight**: Bundles `subtitles.srt`, `COPY.txt`, and `publish.json`, checking duration, aspect ratio, file size, title/body/tag limits, and AI content disclosure fields.
 - **Regenerate cover, redo & safe delete**:
   - Click any cover thumbnail or **Regenerate cover…** to pick a random fresh frame, enter an exact timestamp, or switch poster style/headline in place (keeping the same pack ID and linked records);
@@ -153,7 +153,7 @@ Every pack is written to its own folder under `04-交付/发布包/` without mod
 | **AI short drama & motion comic** | “Start *The Last Tram*, draft the script and storyboard, and run Co-Director mode.” | Versioned scripts/boards, character/scene anchors, 3D blockout, 3-tier cost ledger, blind QC, cross-chat resume |
 | **Talking-head & podcast cuts** | “Trim false starts and long pauses, keep natural pacing, add b-roll and highlight captions.” | Local Whisper transcription, cut video/audio by checking transcript lines, animated word-level captions & callouts |
 | **Brand films & UA ads** | “Build a 15s vertical product promo from this copy with timed narration and smart captions.” | Brand film / UA Ad Studio orchestration, 19 transitions, 14 zero-asset VFX, 24-layer PiP, Open Asset Library (`.cube` LUTs, stickers, presets) |
-| **1080p Web Motion & overlays** | “Render a 1080p text-message close-up and layer a transparent call card over shot 3.” | 12 schema-driven templates + offline-sandboxed `custom_html`, audio-reactive envelopes, transparent overlays on drama shots |
+| **1080p Web Motion & overlays** | “Render a 1080p text-message close-up and layer a transparent call card over shot 3.” | 13 schema-driven templates (including split-screen `knowledge_stage` loupe/compare/checklist) + offline-sandboxed `custom_html`, audio-reactive envelopes, transparent overlays on drama shots |
 | **Music MVs & synced lyrics** | “Analyze the beats, cut to the wide platform shot on the chorus drop, and add word-synced lyrics.” | Local beat/section detection, word-level lyric styles, clear-beat & split-screen modes, local score auditioning |
 | **Reference adaptation & localization** | “Break down this reference clip's structure into two adaptation branches and export EN/JA dub manifests.” | 1-to-N reference adaptation (reference clips never enter your library), parameterized remix, sanitized `.ob.zip` bundles, multi-language SRT & dub manifests |
 

@@ -387,22 +387,77 @@ export async function measureAestheticTelemetry(file, { report = null, signal, s
   return out;
 }
 
+// ── 百分比坐标网格滤镜（纯 core drawgrid，无字体依赖） ──
+export function buildGridFilter(divisions = 10) {
+  const n = Math.max(2, Math.min(20, Math.round(Number(divisions) || 10)));
+  return `drawgrid=w=iw/${n}:h=ih/${n}:t=1:c=yellow@0.6,drawgrid=w=iw/2:h=ih/2:t=2:c=cyan@0.85`;
+}
+
+export function resolvePixelCrop(crop, srcWidth, srcHeight, step = 'frames') {
+  if (crop == null) return null;
+  let x, y, w, h;
+  if (Array.isArray(crop) && crop.length === 4) {
+    [x, y, w, h] = crop.map(Number);
+  } else if (crop && typeof crop === 'object' && !Array.isArray(crop)) {
+    const hasNorm = ['nx', 'ny', 'nw', 'nh'].some(k => crop[k] != null);
+    if (hasNorm) {
+      if (!(srcWidth > 0 && srcHeight > 0)) {
+        throw new MediaError('INPUT_INVALID', '使用归一化裁剪需要已知素材宽高', { step });
+      }
+      const nx = Number(crop.nx ?? 0), ny = Number(crop.ny ?? 0);
+      const nw = Number(crop.nw ?? 0), nh = Number(crop.nh ?? 0);
+      if (!(Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(nw) && Number.isFinite(nh) &&
+        nx >= 0 && ny >= 0 && nw > 0 && nh > 0 && nx + nw <= 1.0001 && ny + nh <= 1.0001)) {
+        throw new MediaError('INPUT_INVALID', '归一化 crop 须满足 nx/ny ∈ [0,1)、nw/nh > 0 且不超出 1', { step });
+      }
+      x = Math.round(nx * srcWidth);
+      y = Math.round(ny * srcHeight);
+      w = Math.round(nw * srcWidth);
+      h = Math.round(nh * srcHeight);
+    } else {
+      x = Number(crop.x); y = Number(crop.y);
+      w = Number(crop.w ?? crop.width); h = Number(crop.h ?? crop.height);
+    }
+  } else {
+    throw new MediaError('INPUT_INVALID', 'crop 须为 [x,y,w,h]、{x,y,w,h} 或 {nx,ny,nw,nh}', { step });
+  }
+  x = Math.floor(x); y = Math.floor(y); w = Math.floor(w); h = Math.floor(h);
+  if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h) && x >= 0 && y >= 0 && w >= 2 && h >= 2)) {
+    throw new MediaError('INPUT_INVALID', 'crop 须为源像素正整数 [x, y, width, height]', { step });
+  }
+  if (srcWidth > 0 && srcHeight > 0) {
+    if (x >= srcWidth || y >= srcHeight) {
+      throw new MediaError('INPUT_INVALID', `crop 起点 (${x},${y}) 超出素材尺寸 ${srcWidth}×${srcHeight}`, { step });
+    }
+    w = Math.min(w, srcWidth - x);
+    h = Math.min(h, srcHeight - y);
+    if (w < 2 || h < 2) throw new MediaError('INPUT_INVALID', 'crop 有效区域过小', { step });
+  }
+  const r4 = v => Math.round(v * 10000) / 10000;
+  return {
+    x, y, w, h,
+    ...(srcWidth > 0 && srcHeight > 0 ? {
+      nx: r4(x / srcWidth), ny: r4(y / srcHeight),
+      nw: r4(w / srcWidth), nh: r4(h / srcHeight)
+    } : {})
+  };
+}
+
 // ── 抽帧：按原片时间点取 PNG ──
-export async function frameAt(file, seconds, output, { width = 360, crop = null, signal, step = 'frames', timestamp = false } = {}) {
+export async function frameAt(file, seconds, output, { width = 360, crop = null, grid = false, signal, step = 'frames', timestamp = false } = {}) {
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const tmp = output + '.' + randomUUID() + '.png';
   let vf = '';
-  if (Array.isArray(crop) && crop.length === 4) {
-    const [cx, cy, cw, ch] = crop.map(n => Math.floor(Number(n)));
-    if (!(cx >= 0 && cy >= 0 && cw >= 2 && ch >= 2)) {
-      throw new MediaError('INPUT_INVALID', 'crop 须为源像素正整数 [x, y, width, height]', { step });
-    }
+  const pxCrop = Array.isArray(crop) ? resolvePixelCrop(crop, 0, 0, step)
+    : (crop && typeof crop === 'object' ? resolvePixelCrop(crop, crop.srcWidth || 0, crop.srcHeight || 0, step) : null);
+  if (pxCrop) {
     const maxW = Math.max(width, 960);
     // VibeVideoAgent Crop-Before-Scale：先原尺寸裁切局部再保真限制最大边，避免微距文字/手部/口型被压糊
-    vf = `${timestamp ? 'showinfo,' : ''}crop=${cw}:${ch}:${cx}:${cy}:exact=1,scale='min(${maxW}\\,iw)':-2`;
+    vf = `${timestamp ? 'showinfo,' : ''}crop=${pxCrop.w}:${pxCrop.h}:${pxCrop.x}:${pxCrop.y}:exact=1,scale='min(${maxW}\\,iw)':-2`;
   } else {
     vf = (timestamp ? 'showinfo,' : '') + `scale=${width}:-2`;
   }
+  if (grid) vf += ',' + buildGridFilter(typeof grid === 'number' ? grid : 10);
   try {
     const { stderr } = await run('ffmpeg', ['-v', timestamp ? 'info' : 'error', '-y',
       ...(timestamp ? ['-copyts', '-start_at_zero'] : []), '-ss', String(Math.max(0, seconds)), '-i', file, '-map', '0:v:0',
@@ -411,6 +466,103 @@ export async function frameAt(file, seconds, output, { width = 360, crop = null,
     fs.renameSync(tmp, output);
     return timestamp ? Number(stderr.match(/\bn:\s*0\s+pts:\s*-?\d+\s+pts_time:([^\s]+)/)?.[1]) : output;
   } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+// ── 图片细节检视：局部裁切放大 + 坐标网格叠加（零外部依赖，纯 FFmpeg） ──
+export async function sampleImageRegion(file, output, { crop = null, grid = false, width = 720, signal, step = 'inspect_image' } = {}) {
+  const info = await probe(file, { signal, step });
+  const srcW = info.video?.width || 0;
+  const srcH = info.video?.height || 0;
+  if (!(srcW > 0 && srcH > 0)) throw new MediaError('TOOL_FAILED', '无法读取图片尺寸', { step });
+  const pxCrop = resolvePixelCrop(crop, srcW, srcH, step);
+  const targetW = Math.max(160, Math.min(1440, Math.round(Number(width) || 720)));
+  const filters = [];
+  if (pxCrop) {
+    filters.push(`crop=${pxCrop.w}:${pxCrop.h}:${pxCrop.x}:${pxCrop.y}:exact=1`);
+    filters.push(`scale=${targetW}:-2:flags=lanczos`);
+  } else {
+    filters.push(`scale='min(${targetW}\\,iw)':-2:flags=lanczos`);
+  }
+  if (grid) filters.push(buildGridFilter(typeof grid === 'number' ? grid : 10));
+  fs.mkdirSync(path.dirname(output), { recursive: true });
+  const tmp = output + '.' + randomUUID() + '.png';
+  try {
+    await run('ffmpeg', ['-hide_banner', '-v', 'error', '-y', '-i', file, '-frames:v', '1', '-vf', filters.join(','), tmp], { step, signal, timeoutMs: 30_000 });
+    if (!fs.existsSync(tmp)) throw new MediaError('TOOL_FAILED', '无法导出图片检视图', { step });
+    fs.renameSync(tmp, output);
+    return { file: output, width: srcW, height: srcH, ...(pxCrop ? { crop: pxCrop } : {}), ...(grid ? { grid: typeof grid === 'number' ? grid : 10 } : {}) };
+  } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+// ── 图片主体包围盒与圆心/半径自动检测（支持双面图左右拆半，纯 FFmpeg + Node，无 Python 依赖） ──
+export async function detectImageBounds(file, { splitHalves = false, threshold = 28, signal, step = 'inspect_image' } = {}) {
+  const info = await probe(file, { signal, step });
+  const srcW = info.video?.width || 0;
+  const srcH = info.video?.height || 0;
+  if (!(srcW > 0 && srcH > 0)) throw new MediaError('TOOL_FAILED', '无法读取图片尺寸', { step });
+  const maxDim = 320;
+  const scale = Math.min(1, maxDim / Math.max(srcW, srcH));
+  const dw = Math.max(8, Math.round(srcW * scale));
+  const dh = Math.max(8, Math.round(srcH * scale));
+  const { stdout } = await run('ffmpeg', [
+    '-hide_banner', '-v', 'error', '-i', file,
+    '-frames:v', '1', '-vf', `scale=${dw}:${dh}:flags=area`,
+    '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'
+  ], { step, signal, timeoutMs: 30_000 });
+  if (!Buffer.isBuffer(stdout) || stdout.length < dw * dh * 3) {
+    throw new MediaError('TOOL_FAILED', '无法解码图片像素进行主体检测', { step });
+  }
+  const px = (x, y) => {
+    const i = (y * dw + x) * 3;
+    return [stdout[i], stdout[i + 1], stdout[i + 2]];
+  };
+  const corners = [
+    px(0, 0), px(dw - 1, 0), px(0, dh - 1), px(dw - 1, dh - 1),
+    px(Math.min(2, dw - 1), Math.min(2, dh - 1)),
+    px(Math.max(0, dw - 3), Math.min(2, dh - 1))
+  ];
+  const bg = [0, 1, 2].map(c => Math.round(corners.reduce((a, v) => a + v[c], 0) / corners.length));
+  const threshSq = Math.max(8, Number(threshold) || 28) ** 2;
+  const r4 = v => Math.round(v * 10000) / 10000;
+  const scanRange = (x0, x1) => {
+    let minX = x1, maxX = -1, minY = dh, maxY = -1;
+    for (let y = 0; y < dh; y++) {
+      for (let x = x0; x < x1; x++) {
+        const i = (y * dw + x) * 3;
+        const dr = stdout[i] - bg[0], dg = stdout[i + 1] - bg[1], db = stdout[i + 2] - bg[2];
+        if (dr * dr + dg * dg + db * db > threshSq) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+    if (maxX < minX || maxY < minY) return null;
+    const bx = Math.max(0, Math.round((minX / dw) * srcW));
+    const by = Math.max(0, Math.round((minY / dh) * srcH));
+    const bx2 = Math.min(srcW, Math.round(((maxX + 1) / dw) * srcW));
+    const by2 = Math.min(srcH, Math.round(((maxY + 1) / dh) * srcH));
+    const bw = Math.max(1, bx2 - bx), bh = Math.max(1, by2 - by);
+    return {
+      x: bx, y: by, w: bw, h: bh,
+      cx: Math.round((bx + bw / 2) * 10) / 10,
+      cy: Math.round((by + bh / 2) * 10) / 10,
+      r: Math.round((Math.min(bw, bh) / 2) * 10) / 10,
+      nx: r4(bx / srcW), ny: r4(by / srcH), nw: r4(bw / srcW), nh: r4(bh / srcH)
+    };
+  };
+  const full = scanRange(0, dw);
+  if (!splitHalves) return { width: srcW, height: srcH, backgroundRgb: bg, full };
+  const mid = Math.floor(dw / 2);
+  return {
+    width: srcW,
+    height: srcH,
+    backgroundRgb: bg,
+    full,
+    left: scanRange(0, mid),
+    right: scanRange(mid, dw)
+  };
 }
 
 // Read to the end of the video stream so VFR footage and an audio tail cannot move the selected frame.
