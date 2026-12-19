@@ -558,7 +558,7 @@ export const tools = [
       subtitleMode: { type: 'string', enum: ['soft_srt', 'burn_in', 'srt_only', 'none'], description: 'Subtitle output mode: soft_srt, burn_in, srt_only, or none.' },
       animatic: bool('Render a storyboard animatic using stills and timing before video takes exist.'),
       autoMix: bool('Automatically balance dialogue, SFX, and background music levels.'),
-      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (promo, narration, score, motion, import, auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, pauses, recut, lyrics, qc, trace, music, key, bundle).'),
+      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (promo, narration, score, motion, import, auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle).'),
       wait: num('Optional wait timeout in milliseconds for async edit/render jobs.'),
       force: bool('Force re-render even when cached outputs are up to date.')
     }, ['episode'])
@@ -708,11 +708,15 @@ export async function handleMcp(message, { useCases, caller, workbenchLink, publ
             } catch {}
           }
         }
+        const audio = tool.name === 'compose_episode' && args.action === 'edit' && args.cutPlan?.op === 'listen'
+          ? result?.audioBlock : null;
+        if (audio) delete result.audioBlock;
         const guidance = receiptGuidance(tool.name, args, result, { cindyHost: caller?.actor === 'agent:cindy' });
         const body = guidance ? { ...wrap(result), guidance } : wrap(result);
         const compact = Array.isArray(result) ? result : compactMcpBody(tool.name, args, body);
         const blocks = [{ type: 'text', text: JSON.stringify(compact) }];
         if (Array.isArray(result) && guidance) blocks.push({ type: 'text', text: JSON.stringify({ guidance }) });
+        if (audio) blocks.push(audio);
         return reply({ content: blocks, structuredContent: body });
       } catch (error) {
         const body = { error: { code: error.code ?? 'FAILED', message: error.message, guidance: errorGuidance(error.code ?? 'FAILED', error.details), ...(error.details ? { details: error.details } : {}) } };

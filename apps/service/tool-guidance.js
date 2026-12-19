@@ -506,7 +506,9 @@ function nextFor(name, args, r, cindyHost) {
     if(r.hits)return agent('按 from、to 核对成片区间，用 highlight 和相同查询生成单段候选。画面边界为抽帧估算。');
     if(r.variants)return agent('已按句选出方案。移除 planOnly 后生成候选试片，原时间线保持不变。');
     if(r.job?.kind==='variants'&&r.job?.state==='done'&&r.outputs?.some(o=>o.variant&&o.revision===r.revision))return agent('核对候选时长和保留句，用户选定后才用 adopt 应用编号。');
-    if(r.lines)return agent(r.total?'按句子编号选择要删的内容，用 cutLines 传 lines 和当前 revision。重点复核 review 标记。':r.asr?.available?'可用 transcribe 离线识别原声，或导入 SRT。':'请导入带时间码的 SRT。');
+    if(r.listening)return agent('试听音频在第二个 MCP 内容块。静音区间使用原媒体秒数。回剪前核对 alignment、版本和原片，未定位时不猜切点。');
+    if(r.speechEdit)return agent(r.speechEdit.applied?'已保存为一个修订。按 joins 回听接点，核对 reviewLines 标出的半句字幕。':'尚未写入。核对 cues 和删减区间，再用相同 revision 和 apply:true 保存。');
+    if(r.lines)return agent(r.total?'整句可用 cutLines。卡壳或重录先用 listen 听原声，再用 speech_edit 一起剪音画、改字幕并同步动效。':r.asr?.available?'可用 transcribe 离线识别原声，或导入 SRT。':'请导入带时间码的 SRT。');
     if(r.lineEdit)return agent('已按句剪掉对应音画，句子编号已更新。可试播或撤销。');
     if(r.cues)return agent('这是当前成片的字幕时间，按 offset 分页查看。');
     if(r.loudness)return agent(r.loudness.applied?'已按目标响度校准各段音量，可试播或撤销。':r.loudness.changes?.length?'已测算响度差异。沿用 revision、token 和参数，apply=true 一键回写音量。':'各段响度已达标或已锁定，时间线未改动。');

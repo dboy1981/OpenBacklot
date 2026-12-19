@@ -42,6 +42,8 @@ import {nextShot,scanShots,searchLibrary,assemble} from './edit-assembly.js';
 import {sheetKey,observationSheet,evidence,storeVisual,observations,timelineIndex,searchIndex,highlight} from './edit-vision.js';
 import {selectPerceptionAgentRoute} from './perception-router.js';
 import {planVariants,voiceRanges} from './edit-variants.js';
+import {listen} from './edit-listen.js';
+import {planSpeechEdit,motionSpans} from './edit-speech.js';
 import {scriptLines,scriptPage,selectLines,replaceLineText,recognizeTimeline} from './edit-script.js';
 import {Readable} from 'node:stream';
 import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses,loudnessReport,mixAuditReport} from './edit-sound.js';
@@ -548,7 +550,8 @@ async function render(p,s,mode,job,variant=null,home=null){
       .map(q=>!w?q:{...q,at:round(q.at-w.start)})
       .filter(q=>q.at>=0&&q.at<totalDur);
     const activeMotionOverlays=(full.motionOverlays??[])
-      .map(o=>!w?o:{...o,start:round(Math.max(o.start,w.start)-w.start),end:round(Math.min(o.end,w.end)-w.start)})
+      .map(o=>!w?o:{...o,start:round(Math.max(o.start,w.start)-w.start),end:round(Math.min(o.end,w.end)-w.start),
+        sourceRanges:motionSpans(o,[{start:0,end:w.start},{start:w.end,end:Infinity}])})
       .filter(o=>o.end>0&&o.start<totalDur&&o.end>o.start);
     const hasPostLayers=activeLayers.length>0||useMotionCaption||activeCallouts.length>0||activeMotionOverlays.length>0;
     let lutFile=null,lutIntensity=1;
@@ -947,6 +950,12 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         const j=routing?.perception.getJob(spec.key);
         need(j&&j.projectId===projectId&&j.packet.operation==='edit-vision','未找到素材标注任务');
         return {mode:'edit',projectId,revision:s.revision,vision:{key:j.key,phase:j.phase,error:j.error,count:j.result?.count}};
+      }
+      if(op==='listen'){
+        need(!caller?.reviewOnly,'审片会话不能提取原声','FORBIDDEN');
+        if(revision!=null)need(revision===s.revision,'剪辑已变化，请重新读取当前版本','CONFLICT');
+        const sample=await listen(s,spec,id=>mediaFile(p,s,id).path);
+        return {mode:'edit',projectId,revision:s.revision,...sample};
       }
       if(op==='script'){
         const duration=seconds(s.plan);
@@ -1449,6 +1458,31 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             summary.applied=true;
           }
           return {...view(s),loudness:summary};
+        }else if(op==='speech_edit'){
+          const {plan,speechEdit}=planSpeechEdit(s,spec,captions(p,s),next=>validate(next,s.assets));
+          const {cues}=speechEdit;
+          validate(plan,s.assets);
+          const bytes=Buffer.from(toSrt(cues));
+          need(!cues.length||JSON.stringify(parseSrtCues(bytes.toString()))===JSON.stringify(cues),'字幕格式无法无损保存，请核对时间与文字');
+          if(speechEdit.applied){
+            const before=s.assets.length;
+            try{
+              if(plan.subtitle){
+                const sub=cues.length?await ingest(p,s,'口播精剪 V'+(revision+1)+'.srt',Readable.from([bytes]),'reuse'):null;
+                plan.subtitle=sub?.id??null;
+                plan.subtitleMode='follow';
+                plan.clips=plan.clips.map(({anchor,...c})=>c);
+              }
+              need(load(p).revision===revision,'剪辑版本已变化，请重新读取','CONFLICT');
+              commit(p,s,plan);
+            }catch(e){
+              const saved=load(p);
+              for(const a of s.assets.slice(before))if(!saved.assets.some(x=>x.id===a.id))
+                fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
+              throw e;
+            }
+          }
+          return {mode:'edit',projectId,revision:s.revision,speechEdit};
         }else if(op==='cutLines'){
           need(!s.plan.lockedTrack,'主画面轨已锁定，请先解锁再按句剪辑','CONFLICT');
           const duration=seconds(s.plan);

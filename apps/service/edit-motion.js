@@ -62,7 +62,21 @@ export function normalizeMotionOverlays(raw) {
     need(typeof item.id === 'string' && /^[a-f0-9-]{36}$/.test(item.id), `第 ${i + 1} 个动效层缺少有效 id`);
     need(Number.isFinite(item.start) && Number.isFinite(item.end) && item.start >= 0 && item.end > item.start, `第 ${i + 1} 个动效层时间无效`);
     need(typeof item.file === 'string' && /^剪辑\/动效层\/[a-f0-9-]{36}\.(?:mov|webm)$/.test(item.file), `第 ${i + 1} 个动效层路径无效`);
+    let sourceRanges;
+    if (item.sourceRanges != null) {
+      need(Array.isArray(item.sourceRanges) && item.sourceRanges.length > 0 && item.sourceRanges.length <= 128, '动效保留区间数量无效');
+      let last = 0, duration = 0;
+      sourceRanges = item.sourceRanges.map(r => {
+        need(Number.isFinite(r?.start) && Number.isFinite(r.end) && round(r.start) >= last &&
+          round(r.end) > round(r.start) && r.end <= 86400, '动效原片区间无效');
+        last = round(r.end);
+        duration += last - round(r.start);
+        return { start: round(r.start), end: last };
+      });
+      need(Math.abs(duration - (item.end - item.start)) < .002, '动效保留区间与时长不一致');
+    }
     return {
+      ...(sourceRanges && { sourceRanges }),
       id: item.id,
       start: round(item.start),
       end: round(item.end),
@@ -289,6 +303,7 @@ export function listMotionOverlays(s, { id, includeHtml = false, duration = 0 } 
       end: o.end,
       duration: round(Math.max(0, o.end - o.start)),
       file: o.file,
+      ...(o.sourceRanges && { sourceRanges: o.sourceRanges }),
       template: sp.template ?? 'custom_html',
       ...(sp.title != null && { title: sp.title }),
       ...(sp.theme != null && { theme: sp.theme }),
@@ -385,7 +400,9 @@ export async function applyMotionOverlaysToVideo({
     const shifted = `ov${i}`;
     const next = i === active.length - 1 ? '[vout]' : `[m${i}]`;
     const padTail = ov.padTailSec > 0 ? `,tpad=stop_mode=clone:stop_duration=${ov.padTailSec.toFixed(3)}` : '';
-    graph.push(`[${idx}:v]scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0${padTail},setpts=PTS-STARTPTS+${ov.enableStart.toFixed(3)}/TB[${shifted}]`);
+    const keep = ov.sourceRanges?.map(r => `gte(t,${r.start})*lt(t,${r.end})`).join('+');
+    const splice = keep ? `setpts=PTS-STARTPTS,select='${keep}',setpts=N/FRAME_RATE/TB,` : '';
+    graph.push(`[${idx}:v]${splice}scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0${padTail},setpts=PTS-STARTPTS+${ov.enableStart.toFixed(3)}/TB[${shifted}]`);
     graph.push(`${prev}[${shifted}]overlay=0:0:enable='between(t,${ov.enableStart.toFixed(3)},${ov.enableEnd.toFixed(3)})':eof_action=pass:format=auto${next}`);
     prev = next;
   });
@@ -432,12 +449,13 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
   }
 
   // When updating an existing overlay or clip, allow partial overrides merged onto the stored spec.
-  let mergedSpec = spec;
+  let mergedSpec = spec, trimmedLayer;
   if (action === 'update' || (action === 'frame' && (placement === 'overlay' ? spec.id != null : spec.clip != null))) {
     if (placement === 'overlay') {
       need(typeof spec.id === 'string' && spec.id, '更新动效层请提供 id');
       const prev = (s.plan.motionOverlays ?? []).find(o => o.id === spec.id);
       need(prev, '未找到待更新的动效层', 'NOT_FOUND');
+      if (prev.sourceRanges) trimmedLayer = prev;
       if (prev.spec && typeof prev.spec === 'object') {
         mergedSpec = {
           ...prev.spec,
@@ -483,6 +501,10 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
   }
 
   const normalized = validateMotionSpec(mergedSpec, { homeDir });
+  if (normalized.template === 'knowledge_stage' && normalized.stage?.layout === 'host_compare') {
+    need(normalized.assets?.primary && (normalized.assets.secondary || normalized.assets.img2 || normalized.stage.secondaryCrop),
+      '人物双图需要 primary、secondary 两图，或同一图片的 secondaryCrop 裁切');
+  }
   const ratio = s.plan.ratio === 'auto'
     ? (s.plan.clips.length
       ? (() => {
@@ -534,13 +556,23 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
   if (action === 'frame') {
     const at = spec.at ?? 0;
     need(Number.isFinite(at) && at >= 0 && at <= 86400, '取帧时间 at 须为 0–86400 秒');
+    let sourceAt = at;
+    if (trimmedLayer) {
+      let remaining = at;
+      need(at < round(trimmedLayer.end - trimmedLayer.start), '取帧时间超出裁切后的动效时长');
+      for (const r of trimmedLayer.sourceRanges) {
+        const span = round(r.end - r.start);
+        if (remaining < span) { sourceAt = round(r.start + remaining); break; }
+        remaining = round(remaining - span);
+      }
+    }
     const transparent = placement === 'overlay';
     const output = path.join(folder('动效静帧'), id + '.png');
     const rendered = await renderWebMotionFrame({
       spec: { ...normalized, aspectRatio, transparent, engine: transparent && normalized.engine === 'builtin' ? 'chrome' : normalized.engine },
-      output, assets: inlineAssets, audio: audioProfile, at, signal
+      output, assets: inlineAssets, audio: audioProfile, at: sourceAt, signal
     });
-    const time = (normalized.template === 'custom_html' ? normalized.startSeconds ?? 0 : 0) + at;
+    const time = (normalized.template === 'custom_html' ? normalized.startSeconds ?? 0 : 0) + sourceAt;
     return {
       placement, engine: rendered.engine,
       frame: { path: output, at, time, width: rendered.width, height: rendered.height, transparent },
@@ -560,7 +592,10 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     const start = Number(mergedSpec.start ?? 0);
     const end = Number(mergedSpec.end ?? (start + normalized.duration));
     need(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start, '透明动效层须指定有效的 start 与 end');
-    const dur = round(Math.min(30, Math.max(1, end - start)));
+    // Re-render style or copy changes on the original clock. Only an explicit
+    // change of the layer's span replaces the retained-frame selection.
+    const keepRanges = trimmedLayer && round(end-start) === round(trimmedLayer.end-trimmedLayer.start);
+    const dur = keepRanges ? trimmedLayer.spec.duration : round(Math.min(30, Math.max(1, end - start)));
     const layerDir = folder('动效层');
     const outFile = path.join(layerDir, id + '.mov');
     const rendered = await renderWebMotion({
@@ -575,7 +610,8 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     const entry = {
       id,
       start: round(start),
-      end: round(start + dur),
+      end: keepRanges ? round(end) : round(start + dur),
+      ...(keepRanges && { sourceRanges: trimmedLayer.sourceRanges }),
       file: rel,
       spec: { ...stored, duration: dur, transparent: true }
     };

@@ -7,9 +7,9 @@ const rate=4000,span=60,maxDelay=15;
 const ms=x=>Math.round(x*1000)/1000;
 const unclear=reason=>({state:'uncertain',reason});
 
-async function decode(file,start,signal){
+async function decode(file,start,signal,length=span){
   const {stdout}=await run('ffmpeg',['-v','error','-ss',String(start),'-i',file,'-map','0:a:0','-vn',
-    '-t',String(span),'-af','aresample=4000:first_pts=0,highpass=f=100','-ac','1','-ar',String(rate),'-f','s16le','pipe:1'],
+    '-t',String(length),'-af','aresample=4000:first_pts=0,highpass=f=100','-ac','1','-ar',String(rate),'-f','s16le','pipe:1'],
   {step:'audio-sync',timeoutMs:90000,signal});
   const samples=new Float32Array(stdout.length/2);
   for(let i=0;i<samples.length;i++)samples[i]=stdout.readInt16LE(i*2)/32768;
@@ -18,7 +18,7 @@ async function decode(file,start,signal){
 
 // Zero padding makes the correlation linear. Partial whitening reduces the
 // influence of room response without giving empty frequency bins equal weight.
-function locatePeak(a,b){
+function locatePeak(a,b,excerpt=false){
   const n=2**Math.ceil(Math.log2(a.length+b.length));
   const x=new Float64Array(n),y=new Float64Array(n),u=new Float64Array(n),v=new Float64Array(n);
   x.set(a);u.set(b);
@@ -36,7 +36,7 @@ function locatePeak(a,b){
   }
   // FFT(conj(conj(X) * Y)) has the real inverse values scaled by n.
   fftInPlace(x,y);
-  const min=Math.max(-maxDelay*rate,2*rate-a.length),max=Math.min(maxDelay*rate,b.length-2*rate);
+  const min=excerpt?0:Math.max(-maxDelay*rate,2*rate-a.length),max=excerpt?b.length-a.length:Math.min(maxDelay*rate,b.length-2*rate);
   let best=0,lag=0,second=0,runnerUp=0,power=0;
   for(let i=min;i<=max;i++){
     const r=Math.abs(x[(i+n)%n]);
@@ -60,6 +60,7 @@ function locatePeak(a,b){
     return Math.abs(ab)/Math.sqrt(aa*bb||1);
   };
   if(second&&correlation(runnerUp)>Math.max(.2,correlation(lag)*.84))return null;
+  if(excerpt && correlation(lag)<.65)return null;
   return lag;
 }
 
@@ -129,4 +130,12 @@ export async function audioOffset(left,right,{at=0,signal}={}){
     result.checked=[ms(start+Math.max(0,-d)),ms(start+Math.min(a.length/rate,b.length/rate-d))];
   }
   return result;
+}
+
+// A single short excerpt may locate a word locally, never establish whole-take sync.
+export async function matchExcerpt(output,source,{start,end,lo,hi,signal}){
+  const [a,b]=await Promise.all([decode(output,start,signal,end-start),decode(source,lo,signal,hi-lo)]);
+  if(a.length<rate*.2||b.length<a.length)return unclear('共同录音过短');
+  const lag=locatePeak(a,b,true);
+  return lag===null?unclear('局部原声不唯一或信号过弱，请换一段清晰的人声'): {state:'matched',offsetSeconds:ms(lag/rate)};
 }
