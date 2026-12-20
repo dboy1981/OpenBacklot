@@ -426,6 +426,53 @@ export async function applyMotionOverlaysToVideo({
   }
 }
 
+const OVERLAY_TIMING_ONLY_KEYS = new Set(['op', 'action', 'placement', 'id', 'start', 'end', 'duration', 'checkSheet']);
+
+/**
+ * Resolve updated overlay start/end/duration without letting stale prev.end
+ * shadow an explicit duration or a start-only shift.
+ */
+export function resolveOverlayTiming(prev, overrides = {}) {
+  const hasStart = overrides.start !== undefined;
+  const hasEnd = overrides.end !== undefined;
+  const hasDuration = overrides.duration !== undefined;
+  const prevStart = Number(prev.start ?? 0);
+  const prevEnd = Number(prev.end ?? prevStart);
+  const prevSpan = round(Math.max(0, prevEnd - prevStart));
+  const start = hasStart ? Number(overrides.start) : prevStart;
+  let end;
+  if (hasEnd) {
+    end = Number(overrides.end);
+  } else if (hasDuration) {
+    const dur = Number(overrides.duration);
+    need(Number.isFinite(dur) && dur > 0, '动效时长 duration 须为正数');
+    end = round(start + dur);
+  } else if (hasStart) {
+    end = round(start + prevSpan);
+  } else {
+    end = prevEnd;
+  }
+  need(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start, '透明动效层须指定有效的 start 与 end');
+  return { start: round(start), end: round(end), duration: round(end - start) };
+}
+
+function isOverlayTimingOnlySpec(spec) {
+  return Object.keys(spec ?? {}).every(k => OVERLAY_TIMING_ONLY_KEYS.has(k));
+}
+
+function trimSourceRangesToDuration(ranges, targetDuration) {
+  let remaining = round(targetDuration);
+  const out = [];
+  for (const r of ranges) {
+    if (remaining <= 0.0005) break;
+    const span = round(r.end - r.start);
+    const take = round(Math.min(span, remaining));
+    if (take > 0.0005) out.push({ start: r.start, end: round(r.start + take) });
+    remaining = round(remaining - take);
+  }
+  return out;
+}
+
 export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal, homeDir = null }) {
   const action = spec.action || 'add';
   need(['add', 'update', 'remove', 'frame'].includes(action), 'motion.action 须为 add、update、remove 或 frame');
@@ -455,17 +502,54 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       need(typeof spec.id === 'string' && spec.id, '更新动效层请提供 id');
       const prev = (s.plan.motionOverlays ?? []).find(o => o.id === spec.id);
       need(prev, '未找到待更新的动效层', 'NOT_FOUND');
+      const timing = resolveOverlayTiming(prev, spec);
+      // Fast path: pure timing shift or trim on an existing overlay reuses its rendered .mov
+      // without spinning up headless Chrome.
+      if (action === 'update' && isOverlayTimingOnlySpec(spec)) {
+        const prevSpan = round(Math.max(0, prev.end - prev.start));
+        const absFile = typeof prev.file === 'string' ? path.resolve(p.root, prev.file) : null;
+        const fileExists = absFile && fs.lstatSync(absFile, { throwIfNoEntry: false })?.isFile();
+        if (fileExists && timing.duration >= 0.1 && timing.duration <= prevSpan + 0.001) {
+          let nextRanges = prev.sourceRanges;
+          if (timing.duration < prevSpan - 0.001) {
+            const baseRanges = prev.sourceRanges?.length
+              ? prev.sourceRanges
+              : [{ start: 0, end: prevSpan }];
+            nextRanges = trimSourceRangesToDuration(baseRanges, timing.duration);
+          }
+          const entry = {
+            ...(nextRanges?.length ? { sourceRanges: nextRanges } : {}),
+            id: prev.id,
+            start: timing.start,
+            end: timing.end,
+            file: prev.file,
+            ...(prev.spec && typeof prev.spec === 'object' ? { spec: prev.spec } : {})
+          };
+          const existing = (s.plan.motionOverlays ?? []).slice();
+          const idx = existing.findIndex(o => o.id === prev.id);
+          existing[idx] = entry;
+          commit({ ...s.plan, motionOverlays: existing });
+          return {
+            placement: 'overlay',
+            overlay: entry,
+            reusedRender: true
+          };
+        }
+      }
       if (prev.sourceRanges) trimmedLayer = prev;
       if (prev.spec && typeof prev.spec === 'object') {
         mergedSpec = {
           ...prev.spec,
-          start: prev.start,
-          end: prev.end,
           ...spec,
+          start: timing.start,
+          end: timing.end,
+          duration: Math.min(30, Math.max(1, timing.duration)),
           ...(prev.spec.stage && spec.stage && typeof spec.stage === 'object' && !Array.isArray(spec.stage)
             ? { stage: { ...prev.spec.stage, ...spec.stage } }
             : {})
         };
+      } else {
+        mergedSpec = { ...spec, start: timing.start, end: timing.end };
       }
     } else {
       need(Number.isInteger(spec.clip) && spec.clip >= 1 && spec.clip <= s.plan.clips.length, '请提供有效的动效 clip 序号');
@@ -786,30 +870,40 @@ export function planMotionBatchUpdate(s, spec, { homeDir = null } = {}) {
 
   let totalMatchedReplacements = 0;
   const tasks = targets.map(({ prev, overrides }) => {
+    const timing = resolveOverlayTiming(prev, overrides);
     const merged = {
       ...(prev.spec && typeof prev.spec === 'object' ? prev.spec : {}),
-      start: prev.start,
-      end: prev.end,
       ...overrides,
+      start: timing.start,
+      end: timing.end,
+      duration: Math.min(30, Math.max(1, timing.duration)),
       action: 'update',
       placement: 'overlay',
       id: prev.id,
       checkSheet: overrides.checkSheet ?? spec.checkSheet ?? false
     };
+    let htmlMatched = 0;
     if (replacements.length && merged.template === 'custom_html' && typeof merged.html === 'string') {
       const { html, matched } = applyHtmlReplacements(merged.html);
       merged.html = html;
+      htmlMatched = matched;
       totalMatchedReplacements += matched;
     }
     const normalized = validateMotionSpec(merged, { homeDir });
-    const start = Number(merged.start ?? 0);
-    const end = Number(merged.end ?? (start + normalized.duration));
-    need(Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start,
-      `动效层 ${prev.id} 的 start/end 无效`);
+    const timingOnly = htmlMatched === 0 && isOverlayTimingOnlySpec(overrides);
     return {
       id: prev.id,
       title: normalized.title || prev.spec?.title || prev.id,
-      spec: merged
+      spec: timingOnly
+        ? {
+            action: 'update',
+            placement: 'overlay',
+            id: prev.id,
+            start: timing.start,
+            end: timing.end,
+            checkSheet: merged.checkSheet
+          }
+        : merged
     };
   });
 

@@ -414,7 +414,7 @@ test('口播精剪 MCP：原声联听、静音、删错字、批改字幕与撤�
   const edit = (revision, cutPlan) => agent('compose_episode', { projectId, episode: 1, action: 'edit', revision, cutPlan });
   const imp = await edit(0, { op: 'import', sources: [file, sub] });
   const rev = imp.data.revision, id = imp.data.assets[0].id;
-  const sample = await edit(rev, { op: 'listen', id, ranges: [{start:1.3,end:3.3},{start:3.6,end:4}], tempo:.75 });
+  const sample = await edit(rev, { op: 'listen', id, ranges: [{start:1.3,end:3.3},{start:3.6,end:4}], tempo:.75, envelope: true, stepMs: 50 });
   assert.equal(sample.isError, false, JSON.stringify(sample.data));
   assert.equal(sample.audio?.mimeType, 'audio/wav');
   const wav = Buffer.from(sample.audio.data, 'base64');
@@ -422,7 +422,16 @@ test('口播精剪 MCP：原声联听、静音、删错字、批改字幕与撤�
   assert.equal(wav.readUInt32LE(40), wav.length - 44);
   assert.equal(sample.data.audioBlock, undefined);
   assert.ok(sample.data.listening.parts[0].silences.some(s => s.start < 1.9 && s.end > 2.7));
+  assert.ok(Array.isArray(sample.data.listening.parts[0].envelope) && sample.data.listening.parts[0].envelope.length >= 20);
+  assert.ok(Number.isFinite(sample.data.listening.parts[0].noiseFloorDb));
   assert.ok(Math.abs(sample.data.listening.duration - 3.2) < .12);
+  const seamRange = await edit(rev, { op: 'seam', id, start: 0.5, end: 2.5, width: 320 });
+  assert.equal(seamRange.isError, false, JSON.stringify(seamRange.data));
+  assert.ok(fs.existsSync(seamRange.data.seam.preview));
+  const seamSplice = await edit(rev, { op: 'seam', id, ranges: [{start:0.2,end:1.5},{start:2.9,end:4.0}], width: 320 });
+  assert.equal(seamSplice.isError, false, JSON.stringify(seamSplice.data));
+  assert.deepEqual(seamSplice.data.seam.joins, [1.3]);
+  assert.ok(fs.existsSync(seamSplice.data.seam.preview));
   assert.ok((await edit(rev, {op:'listen', id:'../talk.mp4', start:0, end:1})).isError);
   assert.ok((await edit(rev, {op:'listen', id, start:0, end:5})).isError);
   assert.ok((await edit(rev, {op:'listen', id, start:0, end:1, tempo:'.8,volume=0'})).isError);

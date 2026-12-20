@@ -208,22 +208,94 @@ export async function localPair(project,left,right,resolve,{times,offsetSeconds,
 }
 
 // Decode across the cut in one pass. Preserve gaps and the actual edited mix.
-export async function localSeam(project,item,start,end){
+export async function localSeam(project,item,start,end,{maxSeconds=12,width}={}){
   need(['video','output'].includes(item.kind)&&Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&
-    end-start>=.04&&end-start<=12.000001,'请选择 0.04–12 秒的视频区间');
+    end-start>=.04&&end-start<=maxSeconds+.000001,`请选择 0.04–${maxSeconds} 秒的视频区间`);
+  const span=end-start;
+  const maxDim=width===undefined?(span>12?480:960):Number(width);
+  need(Number.isInteger(maxDim)&&maxDim>=240&&maxDim<=960,'预览宽度 width 须为 240–960 的整数');
+  const crf=maxDim<=480?'25':'19';
+  const audioBitrate=maxDim<=480?'96k':'160k';
   const {file,key,verify}=await verifiedSource(item);
   const info=await probe(file);
   need(info.video&&end<=info.video.duration+.05,'联看区间超出视频');
-  const relative='.openbacklot/cache/seams/'+hash(JSON.stringify(['seam-1',key,start,end]))+'.mp4';
+  const relative='.openbacklot/cache/seams/'+hash(JSON.stringify(['seam-2',key,ms(start),ms(end),maxDim]))+'.mp4';
   const preview=path.join(project.root,relative);
-  const {stdout}=await run('ffmpeg',['-v','error','-ss',String(start),'-i',file,'-t',String(end-start),
-    '-map','0:v:0','-map','0:a:0?','-vf',"scale='min(960,iw)':'min(960,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30",
-    '-c:v','libx264','-preset','veryfast','-crf','19','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k',
-    '-movflags','frag_keyframe+empty_moov+default_base_moof','-bf','0','-f','mp4','-'],{timeoutMs:90000,step:'seam'});
-  verify();
-  need(stdout.length>0,'联看片段为空');
-  project.writeDerived(relative,stdout);
+  const cached=fs.lstatSync(preview,{throwIfNoEntry:false})?.isFile();
+  if(!cached){
+    const {stdout}=await run('ffmpeg',['-v','error','-ss',String(start),'-i',file,'-t',String(span),
+      '-map','0:v:0','-map','0:a:0?','-vf',`scale='min(${maxDim},iw)':'min(${maxDim},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30`,
+      '-c:v','libx264','-preset','veryfast','-crf',crf,'-pix_fmt','yuv420p','-c:a','aac','-b:a',audioBitrate,
+      '-movflags','frag_keyframe+empty_moov+default_base_moof','-bf','0','-f','mp4','-'],{timeoutMs:90000,step:'seam'});
+    verify();
+    need(stdout.length>0,'联看片段为空');
+    project.writeDerived(relative,stdout);
+  }else{
+    verify();
+  }
   const out=await probe(preview);
   need(out.video&&out.duration>0,'无法读取联看片段');
-  return {preview,start,end,duration:out.duration,hasAudio:!!out.audio};
+  return {preview,start:ms(start),end:ms(end),duration:out.duration,hasAudio:!!out.audio,cached:!!cached};
+}
+
+// Splice 1-6 ranges from a video/output into one lightweight audio+video audition clip
+// so an agent can verify both sound and picture jump-cuts before committing edits.
+export async function localSeamRanges(project,item,ranges,{maxSeconds=30,width}={}){
+  need(['video','output'].includes(item.kind),'请选择视频素材或已导出版本');
+  need(Array.isArray(ranges)&&ranges.length>=1&&ranges.length<=6,'ranges 须提供 1–6 个预览区间');
+  let total=0;
+  const clean=ranges.map(r=>{
+    const s=Number(r?.start),e=Number(r?.end);
+    need(Number.isFinite(s)&&Number.isFinite(e)&&s>=0&&e-s>=.04,'每段预览区间须至少 0.04 秒');
+    total+=e-s;
+    return {start:ms(s),end:ms(e)};
+  });
+  need(total>=.04&&total<=maxSeconds+.001,`预览拼接总时长须在 0.04–${maxSeconds} 秒之间`);
+  const maxDim=width===undefined?(total>12?480:640):Number(width);
+  need(Number.isInteger(maxDim)&&maxDim>=240&&maxDim<=960,'预览宽度 width 须为 240–960 的整数');
+  const crf=maxDim<=480?'25':'21';
+  const audioBitrate=maxDim<=480?'96k':'128k';
+  const {file,key,verify}=await verifiedSource(item);
+  const info=await probe(file);
+  need(info.video,'目标文件缺少有效视频轨道');
+  for(const r of clean)need(r.end<=info.video.duration+.05,'联看区间超出视频');
+  const hasAudio=!!info.audio;
+  const joins=[];
+  let cursor=0;
+  for(let i=0;i<clean.length-1;i++){
+    cursor+=clean[i].end-clean[i].start;
+    joins.push(ms(cursor));
+  }
+  const relative='.openbacklot/cache/seams/'+hash(JSON.stringify(['seam-ranges-1',key,clean,maxDim,hasAudio]))+'.mp4';
+  const preview=path.join(project.root,relative);
+  const cached=fs.lstatSync(preview,{throwIfNoEntry:false})?.isFile();
+  if(!cached){
+    const parts=[];
+    const concatInputs=[];
+    clean.forEach((r,i)=>{
+      parts.push(`[0:v]trim=start=${r.start}:end=${r.end},setpts=PTS-STARTPTS[v${i}]`);
+      concatInputs.push(`[v${i}]`);
+      if(hasAudio){
+        parts.push(`[0:a]atrim=start=${r.start}:end=${r.end},asetpts=PTS-STARTPTS[a${i}]`);
+        concatInputs.push(`[a${i}]`);
+      }
+    });
+    const concatOut=hasAudio?'[vc][ac]':'[vc]';
+    parts.push(`${concatInputs.join('')}concat=n=${clean.length}:v=1:a=${hasAudio?1:0}${concatOut}`);
+    parts.push(`[vc]scale='min(${maxDim},iw)':'min(${maxDim},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30[vs]`);
+    const args=['-v','error','-i',file,'-filter_complex',parts.join(';'),'-map','[vs]'];
+    if(hasAudio)args.push('-map','[ac]');
+    args.push('-c:v','libx264','-preset','veryfast','-crf',crf,'-pix_fmt','yuv420p');
+    if(hasAudio)args.push('-c:a','aac','-b:a',audioBitrate);
+    args.push('-movflags','frag_keyframe+empty_moov+default_base_moof','-bf','0','-f','mp4','-');
+    const {stdout}=await run('ffmpeg',args,{timeoutMs:90000,step:'seam'});
+    verify();
+    need(stdout.length>0,'联看拼接片段为空');
+    project.writeDerived(relative,stdout);
+  }else{
+    verify();
+  }
+  const out=await probe(preview);
+  need(out.video&&out.duration>0,'无法读取联看拼接片段');
+  return {preview,ranges:clean,joins,duration:out.duration,hasAudio:!!out.audio,cached:!!cached};
 }
