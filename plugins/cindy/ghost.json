@@ -94,7 +94,7 @@
     },
     {
       "name": "manage_project",
-      "description": "mode=edit. repair_tools set_path/install need userConfirmation + operationId.",
+      "description": "mode=edit: pass edit request in prompt for local learning. repair_tools set_path/install need userConfirmation + operationId.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1434,7 +1434,7 @@
     },
     {
       "name": "compose_episode",
-      "description": "Compose/export; edit cutPlan(promo,narration,score,motion,patch,listen,speech_edit,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.",
+      "description": "Compose/export; edit instruction=user feedback, cutPlan(learning,promo,narration,score,motion,patch,listen,speech_edit,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.",
       "parameters": {
         "type": "object",
         "properties": {

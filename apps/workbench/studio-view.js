@@ -89,7 +89,8 @@ export async function studioView(r) {
         ['tpl:vlog', msg('✈️ Vlog / 旅行生活记录（自由剪辑 · 电影胶片调色）')],
         ['tpl:trailer', msg('🎞️ 预告片 / 影视解说（自由剪辑 · 冷调宽银幕 + 叙事粗剪）')]
       ] },
-      { name: 'title', label: msg('工程名称'), placeholder: msg('例如：霓虹电音 MV / 游戏买量 15s / 口播干货第 1 期'), required: true }
+      { name: 'title', label: msg('工程名称'), placeholder: msg('例如：霓虹电音 MV / 游戏买量 15s / 口播干货第 1 期'), required: true },
+      { name: 'prompt', label: msg('剪辑要求'), type: 'textarea' }
     ], msg('创建并进入 Studio'));
     if (!form?.title?.trim()) return;
     try {
@@ -97,7 +98,7 @@ export async function studioView(r) {
       const body = form.kind?.startsWith('tpl:')
         ? { mode: 'edit', title, template: form.kind.slice(4) }
         : { mode: 'edit', title, ...(form.kind && form.kind !== 'edit' ? { specialty: form.kind } : {}) };
-      const created = await api('/projects/create', { method: 'POST', body });
+      const created = await api('/projects/create', { method: 'POST', body: { ...body, prompt:form.prompt } });
       go('#/studio/edit/' + encodeURIComponent(created.projectId));
     } catch (e) { showError(e); }
   };

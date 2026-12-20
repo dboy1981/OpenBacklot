@@ -57,7 +57,7 @@ test('validateCindyPlugin 拦截 schema/保留键/图标/locale 错位等违规�
   fs.writeFileSync(path.join(dir, 'locales/zh-CN.json'), JSON.stringify({
     tools: {
       missing_tool: { description: '不存在' },
-      valid_tool: { description: 'ok', parameters: { '/properties/ghost_prop': { description: '不存在参数' } } }
+      valid_tool: { description: 'a'.repeat(1025), parameters: { '/properties/ghost_prop': { description: '不存在参数' } } }
     }
   }));
   fs.writeFileSync(path.join(dir, 'ghost.json'), JSON.stringify({
@@ -86,4 +86,5 @@ test('validateCindyPlugin 拦截 schema/保留键/图标/locale 错位等违规�
   assert.match(joined, /en 回退语言/);
   assert.match(joined, /missing_tool/);
   assert.match(joined, /ghost_prop/);
+  assert.match(joined, /description 须为 1–1024/);
 });

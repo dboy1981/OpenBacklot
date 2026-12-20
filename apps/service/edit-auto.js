@@ -64,7 +64,7 @@ async function waitFor(job,ms){
   finally{clearTimeout(timer)}
 }
 
-export async function autoEdit({s,spec,revision,invoke,current,reload}){
+export async function autoEdit({s,spec,revision,invoke,current,reload,defaultPace}){
   const {projectId}=s;
   const reply=auto=>({mode:'edit',projectId,revision:s.revision,auto});
   const {waitMs=3500}=spec;
@@ -98,6 +98,7 @@ export async function autoEdit({s,spec,revision,invoke,current,reload}){
     return result(spec.jobId);
   }
   const route=editDirection(spec.brief??(spec.answer?'推荐剪法':''));
+  if(route.op==='polish'&&defaultPace&&!/紧凑|舒缓|自然/.test(spec.brief))route.pace=defaultPace;
   if(spec.answer)need(route.order==='suggest','只在推荐剪法时回填速览图');
   if(route.op==='unresolved')return reply({state:'blocked',notes:route.notes});
   if(spec.batch!==undefined)need(['compare','recut'].includes(route.op),'这个要求不使用已有批次');

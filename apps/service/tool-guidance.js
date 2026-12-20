@@ -428,6 +428,7 @@ function nextFor(name, args, r, cindyHost) {
   if(r?.mode==='edit'){
     const scope={projectId:r.projectId,episode:1,action:'edit'};
     if(r.similar)return finished(r.reason??'按构图和颜色找近似画面。核对 at 的实帧后可用 source 换画。');
+    if(args.cutPlan?.op==='learning')return finished('已读取剪辑偏好。preferences 已生效，其中 auto 为自动采用、stale 已暂停。candidates 和 suggestions 仅供参考。profile 是创作者档案。复用前核对本次要求和本作品素材。');
     if(r.scope==='assets')return finished(r.total?'按素材编号取帧或剪辑。':'没有匹配的素材。');
     if(r.brief===true&&r.job?.state!=='running'&&!r.job?.kind?.startsWith('lyric_')){
       if(r.job?.state==='cancelled'||r.job?.state==='failed')return finished(r.job.error??'任务已停止。');
@@ -532,7 +533,7 @@ function nextFor(name, args, r, cindyHost) {
     if(r.job?.kind==='promo'&&r.job.state==='done')return agent('宣传片时间线已保存（已配段间转场）。可直接 render 试播，或先用 effects_catalog + patch 微调转场、运镜、特效与调色。');
     if(r.narration?.overrun)return agent('剪辑后旁白超出了画面，请按新片长调整时间窗或停用旁白。');
     if(r.job?.kind==='narration'&&r.job.state==='done')return agent('旁白已单独入库，原声、配乐和字幕保留。用 render 试播，或在 Studio 文稿面板调整。');
-    if(!r.plan&&!r.brief)return call('纯剪辑已就绪。按 workflow/references/edit.md 导入用户素材，不走剧本或生成。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});
+    if(!r.plan&&!r.brief)return call('纯剪辑已就绪。先看 learning，按本次要求、作品偏好、全局偏好顺序剪辑。profile 里已有的规格直接采用，只问这次不同的地方。新要求用 learning/feedback 记录，参考同类蓝图，导入本作品素材。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});
     const clipTotal=r.plan?r.plan.clips.length:(r.clipCount??0);
     if(!clipTotal)return agent('添加用户提供的视频或图片。无需剧本、分镜和拍摄授权。','compose_episode');
     const st=r.styling??(r.plan?{

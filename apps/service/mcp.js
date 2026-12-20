@@ -68,7 +68,7 @@ export const tools = [
       projectId,
       path: str('Absolute local folder or file path for open, create, move, originals, or bundle actions.'),
       title: str('Human-readable project title; required when creating a project without path.'),
-      prompt: str('One-line creative pitch for quick project creation or mode="trial".'),
+      prompt: str('Creative pitch. In edit mode pass the user’s editing request for local preference suggestions.'),
       localOnly: bool('Block all external cloud transfers for this project when true.'),
       deliveryProfile: str('Target delivery aspect/platform profile identifier.'),
       choice: { type: 'string', enum: ['ai', 'own', 'mixed', 'ask'], description: 'Asset source preference: ai, own, mixed, or ask.' },
@@ -537,7 +537,7 @@ export const tools = [
           volume: num('Background score mix level (0.02 to 1.0).', { minimum: 0.02, maximum: 1 })
         }
       },
-      instruction: { type: 'string', maxLength: 2000, description: 'Natural-language editing or cut-plan instruction.' },
+      instruction: { type: 'string', maxLength: 2000, description: 'User feedback for the current edit. Import, patch, motion, speech_edit, polish, intent and adopt extract local suggestions.' },
       sessionId: str('Active oral_cut or edit session identifier to continue.'),
       revision: int('Session revision number for optimistic concurrency.'),
       save: bool('Persist proposed cut plan or edit changes when true.'),
@@ -558,7 +558,7 @@ export const tools = [
       subtitleMode: { type: 'string', enum: ['soft_srt', 'burn_in', 'srt_only', 'none'], description: 'Subtitle output mode: soft_srt, burn_in, srt_only, or none.' },
       animatic: bool('Render a storyboard animatic using stills and timing before video takes exist.'),
       autoMix: bool('Automatically balance dialogue, SFX, and background music levels.'),
-      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (promo, narration, score, motion, import, auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle).'),
+      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (learning: read/feedback/collect/apply_style, promo, narration, score, motion, import, auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle).'),
       wait: num('Optional wait timeout in milliseconds for async edit/render jobs.'),
       force: bool('Force re-render even when cached outputs are up to date.')
     }, ['episode'])

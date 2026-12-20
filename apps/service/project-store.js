@@ -114,7 +114,13 @@ export function createProjectStore({
       need(!(isEdit && specialty === 'comic'), '漫剧作品（specialty=comic）不能与纯剪辑模式或剪辑模板混用');
       const mode = isEdit ? 'edit' : input.mode;
       createProject(dir, title, mode, specialty, template);
-      return { ...register(openProject(dir, { now })), location: chosen ? 'chosen' : 'default', projectsRoot: workspace.projectsRoot() };
+      const created = register(openProject(dir, { now }));
+      if (isEdit) {
+        const p = handle(created.projectId);
+        routing.editLearning.capture(p, input.prompt, 'request', 0);
+        created.learning = routing.editLearning.read(p);
+      }
+      return { ...created, location: chosen ? 'chosen' : 'default', projectsRoot: workspace.projectsRoot() };
     },
     listPreferences(input, caller) {
       userOnly(caller);
@@ -213,7 +219,7 @@ export function createProjectStore({
       need(['trash', 'forget'].includes(mode), 'mode 须为 trash（移到回收站）或 forget（只从列表移除，保留文件夹）');
       const entry = workspace.projects().find(p => p.id === input.projectId);
       if (!entry) throw new ProjectError('NOT_FOUND', '工作区里没有这个作品');
-      const forget = () => { handles.get(entry.id)?.close(); handles.delete(entry.id); workspace.forgetProject(entry.id); routing.feedback.forget(entry.id); routing.perception?.forgetProject?.(entry.id); };
+      const forget = () => { handles.get(entry.id)?.close(); handles.delete(entry.id); workspace.forgetProject(entry.id); routing.editLearning.forget(entry.id); routing.feedback.forget(entry.id); routing.perception?.forgetProject?.(entry.id); };
       if (mode === 'forget') { forget(); return { projectId: entry.id, title: entry.title, mode, path: entry.path, message: '已从作品列表移除，文件夹保留在原位置' }; }
       const project = handle(entry.id);
       need(input.confirmTitle === project.manifest.title, `删除须确认作品名：confirmTitle 须与作品名「${project.manifest.title}」完全一致`);
@@ -233,7 +239,7 @@ export function createProjectStore({
           fs.cpSync(from, to, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
           fs.rmSync(from, { recursive: true, force: true });
         }
-        workspace.forgetProject(entry.id); routing.feedback.forget(entry.id); routing.perception?.forgetProject?.(entry.id);
+        workspace.forgetProject(entry.id); routing.editLearning.forget(entry.id); routing.feedback.forget(entry.id); routing.perception?.forgetProject?.(entry.id);
       } finally { moving.delete(entry.id); }
       return {
         projectId: entry.id, title: entry.title, mode, trashedTo: to,

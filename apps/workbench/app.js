@@ -356,9 +356,9 @@ async function runAnimaticPreview(episode = 1, buttonEl = null) {
   try { await run(); } catch (error) { showError(error); }
 }
 
-function editProjectPayload(kind, title) {
-  if (kind?.startsWith('tpl:')) return { mode: 'edit', title, template: kind.slice(4) };
-  return { mode: 'edit', title, ...(kind && kind !== 'edit' ? { specialty: kind } : {}) };
+function editProjectPayload(kind, title, prompt) {
+  if (kind?.startsWith('tpl:')) return { mode: 'edit', title, prompt, template: kind.slice(4) };
+  return { mode: 'edit', title, prompt, ...(kind && kind !== 'edit' ? { specialty: kind } : {}) };
 }
 
 async function createSpecialtyDialog(defaultKind = 'mv') {
@@ -373,11 +373,12 @@ async function createSpecialtyDialog(defaultKind = 'mv') {
       ['tpl:vlog', msg('✈️ Vlog / 旅行生活记录（自由剪辑 · 电影胶片调色）')],
       ['tpl:trailer', msg('🎞️ 预告片 / 影视解说（自由剪辑 · 冷调宽银幕 + 叙事粗剪）')]
     ] },
-    { name: 'title', label: msg('工程名称'), required: true, placeholder: msg('例如：霓虹电音 MV / 游戏买量 15s / 口播干货第 1 期') }
+    { name: 'title', label: msg('工程名称'), required: true, placeholder: msg('例如：霓虹电音 MV / 游戏买量 15s / 口播干货第 1 期') },
+    { name: 'prompt', label: msg('剪辑要求'), type: 'textarea' }
   ], msg('创建并进入专项工坊'));
   if (!form?.title?.trim()) return;
   try {
-    const created = await api('/projects/create', { method: 'POST', body: editProjectPayload(form.kind, form.title.trim()) });
+    const created = await api('/projects/create', { method: 'POST', body: editProjectPayload(form.kind, form.title.trim(), form.prompt) });
     toast(msg`已创建《${created.title}》`);
     go(`#/studio/edit/${encodeURIComponent(created.projectId)}`);
   } catch (error) { showError(error); }
@@ -411,7 +412,7 @@ async function quickStartDialog() {
     const title = form.title?.trim() || form.prompt?.trim().slice(0, 32);
     if (!title) { showError(new Error(msg('请填写工程名称'))); return; }
     try {
-      const created = await api('/projects/create', { method: 'POST', body: editProjectPayload(form.kind, title) });
+      const created = await api('/projects/create', { method: 'POST', body: editProjectPayload(form.kind, title, form.prompt) });
       toast(msg`已创建《${created.title}》`);
       go(`#/studio/edit/${encodeURIComponent(created.projectId)}`);
     } catch (error) { showError(error); }

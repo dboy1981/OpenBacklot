@@ -152,6 +152,10 @@ export function validateCindyPlugin(pluginDir) {
           errors.push(`locales.${lang} 包含未在 ghost.json 声明的工具：${toolName}`);
           continue;
         }
+        if (tLocale.description !== undefined && (typeof tLocale.description !== 'string' ||
+            !tLocale.description.trim() || tLocale.description.length > 1024)) {
+          errors.push(`locales.${lang} 工具 ${toolName} 的 description 须为 1–1024 个字符`);
+        }
         for (const ptr of Object.keys(tLocale.parameters ?? {})) {
           const propMatch = ptr.match(/^\/properties\/([^/]+)$/);
           if (propMatch && !Object.hasOwn(target.parameters?.properties ?? {}, propMatch[1])) {
