@@ -11,7 +11,7 @@ import {extractFilmstrip} from '../../packages/media/post-repair.js';
 import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
 import {allowedRoots} from './media.js';
 import {startBatch,batchPage,runBatch} from './edit-batch.js';
-import {localQC,localPair,localSeam,measureSource} from './video-tools.js';
+import {localQC,localPair,localSeam,localSeamRanges,measureSource} from './video-tools.js';
 import {effectsFor,effectGraph} from './edit-effects.js';
 import {normalizeKeyframes,normalizeCameraMotion,compileClipKeyframeGraph,CAMERA_MOTION_PRESETS,KEYFRAME_EASINGS} from '../../packages/media/keyframes.js';
 import {TRANSITION_CATALOG,VFX_CATALOG,EXTENDED_COLOR_GRADES,GRADE_NAMES,normalizeTransitionIn,normalizeClipVfx,compileClipVfxChain,buildTransitionJoinGraph} from '../../packages/media/effects-library.js';
@@ -972,18 +972,46 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
       if(op==='batch_status')return {mode:'edit',projectId,revision:s.revision,
         qcBatch:batchPage(s.qcBatch,jobs.get(projectId)?.kind==='batch_qc'&&jobs.get(projectId)?.state==='running',spec)};
       if(op==='seam'){
-        need(typeof spec.id==='string','请选择已导出的版本');
-        const {plan}=outputPlan(s,spec.id);
-        const times=clipTimes(plan.clips);
-        need(Number.isInteger(spec.clip)&&spec.clip>=1&&spec.clip<times.length,'clip 应为切点左侧片段的序号');
-        const at=times[spec.clip-1].to,radius=spec.radius??1.5;
-        need(number(radius,.1,6),'切点两侧各取 0.1–6 秒');
-        const start=round(Math.max(0,at-radius)),end=round(Math.min(times.at(-1).to,at+radius));
-        const trace=traceRange(s,{id:spec.id,start,end,count:40});
-        const file=mediaFile(p,s,spec.id).path;
-        const seam=caller?.kind==='user'?{start,end}:await localSeam(p,{file,kind:'output'},start,end);
-        return {mode:'edit',projectId,revision:s.revision,seam:{...seam,at,cutInPreview:round(at-start),clip:spec.clip,
-          total:times.length-1,parts:trace.parts,...(trace.nextOffset&&{nextOffset:trace.nextOffset})}};
+        const hasClip=spec.clip!==undefined;
+        const hasRange=spec.start!==undefined||spec.end!==undefined;
+        const hasRanges=spec.ranges!==undefined;
+        need([hasClip,hasRange,hasRanges].filter(Boolean).length===1,'seam 请指定 clip 切点序号、start/end 单区间，或 ranges 拼接区间（三选一）');
+        if(hasClip){
+          need(typeof spec.id==='string','请选择已导出的版本');
+          const {plan}=outputPlan(s,spec.id);
+          const times=clipTimes(plan.clips);
+          need(Number.isInteger(spec.clip)&&spec.clip>=1&&spec.clip<times.length,'clip 应为切点左侧片段的序号');
+          const at=times[spec.clip-1].to,radius=spec.radius??1.5;
+          need(number(radius,.1,6),'切点两侧各取 0.1–6 秒');
+          const start=round(Math.max(0,at-radius)),end=round(Math.min(times.at(-1).to,at+radius));
+          const trace=traceRange(s,{id:spec.id,start,end,count:40});
+          const file=mediaFile(p,s,spec.id).path;
+          const seam=caller?.kind==='user'?{start,end}:await localSeam(p,{file,kind:'output'},start,end,{width:spec.width});
+          return {mode:'edit',projectId,revision:s.revision,seam:{...seam,at,cutInPreview:round(at-start),clip:spec.clip,
+            total:times.length-1,parts:trace.parts,...(trace.nextOffset&&{nextOffset:trace.nextOffset})}};
+        }
+        const target=spec.id!=null
+          ?[...s.outputs,...s.assets].find(x=>x.id===spec.id)
+          :s.outputs.at(-1);
+        need(target&&['video','output'].includes(target.kind),spec.id!=null?'请选择视频素材或已导出版本':'当前尚未导出成片，请先导出或指定视频素材 id','NOT_FOUND');
+        const file=mediaFile(p,s,target.id).path;
+        if(hasRange){
+          const start=Number(spec.start),end=Number(spec.end);
+          need(Number.isFinite(start)&&Number.isFinite(end)&&start>=0&&end>start,'请提供有效的 start 与 end 秒数');
+          const seam=caller?.kind==='user'
+            ?{start:round(start),end:round(end)}
+            :await localSeam(p,{file,kind:target.kind},start,end,{maxSeconds:30,width:spec.width});
+          let trace=null;
+          if(target.kind==='output'){
+            try{trace=traceRange(s,{id:target.id,start,end,count:40})}catch{}
+          }
+          return {mode:'edit',projectId,revision:s.revision,seam:{id:target.id,kind:target.kind,...seam,
+            ...(trace&&{parts:trace.parts,...(trace.nextOffset&&{nextOffset:trace.nextOffset})})}};
+        }
+        const seam=caller?.kind==='user'
+          ?{ranges:spec.ranges}
+          :await localSeamRanges(p,{file,kind:target.kind},spec.ranges,{maxSeconds:30,width:spec.width});
+        return {mode:'edit',projectId,revision:s.revision,seam:{id:target.id,kind:target.kind,...seam}};
       }
       if(op==='key'){
         need((spec.clip===undefined)!==(spec.id===undefined),'请用 clip 指定时间线片段，或用 id 指定素材');

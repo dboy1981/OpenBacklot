@@ -66,8 +66,40 @@ async function alignRange(state, id, range, file) {
     timelineStart: ms(t.from + sourceStart - clip.start), timelineEnd: ms(t.from + sourceStart - clip.start + end - start) };
 }
 
+const db1 = n => Math.round(n * 10) / 10;
+
+function rmsEnvelope(data, start, requestedStepMs) {
+  const sampleCount = Math.floor(data.length / 2);
+  if (!sampleCount) return { stepMs: requestedStepMs, noiseFloorDb: -96, peakDb: -96, points: [] };
+  const totalMs = (sampleCount / rate) * 1000;
+  const maxPoints = 400;
+  const effectiveStepMs = totalMs / requestedStepMs > maxPoints
+    ? Math.max(requestedStepMs, Math.ceil((totalMs / maxPoints) / 5) * 5)
+    : requestedStepMs;
+  const step = Math.max(1, Math.round((rate * effectiveStepMs) / 1000));
+  const points = [];
+  const dbs = [];
+  for (let i = 0; i < sampleCount; i += step) {
+    const stop = Math.min(i + step, sampleCount);
+    let power = 0;
+    for (let j = i; j < stop; j++) power += data.readInt16LE(j * 2) ** 2;
+    const rms = Math.sqrt(power / (stop - i)) / 32768;
+    const db = rms > 1e-5 ? db1(Math.max(-96, 20 * Math.log10(rms))) : -96;
+    points.push([ms(start + i / rate), db]);
+    dbs.push(db);
+  }
+  const sorted = [...dbs].sort((a, b) => a - b);
+  const floorIdx = Math.min(sorted.length - 1, Math.floor(sorted.length * 0.15));
+  return {
+    stepMs: effectiveStepMs,
+    noiseFloorDb: sorted[floorIdx],
+    peakDb: sorted.at(-1),
+    points
+  };
+}
+
 export async function listen(state, spec, file) {
-  const { id, tempo = 1, thresholdDb = -36, minSilence = 0.08, align = false } = spec;
+  const { id, tempo = 1, thresholdDb = -36, minSilence = 0.08, align = false, envelope = false, stepMs = 50 } = spec;
   const asset = [...state.assets, ...state.outputs].find(a => a.id === id);
   need(asset && (asset.kind === 'output' || asset.kind === 'audio' || (asset.kind === 'video' && asset.hasAudio)), '请选择有声原片、音频或导出编号');
   const ranges = spec.ranges ?? [{ start: spec.start, end: spec.end }];
@@ -76,6 +108,8 @@ export async function listen(state, spec, file) {
   need(Number.isFinite(tempo) && tempo >= 0.5 && tempo <= 2 && Number.isFinite(thresholdDb) &&
     thresholdDb >= -80 && thresholdDb <= -10 && Number.isFinite(minSilence) && minSilence >= 0.015 && minSilence <= 2,
     '试听速度 0.5–2，静音门限 −80 至 −10 dB，最短静音 0.015–2 秒');
+  need(typeof envelope === 'boolean' && Number.isFinite(stepMs) && stepMs >= 20 && stepMs <= 250,
+    'envelope 须为布尔值，能量步长 stepMs 须为 20–250 毫秒');
   let total = 0;
   for (const r of ranges) {
     need(Number.isFinite(r?.start) && Number.isFinite(r.end) && r.start >= 0 && r.end <= asset.duration && r.end - r.start >= 0.02,
@@ -90,7 +124,11 @@ export async function listen(state, spec, file) {
   for (const { start, end } of ranges) {
     const data = await pcm(file(id), start, end);
     const gaps = quiet(data, start, thresholdDb, minSilence);
-    parts.push({ start, end, previewAt: ms(offset / tempo), silences: gaps.slice(0, 100), silenceCount: gaps.length });
+    const env = envelope ? rmsEnvelope(data, start, stepMs) : null;
+    parts.push({
+      start, end, previewAt: ms(offset / tempo), silences: gaps.slice(0, 100), silenceCount: gaps.length,
+      ...(env && { envelopeStepMs: env.stepMs, noiseFloorDb: env.noiseFloorDb, peakDb: env.peakDb, envelope: env.points })
+    });
     chunks.push(data);
     offset += data.length / (rate * 2);
   }
