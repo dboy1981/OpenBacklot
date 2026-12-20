@@ -533,6 +533,10 @@ function nextFor(name, args, r, cindyHost) {
     if(r.job?.kind==='promo'&&r.job.state==='done')return agent('宣传片时间线已保存（已配段间转场）。可直接 render 试播，或先用 effects_catalog + patch 微调转场、运镜、特效与调色。');
     if(r.narration?.overrun)return agent('剪辑后旁白超出了画面，请按新片长调整时间窗或停用旁白。');
     if(r.job?.kind==='narration'&&r.job.state==='done')return agent('旁白已单独入库，原声、配乐和字幕保留。用 render 试播，或在 Studio 文稿面板调整。');
+    if(r.relink)return agent(r.relink.state==='applied'
+      ?'已改绑到新文件，剪辑点、字幕和动效都保留，旧文件留在素材库，可 undo。已有导出仍是旧画面，用 render 重新导出，再用 pair 对照新旧两版的接点。'+
+        (r.relink.sync?.method==='manual'?'时间差是手动指定的，导出前先对照画面。':'')+(r.relink.warnings?'先核对 warnings 里的问题。':'')
+      :'原声对不上，时间线没有改动，新文件已放进素材库（relink.to.id）。先用 pair 对照两份文件的画面。确认是同一次录制后，带 withId 和 offsetSeconds 重试；不是同一次录制就不要替换。','compose_episode');
     if(!r.plan&&!r.brief)return call('纯剪辑已就绪。先看 learning，按本次要求、作品偏好、全局偏好顺序剪辑。profile 里已有的规格直接采用，只问这次不同的地方。新要求用 learning/feedback 记录，参考同类蓝图，导入本作品素材。','compose_episode',{...scope,revision:r.revision,cutPlan:{op:'import'}});
     const clipTotal=r.plan?r.plan.clips.length:(r.clipCount??0);
     if(!clipTotal)return agent('添加用户提供的视频或图片。无需剧本、分镜和拍摄授权。','compose_episode');

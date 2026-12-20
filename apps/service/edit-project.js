@@ -67,6 +67,7 @@ import {mixNarration} from '../../packages/media/narration.js';
 import {renderLocalScore} from '../../packages/media/local-score.js';
 import {normalizeNarration,prepareNarration,changeNarration,createNarration,narrationBrief} from './edit-narration.js';
 import {buildBundle} from './edit-bundle.js';
+import {matchSources,relinkPlan,relinkWarnings,describe as describeSource} from './edit-relink.js';
 
 const need=(ok,msg,code='INVALID')=>{if(!ok)throw new ProjectError(code,msg)};
 const round=n=>Math.round(n*1000)/1000;
@@ -316,6 +317,14 @@ async function ingest(p,s,name,stream,onDuplicate='skip'){
     s.assets.push(entry);
     return entry;
   } finally {fs.rmSync(tmp,{force:true})}
+}
+
+// Only the local Agent may name a path, and only inside folders the user opened.
+function localStream(p,caller,src){
+  need(caller?.kind==='host'&&typeof src==='string'&&path.isAbsolute(src),'请用本机 Agent 导入文件或在工作台选择素材','FORBIDDEN');
+  const real=fs.realpathSync(src);
+  need(allowedRoots(p).some(root=>real.startsWith(root+path.sep))&&fs.statSync(real).isFile(),'文件不在可导入的目录内','FORBIDDEN');
+  return fs.createReadStream(real);
 }
 
 function rawCues(p,s){
@@ -1638,14 +1647,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           const plan=structuredClone(s.plan),before=s.assets.length;
           try{
             for(const src of sources){
-              let stream=upload?.stream;
-              if(!stream){
-                need(caller?.kind==='host'&&typeof src==='string'&&path.isAbsolute(src),'请用本机 Agent 导入文件或在工作台选择素材','FORBIDDEN');
-                const real=fs.realpathSync(src);
-                need(allowedRoots(p).some(root=>real.startsWith(root+path.sep))&&fs.statSync(real).isFile(),'文件不在可导入的目录内','FORBIDDEN');
-                stream=fs.createReadStream(real);
-              }
-              const a=await ingest(p,s,src,stream);
+              const a=await ingest(p,s,src,upload?.stream??localStream(p,caller,src));
               if(!a||spec.libraryOnly)continue;
               if(a.kind==='audio') plan.music??=a.id;
               else if(a.kind==='subtitle'){
@@ -1658,6 +1660,42 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
             throw error;
           }
+        }else if(op==='relink'){
+          need(Object.keys(spec).every(k=>['op','id','source','withId','offsetSeconds'].includes(k)),'替换原片仅支持 id、source、withId 和 offsetSeconds 参数');
+          const from=s.assets.find(a=>a.id===spec.id);
+          need(['video','image'].includes(from?.kind),'请用 id 指定要替换的视频或图片素材','NOT_FOUND');
+          need((spec.source!=null)+(spec.withId!=null)+!!upload===1,'请用 source 提供新文件的本机路径，或用 withId 指定素材库里的文件');
+          need(spec.offsetSeconds===undefined||from.kind==='video'&&number(spec.offsetSeconds,-86400,86400),'时间差须为秒数，且仅用于视频');
+          const before=s.assets.length,file=id=>mediaFile(p,s,id);
+          let report;
+          try{
+            const to=spec.withId!=null?s.assets.find(a=>a.id===spec.withId)
+              :await ingest(p,s,upload?.name??spec.source,upload?.stream??localStream(p,caller,spec.source),'reuse');
+            need(to,'找不到用来替换的素材','NOT_FOUND');
+            need(to.id!==from.id,'新文件与现有素材内容相同，无需替换');
+            need(to.kind===from.kind,from.kind==='video'?'视频素材只能换成视频':'图片素材只能换成图片');
+            const sync=from.kind==='image'?{state:'matched',offsetSeconds:0}
+              :spec.offsetSeconds!==undefined?{state:'matched',offsetSeconds:round(spec.offsetSeconds),method:'manual'}
+                :{...await matchSources(p,from,to,id=>file(id).path),method:'sound'};
+            report={from:describeSource(from,file(from.id).size),to:describeSource(to,file(to.id).size),
+              ...(from.kind==='video'&&{sync})};
+            if(sync.state==='matched'){
+              const next=relinkPlan(s.plan,from,to,sync.offsetSeconds);
+              need(Object.values(next.rebound).some(Boolean),'当前时间线没有用到这份素材，直接导入新文件即可','CONFLICT');
+              const warnings=relinkWarnings(from,to,{lyrics:Object.values(s.lyricTracks??{}).some(t=>t?.scan?.background===from.id),
+                overlays:(s.plan.motionOverlays??[]).filter(o=>Object.values(o.spec?.assets??{}).includes(from.id)).length});
+              Object.assign(report,{state:'applied',rebound:next.rebound,...(warnings.length&&{warnings})});
+              commit(p,s,next.plan);
+            }else{
+              // Keep the copy in the library so a checked offset can finish the job.
+              report.state='uncertain';
+              if(s.assets.length!==before)persist(p,s);
+            }
+          } catch(error){
+            for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
+            throw error;
+          }
+          return {...view(s),relink:report};
         }else if(op==='trash_outputs'||op==='restore_outputs'){
           moveOutputs(p,s,spec);
           return view(s);

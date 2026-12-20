@@ -907,7 +907,8 @@ export async function startService({
       }
       if(req.method==='GET' && parts.length===4)return sendFile(req,res,useCases.editFile({projectId,id:parts[3]}));
       if(req.method==='POST' && parts[3]==='upload' && parts.length===4){
-        return send(res,200,await useCases.uploadEdit({projectId,revision:Number(url.searchParams.get('revision')),cutPlan:{op:'import'}},who,
+        const replace=url.searchParams.get('replace');
+        return send(res,200,await useCases.uploadEdit({projectId,revision:Number(url.searchParams.get('revision')),cutPlan:replace?{op:'relink',id:replace}:{op:'import'}},who,
           {name:url.searchParams.get('name')||'素材',stream:req}));
       }
       if(parts.length===3 && ['GET','POST'].includes(req.method)){

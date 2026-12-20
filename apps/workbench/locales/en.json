@@ -5044,5 +5044,9 @@
   "回收站 ({0})": "Trash ({0})",
   "批量选择": "Select multiple",
   "回收站为空": "Trash is empty",
-  "恢复": "Restore"
+  "恢复": "Restore",
+  "替换原片": "Replace with original",
+  "换成原始文件，保留剪辑、字幕和动效": "Swap in the original file and keep the cuts, captions and motion",
+  "已换成「{0}」，剪辑和字幕保留，可撤销": "Now using \"{0}\". Cuts and captions are kept, and you can undo this",
+  "没有替换：{0}。新文件已放进素材库，时间线未改动": "Not replaced: {0}. The new file is in your media library and the timeline is unchanged"
 }
