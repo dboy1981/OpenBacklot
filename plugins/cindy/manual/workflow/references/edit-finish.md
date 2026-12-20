@@ -51,3 +51,7 @@
 - chapters 的 at 是成片秒数，按时间排列。第一条不在 0 秒、少于 3 条、或有一章短于 10 秒时 notes 会提醒，不拦。章节内容由你看片后定，OB 不代写。
 - profile 是核对用的规格，可选 preview-internal、cn-microdrama-vertical、global-vertical-ott、broadcast-ebu-r128。check.verdict 是结论，check.failed 逐项列出未过或没量出来的项、实测值和修法。核对不通过也会生成发布包，由用户决定是否返工。
 - 同名重做只替换上面这几个文件，文件夹里用户另放的文件不动。打包不改时间线和导出记录。长片要完整解码一遍，需等待。
+
+## 版本回收站
+
+在 Studio「版本」里可单个或批量移到回收站。用 `{op:"read"}` 查看 `outputs` 与 `trashedOutputs`，核对作品及具体版本后传 `{op:"trash_outputs",ids:[导出编号]}` 或 `{op:"restore_outputs",ids:[导出编号]}`。文件保留，时间线修订号不变。
