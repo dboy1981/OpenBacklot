@@ -11,6 +11,8 @@
 5. **导出前按需精修（勿留给用户手工逐段配）**：先读 `{op:"effects_catalog"}` 查转场/运镜/变速/特效/调色，再一次 `{op:"patch",changes:[...]}` 批量配 `transitionIn`、`cameraMotion`/`keyframes`、`speedCurve`、`vfx`、`fit`、`fadeIn`/`fadeOut`、`picture` 与 `settings.grade`。有音乐可用 `{op:"beats"}`/`{op:"beat_sync"}` 卡点，混剪/买量可用 `{op:"direct"}`。详参 `edit-timeline.md`。
 6. `{op:"render"}` 的外层 mode 用 preview 试播或 final 导出。按输出 file 在本作品中核对成片。复用同版结果，未完成时查原任务。基本剪辑、取帧、搜相似、测原声均在本机完成。
 
+在 Studio「版本」里可单个或批量移到回收站。用 `{op:"read"}` 查看 `outputs` 与 `trashedOutputs`，核对作品及具体版本后传 `{op:"trash_outputs",ids:[导出编号]}` 或 `{op:"restore_outputs",ids:[导出编号]}`。文件保留，时间线修订号不变。
+
 ## 只取需要的数据
 
 - 查进度用 `{op:"read",brief:true}`。已知任务用 `{op:"read",jobId:job.id,waitMs:5000}`，换画试播改传 previewId。waitMs 最多 10000。auto 的任务沿用 `{op:"auto",jobId}`。取消用 `{op:"cancel",id:job.id}`。

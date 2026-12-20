@@ -111,6 +111,12 @@ Final exports save reusable timing and layout blueprints to the local library, d
 
 Before reshooting, your agent checks marked ranges, hand positions, and eyelines across takes and saves a separate preview while keeping every original untouched. Open **Video Studio** from any episode or the home page to refine picture, music, voice-over, motion overlays, and captions on an **export-aligned 5-layer stage**.
 
+Search by media name, shot number, or scene in the grid or list on the left, and expand the settings you need on the right to keep them visible as you switch clips. Drag a panel edge to resize it, or double-click to reset its width.
+
+In **Versions**, use the trash icon on a card or **Select multiple** to remove versions after confirmation. Open **Trash** to restore one or more versions. Exported files stay on disk and the source media and timeline remain intact.
+
+**Music MV Studio** keeps the timeline aspect ratio by default. Choose landscape, portrait, or square under **Aspect ratio**. Studio warns about possible cropping or borders before applying a different ratio. Select **Generate MV plans** to see the duration and editing notes for each version. Choose **Batch render MV variants**, then play the videos under **Versions** on the right. Batch rendering leaves your timeline unchanged. By default, only versions too short for the original narration omit it. If every version needs the voice-over, choose **Keep full narration** and adjust the target length to fit.
+
 [![The Last Tram in Video Studio with seven clips, a music waveform and a subtitle track](.github/readme/en/studio.webp)](.github/readme/en/studio.webp)
 
 | Edit by transcript | Add 1080p Web Motion & titles |

@@ -2,6 +2,18 @@ import { msg } from './i18n.js';
 // Specialized Studios panel: Music MV Studio & Performance / UA Ad Creative Studio.
 // Zero external dependencies, strict CSP (no inline style attributes).
 import { h, confirmDialog, toast } from './dom.js';
+import { stageAspectRatio } from './stage-layer-model.js';
+
+const frameRatio = value => value === 1 ? '1:1' : value > 1 ? '16:9' : '9:16';
+const currentRatio = state => frameRatio(stageAspectRatio(state.plan, state.assets));
+const ratioLabel = ratio => ratio === '16:9' ? msg('横屏 16:9') : ratio === '9:16' ? msg('竖屏 9:16') : msg('方形 1:1');
+export const mvVideoRatio = o => o.width && o.height ? frameRatio(o.width / o.height) : o.variant?.mv?.ratio;
+export const mvVideoLabel = o => mvVideoRatio(o) ? ratioLabel(mvVideoRatio(o)) : '';
+const ratioNote = (from, to) => msg`${ratioLabel(from)} → ${ratioLabel(to)}，画面可能被裁切或留边。`;
+export function confirmMvRatio(state, ratio) {
+  const from = currentRatio(state);
+  return !ratio || ratio === from || confirmDialog(msg('更改时间线画幅？'), ratioNote(from, ratio), msg('应用此版'));
+}
 
 const MV_PRESET_OPTIONS = [
   ['kpop_performance', msg('高燃舞台 / 动感流行')],
@@ -41,7 +53,8 @@ const VARIANT_OPTIONS = [
 
 export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, running, ui, onState, onOpenLyrics }) {
   const { assets = [], plan = {} } = state;
-  const audios = assets.filter(a => a.kind === 'audio');
+  const audios = assets.filter(a => a.kind === 'audio' && a.id !== plan.narration?.assetId);
+  const voiceEnd = plan.narration?.enabled && plan.narration.volume > 0 ? plan.narration.cues.at(-1)?.end : null;
   const visuals = assets.filter(a => a.kind === 'video' || a.kind === 'image');
   const logos = assets.filter(a => a.kind === 'image');
 
@@ -51,6 +64,22 @@ export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, ru
   ui.mvDuration ??= '30';
   ui.mvVariants ??= '3';
   ui.mvLyrics ??= true;
+  ui.mvRatio ??= 'auto';
+  const sourceRatio = currentRatio(state);
+  const outputRatio = () => ui.mvRatio === 'auto' ? sourceRatio : ui.mvRatio;
+  ui.mvNarrationMode ??= 'auto';
+  if (ui.mvReportRevision !== state.revision) ui.mvReport = null;
+  const mvPayload = () => ({
+    preset: ui.mvPreset, cutDensity: ui.mvDensity, ratio: outputRatio(),
+    targetDuration: Number(ui.mvDuration) || 30, variants: Number(ui.mvVariants) || 3,
+    includeLyrics: ui.mvLyrics, narrationMode: ui.mvNarrationMode
+  });
+  const requestMvReport = action => perform(async () => {
+    const res = await send('mv', { action, ...(action === 'plan' && mvPayload()) });
+    ui.mvReport = res.mv;
+    ui.mvReportRevision = state.revision;
+    ui.revealMvReport = true;
+  });
 
   ui.adTemplate ??= 'game_ua';
   ui.adPlatform ??= 'douyin';
@@ -79,20 +108,17 @@ export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, ru
           h('strong', { text: msg`已生成 ${r.variants.length} 套 MV 方案（${r.bpm ?? '--'} BPM）` }),
           ...r.variants.map((v, idx) => h('div', { class: 'vs-version-card' },
             h('strong', { text: `${v.name} · ${v.slotCount} 镜 · ${v.duration}s` }),
+            h('div', { class: 'small mv-frame', text: v.plan.ratio === sourceRatio
+              ? ratioLabel(v.plan.ratio) : ratioNote(sourceRatio, v.plan.ratio) }),
+            v.narrationOmitted && h('p', { class: 'small', text: msg('此版不混入原旁白') }),
+            v.narrationConflict && h('p', { class: 'small warn', text: msg('此版时长不足以保留完整旁白') }),
             h('p', { class: 'muted small', text: v.notes.join('；') }),
             button(msg('应用此 MV 方案'), () => perform(async () => {
-              const next = await send('mv', {
-                action: 'apply',
-                preset: ui.mvPreset,
-                cutDensity: ui.mvDensity,
-                targetDuration: Number(ui.mvDuration) || 30,
-                variants: Number(ui.mvVariants) || 3,
-                variantIndex: idx,
-                includeLyrics: ui.mvLyrics
-              });
-              onState(next);
+              if (!await confirmMvRatio(state, v.plan.ratio)) return;
+              const next = await send('mv', { action: 'apply', ...mvPayload(), ratio: v.plan.ratio, variantIndex: idx });
+              onState(next, { applied: true });
               toast(msg('已应用 MV 方案到时间线'));
-            }), running, 'small')
+            }), running || !!v.narrationConflict, 'small')
           ))
         );
       }
@@ -150,53 +176,51 @@ export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, ru
   if (ui.mode === 'mv') {
     const noAudio = !audios.length;
     const noVisual = !visuals.length;
+    const frameHint = h('div', { class: 'small mv-frame', 'aria-live': 'polite' });
+    const updateFrame = () => {
+      frameHint.textContent = sourceRatio === outputRatio() ? '' : ratioNote(sourceRatio, outputRatio());
+    };
+    updateFrame();
     root.append(
       h('p', { class: 'muted small', text: msg('按歌曲前奏/主歌/副歌/爆点结构自动分配镜头时长、曲线变速与冲击特效。') }),
-      h('fieldset', { class: 'vs-insp-form', disabled: running },
+      h('fieldset', { class: 'vs-insp-form', disabled: running, onchange: () => {
+        ui.mvReport = null;
+        resultBox.replaceChildren();
+      } },
         wrap(msg('MV 视觉流派'), choose(MV_PRESET_OPTIONS, ui.mvPreset, v => { ui.mvPreset = v; })),
+        wrap(msg('画幅比例'), choose([
+          ['auto', msg`跟随时间线 · ${sourceRatio}`],
+          ...['16:9', '9:16', '1:1'].map(ratio => [ratio, ratioLabel(ratio)])
+        ], ui.mvRatio, v => { ui.mvRatio = v; updateFrame(); })),
+        frameHint,
         wrap(msg('卡点切镜密度'), choose(MV_DENSITY_OPTIONS, ui.mvDensity, v => { ui.mvDensity = v; })),
         wrap(msg('目标片长 / 秒'), h('input', {
           type: 'number', min: 5, max: 180, step: 1, value: ui.mvDuration,
           onchange: e => { ui.mvDuration = String(e.target.valueAsNumber || 30); }
         })),
         wrap(msg('生成方案数'), choose(VARIANT_OPTIONS.slice(0, 3), ui.mvVariants, v => { ui.mvVariants = v; })),
+        voiceEnd ? wrap(msg('原片旁白'), choose([
+          ['auto', msg('过长时不混入')], ['keep', msg('保留完整旁白')], ['off', msg('不混入旁白')]
+        ], ui.mvNarrationMode, v => { ui.mvNarrationMode = v; })) : null,
+        voiceEnd ? h('div', { class: 'small muted', text: msg`旁白结束于 ${voiceEnd} 秒` }) : null,
         plan.subtitle ? h('label', { class: 'vs-check-row' },
           h('input', { type: 'checkbox', checked: ui.mvLyrics, onchange: e => { ui.mvLyrics = e.target.checked; } }),
           h('span', { text: msg('同步叠加动态歌词字幕') })
         ) : null
       ),
       h('div', { class: 'vs-pane-actions' },
-        button(msg('分析歌曲结构'), () => perform(async () => {
-          const res = await send('mv', { action: 'analyze' });
-          ui.mvReport = res.mv;
-          renderSummary();
-        }), running || noAudio, 'small'),
-        button(msg('预览 MV 方案'), () => perform(async () => {
-          const res = await send('mv', {
-            action: 'plan',
-            preset: ui.mvPreset,
-            cutDensity: ui.mvDensity,
-            targetDuration: Number(ui.mvDuration) || 30,
-            variants: Number(ui.mvVariants) || 3,
-            includeLyrics: ui.mvLyrics
-          });
-          ui.mvReport = res.mv;
-          renderSummary();
-        }), running || noAudio || noVisual, 'small primary'),
+        button(msg('分析歌曲结构'), () => requestMvReport('analyze'), running || noAudio, 'small'),
+        button(msg('生成 MV 方案'), () => requestMvReport('plan'), running || noAudio || noVisual, 'small primary'),
         button(msg('一键批量渲染 MV'), () => perform(async () => {
-          if (!await confirmDialog(msg('批量渲染多版 MV 候选？'), msg('将保留当前时间线，后台渲染各流派/密度候选到右侧「版本」栏。'), msg('开始渲染'))) return;
-          const next = await send('mv', {
-            action: 'render',
-            preset: ui.mvPreset,
-            cutDensity: ui.mvDensity,
-            targetDuration: Number(ui.mvDuration) || 30,
-            variants: Number(ui.mvVariants) || 3,
-            includeLyrics: ui.mvLyrics
-          });
+          const note = voiceEnd && ui.mvNarrationMode === 'auto' ? msg('时长不足的版本不混入原旁白，原时间线不变。') : '';
+          const frame = frameHint.textContent || ratioLabel(outputRatio());
+          if (!await confirmDialog(msg('批量渲染多版 MV 候选？'), [frame, msg('将保留当前时间线，后台渲染各流派/密度候选到右侧「版本」栏。'), note].filter(Boolean).join(' '), msg('开始渲染'))) return;
+          const next = await send('mv', { action: 'render', ...mvPayload() });
           onState(next);
         }), running || noAudio || noVisual, 'small'),
         onOpenLyrics ? button(msg('🎤 智能歌词卡点'), onOpenLyrics, false, 'small') : null
-      )
+      ),
+      h('p', { class: 'muted small', text: msg('生成方案后可查看每版时长。要看视频，请渲染后到右侧「版本」中播放。') })
     );
     if (noAudio) root.append(h('p', { class: 'small muted', text: msg('请先在「素材」页导入音乐文件（MP3/WAV/M4A）。') }));
   } else {
@@ -247,5 +271,11 @@ export function mvAdStudioPanel({ state, send, perform, button, choose, wrap, ru
 
   renderSummary();
   root.append(resultBox);
+  if (ui.mode === 'mv' && ui.revealMvReport) {
+    ui.revealMvReport = false;
+    requestAnimationFrame(() => {
+      if (resultBox.isConnected) resultBox.scrollIntoView({ block: 'start' });
+    });
+  }
   return root;
 }

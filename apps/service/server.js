@@ -48,6 +48,7 @@ const staticFiles = {
   '/motion-monitor.js': ['motion-monitor.js', 'text/javascript; charset=utf-8'],
   '/stage-layers.js': ['stage-layers.js', 'text/javascript; charset=utf-8'],
   '/edit-project.js': ['edit-project.js', 'text/javascript; charset=utf-8'],
+  '/studio-panels.js': ['studio-panels.js', 'text/javascript; charset=utf-8'],
   '/studio-timeline.js': ['studio-timeline.js', 'text/javascript; charset=utf-8'],
   '/studio-drama.js': ['studio-drama.js', 'text/javascript; charset=utf-8'],
   '/studio-view.js': ['studio-view.js', 'text/javascript; charset=utf-8'],

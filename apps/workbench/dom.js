@@ -53,6 +53,7 @@ export const ICONS = {
   studio: 'M3 5h18v14H3zM7 5v14M17 5v14M3 9h4M17 9h4M3 15h4M17 15h4M10.5 9.5 14.5 12l-4 2.5z',
   scissors: 'M6 6a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM6 13a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM8.2 9.5 20 18M8.2 14.5 20 6',
   undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 1 1 0 11H11',
+  trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
   redo: 'M15 14l5-5-5-5M20 9H9.5a5.5 5.5 0 1 0 0 11H13',
   layers: 'M12 3 2 8l10 5 10-5-10-5zM2 13l10 5 10-5M2 18l10 5 10-5',
   sliders: 'M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M11 16v4',
@@ -424,12 +425,13 @@ export function route() {
 
 export const go = hash => { if (location.hash !== hash) location.hash = hash; else S.render?.(); };
 
-export function confirmDialog(title, message, confirmLabel = msg('确定'), { danger = false, cancelLabel = msg('取消') } = {}) {
+export function confirmDialog(title, message, confirmLabel = msg('确定'), { danger = false, cancelLabel = msg('取消'), items } = {}) {
   return new Promise(resolve => {
     let done = false;
     const dialog = h('dialog', {},
       h('form', { method: 'dialog', class: 'stack' },
         h('h2', { text: title }),
+        items?.length ? h('ul', { class: 'confirm-items' }, items.map(text => h('li', { text }))) : null,
         h('p', { class: 'muted', text: message }),
         h('div', { class: 'dialog-actions' },
           h('button', { type: 'button', text: cancelLabel, onclick: () => dialog.close() }),

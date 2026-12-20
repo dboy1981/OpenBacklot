@@ -1,3 +1,4 @@
+import { studioPane, studioTabs, inspectorGroups, studioLibrary, libraryThumbnails } from './studio-panels.js';
 import { msg } from './i18n.js';
 // Unified Video Studio editor for Drama Episodes (direct read/write on the episode's cut-plan,
 // single-shot stage/voice/edit/mask tools, local score, subtitles, AI auto-cut, and delivery render).
@@ -146,6 +147,8 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
   let studioMode = ['edit', 'mask', 'voice', 'stage'].includes(tool) ? tool : 'timeline';
   let leftTab = 'shots', rightTab = 'clip';
   let drawnLeftTab = leftTab, drawnRightTab = rightTab;
+  const group = inspectorGroups();
+  const renderLibrary = studioLibrary('shots', msg('搜索镜号或场景'));
   const panes = studioPanes(root, msg('镜头栏'));
   let previewMode = 'timeline', previewVersion = null;
   let busy = false, rafId = 0, lastTick = 0, pollTimer = 0;
@@ -1309,18 +1312,12 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
     const centerStage = h('section', { class: 'vs-center-stage' }, previewBar, renderBanner, previewFrame, transport);
 
     // ── Left Pane (Shots / Score & Audio / Captions / AI) ──────────────
-    const leftTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
-      [
-        ['shots', msg`镜头 ${cutData?.sources?.length ?? 0}`],
-        ['audio', msg('配乐')],
-        ['captions', msg('字幕')],
-        ['ai', msg('智能')]
-      ].map(([id, text]) => h('button', {
-        type: 'button', role: 'tab', 'aria-selected': String(leftTab === id),
-        class: 'vs-tab' + (leftTab === id ? ' is-active' : ''), text,
-        onclick: () => { leftTab = id; draw(); }
-      }))
-    );
+    const leftTabBar = studioTabs(root, 'left', leftTab, [
+      ['shots', msg('镜头'), 'board', msg`镜头 ${cutData?.sources?.length ?? 0}`],
+      ['audio', msg('配乐'), 'music'],
+      ['captions', msg('字幕'), 'captions'],
+      ['ai', msg('智能'), 'spark']
+    ], id => { leftTab = id; draw(); });
 
     const leftBody = h('div', { class: 'vs-pane-scroll' });
     const shotCardEls = new Map();
@@ -1333,12 +1330,13 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         leftBody.append(h('div', { class: 'vs-pane-empty muted small', text: msg('本集尚无已采纳分镜。') }));
       } else {
         const activeSeqNow = studioMode !== 'timeline' ? (embedSeq ?? embeddedSeq ?? curClip?.seq) : curClip?.seq;
-        leftBody.append(h('div', { class: 'vs-asset-list' }, shotSources.map(s => {
+        const thumbnail = libraryThumbnails(leftBody);
+        renderLibrary(leftBody, shotSources.map(s => {
           const rowIdx = rows.findIndex(r => r.clip.shotId === s.id || Number(r.clip.seq) === Number(s.seq));
           const isCur = Number(activeSeqNow) === Number(s.seq);
-          const card = h('div', { class: 'vs-asset-card vs-drama-shot-card' + (isCur ? ' is-active' : '') },
+          const card = h('div', { 'data-search': String(s.seq).padStart(2, '0') + ' ' + (s.scene || ''), class: 'vs-asset-card vs-drama-shot-card' + (isCur ? ' is-active' : '') },
             h('button', {
-              type: 'button', class: 'vs-asset-main',
+              type: 'button', class: 'vs-asset-main', title: s.scene || msg`第 ${s.seq} 镜`,
               onclick: () => {
                 if (rowIdx >= 0) { selected = rowIdx; playhead = rows[rowIdx].start; }
                 if (studioMode !== 'timeline') {
@@ -1350,7 +1348,9 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
               }
             },
               h('span', { class: 'vs-asset-kind' + (s.videoId ? ' is-motion' : '') },
-                s.frameId ? h('img', { src: fileUrl(s.frameId), loading: 'lazy', alt: '' }) : icon(s.videoId ? 'final' : 'board'),
+                icon(s.videoId ? 'final' : 'board'),
+                s.frameId ? h('img', { src: fileUrl(s.frameId), loading: 'lazy', alt: '', onerror: e => e.target.remove() })
+                  : s.videoId ? thumbnail(ready => loadDramaThumb(s, fileUrl, filmstripUrl, ready)) : null,
                 h('span', { class: 'vs-shot-number', text: String(s.seq).padStart(2, '0') })),
               h('span', { class: 'vs-asset-info' },
                 h('strong', { text: s.scene || msg`第 ${s.seq} 镜` }),
@@ -1361,7 +1361,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
           );
           shotCardEls.set(Number(s.seq), card);
           return card;
-        })));
+        }), { count: h('span', { class: 'vs-mini-count', text: String(shotSources.length) }) });
       }
     } else if (leftTab === 'audio') {
       leftBody.append(
@@ -1457,20 +1457,14 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       );
     }
 
-    const leftPane = h('aside', { class: 'vs-left-pane', 'aria-label': msg('镜头与配乐') }, leftTabBar, leftBody);
+    const leftPane = studioPane('left', msg('镜头与配乐'), leftTabBar, leftBody);
 
     // ── Right Inspector (Clip / Mix & Compose / Versions) ──────────────
-    const rightTabBar = h('div', { class: 'vs-tabs', role: 'tablist' },
-      [
-        ['clip', msg('片段属性')],
-        ['mix', msg('混音合成')],
-        ['versions', msg`成片 (${allVersions.length})`]
-      ].map(([id, text]) => h('button', {
-        type: 'button', role: 'tab', 'aria-selected': String(rightTab === id),
-        class: 'vs-tab' + (rightTab === id ? ' is-active' : ''), text,
-        onclick: () => { rightTab = id; draw(); }
-      }))
-    );
+    const rightTabBar = studioTabs(root, 'right', rightTab, [
+      ['clip', msg('片段'), null, msg('片段属性')],
+      ['mix', msg('混音'), null, msg('混音合成')],
+      ['versions', msg('成片'), null, msg`成片 (${allVersions.length})`, allVersions.length]
+    ], id => { rightTab = id; draw(); });
 
     const rightBody = h('div', { class: 'vs-pane-scroll' });
     if (rightTab === 'clip') {
@@ -1481,17 +1475,25 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
             h('strong', { text: msg`片段 ${selected + 1} · 第 ${curClip.seq} 镜` }),
             h('small', { class: 'muted', text: msg`${curSrc.scene || msg('未命名场景')} · 原片 ${(curSrc.duration || 0).toFixed(2)}s` })
           ),
-          h('fieldset', { class: 'vs-insp-form', disabled: busy },
-            wrapField(msg('入点 / 秒'), numeric(curClip.in, 0, Math.max(0.2, curSrc.duration), n => mutate(() => trimClip(curClip, 'in', n, curSrc.duration)))),
-            wrapField(msg('出点 / 秒'), numeric(curClip.out, 0, Math.max(0.2, curSrc.duration), n => mutate(() => trimClip(curClip, 'out', n, curSrc.duration)))),
-            wrapField(msg('播放速度 / 倍'), numeric(curClip.speed || 1, 0.5, 2, n => mutate(() => { curClip.speed = n; }), 0.05)),
-            selected > 0 ? wrapField(msg('入场转场'), choose(TRANSITIONS, tr?.type || 'none', v => mutate(() => {
-              if (v === 'none') delete curClip.transitionIn;
-              else curClip.transitionIn = { type: v, duration: 0.35 };
-            }))) : h('small', { class: 'muted', text: msg('首段直接入画（无入场转场）') }),
-            selected > 0 && tr ? wrapField(msg('转场秒数'), numeric(tr.duration, 0.15, 1, n => mutate(() => { tr.duration = n; }), 0.05)) : null,
-            wrapField(msg('提前入声 J-Cut / 秒'), numeric(curClip.audioLead || 0, 0, 2, n => mutate(() => { curClip.audioLead = n; }), 0.05)),
-            wrapField(msg('延后收声 L-Cut / 秒'), numeric(curClip.audioTail || 0, 0, 2, n => mutate(() => { curClip.audioTail = n; }), 0.05))
+          h('fieldset', { class: 'vs-insp-form vs-grouped', disabled: busy },
+            group('timing', msg('时长与速度'), 'clock', true,
+              h('div', { class: 'vs-field-pair' },
+                wrapField(msg('入点 / 秒'), numeric(curClip.in, 0, Math.max(0.2, curSrc.duration), n => mutate(() => trimClip(curClip, 'in', n, curSrc.duration)))),
+                wrapField(msg('出点 / 秒'), numeric(curClip.out, 0, Math.max(0.2, curSrc.duration), n => mutate(() => trimClip(curClip, 'out', n, curSrc.duration))))
+              ),
+              wrapField(msg('播放速度 / 倍'), numeric(curClip.speed || 1, 0.5, 2, n => mutate(() => { curClip.speed = n; }), 0.05))
+            ),
+            group('join', msg('镜头衔接'), 'scissors', true,
+              selected > 0 ? wrapField(msg('入场转场'), choose(TRANSITIONS, tr?.type || 'none', v => mutate(() => {
+                if (v === 'none') delete curClip.transitionIn;
+                else curClip.transitionIn = { type: v, duration: 0.35 };
+              }))) : h('small', { class: 'muted', text: msg('首段直接入画（无入场转场）') }),
+              selected > 0 && tr ? wrapField(msg('转场秒数'), numeric(tr.duration, 0.15, 1, n => mutate(() => { tr.duration = n; }), 0.05)) : null
+            ),
+            group('sound', msg('声音'), 'volume', false,
+              wrapField(msg('提前入声 J-Cut / 秒'), numeric(curClip.audioLead || 0, 0, 2, n => mutate(() => { curClip.audioLead = n; }), 0.05)),
+              wrapField(msg('延后收声 L-Cut / 秒'), numeric(curClip.audioTail || 0, 0, 2, n => mutate(() => { curClip.audioTail = n; }), 0.05))
+            )
           )
         );
       } else {
@@ -1515,20 +1517,24 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
             h('button', { type: 'button', class: 'vs-icon-btn is-danger', text: msg('删'), onclick: () => mutate(() => tracks.splice(i, 1)) })
           );
         });
-        rightBody.append(h('fieldset', { class: 'vs-insp-form', disabled: busy },
-          h('label', { class: 'vs-check-row' },
-            h('input', { type: 'checkbox', checked: !!plan.autoMix, onchange: e => mutate(() => { plan.autoMix = e.target.checked; }) }),
-            h('span', { text: msg('自动混音（对白压低配乐与自动拟音）') })
+        rightBody.append(h('fieldset', { class: 'vs-insp-form vs-grouped', disabled: busy },
+          group('mix', msg('混音设置'), 'sliders', true,
+            h('label', { class: 'vs-check-row' },
+              h('input', { type: 'checkbox', checked: !!plan.autoMix, onchange: e => mutate(() => { plan.autoMix = e.target.checked; }) }),
+              h('span', { text: msg('自动混音（对白压低配乐与自动拟音）') })
+            ),
+            wrapField(msg('环境底噪 Room Tone'), choose(ROOM_TONES, roomTheme || 'none', v => mutate(() => { plan.roomTone = v; }))),
+            wrapField(msg('音轨交叉淡化（ms）'), numeric(plan.audioCrossfadeMs || 0, 0, 80, n => mutate(() => { plan.audioCrossfadeMs = n; }), 1))
           ),
-          wrapField(msg('环境底噪 Room Tone'), choose(ROOM_TONES, roomTheme || 'none', v => mutate(() => { plan.roomTone = v; }))),
-          wrapField(msg('音轨交叉淡化（ms）'), numeric(plan.audioCrossfadeMs || 0, 0, 80, n => mutate(() => { plan.audioCrossfadeMs = n; }), 1)),
-          h('label', { class: 'vs-check-row' },
-            h('input', { type: 'checkbox', checked: !!plan.colorMatch, onchange: e => mutate(() => { plan.colorMatch = e.target.checked; }) }),
-            h('span', { text: msg('同场跨镜自动拉色') })
-          ),
-          h('label', { class: 'vs-check-row' },
-            h('input', { type: 'checkbox', checked: !!plan.alignSubtitles, onchange: e => mutate(() => { plan.alignSubtitles = e.target.checked; }) }),
-            h('span', { text: msg('语音自动对齐字幕') })
+          group('visual', msg('画面与字幕'), 'captions', true,
+            h('label', { class: 'vs-check-row' },
+              h('input', { type: 'checkbox', checked: !!plan.colorMatch, onchange: e => mutate(() => { plan.colorMatch = e.target.checked; }) }),
+              h('span', { text: msg('同场跨镜自动拉色') })
+            ),
+            h('label', { class: 'vs-check-row' },
+              h('input', { type: 'checkbox', checked: !!plan.alignSubtitles, onchange: e => mutate(() => { plan.alignSubtitles = e.target.checked; }) }),
+              h('span', { text: msg('语音自动对齐字幕') })
+            )
           ),
           ...(plan.bgmTracks?.length ? [h('strong', { class: 'small', text: msg('整集 BGM 轨') }), ...audioRows(plan.bgmTracks, 'start', totalDur())] : []),
           ...(curClip?.sfxCues?.length ? [h('strong', { class: 'small', text: msg('当前镜音效') }), ...audioRows(curClip.sfxCues, 'offset', rows[selected]?.duration || 5)] : [])
@@ -1557,7 +1563,7 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
 
     if (isTimeline) {
       drawnSelected = selected;
-      const rightPane = h('aside', { class: 'vs-right-pane', 'aria-label': msg('检查器') }, rightTabBar, rightBody);
+      const rightPane = studioPane('right', msg('检查器'), rightTabBar, rightBody);
       activeTimeline = buildDramaTimeline();
       const workspace = h('div', { class: 'vs-workspace' }, leftPane, centerStage, rightPane);
       const dock = h('div', { class: 'vs-timeline-dock' }, activeTimeline.el);

@@ -189,16 +189,85 @@ test('headless Chrome 清理重试瞬态 ENOTEMPTY，关闭会话时自动清除
   assert.equal(nonRetryAttempts, 1);
 });
 
-test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区与检查器同步跟随', async t => {
+// Runs in the same browser as the editor. Re-query after each action because selecting
+// a timeline item rebuilds both panes.
+async function exerciseStudioPanes(root, query, selectItem) {
+  const get = selector => root.querySelector(selector);
+  const group = id => get('details.vs-group[data-group="' + id + '"]');
+  const isGrid = () => Boolean(get('.vs-left-pane .vs-asset-list.is-grid'));
+  const search = value => {
+    const input = get('input.vs-library-search');
+    input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const cards = [...root.querySelectorAll('.vs-left-pane .vs-asset-card')];
+    const visible = cards.filter(card => card.getClientRects().length);
+    return {
+      count: visible.length, empty: Boolean(get('.vs-library-empty')?.getClientRects().length),
+      match: visible[0]?.querySelector('strong')?.textContent
+    };
+  };
+  const size = side => get('.vs-' + side + '-pane').offsetWidth;
+  const key = (side, key) => get('.vs-' + side + '-pane .vs-pane-grip')
+    .dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  const initial = [size('left'), size('right')];
+  key('left', 'ArrowRight');
+  key('right', 'ArrowLeft');
+  const enlarged = [size('left'), size('right')];
+  const matched = search(query);
+  const missing = search('no-such-shot-未找到');
+  const restored = search('');
+  const narrowOverflow = () => ['left', 'right'].map(side => {
+    const pane = get('.vs-' + side + '-pane');
+    const scroll = pane.querySelector('.vs-pane-scroll');
+    const previous = pane.style.flexBasis;
+    pane.style.flexBasis = '240px';
+    const overflow = scroll.scrollWidth - scroll.clientWidth;
+    pane.style.flexBasis = previous;
+    return overflow;
+  });
+  const before = { timing: group('timing').open, sound: group('sound').open, grid: isGrid(), overflow: narrowOverflow() };
+  get('.vs-library-view').click();
+  group('timing').querySelector('summary').click();
+  group('sound').querySelector('summary').click();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  const switched = { grid: isGrid(), overflow: narrowOverflow() };
+  selectItem();
+  await new Promise(resolve => setTimeout(resolve, 30));
+  const after = { timing: group('timing').open, sound: group('sound').open, grid: isGrid() };
+  const retained = [size('left'), size('right')];
+  key('left', 'Enter');
+  get('.vs-right-pane .vs-pane-grip').dispatchEvent(new MouseEvent('dblclick'));
+  const reset = [size('left'), size('right')];
+  return { matched, missing, restored, before, switched, after, initial, enlarged, retained, reset };
+}
+
+function assertStudioPanes(panes, expectedMatch, total) {
+  assert.deepEqual(panes.enlarged, panes.initial.map(width => width + 16));
+  assert.deepEqual(panes.retained, panes.enlarged);
+  assert.deepEqual(panes.reset, panes.initial);
+  assert.deepEqual(panes.matched, { count: 1, empty: false, match: expectedMatch });
+  assert.equal(panes.missing.count, 0);
+  assert.equal(panes.missing.empty, true);
+  assert.equal(panes.restored.count, total);
+  assert.equal(panes.restored.empty, false);
+  assert.equal(panes.before.timing, true);
+  assert.equal(panes.before.sound, false);
+  assert.deepEqual(panes.before.overflow, [0, 0]);
+  assert.deepEqual(panes.switched.overflow, [0, 0]);
+  assert.notEqual(panes.switched.grid, panes.before.grid);
+  assert.deepEqual(panes.after, { timing: false, sound: true, grid: panes.switched.grid });
+}
+
+test('Studio 搜索素材、切换视图和片段时保留属性分组，拖动进度条时同步选区与检查器', async t => {
   if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
   const dir = mkdtempSync(join(tmpdir(), 'ob-studio-sync-'));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const page = await pageSession(dir, { width: 1280, height: 820 });
   try {
-    await page.setHtml(`<!doctype html>${importMapTag('studio-timeline.js', 'edit-project.js')}<style>${source('style.css')}\n${source('studio.css')}\nhtml,body,#mount{height:100%;margin:0}#mount{display:flex;flex-direction:column;overflow:hidden}.vs-left-pane .vs-pane-scroll{max-height:180px}</style><div id="mount"></div>`);
+    await page.setHtml(`<!doctype html>${importMapTag('studio-timeline.js', 'edit-project.js')}<style>${source('style.css')}\n${source('studio.css')}\n.vs-left-pane .vs-pane-scroll{max-height:180px}</style><div class="vs-shell"><main id="mount" class="vs-main"></main></div>`);
     const result = await page.evaluate(`(async () => {
       const assets = [
-        { id: 'fg', kind: 'video', name: 'green-roll.webm', duration: 35.8, width: 1920, height: 1080, hasAudio: false },
+        { id: 'fg', kind: 'video', name: 'green-roll.webm', duration: 35.8, width: 1920, height: 1080, hasAudio: true },
         { id: 'bg1', kind: 'video', name: 'bg-fireworks.webm', duration: 24.4, width: 1280, height: 720, hasAudio: false },
         { id: 'bg2', kind: 'video', name: 'bg-aurora.webm', duration: 24.3, width: 4240, height: 2832, hasAudio: false },
         { id: 'bg3', kind: 'video', name: 'bg-city.webm', duration: 29.0, width: 1920, height: 1080, hasAudio: false },
@@ -260,8 +329,7 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
       });
 
       const initial = snap();
-      clickAsset('bg-aurora.webm');
-      await new Promise(r => setTimeout(r, 30));
+      const panes = await (${exerciseStudioPanes})(root, 'aurora', () => clickAsset('bg-aurora.webm'));
       const afterAurora = snap();
 
       clickAsset('bg-sunset.webm');
@@ -300,9 +368,10 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
       const leftScrollAfter = root.querySelector('.vs-left-pane .vs-pane-scroll')?.scrollTop ?? 0;
       const afterUnused = { ...snap(), scrollBefore, leftScrollAfter };
 
-      return { unitMatches, initial, afterAurora, afterSunset, afterPrev, duringScrub, afterScrubChange, afterStill, afterFgVideo, afterUnused };
+      return { panes, unitMatches, initial, afterAurora, afterSunset, afterPrev, duringScrub, afterScrubChange, afterStill, afterFgVideo, afterUnused };
     })()`, { awaitPromise: true });
 
+    assertStudioPanes(result.panes, 'bg-aurora.webm', 8);
     assert.equal(result.unitMatches.aurora.index, 1);
     assert.equal(result.unitMatches.aurora.time, 7.2);
     assert.equal(result.unitMatches.sunset.index, 4);
@@ -345,13 +414,13 @@ test('Studio 切换左侧素材与拖动进度条时，底部时间轴、选区�
   }
 });
 
-test('短剧 Studio 切换镜头与拖动进度条时，底部时间轴同步跳转、滚动并高亮当前镜头', async t => {
+test('短剧 Studio 搜索场景、切换视图和镜头时保留属性分组，拖动进度条同步高亮镜头', async t => {
   if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
   const dir = mkdtempSync(join(tmpdir(), 'ob-studio-drama-sync-'));
   t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
   const page = await pageSession(dir, { width: 1280, height: 820 });
   try {
-    await page.setHtml(`<!doctype html>${importMapTag('studio-drama.js')}<style>${source('style.css')}\n${source('studio.css')}</style><div id="mount"></div>`);
+    await page.setHtml(`<!doctype html>${importMapTag('studio-drama.js')}<style>${source('style.css')}\n${source('studio.css')}</style><div class="vs-shell"><main id="mount" class="vs-main"></main></div>`);
     const result = await page.evaluate(`(async () => {
       const cutData = {
         planDigest: 'd1',
@@ -397,8 +466,7 @@ test('短剧 Studio 切换镜头与拖动进度条时，底部时间轴同步跳
       });
 
       const initial = snap();
-      [...root.querySelectorAll('.vs-drama-shot-card .vs-asset-main')][3].click();
-      await new Promise(r => setTimeout(r, 30));
+      const panes = await (${exerciseStudioPanes})(root, '末班车', () => root.querySelectorAll('.vs-drama-shot-card .vs-asset-main')[3].click());
       const afterShot4 = snap();
 
       const scrub = root.querySelector('.vs-transport-scrub');
@@ -409,9 +477,10 @@ test('短剧 Studio 切换镜头与拖动进度条时，底部时间轴同步跳
       await new Promise(r => setTimeout(r, 20));
       const afterScrubChange = snap();
 
-      return { initial, afterShot4, duringScrub, afterScrubChange };
+      return { panes, initial, afterShot4, duringScrub, afterScrubChange };
     })()`, { awaitPromise: true });
 
+    assertStudioPanes(result.panes, '末班车进站', 4);
     assert.equal(result.initial.timecode, '00:00.00 / 00:24.00');
     assert.match(result.initial.inspector, /第 1 镜/);
     assert.equal(result.initial.moveLeftDisabled, true);
