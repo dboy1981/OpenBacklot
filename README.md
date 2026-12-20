@@ -23,6 +23,7 @@
   <a href="#run-from-source"><img src=".github/readme/node.svg" alt="Node.js 22.13+"></a>
   <a href="#connect-an-agent"><img src=".github/readme/mcp.svg" alt="MCP · stdio"></a>
   <a href="https://glama.ai/mcp/servers/dboy1981/OpenBacklot"><img src="https://glama.ai/mcp/servers/dboy1981/OpenBacklot/badges/score.svg" alt="OpenBacklot MCP server on Glama"></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-dboy1981-openbacklot-d8bfb391"><img src="https://mcp-index.tensorblock.co/v1/servers/github-dboy1981-openbacklot-d8bfb391/badge.svg" alt="Indexed on TensorBlock MCP Index"></a>
 </p>
 
 OpenBacklot (OB) is a local, open-source production and editing workspace that runs on your own machine. Take a project all the way from **a one-line story idea, script, and storyboard through asset review, filming, Video Studio editing, styled multi-platform release packs, publishing, and post-release analytics** in one local folder. Already have footage or a finished cut? Import clips straight into Video Studio to edit, package, and publish without a script.
