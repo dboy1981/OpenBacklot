@@ -41,7 +41,7 @@ test('视频 Studio 独立模块静态文件与前端路由/解耦边界', async
   for (const asset of [
     '/motion-composer.js', '/motion-preview.js', '/packages/media/web-motion-templates.js',
     '/packages/media/brand-motion.js', '/packages/media/knowledge-stage.js',
-    '/studio-view.js', '/studio-drama.js', '/studio-timeline.js', '/edit-project.js',
+    '/studio-view.js', '/studio-drama.js', '/studio-timeline.js', '/studio-panels.js', '/edit-project.js',
     '/delivery-view.js', '/media-panel.js', '/app.js', '/dom.js'
   ]) {
     const r = await fetch(svc.url + asset);

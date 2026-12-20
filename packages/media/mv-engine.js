@@ -263,9 +263,18 @@ function selectAssetSliceForSlot({ slot, assets, highlights, usedWindows, prefer
   return { ...chosen, speed };
 }
 
-/**
- * Generate 1–3 structured MV variants ready for validation, preview, apply, or batch render.
- */
+// Resolve auto before MV shot selection can replace the timeline's first clip.
+export function mvOutputRatio(basePlan, assets, requested) {
+  const ratios = ['16:9', '9:16', '1:1'];
+  if (ratios.includes(requested)) return requested;
+  if (ratios.includes(basePlan.ratio)) return basePlan.ratio;
+  const first = assets.find(a => a.id === basePlan.clips?.[0]?.id)
+    ?? assets.find(a => a.kind === 'video' || a.kind === 'image');
+  if (!(first?.width > 0 && first?.height > 0)) return '16:9';
+  return first.width === first.height ? '1:1' : first.width > first.height ? '16:9' : '9:16';
+}
+
+/** Generate 1–3 MV variants with a common output frame. */
 export function buildMvVariants({
   basePlan,
   assets,
@@ -277,7 +286,7 @@ export function buildMvVariants({
   const presetKey = spec.preset && Object.hasOwn(MV_PRESETS, spec.preset) ? spec.preset : 'kpop_performance';
   const preset = MV_PRESETS[presetKey];
   const density = MV_DENSITIES.includes(spec.cutDensity) ? spec.cutDensity : 'normal';
-  const ratio = ['auto', '16:9', '9:16', '1:1'].includes(spec.ratio) ? spec.ratio : preset.ratio;
+  const ratio = mvOutputRatio(basePlan, assets, spec.ratio);
   const variantCount = clamp(Math.round(Number(spec.variants) || 1), 1, 3);
   const musicStart = clamp(Number(spec.musicStart ?? basePlan.musicStart ?? 0), 0, Math.max(0, (musicAsset?.duration || 10) - 2));
 
@@ -387,6 +396,7 @@ export function buildMvVariants({
     return {
       key: vp.key,
       name: vp.name,
+      ratio,
       preset: vp.presetKey,
       density: vp.density,
       slotCount: slots.length,

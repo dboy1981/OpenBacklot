@@ -20,7 +20,7 @@ import {BLEND_MODES,MASK_SHAPES,normalizeLayers,applyCompositeLayersToVideo} fro
 import {SPEED_MIN,SPEED_MAX,SPEED_CURVE_PRESETS,normalizeSpeedCurve,clipOutputDuration,buildSpeedRampSlices,buildSpeedRampFilterGraph} from '../../packages/media/speed-ramp.js';
 import {analyzeBeatGrid,shiftBeatGridToTimeline,evaluateCutBeatAlignment,planBeatSync} from '../../packages/media/beat-edit.js';
 import {DIRECTOR_STYLES,analyzeAssetHighlights,buildDirectedVariants} from './edit-director.js';
-import {MV_PRESETS} from '../../packages/media/mv-engine.js';
+import {MV_PRESETS,mvOutputRatio} from '../../packages/media/mv-engine.js';
 import {AD_TEMPLATES,AD_PLATFORMS} from '../../packages/media/ad-engine.js';
 import {runMvOperation} from './edit-mv.js';
 import {runAdOperation} from './edit-ad.js';
@@ -101,6 +101,33 @@ function load(p){
   return state;
 }
 const persist=(p,s)=>p.writeDerived(manifest,JSON.stringify(s));
+// Keep exports and their draft plans intact. A single manifest write moves the
+// entire selection, without changing the timeline revision or its undo stack.
+function moveOutputs(p,s,spec){
+  need(Object.keys(spec).every(k=>['op','ids'].includes(k))&&Array.isArray(spec.ids)&&spec.ids.length>0&&
+    spec.ids.every(id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id)),'请选择要处理的版本');
+  const restoring=spec.op==='restore_outputs';
+  const ids=new Set(spec.ids),trash=s.trashedOutputs??[];
+  const all=new Map([...s.outputs,...trash].map(o=>[o.id,o]));
+  const hidden=new Set(trash.map(o=>o.id));
+  for(const id of ids){
+    need(all.has(id),'找不到指定的版本','NOT_FOUND');
+    if(restoring)hidden.delete(id);
+    else hidden.add(id);
+  }
+  // New renders append while older exports may still be in the trash.
+  const order=[...new Set([...(s.outputOrder??[]),...all.keys()])].filter(id=>all.has(id));
+  s.outputs=order.filter(id=>!hidden.has(id)).map(id=>all.get(id));
+  if(hidden.size){
+    s.outputOrder=order;
+    s.trashedOutputs=order.filter(id=>hidden.has(id)).map(id=>all.get(id));
+  }else{
+    delete s.outputOrder;
+    delete s.trashedOutputs;
+  }
+  if(restoring)for(const id of ids)mediaFile(p,s,id);
+  persist(p,s);
+}
 function mediaFile(p,state,id){
   const a=[...state.assets,...state.outputs,...(state.picturePreview?.files??[])].find(a=>a.id===id);
   need(a && /^[a-f0-9-]{36}$/.test(id),'找不到剪辑素材','NOT_FOUND');
@@ -743,7 +770,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
   const view=(s)=>{
     const latest=jobs.get(s.projectId);
     const job=latest?.revision===s.revision?latest:null;
-    const {navigation:internal,drafts,qcBatch,lyricTracks,picturePreview,pictureAdoption,...state}=s;
+    const {navigation:internal,drafts,qcBatch,lyricTracks,picturePreview,pictureAdoption,outputOrder,...state}=s;
     if(picturePreview?.revision===s.revision)state.picturePreview=pictureInfo(picturePreview);
     if(lyricTracks)state.lyrics=trackList(s);
     if(qcBatch)state.qcBatch=batchPage(qcBatch,job?.kind==='batch_qc'&&job.state==='running');
@@ -1072,7 +1099,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           blendModes:BLEND_MODES,
           maskShapes:MASK_SHAPES,
           directorStyles:Object.fromEntries(Object.entries(DIRECTOR_STYLES).map(([k,v])=>[k,{label:v.label,grade:v.grade,ratio:v.ratio}])),
-          mvPresets:Object.fromEntries(Object.entries(MV_PRESETS).map(([k,v])=>[k,{label:v.label,description:v.description,ratio:v.ratio,grade:v.grade}])),
+          mvPresets:Object.fromEntries(Object.entries(MV_PRESETS).map(([k,v])=>[k,{label:v.label,description:v.description,ratio:mvOutputRatio(s.plan,s.assets),grade:v.grade}])),
           adTemplates:Object.fromEntries(Object.entries(AD_TEMPLATES).map(([k,v])=>[k,{label:v.label,description:v.description,ratio:v.ratio,grade:v.grade}])),
           adPlatforms:Object.fromEntries(Object.entries(AD_PLATFORMS).map(([k,v])=>[k,{label:v.label,ratio:v.ratio,goldenDurations:v.goldenDurations}])),
           assetPackKinds:PACK_KINDS
@@ -1631,6 +1658,9 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
             throw error;
           }
+        }else if(op==='trash_outputs'||op==='restore_outputs'){
+          moveOutputs(p,s,spec);
+          return view(s);
         }else if(op==='remove_assets'){
           need(Object.keys(spec).every(k=>['op','ids','unused','pruneHistory'].includes(k)),'移除素材仅支持 ids、unused 和 pruneHistory 参数');
           need((spec.unused===true)!==Array.isArray(spec.ids),'请通过 ids 指定待移除素材，或使用 unused:true 清理未用素材');
@@ -1875,7 +1905,8 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             }
             variants=mv.variants.map(v=>({
               plan:v.plan,label:v.name,targets:[v.duration],lines:[],pictures:[],
-              mv:{key:v.key,name:v.name,preset:v.preset,density:v.density,slotCount:v.slotCount,dropCount:v.dropCount}
+              mv:{key:v.key,name:v.name,preset:v.preset,density:v.density,ratio:v.ratio,slotCount:v.slotCount,dropCount:v.dropCount,
+                ...(v.narrationOmitted&&{narrationOmitted:true})}
             }));
           }
           if(op==='ad'){

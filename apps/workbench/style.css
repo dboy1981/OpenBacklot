@@ -781,6 +781,8 @@ dialog h2 { margin-bottom: 2px; font-size: 15.5px; }
 @media (max-width: 560px) { .shot { grid-template-columns: 1fr; } .shot-media { width: 120px; } button, .btn { min-height: 44px; } button.small, .btn.small { min-height: 34px; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 .pre-line { white-space: pre-line; }
+.confirm-items { max-height: 35vh; overflow: auto; margin: 0; padding-inline-start: 1.5em; overflow-wrap: anywhere; }
+.confirm-items li + li { margin-top: 6px; }
 .asset-card .kv { grid-template-columns: 56px 1fr; }
 input[type=checkbox], input[type=radio] { width: 16px; height: 16px; margin: 0; accent-color: var(--text); flex: none; }
 label.grant { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px; cursor: pointer; }

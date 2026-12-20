@@ -4,6 +4,7 @@ import { msg } from './i18n.js';
 import { h, icon } from './dom.js';
 
 const studioPaths = {
+  unlock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0M12 15v2',
   person: 'M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21a8 7 0 0 1 16 0',
   tree: 'M12 2 5 10h3l-5 7h18l-5-7h3zM12 17v5',
   mic: 'M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5 10v1a7 7 0 1 0 14 0v-1M12 18v4',
@@ -228,16 +229,16 @@ function extractVideoFilmstrip({ entry, mediaUrl, duration, count }) {
   });
 }
 
-function loadFilmstrip(asset, mediaUrl, onReady) {
+export function loadFilmstrip(asset, mediaUrl, onReady) {
   if (!asset || !['video', 'image'].includes(asset.kind)) return null;
-  const cached = thumbCache.get(asset.id);
+  const cached = thumbCache.get(mediaUrl);
   if (cached) {
     if (cached.loading && onReady) cached.waiters.add(onReady);
     return cached.img ? cached : null;
   }
   const count = asset.kind === 'video' ? clamp(Math.ceil((asset.duration || 8) / 2), 8, 24) : 1;
   const entry = { loading: true, img: null, count, readyCount: 0, waiters: new Set(onReady ? [onReady] : []) };
-  thumbCache.set(asset.id, entry);
+  thumbCache.set(mediaUrl, entry);
   if (asset.kind === 'image') {
     const img = new Image();
     img.crossOrigin = 'same-origin';

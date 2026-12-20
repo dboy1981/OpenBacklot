@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { startService } from '../apps/service/server.js';
+import { resolveMvNarration, runMvOperation } from '../apps/service/edit-mv.js';
 import { run } from '../packages/media/tools.js';
 import { MV_PRESET_NAMES, buildMvSlots, buildMvVariants } from '../packages/media/mv-engine.js';
 import { AD_TEMPLATE_NAMES, AD_PLATFORM_NAMES, auditAdCreative, buildAdVariants } from '../packages/media/ad-engine.js';
@@ -57,6 +58,18 @@ test('音乐 MV 引擎：4 套流派预设、段落与爆点槽位编排及 3 �
     spec: { preset: 'kpop_performance', targetDuration: 16, variants: 3 }
   });
   assert.equal(mv.variants.length, 3);
+  assert.ok(mv.variants.every(v => v.ratio === '16:9' && v.plan.ratio === '16:9'));
+  const portrait = { ...assets[0], id: 'portrait', width: 720, height: 1280 };
+  for (const [initial, requested, expected] of [
+    ['auto', undefined, '9:16'], ['auto', 'auto', '9:16'], ['1:1', undefined, '1:1'],
+    ['16:9', undefined, '16:9'], ['16:9', '9:16', '9:16'], ['9:16', '16:9', '16:9']
+  ]) {
+    const basePlan = { ratio: initial, clips: [{ id: portrait.id }] };
+    const result = buildMvVariants({ basePlan, assets: [...assets, portrait], musicAsset: assets[2], song, highlights,
+      spec: { preset: 'cyber_edm', ratio: requested, variants: 3 } });
+    assert.ok(result.variants.every(v => v.plan.ratio === expected && v.ratio === expected));
+    assert.equal(basePlan.ratio, initial);
+  }
   assert.equal(mv.variants[0].key, 'signature');
   assert.equal(mv.variants[1].key, 'hyper_cut');
   assert.equal(mv.variants[2].key, 'cinematic_flow');
@@ -119,6 +132,25 @@ test('买量广告引擎：4 行业模板、5 渠道安全区体检与 4 变体�
   assert.ok(first.plan.callouts.some(c => c.title.includes('立即下载') && c.anchor === 'center_card'));
 });
 
+test('MV 同批长短候选按实际时长独立判断，与渲染的 2 毫秒容差一致', () => {
+  const narration = Object.freeze({ enabled: true, volume: 1, cues: [{ end: 12 }], subtitleId: 'voice' });
+  const plan = Object.freeze({ narration, subtitle: 'lyrics' });
+  const variants = [11.997, 11.998, 13].map(duration => ({ duration, plan }));
+  for (const variant of variants) resolveMvNarration(variant);
+  assert.deepEqual(variants.map(v => v.plan.narration.enabled), [false, true, true]);
+  assert.equal(variants[0].plan.subtitle, 'lyrics');
+  assert.equal(variants[1].plan, plan);
+  assert.equal(variants[2].narrationOmitted, undefined);
+});
+
+test('MV 工坊不把唯一的旁白音轨自动选作配乐', async () => {
+  const assets = [{ id: 'voice', kind: 'audio' }];
+  for (const music of [null, 'voice']) {
+    const plan = { music, narration: { assetId: 'voice', enabled: true } };
+    await assert.rejects(runMvOperation({ s: { plan, assets }, spec: { action: 'analyze' } }), /请先导入音乐文件/);
+  }
+});
+
 test('端到端集成：音乐 MV 工坊 & 买量广告工坊（分析/体检/策划/应用/批量 FFmpeg 渲染 + 静态资源校验）', async t => {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ob-mv-ad-')));
   const svc = await startService({ home: path.join(dir, 'home'), port: 0 });
@@ -173,6 +205,8 @@ test('端到端集成：音乐 MV 工坊 & 买量广告工坊（分析/体检/�
   // ── 1. Music MV workflow: analyze -> plan -> apply -> batch render (2 variants) ──
   const mvAnalyze = await edit({ op: 'mv', action: 'analyze' });
   assert.equal(mvAnalyze.mv.action, 'analyze');
+  assert.equal(mvAnalyze.mv.presets.kpop_performance.ratio, '16:9');
+  assert.equal(cat.catalog.mvPresets.kpop_performance.ratio, '16:9');
   assert.equal(mvAnalyze.mv.song.ok, true);
   assert.ok(mvAnalyze.mv.song.sections.length >= 1);
 
@@ -184,6 +218,7 @@ test('端到端集成：音乐 MV 工坊 & 买量广告工坊（分析/体检/�
   state = await edit({ op: 'read' });
   assert.ok(state.plan.clips.length >= 2);
   assert.equal(state.plan.grade, 'cyber_neon');
+  assert.equal(state.plan.ratio, '16:9');
 
   const mvRenderStart = await edit({ op: 'mv', action: 'render', preset: 'kpop_performance', targetDuration: 5, variants: 2 }, state.revision, 'preview');
   let mvBrief = mvRenderStart;
@@ -193,6 +228,37 @@ test('端到端集成：音乐 MV 工坊 & 买量广告工坊（分析/体检/�
   }
   assert.equal(mvBrief.job.state, 'done', JSON.stringify(mvBrief.job));
   assert.equal(mvBrief.job.results.length, 2, 'MV 批量渲染应产出 2 个候选 MP4');
+  const rendered = await edit({ op: 'read' });
+  for (const id of mvBrief.job.results) {
+    const output = rendered.outputs.find(o => o.id === id);
+    assert.equal(output.variant.mv.ratio, '16:9');
+    assert.deepEqual([output.width, output.height], [640, 360]);
+  }
+
+  await t.test('版本回收站按完整批次移动，恢复原顺序、素材和剪辑草稿', async () => {
+    const [a,b] = mvBrief.job.results;
+    const move = (op, ids, rev = rendered.revision) => edit({ op, ids }, rev);
+    assert.ok((await move('trash_outputs', [a], rendered.revision - 1)).error);
+    assert.ok((await move('trash_outputs', [a, logoAsset.id])).error);
+    assert.deepEqual((await edit({ op: 'read' })).outputs, rendered.outputs);
+    const first = await move('trash_outputs', [b,b]);
+    assert.deepEqual(first.outputs.map(o=>o.id), [a]);
+    assert.deepEqual(first.trashedOutputs.map(o=>o.id), [b]);
+    const empty = await move('trash_outputs', [a]);
+    assert.deepEqual(empty.outputs, []);
+    assert.deepEqual(empty.plan, rendered.plan);
+    assert.equal(empty.revision, rendered.revision);
+    assert.deepEqual(empty.history, rendered.history);
+    assert.ok((await edit({ op: 'adopt', id: b }, rendered.revision)).error);
+    for (const o of empty.trashedOutputs) assert.ok(fs.existsSync(path.join(dir, 'MV与买量专项', o.file)));
+    const restored = await move('restore_outputs', [b,a]);
+    assert.deepEqual(restored.outputs, rendered.outputs);
+    assert.equal(restored.trashedOutputs, undefined);
+    await move('trash_outputs', [b,a]);
+    await move('restore_outputs', [b]);
+    await move('restore_outputs', [a]);
+    assert.deepEqual((await edit({ op: 'read' })).outputs, rendered.outputs);
+  });
 
   // ── 2. UA Ad Creative workflow: audit -> plan (4 variants) -> apply -> batch render (2 variants with logo layer) ──
   const adAudit = await edit({ op: 'ad', action: 'audit', template: 'game_ua', platform: 'douyin' });
@@ -228,6 +294,82 @@ test('端到端集成：音乐 MV 工坊 & 买量广告工坊（分析/体检/�
   }
   assert.equal(adBrief.job.state, 'done', JSON.stringify(adBrief.job));
   assert.equal(adBrief.job.results.length, 2, '买量广告裂变渲染应产出 2 个 A/B 候选 MP4');
+
+  await t.test('10 秒 MV 可避开超长旁白，保留独立歌词，应用后可撤销', async () => {
+    const root = path.join(dir, '短版旁白');
+    const project = await callTool('manage_project', { action: 'create', mode: 'edit', path: root, title: '短版旁白' });
+    const compose = (cutPlan, revision) => callTool('compose_episode', {
+      projectId: project.projectId, episode: 1, action: 'edit', mode: 'preview', revision, cutPlan, includeDetails: true
+    });
+    const wait = async result => {
+      assert.ok(result.job, result.error?.message);
+      for (let i = 0; i < 15 && result.job.state === 'running'; i++) {
+        result = await compose({ op: 'read', jobId: result.job.id, waitMs: 3000 });
+      }
+      assert.equal(result.job.state, 'done', result.job.error);
+      return result;
+    };
+
+    const music = path.join(dir, 'long-track.wav');
+    const lyrics = path.join(dir, 'lyrics.srt');
+    await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=f=220:r=48000:d=20', music]);
+    fs.writeFileSync(lyrics, '1\n00:00:01,000 --> 00:00:03,000\n独立歌词\n');
+    const bin = await compose({ op: 'import', sources: [songFile], libraryOnly: true }, 0);
+    const imported = await compose({ op: 'import', sources: [logo, music, lyrics] }, bin.revision);
+    const base = await compose({ op: 'patch', changes: [{ op: 'set', clip: 1, start: 0, end: 18 }] }, imported.revision);
+    assert.equal(base.duration, 18, base.error?.message);
+    // Reuse the 8 s synthetic recording as a voice track, with its last cue beyond the cut.
+    await wait(await compose({
+      op: 'narration', action: 'generate', cues: [{ start: 5, end: 14, text: '片尾旁白', assetId: bin.assets[0].id }]
+    }, base.revision));
+    const voice = await compose({ op: 'read' });
+    const mv = { op: 'mv', action: 'plan', targetDuration: 10, variants: 1 };
+    const plan = async options => {
+      const res = await compose({ ...mv, ...options });
+      assert.ok(res.mv, res.error?.message);
+      return res.mv.variants[0];
+    };
+    assert.ok(voice.plan.subtitle);
+    assert.equal((await plan()).plan.subtitle, voice.plan.subtitle, '独立歌词应保留');
+    const original = await compose({
+      op: 'patch', changes: [{ op: 'settings', subtitle: voice.plan.narration.subtitleId }]
+    }, voice.revision);
+    const narration = original.plan.narration;
+    assert.equal(original.plan.subtitle, narration.subtitleId);
+    assert.equal(narration.enabled, true);
+    const short = await plan();
+    assert.equal(short.estimatedDuration, 10);
+    assert.equal(short.narrationOmitted, true);
+    assert.deepEqual(short.plan.narration, { ...narration, enabled: false });
+    assert.equal(short.plan.subtitle, null, '仅取消选用与旁白配套的字幕');
+    assert.deepEqual((await plan({ targetDuration: 18 })).plan.narration, narration);
+    assert.equal((await plan({ targetDuration: 18, narrationMode: 'off' })).plan.narration.enabled, false);
+    assert.equal((await plan({ narrationMode: 'keep' })).narrationConflict, true);
+    for (const action of ['apply', 'render']) {
+      const blocked = await compose({ ...mv, action, narrationMode: 'keep' }, original.revision);
+      assert.match(blocked.error?.message, /旁白/);
+      assert.equal(blocked.job, undefined);
+    }
+
+    const rendered = await wait(await compose({ ...mv, action: 'render' }, original.revision));
+    assert.equal(rendered.job.results.length, 1);
+    const unchanged = await compose({ op: 'read' });
+    assert.equal(unchanged.revision, original.revision);
+    assert.deepEqual(unchanged.plan, original.plan);
+    const output = unchanged.outputs.find(o => o.id === rendered.job.results[0]);
+    assert.equal(output.variant.mv.narrationOmitted, true);
+    assert.equal(output.narrationId, undefined);
+    assert.equal(output.subtitleCount, 0);
+    const applied = await compose({ ...mv, action: 'apply' }, original.revision);
+    assert.deepEqual(applied.plan.narration, short.plan.narration);
+    assert.equal(applied.plan.subtitle, null);
+    for (const id of [narration.assetId, narration.subtitleId]) {
+      const asset = applied.assets.find(a => a.id === id);
+      assert.ok(asset && fs.existsSync(path.join(root, '剪辑', '素材', id + asset.ext)));
+    }
+    const undone = await compose({ op: 'undo' }, applied.revision);
+    assert.deepEqual(undone.plan, original.plan);
+  });
 });
 
 test('MV 与买量广告专项工程独立分类：创建、持久化、列表透传与打开详情分离', async (t) => {

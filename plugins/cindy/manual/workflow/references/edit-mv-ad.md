@@ -9,9 +9,12 @@
 1. **分析歌曲结构（只读）**：
    - `{op:"mv",action:"analyze",musicId?:"音频ID"}`
    - 返回 BPM、小节/拍长、段落起止时间、能量爆点列表与各视觉素材的高光峰值。
-2. **预览 MV 方案（默认只读，不改时间线）**：
+2. **生成 MV 方案（只读，返回剪辑说明，不生成视频）**：
    - `{op:"mv",action:"plan",preset:"kpop_performance|cyber_edm|cinematic_ballad|retro_film",cutDensity:"chill|normal|hyper",targetDuration:30,ratio:"9:16|16:9|1:1",includeLyrics:true,variants:3}`
+   - 默认跟随原时间线画幅（`ratio:"auto"`），按重排前第一段的方向解析自动画幅。只有用户要求改画幅时才指定其他比例。核对每版 `ratio`，换画幅前说明裁切或留边风险。
    - 返回 1–3 套完整分镜与卡点方案（含每镜对应歌曲段落、爆点标记、转场、曲线变速与 VFX）。
+   - 有独立旁白时，按每版实际时长 `duration` 核对。默认 `narrationMode:"auto"` 只在时长不足的候选中停用旁白和与其配套的字幕，返回 `narrationOmitted:true`，独立歌词保留。选 `"off"` 可让所有候选都不混入旁白。
+   - 要求完整旁白时用 `narrationMode:"keep"`。若方案标有 `narrationConflict:true`，先增加片长再生成方案。应用或批量渲染时传入与方案相同的参数，避免改变混音选择。
 3. **应用到时间线或批量渲染**：
    - 应用单版：`{op:"mv",action:"apply",preset:"...",variantIndex:0,...}`（原子提交，可撤销）。
    - 批量渲染候选：`{op:"mv",action:"render",preset:"...",variants:3,...}`，保留原时间线并后台渲染多版候选到输出列表。

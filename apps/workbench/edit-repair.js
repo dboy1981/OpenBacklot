@@ -28,10 +28,9 @@ function selectionBox(asset,clip,url,initial){
   return {stage,value:()=>({x:region.x,y:region.y,w:region.w,h:region.h})};
 }
 
-export function repairPanel({assets,clip,index,url,running,button,choose,wrap,preview,clear}){
+export function repairPanel({assets,clip,group,url,running,button,choose,wrap,preview,clear}){
   const asset=assets.find(a=>a.id===clip.id),video=asset.kind==='video';
   const fx=clip.fx??{};
-  const panel=h('details',{class:'ed-script ed-repair'},h('summary',{text:msg`第 ${index} 段 · 局部修复与主体跟随`+(clip.fx?msg(' · 已应用'):'')}));
   const controls=h('fieldset',{class:'ed-bar',disabled:running});
   function flag(text,value,enabled=true){
     const input=h('input',{type:'checkbox',checked:!!value});
@@ -74,7 +73,9 @@ export function repairPanel({assets,clip,index,url,running,button,choose,wrap,pr
     if(!Object.keys(effects).length)return toast(msg('请选择修复方式'));
     preview(effects);
   },running,'primary'),clip.fx?button(msg('清除本段修复'),clear,running):null);
-  panel.append(controls,region,actions,h('p',{class:'muted small',text:msg('生成两份独立试片，应用后才写入时间线。双声道分离效果取决于原始混音。')}));
+  const panel=group('repair',msg('局部修复与主体跟随')+(clip.fx?msg(' · 已应用'):''),'sliders',false,
+    controls,region,actions,h('p',{class:'muted small',text:msg('生成两份独立试片，应用后才写入时间线。双声道分离效果取决于原始混音。')}));
+  panel.classList.add('ed-repair');
   return panel;
 }
 
