@@ -140,18 +140,6 @@ function createSampleDramaProject(dir) {
   return created;
 }
 
-test('标准片种 Skills 存在且包含有效 frontmatter 与 MCP 边界声明', () => {
-  const skillNames = ['openbacklot-vertical-suspense', 'openbacklot-oral-cut', 'openbacklot-lyric-mv'];
-  for (const name of skillNames) {
-    const file = path.join(ROOT_DIR, 'skills', name, 'SKILL.md');
-    assert.equal(fs.existsSync(file), true, `missing skill: ${name}`);
-    const content = fs.readFileSync(file, 'utf8');
-    assert.match(content, new RegExp(`^---\\nname: ${name}\\n`), `${name} frontmatter`);
-    assert.match(content, /license:\s*MIT/);
-    assert.match(content, /Boundary|MCP/);
-  }
-});
-
 test('Asset Pack 导入/解析/导出/移除闭环与动效模板 pack:<id> 集成', t => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-asset-pack-'));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));

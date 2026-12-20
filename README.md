@@ -213,7 +213,6 @@ Replace `claude-code` with `codex`, `cursor`, `opencode`, `openclaw`, `hermes`, 
 ### MCP Resources and extensible workspace
 
 - **On-demand vertical SOPs & snapshots**: Exposes `openbacklot://skills/*` (`short-drama`, `motion-comic`, `adaptation`, `preflight-audit`, `commercial-ad`, `publish`) and read-only snapshots at `openbacklot://project/{projectId}/snapshot`, paired with 20 compact core tools and atomic batch storyboard edits (`edit_storyboard(action="batch")`). Copy ready-to-run client commands from the workbench Host Hub.
-- **Genre craft Skills**: Installable production skills (`openbacklot-vertical-suspense`, `openbacklot-oral-cut`, `openbacklot-lyric-mv`) via `npx skills add dboy1981/OpenBacklot --skill <name>` teach genre pacing, framing, and review craft without overriding live MCP schemas.
 - **Local Asset Packs (`.obpack.zip`)**: Bundle audio/image/video media, sandboxed HTML motion templates (usable via `template: "pack:<id>"` under strict offline CSP), `Blueprint.md` rhythm blueprints, and caption style presets. Import/export via **Media library**, MCP `manage_project(action="asset_packs")`, or `node bin/openbacklot.js pack import|list`.
 - **Remixable & shareable projects**: Parameterized cast/scene/style remix, sanitized `.ob.zip` / `.obproj.zip` project packs (stripping tokens, grants, routing, local paths, and rejected takes; import/export from the workbench home gallery or `node bin/openbacklot.js example export|import`), 6-dimension creative presets, zero-dependency SVG asset-to-shot lineage graphs, and read-only Guide Mode.
 
