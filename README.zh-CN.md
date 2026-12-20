@@ -25,6 +25,8 @@
   <a href="https://glama.ai/mcp/servers/dboy1981/OpenBacklot"><img src="https://glama.ai/mcp/servers/dboy1981/OpenBacklot/badges/score.svg" alt="OpenBacklot MCP server on Glama"></a>
 </p>
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-dboy1981-openbacklot-d8bfb391/badge.svg)](https://www.tensorblock.co/mcp/servers/github-dboy1981-openbacklot-d8bfb391)
+
 开放片场（OpenBacklot，简称 OB）是跑在你自己电脑上的开源 AI 制片与视频工作台。从**一句灵感写剧本、拆分镜、审核素材出片，到视频 Studio 精剪与合成，再到生成大字海报封面、打包多平台发布与发后复盘**，整套流程落在同一个本地作品目录里。如果你手里已有拍好的素材或成片，也可以直接导入剪辑、打包和发布。
 
 ## 一条龙工作流程
