@@ -4,9 +4,9 @@
 
 ## 剪掉重录、半句和口误
 
-1. 先用 `{op:"read",scope:"assets"}` 或当前导出编号检查真实声音。精校字幕常省略了说错的话。用 `{op:"listen",id,start:17,end:23,tempo:0.8,thresholdDb:-36,minSilence:0.08}`。第二个 MCP 内容块为 16 kHz 单声道 WAV，第一块 listening.parts 含原媒体秒数的低音量区间与试听位置 previewAt。门限 −80 至 −10 dB，最短 0.015–2 秒。只作参考，呼吸、强调、近音和否定须回听。可按顺序拼听保留段，如 `{op:"listen",id,ranges:[{start:17,end:20.1},{start:20.87,end:23}]}`，1–12 段，每段至少 0.02 秒，原声和 0.5–2 倍速试听各限 30 秒。取原片和导出分别用各自编号。
+1. 先用 `{op:"read",scope:"assets"}` 或当前导出编号检查真实声音。精校字幕常省略了说错的话。用 `{op:"listen",id,start:17,end:23,tempo:0.8,thresholdDb:-36,minSilence:0.08,envelope:true,stepMs:50}`。第二个 MCP 内容块为 16 kHz 单声道 WAV，第一块 listening.parts 含原媒体秒数的低音量区间与试听位置 previewAt；`envelope:true` 附 `noiseFloorDb`、`peakDb` 与按 `stepMs`（20–250 毫秒）采样的 RMS dBFS 能量包络。门限 −80 至 −10 dB，最短 0.015–2 秒。只作参考，呼吸、强调、近音和否定须回听。可按顺序拼听保留段，如 `{op:"listen",id,ranges:[{start:17,end:20.1},{start:20.87,end:23}]}`，1–12 段，每段至少 0.02 秒，原声和 0.5–2 倍速试听各限 30 秒。取原片和导出分别用各自编号。
 2. 对单个导出区间（0.25–6 秒）加 `align:true`，在该版剪辑记录对应的原片位置前后 0.75 秒内用声音校准。匹配后 alignment 给出 sourceId、原片秒数 sourceStart/sourceEnd、相对记录的偏移 delta、该导出修订的 timelineStart/timelineEnd。遇到切点、变速或不唯一会报告 uncertain。只对本段有效；先核对版本，不能直接把原片秒数当成成片切点。
-3. 用 `{op:"script"}` 查行号。传 `{op:"speech_edit",cuts:[{start:1.1,end:1.6}],edits:[{line:1,text:"剪后留下的完整句子"}]}` 预检。所有区间与行号都按同一修改前版本填写。可仅剪 1–100 段或仅批改 1–120 句。对照返回的 cues、joins、reviewLines（部分被剪但未改字的原句），确认语义后加 `apply:true` 和同一外层 revision 原子保存。无需手写或搬运 SRT。整句剪掉后不必改字。字幕转为跟随，弹卡、图片层、音效、透明动效同步移位；跨切点动效按源帧跳过删段。可一次 undo。独立旁白、曲线变速、转场、换画或切中独立视频叠层时按提示单独处理。导出后用 listen 在 joins 前后复听。
+3. 用 `{op:"script"}` 查行号。传 `{op:"speech_edit",cuts:[{start:1.1,end:1.6}],edits:[{line:1,text:"剪后留下的完整句子",start:0.1,end:1.05}]}` 预检。所有区间与行号都按同一修改前版本填写。可仅剪 1–100 段或仅批改 1–120 句（每句可改 `text`、`start`、`end` 任一或多项）。对照返回的 cues、joins、reviewLines（部分被剪但未改字的原句），确认语义后加 `apply:true` 和同一外层 revision 原子保存。无需手写或搬运 SRT。整句剪掉后不必改字。字幕转为跟随，弹卡、图片层、音效、透明动效同步移位；跨切点动效按源帧跳过删段。可一次 undo。独立旁白、曲线变速、转场、换画或切中独立视频叠层时按提示单独处理。导出后用 listen 或 `seam(start,end)` 复听复看。
 
 ## 人物与插图同框
 

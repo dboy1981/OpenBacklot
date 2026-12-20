@@ -61,17 +61,23 @@ export function planSpeechEdit(state, spec, originalCues, validate) {
   const lines = [...originalCues].sort((a,b) => a.start - b.start || a.end - b.end);
   const changed = new Set();
   for (const edit of edits) {
-    const { line, text } = edit ?? {};
+    const { line, text, start, end } = edit ?? {};
+    need(Number.isInteger(line) && line >= 1 && line <= lines.length, '字幕行号无效');
+    need(text !== undefined || start !== undefined || end !== undefined, '每条字幕修改须至少提供 text、start 或 end 之一');
     need(!changed.has(line), '请勿重复修改同一句');
-    const clean = replaceLineText(lines, line, text).text;
     const cue = lines[line - 1];
-    need(shift(cue.end) > shift(cue.start), '已整句删除的字幕不能再改写');
-    lines[line - 1] = { ...cue, text: clean };
+    const cleanText = text !== undefined ? replaceLineText(lines, line, text).text : cue.text;
+    const nextStart = start !== undefined ? ms(Number(start)) : cue.start;
+    const nextEnd = end !== undefined ? ms(Number(end)) : cue.end;
+    need(Number.isFinite(nextStart) && Number.isFinite(nextEnd) && nextStart >= 0 && nextEnd > nextStart && nextEnd <= duration + 0.05,
+      '字幕起止时间须在修改前片长内且结束晚于开始');
+    need(shift(nextEnd) > shift(nextStart), '已整句删除的字幕不能再改写或保留无效时间');
+    lines[line - 1] = { ...cue, start: nextStart, end: nextEnd, text: cleanText };
     changed.add(line);
   }
   const review = lines.flatMap((q,i) => !changed.has(i+1) && shift(q.end) > shift(q.start) &&
     cuts.some(c => c.start < q.end && c.end > q.start) ? [i+1] : []);
-  const cues = retime(lines);
+  const cues = retime(lines).sort((a, b) => a.start - b.start || a.end - b.end);
   const plan = cuts.length ? patchPlan(base, [...cuts].reverse().map(c => ({ op: 'cut', ...c })), validate, assets) : structuredClone(base);
   if (cuts.length) {
     if (base.motionOverlays) plan.motionOverlays = base.motionOverlays.flatMap(o => {
