@@ -2314,19 +2314,6 @@ async function libraryView(r) {
           } }));
       }) : h('div', { class: 'row between small muted' },
         h('span', { text: msg('支持一键导入含音效/配乐、离线 HTML 动效模板（pack:<id>）、Blueprint.md 蓝图与字幕样式的 .obpack.zip 资源包。') })));
-    const genreSkills = [
-      { id: 'openbacklot-vertical-suspense', name: msg('竖屏悬疑反转短剧'), desc: msg('9:16 3 秒开场钩子、信息差控制、道具留白与反转前呼吸停顿') },
-      { id: 'openbacklot-oral-cut', name: msg('口播精剪与配图成片'), desc: msg('文稿驱动去重录/气口、保留情绪停顿、B-roll 与高亮字幕节奏') },
-      { id: 'openbacklot-lyric-mv', name: msg('歌词卡点与情绪 MV'), desc: msg('乐段结构映射、强拍切点对齐、逐词歌词排版与画幅色彩统一') }
-    ];
-    const skillsCard = h('details', { class: 'library-mounts' },
-      h('summary', {}, icon('code'), msg('片种创作 Skills'), h('span', { class: 'home-count', text: String(genreSkills.length) })),
-      genreSkills.map(sk => {
-        const cmd = `npx skills add dboy1981/OpenBacklot --skill ${sk.id}`;
-        return h('div', { class: 'row between small' },
-          h('span', { text: `${sk.name}（${sk.id}） · ${sk.desc}` }),
-          h('button', { class: 'small', text: msg('复制安装命令'), onclick: () => copyText(cmd, msg('已复制安装命令')) }));
-      }));
     const mountsCard = data.mounts?.length ? h('details', { class: 'library-mounts' },
       h('summary', {}, icon('folder'), msg('已挂载的文件夹'), h('span', { class: 'home-count', text: String(data.mounts.length) })),
       data.mounts.map(m => h('div', { class: 'row between small' },
@@ -2398,7 +2385,6 @@ async function libraryView(r) {
       h('div', { class: 'library-tools' },
         h('div', { class: 'library-categories', role: 'group', 'aria-label': msg('素材类别') }, catButtons), search),
       packsCard,
-      skillsCard,
       mountsCard,
       ownNote,
       itemsGrid

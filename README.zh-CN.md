@@ -171,17 +171,10 @@ flowchart LR
 
 </details>
 
-## 片种 Skills、本地资源包与可 Remix 工程包
+## 本地资源包与可 Remix 工程包
 
-OB 用纯文件、零代码执行的方式沉淀可复用创作资产，不用改核心代码就能扩展片种与素材：
+OB 用纯文件、零代码执行的方式沉淀可复用创作资产，不用改核心代码就能扩展素材与样板：
 
-- **片种创作 Skills**：除接入引导 Skill 外，仓库还提供 3 个可直接按需安装的片种工艺 Skill（仅补充叙事、节奏与审片方法，不覆盖 OB 实时 MCP 协议）：
-  - `openbacklot-vertical-suspense`（竖屏悬疑反转短剧）
-  - `openbacklot-oral-cut`（口播精剪与配图成片）
-  - `openbacklot-lyric-mv`（歌词卡点与情绪 MV）
-  ```sh
-  npx skills add dboy1981/OpenBacklot --skill openbacklot-vertical-suspense
-  ```
 - **本地资源包（`.obpack.zip`）**：统一打包音效/配乐/参考图、离线沙箱 HTML 动效模板（安装后可直接传 `template: "pack:<id>"`）、`Blueprint.md` 节奏蓝图与字幕样式预设。可在工作台「全局资源库 → 导入资源包 / 导出资源包」、MCP `manage_project(action="asset_packs")` 或 CLI 导入：
   ```sh
   node bin/openbacklot.js pack import ./my-pack.obpack.zip
