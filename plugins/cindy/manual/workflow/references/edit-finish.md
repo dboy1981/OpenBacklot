@@ -55,3 +55,12 @@
 ## 版本回收站
 
 在 Studio「版本」里可单个或批量移到回收站。用 `{op:"read"}` 查看 `outputs` 与 `trashedOutputs`，核对作品及具体版本后传 `{op:"trash_outputs",ids:[导出编号]}` 或 `{op:"restore_outputs",ids:[导出编号]}`。文件保留，时间线修订号不变。
+
+## 换成原片
+
+素材是压缩过的转存版，而用户有同一次录制的原始文件时，不要重剪。用 `{op:"relink",id:时间线上的素材编号,source:"原片的本机绝对路径"}`，视频换视频、图片换图片。
+
+- 视频先用原声核对头、中、尾，确认是同一次录制，并算出原片比现有素材多出的开头。通过后，所有片段、换画、叠加层和背景一次改绑到新文件，剪辑点、字幕和动效保留。旧文件留在素材库，可 undo。
+- 返回的 relink.state 为 applied 时已完成。relink.from 和 relink.to 列出两份文件的分辨率和码率，warnings 提示画幅比例不同等需要核对的地方。已有导出仍是旧画面，用 render 重新导出，再用 pair 对照新旧两版的接点。
+- state 为 uncertain 时时间线没有改动，新文件已放进素材库。先用 `{op:"pair",id,compareId:relink.to.id}` 对照画面。确认是同一次录制后，用 `{op:"relink",id,withId:relink.to.id,offsetSeconds:秒数}` 完成，秒数为新文件比旧文件晚多少。不是同一次录制就不要替换。
+- 新文件缺少某段用到的内容时返回 CONFLICT 并指出是第几段，不改动作品。

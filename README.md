@@ -113,6 +113,8 @@ Before reshooting, your agent checks marked ranges, hand positions, and eyelines
 
 Search by media name, shot number, or scene in the grid or list on the left, and expand the settings you need on the right to keep them visible as you switch clips. Drag a panel edge to resize it, or double-click to reset its width.
 
+If you cut with compressed transfer copies, you do not need to edit again. Click **Replace with original** on a media card and choose the original file, or have the Agent call `cutPlan:{op:"relink",id,source}`. OB checks the sound to confirm both files are the same recording and measures any extra lead-in on the original, then points every clip at the new file. Cuts, captions and motion stay in place, the old file remains in the library, and you can undo. If the files do not match, the timeline is left unchanged and OB says why. Export again to get the original quality.
+
 In **Versions**, use the trash icon on a card or **Select multiple** to remove versions after confirmation. Open **Trash** to restore one or more versions. Exported files stay on disk and the source media and timeline remain intact.
 
 **Music MV Studio** keeps the timeline aspect ratio by default. Choose landscape, portrait, or square under **Aspect ratio**. Studio warns about possible cropping or borders before applying a different ratio. Select **Generate MV plans** to see the duration and editing notes for each version. Choose **Batch render MV variants**, then play the videos under **Versions** on the right. Batch rendering leaves your timeline unchanged. By default, only versions too short for the original narration omit it. If every version needs the voice-over, choose **Keep full narration** and adjust the target length to fit.

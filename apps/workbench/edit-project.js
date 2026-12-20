@@ -470,6 +470,25 @@ export async function editProject(project) {
     }
   });
 
+  // Swap a transfer copy for the file it came from. The service checks the sound before touching the timeline.
+  const relinkFile = (a, f) => perform(async () => {
+    state = await apiRaw(route + '/upload?revision=' + state.revision + '&name=' + encodeURIComponent(f.name) + '&replace=' + a.id, f, f.type || 'application/octet-stream');
+    const r = state.relink;
+    if (r.state === 'applied') {
+      previewMode = 'timeline';
+      toast(msg`已换成「${r.to.name}」，剪辑和字幕保留，可撤销` + (r.warnings ? ' · ' + r.warnings[0] : ''), { duration: r.warnings ? 9000 : 4000 });
+    } else toast(msg`没有替换：${r.sync.reason}。新文件已放进素材库，时间线未改动`, { duration: 9000 });
+  });
+  const chooseOriginal = a => {
+    const input = h('input', {
+      type: 'file', hidden: true, accept: a.kind + '/*',
+      onchange: () => { const f = input.files[0]; input.remove(); if (f) relinkFile(a, f); },
+      oncancel: () => input.remove()
+    });
+    document.body.append(input);
+    input.click();
+  };
+
   const importFiles = files => perform(async () => {
     let added = 0;
     for (const f of files) {
@@ -1559,6 +1578,13 @@ export async function editProject(project) {
                 : (a.kind === 'audio'
                   ? h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为背景音乐'), disabled: running, text: msg('配乐'), onclick: () => patch({ op: 'settings', music: a.id }) })
                   : h('button', { type: 'button', class: 'vs-icon-btn', title: msg('设为字幕轨'), disabled: running, text: msg('选用'), onclick: () => patch({ op: 'settings', subtitle: a.id }) })),
+              usage.used && ['video', 'image'].includes(a.kind) && !a.webMotion ? h('button', {
+                type: 'button', class: 'vs-icon-btn',
+                title: msg('换成原始文件，保留剪辑、字幕和动效'),
+                'aria-label': msg('替换原片'),
+                disabled: running,
+                onclick: () => chooseOriginal(a)
+              }, studioIcon('loop')) : null,
               !usage.used ? h('button', {
                 type: 'button', class: 'vs-icon-btn is-danger',
                 title: msg('移除未用素材'),
