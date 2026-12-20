@@ -3,6 +3,7 @@
 // Contains only abstract timing, roles, audio cues, and template slots — never copyrighted source media.
 import { invalid } from './errors.js';
 import { WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../media/web-motion-templates.js';
+import { isBrandStyle } from '../media/brand-layout.js';
 import { CAPTION_PRESETS } from '../media/caption-motion.js';
 
 export const BLUEPRINT_SCHEMA = 'openbacklot.blueprint/v1';
@@ -36,7 +37,7 @@ export function normalizeBlueprint(raw) {
   const theme = raw.theme ?? 'midnight';
   need(Object.hasOwn(WEB_MOTION_THEMES, theme), '蓝图主题须为 ' + Object.keys(WEB_MOTION_THEMES).join(' / '));
   const captionPreset = raw.captionPreset ?? 'none';
-  need(CAPTION_PRESETS.includes(captionPreset), '蓝图字幕预设须为 ' + CAPTION_PRESETS.join(' / '));
+  need(typeof captionPreset === 'string' && (CAPTION_PRESETS.includes(captionPreset) || isBrandStyle({ preset: captionPreset })), '蓝图字幕预设无效');
 
   const rules = Array.isArray(raw.rules)
     ? raw.rules.map(r => String(r ?? '').trim()).filter(Boolean).slice(0, 20)

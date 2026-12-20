@@ -3,6 +3,7 @@
 // and material grants live in the project's own database. Priority: this call > project > workspace.
 import { preferenceStore, preferenceSchema } from '../../packages/project/preferences.js';
 import path from 'node:path';
+import { openEditLearning } from './edit-learning.js';
 import { feedbackQueue } from './feedback-learning.js';
 import { classifyAgentModelCapabilities, perceptionQueue } from './perception-router.js';
 import { DatabaseSync } from 'node:sqlite';
@@ -48,10 +49,12 @@ export function openRouting(home) {
       reported TEXT NOT NULL, reported_by TEXT, PRIMARY KEY(server, capability));
     CREATE TABLE IF NOT EXISTS agent_models(host TEXT PRIMARY KEY, models TEXT NOT NULL, reported TEXT NOT NULL);
   `);
+  const preferences = preferenceStore(db, ProjectError);
   return {
+    editLearning: openEditLearning(db, home, preferences),
     feedback: feedbackQueue(db),
     perception: perceptionQueue(db),
-    preferences: preferenceStore(db, ProjectError),
+    preferences,
     close: () => db.close(),
     defaults() {
       return Object.fromEntries(db.prepare('SELECT * FROM settings').all()

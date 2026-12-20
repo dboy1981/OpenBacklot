@@ -8,7 +8,7 @@ export const preferenceSchema = `CREATE TABLE IF NOT EXISTS creative_preferences
   id TEXT PRIMARY KEY, version INTEGER NOT NULL, value TEXT NOT NULL, actor TEXT NOT NULL, source TEXT)`;
 
 export const preferenceStages = {
-  all: '所有创作环节', director: '导演设定', outline: '大纲', assets: '设定库', episode: '剧本', story_state: '剧情状态',
+  all: '所有创作环节', edit: '纯剪辑', director: '导演设定', outline: '大纲', assets: '设定库', episode: '剧本', story_state: '剧情状态',
   blocking: '场面调度', storyboard: '分镜', image: '出图', video: '出片', voice: '配音'
 };
 

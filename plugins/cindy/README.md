@@ -13,6 +13,8 @@
 - **Your agent** writes scenes, plans shots, directs performances, reviews takes, prepares platform-fit captions, and turns analytics into next-episode improvements.
 - **OB** organizes media by episode and shot, tracks versions and orders, assembles picture/sound/captions/motion in Video Studio, and builds self-contained multi-platform release packs with styled poster covers and anti-duplicate publish ledgers.
 
+**Editing preferences**　Use the Video Studio toolbar to review suggestions from editing requests, notes, final cuts and your own changes in the workbench. Confirm their scope, ignore them or pause learning. Practices that three similar projects agree on apply automatically until you stop them, and the Creator profile carries your channel, platforms, brand styling and usual format into new projects. Final exports save reusable timing and layout blueprints locally. Source footage, caption text and custom code stay in the project.
+
 ## Try this in chat
 
 > Use OB to start a short drama called The Last Tram. On a rainy night, a conductor finds a ticket dated tomorrow beside the last tram. Write a one-minute suspense episode. Send me the script for review before generating any images or video.

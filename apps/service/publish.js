@@ -324,7 +324,7 @@ function sanitizeMetrics(raw, nowMs) {
   return out;
 }
 
-export function createPublishService({ handle, delivery, edits, media, content, savePreference = null, now = () => Date.now() }) {
+export function createPublishService({ handle, delivery, edits, media, content, savePreference = null, onMetrics = null, now = () => Date.now() }) {
   function resolveScope(project, episodeInput) {
     if (project.manifest.mode === 'edit') return { isEdit: true, episode: null, scopeFolder: 'studio' };
     const ep = Number(episodeInput ?? 1);
@@ -1530,6 +1530,7 @@ export function createPublishService({ handle, delivery, edits, media, content, 
         ...(note !== undefined ? { note: note ? String(note).slice(0, 1000) : null } : {})
       }, caller?.actor ?? null);
 
+      if (project.manifest.mode === 'edit') { try { onMetrics?.(project); } catch {} }
       let savedPreference = null;
       const lesson = cleanMetrics?.lesson || updated.metrics?.lesson || '';
       if (saveLessonToPreferences && lesson && savePreference) {

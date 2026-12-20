@@ -343,6 +343,78 @@ export async function editProject(project) {
     }
   });
 
+  async function openLearning() {
+    const { learning: data } = await send('learning');
+    const fields = [{ type:'static', text:msg('只整理交给本作品的剪辑要求、批注和你在工作台的手动修改。正式导出后只共享做法、节奏与版式，不共享原片和文案。') }];
+    const choices = [[null, msg('仅查看')]];
+    const add = (label, params) => choices.push([params, label]);
+    const scopeName = scope => scope === 'project' ? msg('本作品') : scope === 'auto' ? msg('自动采用') : msg('同类作品');
+    // Built-in rules have translations. A rule restated from the person's request is shown as written.
+    const ruleText = item => /^x[0-9a-f]{20}$/.test(item.key) ? item.rule : msg(item.rule);
+    const usual = data.profile?.usual || {};
+    const examples = { account:msg('例如：钱币收藏科普'), platform:msg('例如：抖音、视频号'), brand:msg('例如：黑金字幕，片尾带关注引导'), format:msg('例如：竖屏 9:16，100 秒左右') };
+    const seen = { platform:usual.platform?.value,
+      format:[usual.ratio?.value, usual.duration && usual.duration.value + ' ' + msg('秒'), usual.caption?.value].filter(Boolean).join(' · ') };
+    const topics = { account:msg('账号定位'), platform:msg('常发平台'), brand:msg('品牌包装'), format:msg('常用规格') };
+    for (const [topic,label] of Object.entries(topics)) fields.push({ name:'profile_'+topic, label:msg('创作者档案')+' · '+label,
+      value:data.profile?.[topic]?.value ?? '', placeholder:seen[topic] ? msg('以往常用')+'：'+seen[topic] : examples[topic] });
+    for (const pref of data.preferences) {
+      const auto = pref.scope === 'auto', rule = auto ? ruleText(pref) : pref.rule;
+      // Profile entries are edited in the fields above. Repeat one here only when it needs a decision.
+      const profile = pref.id?.startsWith('edit-profile-');
+      if (profile && !pref.stale) continue;
+      const state = auto ? msg('连续同类作品')+' × '+pref.projects : pref.stale ? msg('近两条作品改了做法，已暂停套用') : pref.weak ? msg('发布数据偏弱') : '';
+      fields.push({ type:'quote', label:[profile ? msg('创作者档案') : scopeName(pref.scope),state].filter(Boolean).join(' · '), text:[auto ? msg(pref.condition) : pref.condition,rule].filter(Boolean).join(' · ') });
+      if (auto) {
+        add(msg('确认为长期偏好')+' · '+rule,{ action:'confirm', key:pref.key, scope:'global', expectedVersion:pref.versions.global });
+        add(msg('不再自动采用')+' · '+rule,{ action:'mute', key:pref.key });
+      }
+      if (pref.stale) add(msg('继续使用')+' · '+rule,{ action:'keep', id:pref.id });
+      if (pref.stage === 'edit' && !auto) add(msg('停用')+' · '+scopeName(pref.scope)+' · '+pref.rule,
+        { action:'disable', scope:pref.scope, id:pref.id, expectedVersion:pref.version });
+    }
+    for (const item of [...data.candidates,...data.suggestions]) {
+      const source = item.projects ? msg('同类作品') : item.source === 'export' ? msg('成片观察') :
+        item.source === 'note' ? msg('画面批注') : item.source === 'action' ? msg('手动调整') : msg('剪辑要求');
+      fields.push({ type:'quote', label:[msg('待确认'),source+' × '+(item.projects || item.count),item.weak && msg('发布数据偏弱')].filter(Boolean).join(' · '), text:ruleText(item) });
+      if (item.topic) add(msg('写入创作者档案')+' · '+item.rule,{ action:'confirm', key:item.key, scope:'global', expectedVersion:item.versions.global });
+      else for (const scope of ['project','global']) add(msg('确认')+' · '+scopeName(scope)+' · '+ruleText(item),
+        { action:'confirm', key:item.key, scope, expectedVersion:item.versions[scope] });
+      add(msg('忽略')+' · '+ruleText(item),{ action:'ignore',key:item.key });
+    }
+    for (const item of data.muted || []) add(msg('恢复自动采用')+' · '+ruleText(item),{ action:'unmute', key:item.key });
+    for (const recipe of data.recipes) {
+      const result = recipe.performance && [recipe.performance.views != null && msg('播放量')+' '+recipe.performance.views,
+        recipe.performance.completionRate != null && msg('完播率')+' '+recipe.performance.completionRate+'%'];
+      fields.push({ type:'quote', label:msg('节奏蓝图'), text:[recipe.name,recipe.style?.preset,...recipe.layouts,...(result || [])].filter(Boolean).join(' · ') });
+      if (recipe.style && state.plan.clips.length) add(msg('套用字幕样式')+' · '+recipe.name,{ action:'apply_style', id:recipe.id });
+    }
+    if (data.enabled && state.outputs.some(o => o.mode==='final' && !o.variant && o.revision===state.revision))
+      add(msg('整理当前成片'),{ action:'collect' });
+    add(data.enabled ? msg('暂停本作品学习') : msg('开启本作品学习'),{ action:'configure',enabled:!data.enabled });
+    add(msg('清空本作品学习记录'),{ action:'clear' });
+    add(msg('清空全部作品的学习记录'),{ action:'clear', scope:'all' });
+    const selection = await formDialog(msg('剪辑偏好')+' · '+msg(data.condition),[
+      ...fields,{ name:'choice',type:'select',label:msg('操作'),options:choices.map(([,label],i)=>[String(i),label]) }
+    ],msg('确定'));
+    if (!selection) return;
+    const values = {}, versions = {};
+    for (const topic of Object.keys(topics)) {
+      const value = selection['profile_'+topic].trim();
+      if (value !== (data.profile?.[topic]?.value ?? '')) { values[topic] = value; versions[topic] = data.profile?.[topic]?.version ?? 0; }
+    }
+    const params = choices[selection.choice]?.[0], edited = Object.keys(values).length > 0;
+    if (!params && !edited) return;
+    if (params?.action==='clear' && !await confirmDialog(choices[selection.choice][1],
+      msg(params.scope ? '保留已确认偏好、创作者档案和全局蓝图。' : '保留已确认偏好和全局蓝图。'),msg('确定'))) return;
+    if (params?.action==='confirm' && params.expectedVersion && !await confirmDialog(msg('替换已有偏好'),choices[selection.choice][1],msg('确定'))) return;
+    if (edited) await send('learning',{ action:'profile',values,versions });
+    const result = params && await send('learning',params);
+    if (result?.learning?.collection?.saved === false) return toast(msg('当前成片没有可保存的蓝图'));
+    state=await api(route);
+    toast(msg('已保存'));
+  }
+
   function openNarration() {
     panes.reveal('left');
     leftTab = 'captions';
@@ -454,6 +526,8 @@ export async function editProject(project) {
       h('div', { class: 'vs-header-left' },
         panes.button('left'),
         h('span', { class: 'vs-autosave' }, h('i', { class: 'vs-dot' }), msg`已保存 · V${revision}`),
+        button(msg('剪辑偏好') + (state.learning?.candidates?.length ? ' · ' + state.learning.candidates.length : ''),
+          () => perform(openLearning), running, 'small vs-learning'),
         specialtyBadge,
         sourceBadge
       ),
@@ -1426,7 +1500,7 @@ export async function editProject(project) {
             text: labelText,
             onclick: () => { assetFilter = key; draw(); }
           }))
-        ) : null,
+        ) : '',
         assets.length ? (filteredAssets.length ? h('div', { class: 'vs-asset-list' }, filteredAssets.map(({ asset: a, usage, dup }) => {
           const cardTitle = dup?.isDuplicateName
             ? `${a.name} · ${msg`同名素材第 ${dup.versionIndex} 版（共 ${dup.versionTotal} 版）`} (#${a.id.slice(0, 8)})`

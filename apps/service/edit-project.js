@@ -2,6 +2,7 @@
 // together with the project. No storyboard, generation slot or model is involved.
 import fs from 'node:fs';
 import path from 'node:path';
+import {applyEditDefaults} from './edit-learning.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {pipeline} from 'node:stream/promises';
 import {ProjectError,REFERENCE_ONLY,parseSlot} from '../../packages/project/index.js';
@@ -716,6 +717,11 @@ function assetPage(s,{offset=0,count=10,query='',kind}){
 }
 
 export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice,notify}={}){
+  const learning=routing.editLearning;
+  const context=(p,caller,result)=>{
+    if(!caller || caller.reviewOnly)return result;
+    return {...result,learning:learning.read(p)};
+  };
   const jobs=new Map(),busy=new Set(),preparing=new Map();
   const routeVoiceFor=p=>{
     const r=resolveVoice?.(p);
@@ -810,9 +816,9 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
       }
       return {path:jpg,mime:'image/jpeg',size:fs.statSync(jpg).size};
     },
-    read(projectId,brief=false){
-      const s=load(handle(projectId));
-      return brief&&s.revision?currentBrief(s):view(s);
+    read(projectId,brief=false,caller){
+      const p=handle(projectId),s=load(p);
+      return context(p,caller,brief&&s.revision?currentBrief(s):view(s));
     },
     async importLocalFiles({projectId,files,sourceDrama=null,burnCaptions=false}){
       const p=handle(projectId);
@@ -844,7 +850,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         throw error;
       }finally{busy.delete(projectId)}
     },
-    edit:async function edit({projectId,revision,cutPlan:spec={},mode='preview'},caller,upload){
+    edit:async function edit({projectId,revision,cutPlan:spec={},mode='preview',instruction},caller,upload){
       const p=handle(projectId);
       need(spec&&typeof spec==='object'&&!Array.isArray(spec),'剪辑指令应为对象');
       // 参考片只供分析，短剧和纯剪辑作品都能用，不读也不改时间线。
@@ -862,6 +868,31 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
       const s=load(p);
       const op=spec.op??'read';
       const host=caller?.kind==='host';
+      if(op==='learning'){
+        need(!caller?.reviewOnly&&!upload,'审片会话不能查看剪辑偏好','FORBIDDEN');
+        const result={projectId,mode:'edit',revision:s.revision};
+        if(!spec.action||spec.action==='read')return {...result,learning:learning.read(p,true)};
+        need(!busy.has(projectId)&&revision===s.revision,'剪辑任务正在进行或版本已变化','CONFLICT');
+        if(spec.action==='apply_style'){
+          const recipe=learning.read(p).recipes.find(item=>item.id===spec.id);
+          need(recipe?.style,'请指定可用的字幕样式','NOT_FOUND');
+          const style=applyEditDefaults({op:'patch',changes:[{op:'settings',captionStyle:recipe.style}]},learning.defaults(p,instruction));
+          const plan=patchPlan(s.plan,style.changes,plan=>validate(plan,s.assets),s.assets);
+          commit(p,s,plan);
+          return context(p,caller,view(s));
+        }
+        return {...result,learning:learning.manage(p,s,spec,caller)};
+      }
+      if(op==='motion'&&spec.recipeId){
+        const recipe=learning.read(p,true).recipes.find(item=>item.id===spec.recipeId);
+        const index=spec.overlayIndex??0;
+        const overlay=Number.isInteger(index)&&recipe?.overlays[index];
+        need(overlay&&overlay.layout!=='overlay'&&(!spec.action||spec.action==='add'),'请指定可复用的图解布局');
+        spec={...spec,template:'knowledge_stage',stage:{layout:overlay.layout,...spec.stage}};
+        if(spec.stage.heightRatio==null&&overlay.heightRatio!=null&&learning.defaults(p,instruction).picture==null)
+          spec.stage.heightRatio=overlay.heightRatio;
+      }
+      if(['motion','patch','polish'].includes(op))spec=applyEditDefaults(spec,learning.defaults(p,instruction));
       if('previewId' in spec){
         need(typeof spec.previewId==='string'&&spec.previewId&&['read','adopt','discard'].includes(op)&&
           Object.keys(spec).every(k=>['op','previewId'].includes(k)||op==='read'&&k==='waitMs'),'请单独指定 previewId，不能同时传入 id 或其他剪辑参数');
@@ -877,8 +908,10 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
       need(!('change' in spec)||op==='recut','换画请使用 recut');
       if(op==='auto'){
         need(!caller?.reviewOnly&&!upload,'仅可在可编辑项目中试剪','FORBIDDEN');
-        return autoEdit({s,spec,revision,current:()=>jobs.get(projectId),reload:()=>load(p),
+        const result=await autoEdit({s,spec,revision,defaultPace:learning.defaults(p,instruction).pace,current:()=>jobs.get(projectId),reload:()=>load(p),
           invoke:cutPlan=>edit({projectId,revision:s.revision,cutPlan},caller)});
+        if(spec.brief&&!spec.planOnly&&!spec.jobId)learning.capture(p,spec.brief,'request',s.revision);
+        return context(p,caller,result);
       }
       if(op==='read'&&spec.scope==='assets'){
         need(Object.keys(spec).every(k=>['op','scope','query','kind','offset','count'].includes(k)),'请将素材检索与进度、时间点查询分开');
@@ -894,11 +927,11 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         need(spec.at===undefined&&Number.isInteger(waitMs)&&waitMs>=0&&waitMs<=10000&&(!waitMs||jobId),
           '精简进度只接受任务编号和 0–10000 毫秒等待时间');
         if(jobId!==undefined)need(typeof jobId==='string'&&job?.id===jobId&&job.revision===s.revision,'任务已变化，请读取当前进度','CONFLICT');
-        if(!jobId)return currentBrief(s);
+        if(!jobId)return context(p,caller,currentBrief(s));
         await waitForJob(projectId,job,waitMs);
         const fresh=waitMs?load(p):s;
         need(job.revision===fresh.revision&&jobs.get(projectId)===job,'任务已变化，请读取当前进度','CONFLICT');
-        return editBrief(fresh,job);
+        return context(p,caller,editBrief(fresh,job));
       }
       if(op==='read' && spec.at!=null){
         const times=clipTimes(s.plan.clips);
@@ -913,7 +946,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         return {projectId,mode:'edit',revision:s.revision,duration:seconds(s.plan),at:spec.at,
           clip:index+1,sourceTime:round(s.plan.clips[index].start+(spec.at-times[index].from)*s.plan.clips[index].speed),clips};
       }
-      if(op==='read')return view(s);
+      if(op==='read')return context(p,caller,view(s));
       if(op==='compare'){
         const active=jobs.get(projectId);
         if(spec.batch&&active?.id===spec.batch&&['story','recut'].includes(active.kind)&&active.state!=='done'){
@@ -1208,6 +1241,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
       need(revision===s.revision,'剪辑已变化，请重新读取当前版本','CONFLICT');
       busy.add(projectId);
       let pending=false;
+      const priorPlan=s.plan,chosen=op==='adopt'&&s.outputs.find(o=>o.id===spec.id)?.variant?.polish?.style;
       try{
         if(picture||spec.previewId){
           const promise=pictureOperation({p,s,spec,host,validate:plan=>validate(plan,s.assets),file:id=>mediaFile(p,s,id).path,
@@ -1465,7 +1499,8 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
               text,resolved:false,createdAt:new Date().toISOString()};
             s.notes.push(note);
             persist(p,s);
-            return {...view(s),note};
+            if(caller?.kind==='user')learning.capture(p,text,'note',note.id);
+            return context(p,caller,{...view(s),note});
           }
           const idx=s.notes.findIndex(n=>n.id===spec.id);
           need(idx>=0,'找不到指定的批注','NOT_FOUND');
@@ -2056,12 +2091,24 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           job.revision=revision; jobs.set(projectId,job);
           pending=true;
           const task=variants?renderVariants(p,s,variants,job,home):asr?transcribe(p,s,job,language):render(p,s,mode,job,null,home);
-          job.completion=task.then(()=>{job.revision=s.revision;job.state='done';job.step=asr?'转写完成':'导出完成'},e=>{
+          job.completion=task.then(()=>{
+            job.revision=s.revision;job.state='done';job.step=asr?'转写完成':'导出完成';
+            if(!variants&&!asr&&mode==='final'){
+              try{learning.collect(p,s)}
+              catch{job.step='导出完成，未能保存剪辑蓝图，可用 learning.collect 重试'}
+            }
+          },e=>{
             job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
           }).finally(()=>busy.delete(projectId));
         }else throw new ProjectError('INVALID','未知剪辑操作');
         return view(s);
-      } finally {if(!pending)busy.delete(projectId)}
+      } finally {
+        if(!pending)busy.delete(projectId);
+        // Learn from what a person changes by hand, never from the Agent's own edits.
+        if(caller?.kind==='user'&&s.plan!==priorPlan){
+          try{learning.observe(p,priorPlan,s.plan,s.revision,{pace:chosen})}catch{}
+        }
+      }
     }
   };
 }

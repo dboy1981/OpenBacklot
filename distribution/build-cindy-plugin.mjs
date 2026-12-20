@@ -419,7 +419,7 @@ function slimSchemaForCindy(toolName, schema) {
 // instructions and the parameter schemas remain identical across languages.
 const shortDescriptions = {
   approve_version: 'Explicit user consent + expectedCurrent.',
-  manage_project: 'mode=edit. repair_tools set_path/install need userConfirmation + operationId.',
+  manage_project: 'mode=edit: pass edit request in prompt for local learning. repair_tools set_path/install need userConfirmation + operationId.',
   get_plan: 'Progress/resume.',
   get_writing_guide: 'Reuse knownGuideDigest.',
   get_content: 'Drafts or slices.',
@@ -434,7 +434,7 @@ const shortDescriptions = {
   attach_media: 'File + jobId. Authorized dispatchPerception.',
   inspect_review_media: 'blind: reviewTemplate. A/B, qc/pair(sync)/seam.',
   record_review: 'Checks or usage receipt.',
-  compose_episode: 'Compose/export; edit cutPlan(promo,narration,score,motion,patch,listen,speech_edit,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.',
+  compose_episode: 'Compose/export; edit instruction=user feedback, cutPlan(learning,promo,narration,score,motion,patch,listen,speech_edit,beat_sync,direct); viewer_cut/oral_cut/avatar/publish.',
   production_plan: 'Manage plans. delivery: motionComic previews art and speech before shooting. waiveChecks needs explicit consent for that revisionId.',
   open_workbench: 'Workbench for review, timeline & annotations.'
 };
@@ -451,8 +451,8 @@ manifestTools.push({
   parameters: { type: 'object', properties: {} }
 });
 en.service_status = 'Show local OpenBacklot service status, workspace dir, host credential file, and Node version (starts service if stopped).';
-en.manage_project = 'Projects & config: list, open, create(title,mode=edit for editing supplied footage), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete.';
-en.compose_episode = 'edit cutPlan.op=promo (brand + text, plan/generate, transitions), narration (local voice from text, timed cues or SRT), score, motion (1080p, still frames, sequence), import (libraryOnly), auto + brief, read(jobId,waitMs), effects_catalog, patch (set transitionIn/cameraMotion/keyframes/speedCurve/vfx/fit/fadeIn/fadeOut/picture, settings grade/lut/layers), beats/beat_sync, direct, mv/ad, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music (fit to length), key (green screen) and bundle. viewer_cut for blind feedback and local previews. Use action=avatar for local presenters. For talking-head edits use action=oral_cut, oral.mode=analyze and local sources (workflow manual). Direct interactive timeline editing to open_workbench. Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
+en.manage_project = 'Projects & config: list, open, create(title,mode=edit,prompt=user editing request for local preference suggestions), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete.';
+en.compose_episode = 'edit: pass user feedback via instruction. cutPlan.op=learning (read/feedback/collect/apply_style), promo (brand + text, plan/generate, transitions), narration (local voice from text, timed cues or SRT), score, motion (1080p, still frames, sequence), import (libraryOnly), auto + brief, read(jobId,waitMs), effects_catalog, patch (set transitionIn/cameraMotion/keyframes/speedCurve/vfx/fit/fadeIn/fadeOut/picture, settings grade/lut/layers), beats/beat_sync, direct, mv/ad, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music (fit to length), key (green screen) and bundle. viewer_cut for blind reviews, avatar for presenters, oral_cut with oral.mode=analyze for local talking heads. Interactive edits use open_workbench. Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select).';
 en.open_workbench = 'Workbench link & UI: action=open(default, tab=settings|import|kickoff, scope=full|review_only), review|compare(a,b)|focus, or add_note(mediaId+text).';
 en.get_media = 'Use scope=shot + generationId for the video trace. Read media state: scope=shot (packet=true returns shot context; scans 外部编辑/), episode (format=toon|json), or asset. scope=library (query?: a category id such as bgm/sfx/voice, or a keyword) lists the shared cross-project library read-only: item ids for compose bgm and cutPlan sfx, plus built-in presets.';
 

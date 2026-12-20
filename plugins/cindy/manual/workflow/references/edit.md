@@ -1,10 +1,10 @@
 # 纯剪辑项目
 
-剪已有素材或制作本机代码动效、宣传片时用此模式。无需剧本和分镜。按请求使用素材、制作动效、合成配乐与旁白，不自动外发或生成缺失实拍镜头。
+本机剪辑、代码动效和宣传片无需剧本或分镜。不自动外发或生成缺失镜头。
 
 ## 最短操作路径
 
-1. `manage_project(action="create",mode="edit",title="项目名称")` 创建。续作先用 `get_plan(projectId,includeSteps=false)` 查修订、片长和当前任务。已有本版回执可直接用。
+1. `manage_project(action="create",mode="edit",title="项目名称",prompt="用户剪辑要求")` 创建。续作先用 `get_plan(projectId,includeSteps=false)` 查修订、片长和当前任务。
 2. 下列操作都用 `compose_episode(projectId,episode=1,action="edit",revision=当前版本,cutPlan={...})`。episode 固定填 1，无需创建分集。读回用 `{op:"read"}`。每次写入后沿用返回的新 revision。冲突时取新状态，不覆盖别人刚保存的内容。
 3. 导入用 `{op:"import",sources:["本机绝对路径", ...]}`。聊天受管素材先用 resolve_local_path 取本机路径。支持常见音视频、图片及 UTF-8 SRT（≤120 条）。按内容去重，默认音画顺排，首份音乐/字幕自动启用；备选素材或旁白 SRT 用 libraryOnly:true 仅入库；图片默认 3 秒；听不到的声音不猜。
 4. 未指定剪法用 `{op:"auto",brief:"推荐剪法"}`，按 auto.state 和 guidance 续接。只换画面保留原声用 recut 的 change.kind="picture"。
@@ -18,6 +18,8 @@
 - 已知删除区间用 `{op:"patch",changes:[{op:"cut",start:2,end:4}]}`。可用 undo 或 redo。改版后以最新 revision 为准。
 
 ## 按当前任务选一章
+
+先看 learning。用顶层 instruction 带用户反馈，见 `edit-learning.md`。
 
 用 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/edit-picture.md"})` 读对应文件。沿用当前插件身份。
 

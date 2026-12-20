@@ -443,7 +443,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
   });
   const songs = createSongService({ handle: id => handle(id), resolveAudio: (project, spec) => delivery.resolveAudioSource?.(project, spec) ?? null, now });
   const scores = createScoreService({ handle: id => handle(id), readCutPlan: delivery.readCutPlan, now });
-  const publisher = createPublishService({ handle: id => handle(id), delivery, edits, media, content, savePreference: store.savePreference, now });
+  const publisher = createPublishService({ handle: id => handle(id), delivery, edits, media, content, savePreference: store.savePreference, onMetrics: p => routing.editLearning.sync(p), now });
   const advisor = createDirectorAdvisor({ now });
   const stageService = createStageService({
     handle: id => handle(id),
@@ -838,7 +838,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
   }
 
   function projectPlan(input, caller) {
-    if(handle(input.projectId).manifest.mode==='edit')return edits.read(input.projectId,input.includeSteps===false);
+    if(handle(input.projectId).manifest.mode==='edit')return edits.read(input.projectId,input.includeSteps===false,caller);
     const out = content.getPlan(input);
     const project = handle(input.projectId);
     const open = project.plans.plans().filter(p => ['running', 'paused', 'draft'].includes(p.state));
@@ -2378,7 +2378,16 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     async composeEpisode(input, caller) {
       if (input?.action === 'publish') return publisher.run(input, caller);
       if (input?.publish != null) throw new ProjectError('INVALID', '多平台发布请指定 action=publish');
-      if(input.action==='edit')return edits.edit(input,caller);
+      if(input.action==='edit'){
+        const result=await edits.edit(input,caller);
+        if(input.instruction && !caller?.reviewOnly && !input.cutPlan?.planOnly &&
+            ['import','patch','motion','speech_edit','polish','intent','adopt'].includes(input.cutPlan?.op)){
+          const p=handle(input.projectId);
+          routing.editLearning.capture(p,input.instruction,'request',input.revision);
+          result.learning=routing.editLearning.read(p);
+        }
+        return result;
+      }
       if(input.projectId && handle(input.projectId).manifest.mode==='edit')
         throw new ProjectError('INVALID','纯剪辑项目请使用 compose_episode(action=edit)');
       if (input?.action === 'viewer_cut') return delivery.viewerCut(input, job => media.repairLocal(job,caller));

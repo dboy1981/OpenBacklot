@@ -272,6 +272,7 @@ export function compactMcpBody(toolName, args = {}, body) {
      ['rough','repair','patch','undo','redo','pauses','cutLines','editLine','transcribe','variants','adopt','highlight','assemble','polish','intent','story','recut'].includes(args.cutPlan?.op)){
     const {projectId,mode,revision,duration,canUndo,canRedo,guidance}=body;
     return {projectId,mode,revision,duration,canUndo,canRedo,clipCount:body.plan.clips.length,
+      ...(body.learning && {learning:body.learning}),
       ...(body.plan.subtitle && {subtitleMode:body.plan.subtitleMode??'fixed'}),
       ...(body.reused&&{reused:true,output:body.output,recutResults:body.recutResults}),...(body.comparison&&{batch:body.batch,comparison:body.comparison}),...(body.pauses&&{pauses:body.pauses}),...(body.lineEdit&&{lineEdit:body.lineEdit}),
       ...((body.job?.state==='running'||args.cutPlan.op==='repair')&&{job:body.job}),guidance};
