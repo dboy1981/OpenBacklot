@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.84",
-  "releaseNotes": "Audition and align spoken excerpts, trim false starts with synchronized captions and overlays, and keep presenters visible during comparisons. Adds Asset Packs, Project Packs, reusable presets, contact sheets, mix checks and batch motion editing. Fixes the Studio knowledge-stage module and improves Publish Companion controls and subtitles.",
+  "version": "0.40.85",
+  "releaseNotes": "Redesigned Studio side panels with media search, grid and list views, collapsible settings and resizable panes. Remove export versions one at a time or in bulk and restore them from Trash. Music MV Studio now keeps the timeline aspect ratio, warns before cropping and handles narration in short versions. Also learns editing preferences from your requests and publish results, and adds overlay timing reuse and seam previews.",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
