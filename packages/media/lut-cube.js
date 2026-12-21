@@ -262,6 +262,7 @@ export function buildLut3dFilter(lutPath, intensity = 1.0) {
   if (k >= 0.995) {
     return `lut3d=file='${escaped}':interp=tetrahedral,format=yuv420p`;
   }
+  // blend weights its first input, so the graded copy goes first: intensity 0.9 means 90% of the look.
   const w = k.toFixed(4);
-  return `format=gbrp,split[lut_orig][lut_src];[lut_src]lut3d=file='${escaped}':interp=tetrahedral,format=gbrp[lut_out];[lut_orig][lut_out]blend=all_mode=normal:all_opacity=${w},format=yuv420p`;
+  return `format=gbrp,split[lut_orig][lut_src];[lut_src]lut3d=file='${escaped}':interp=tetrahedral,format=gbrp[lut_out];[lut_out][lut_orig]blend=all_mode=normal:all_opacity=${w},format=yuv420p`;
 }
