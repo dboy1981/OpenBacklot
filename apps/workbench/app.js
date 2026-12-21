@@ -2254,7 +2254,8 @@ async function libraryView(r) {
       if (!form?.file) return;
       const res = await apiRaw('/library/packs/import-raw', form.file, 'application/zip');
       const c = res.imported ?? {};
-      toast(msg`已导入资源包《${res.pack?.name || res.pack?.id}》（素材 ${c.media || 0} · 动效 ${c.motionTemplates || 0} · 蓝图 ${c.blueprints || 0} · 字幕样式 ${c.captionStyles || 0}）`);
+      if (res.pack?.id === 'runtime-lottie-light') toast(msg('已安装 Lottie 离线播放器'));
+      else toast(msg`已导入资源包《${res.pack?.name || res.pack?.id}》（素材 ${c.media || 0} · 动效 ${c.motionTemplates || 0} · 蓝图 ${c.blueprints || 0} · 字幕样式 ${c.captionStyles || 0}）`);
       await paint();
     } });
 
@@ -2308,7 +2309,7 @@ async function libraryView(r) {
         const c = pk.counts ?? {};
         const mtRefs = (pk.motionTemplates ?? []).map(m => `pack:${m.id}`).join(', ');
         return h('div', { class: 'row between small' },
-          h('span', { text: `${pk.name}（v${pk.version || '1.0.0'}） · 素材 ${c.media || 0} · 动效 ${c.motionTemplates || 0} · 蓝图 ${c.blueprints || 0} · 字幕样式 ${c.captionStyles || 0}${mtRefs ? ' · ' + mtRefs : ''}` }),
+          h('span', { text: pk.id === 'runtime-lottie-light' ? `${pk.name} · v${pk.version} · MIT` : `${pk.name}（v${pk.version || '1.0.0'}） · 素材 ${c.media || 0} · 动效 ${c.motionTemplates || 0} · 蓝图 ${c.blueprints || 0} · 字幕样式 ${c.captionStyles || 0}${mtRefs ? ' · ' + mtRefs : ''}` }),
           h('button', { class: 'small danger', text: msg('移除资源包'), onclick: async () => {
             if (!await confirmDialog(msg('移除本地资源包'), pk.name, msg('移除'), { danger: true })) return;
             await api(`/library/packs/${encodeURIComponent(pk.id)}/delete`, { method: 'POST', body: { removeMedia: true } });

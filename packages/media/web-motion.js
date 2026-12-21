@@ -9,6 +9,7 @@ import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { findChrome, pagePool, removeDirWithRetry } from './headless-page.js';
+import { LOTTIE_BUNDLE } from './lottie.js';
 import { inspectMotion, installMotionStyles } from './motion-inspect.js';
 import { formatFor } from './compose.js';
 import { locate, run, MediaError } from './tools.js';
@@ -322,6 +323,7 @@ async function renderViaChromeFrames({
       chrome: chromePath
     });
     const wrapped = wrapMotionDocument(html, {
+      [LOTTIE_BUNDLE]: spec[LOTTIE_BUNDLE],
       meta: { duration, fps, width: format.width, height: format.height, template, startSeconds, localTime: 0 },
       assets,
       audio,
@@ -648,6 +650,8 @@ async function renderMotion({
         previewSheet, previewFrames, concurrency: spec.concurrency, motionBlur: spec.motionBlur,
         signal, step, onProgress, startSeconds, frameAt
       });
+      const warnings = spec[LOTTIE_BUNDLE]?.warnings;
+      if (warnings?.length) res.diagnostics = { ...res.diagnostics, lottieWarnings: warnings };
       return { ...res, html };
     } catch (error) {
       if (mustChrome || signal?.aborted) throw error;

@@ -1,6 +1,7 @@
 // Deterministic frame-driven Web Motion HTML templates and sandboxed clock bridge.
 // Every built-in template implements window.__obRender(t, meta); custom_html also supports standard CSS @keyframes / WAAPI.
 
+import { LOTTIE_BUNDLE, createLottieClock } from './lottie.js';
 import {brandHtml,BRAND_TEMPLATES} from './brand-motion.js';
 import {knowledgeStageHtml} from './knowledge-stage.js';
 export const WEB_MOTION_TEMPLATES = [
@@ -67,7 +68,7 @@ const safeJson = obj => JSON.stringify(obj ?? null).replace(/</g, '\\u003c').rep
  * into any HTML document.
  * Works for both built-in templates (window.__obRender) and arbitrary custom_html using CSS @keyframes / WAAPI.
  */
-export function wrapMotionDocument(html, { meta, assets = {}, audio = null, transparent = false } = {}) {
+export function wrapMotionDocument(html, { meta, assets = {}, audio = null, transparent = false, [LOTTIE_BUNDLE]: bundle } = {}) {
   const fullMeta = {
     fps: 30,
     duration: 3,
@@ -77,7 +78,8 @@ export function wrapMotionDocument(html, { meta, assets = {}, audio = null, tran
     ...meta,
     totalFrames: Math.max(1, Math.round((meta?.duration || 3) * (meta?.fps || 30)))
   };
-  const bootstrap = `${STRICT_CSP_META}<script>
+  const player = bundle ? '<script>' + bundle.player + '</script>' : '';
+  const bootstrap = `${STRICT_CSP_META}${player}<script>
 (function(){
   window.__obMeta = ${safeJson(fullMeta)};
   window.__obAssets = ${safeJson(assets)};
@@ -292,7 +294,9 @@ export function wrapMotionDocument(html, { meta, assets = {}, audio = null, tran
     return { delayedHandles: __timedOutHandles.slice(0, 20) };
   };
 
+  ${bundle ? 'const stickerClock = (' + createLottieClock.toString() + ')(' + safeJson(bundle.assets) + ');' : ''}
   window.ob = Object.freeze({
+    ${bundle ? 'lottie: stickerClock.mount,' : ''}
     clamp,
     ease: easeMap,
     interpolate,
@@ -321,8 +325,10 @@ export function wrapMotionDocument(html, { meta, assets = {}, audio = null, tran
     }
     if (typeof window.__obRender === 'function') {
       await window.__obRender(t, window.__obMeta);
+      ${bundle ? 'stickerClock.seek(t);' : ''}
       return true;
     }
+    ${bundle ? 'stickerClock.seek(t);' : ''}
     if (typeof document.getAnimations === 'function') {
       for (const anim of document.getAnimations({ subtree: true })) {
         try {

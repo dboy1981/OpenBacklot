@@ -1,5 +1,7 @@
 // Pure-edit Web Motion operations: render deterministic standalone motion clips or transparent overlay layers.
 import fs from 'node:fs';
+import { LOTTIE_BUNDLE } from '../../packages/media/lottie.js';
+import { resolveLottieAssets, stickerMotion } from './edit-lottie.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
@@ -87,7 +89,7 @@ export function normalizeMotionOverlays(raw) {
   });
 }
 
-export function validateMotionSpec(spec, { homeDir = null } = {}) {
+export function validateMotionSpec(spec, { homeDir = null, projectRoot = null } = {}) {
   need(spec && typeof spec === 'object' && !Array.isArray(spec), '动效参数须为对象');
   need(['safe', 'off'].includes(spec.autoFix ?? 'safe'), 'autoFix 须为 safe 或 off');
   for (const key of ['respectSafeArea', 'mobilePreview']) {
@@ -98,12 +100,18 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
   const rawTemplate = spec.template || 'kinetic_title';
   let template = rawTemplate;
   let packTemplate = null;
+  let sticker = null;
+  let lottie = null;
   let resolvedHtml = spec.html;
   if (typeof rawTemplate === 'string' && rawTemplate.startsWith('pack:')) {
-    packTemplate = resolveLibraryMotionTemplate(homeDir, rawTemplate);
-    need(packTemplate, `找不到已安装的资源包动效模板：${rawTemplate}`, 'NOT_FOUND');
+    // Existing HTML packs retain precedence unless a caller explicitly selects a sticker.
+    packTemplate = spec.lottie == null ? resolveLibraryMotionTemplate(homeDir, rawTemplate) : null;
+    if (!packTemplate) sticker = stickerMotion(spec, { homeDir, projectRoot });
     template = 'custom_html';
-    resolvedHtml = packTemplate.html;
+    resolvedHtml = (packTemplate ?? sticker).html;
+    lottie = sticker;
+  } else if (template === 'custom_html' && spec.lottieAssets != null) {
+    lottie = resolveLottieAssets(spec.lottieAssets, { homeDir, projectRoot });
   }
   need(WEB_MOTION_TEMPLATES.includes(template), '网页动效模板须为 ' + WEB_MOTION_TEMPLATES.join(' / ') + ' 或已安装的 pack:<id>');
   if (template === 'custom_html') {
@@ -115,9 +123,10 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
   if (spec.fps != null) need(Number.isInteger(spec.fps) && spec.fps >= 12 && spec.fps <= 30, '动效帧率须为 12–30 的整数');
   const theme = spec.theme || packTemplate?.theme || 'midnight';
   need(Object.hasOwn(WEB_MOTION_THEMES, theme), '视觉主题须为 ' + Object.keys(WEB_MOTION_THEMES).join(' / '));
-  const duration = Number(spec.duration ?? packTemplate?.defaultDuration ?? 3);
+  const duration = Number(spec.duration ?? packTemplate?.defaultDuration ?? sticker?.defaultDuration ?? 3);
   need(Number.isFinite(duration) && duration >= 1 && duration <= 30, '动效时长须为 1–30 秒');
-  const engine = spec.engine || 'auto';
+  if (lottie) need(spec.engine == null || ['auto', 'chrome'].includes(spec.engine), 'Lottie 动效需要 Chrome');
+  const engine = lottie ? 'chrome' : spec.engine || 'auto';
   need(['auto', 'builtin', 'chrome'].includes(engine), 'engine 须为 auto、builtin 或 chrome');
   const assetRefs = normalizeAssetRefs(spec.assetId, spec.assets);
   const previewFrames = spec.previewFrames != null ? Math.max(1, Math.min(8, Math.round(Number(spec.previewFrames) || 5))) : undefined;
@@ -155,6 +164,8 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
     ...(spec.deliveryProfile && { deliveryProfile: spec.deliveryProfile }),
     ...(spec.respectSafeArea != null && { respectSafeArea: spec.respectSafeArea }),
     ...(packTemplate && { packTemplate: packTemplate.ref }),
+    ...(lottie && { lottieAssets: lottie.lottieAssets, [LOTTIE_BUNDLE]: lottie[LOTTIE_BUNDLE] }),
+    ...(sticker && { lottie: sticker.lottie, fps: sticker.fps }),
     theme,
     duration: round(duration),
     engine,
@@ -321,6 +332,8 @@ export function listMotionOverlays(s, { id, includeHtml = false, duration = 0 } 
       resolution: sp.resolution ?? '1080p',
       aspectRatio: sp.aspectRatio ?? 'portrait',
       ...(sp.assets && { assets: sp.assets }),
+      ...(sp.lottie && { lottie: sp.lottie }),
+      ...(sp.lottieAssets && { lottieAssets: sp.lottieAssets }),
       ...(html != null && { htmlLength: html.length }),
       ...(includeHtml && html != null && { html })
     };
@@ -413,7 +426,11 @@ export async function applyMotionOverlaysToVideo({
     const keep = ov.sourceRanges?.map(r => `gte(t,${r.start})*lt(t,${r.end})`).join('+');
     const splice = keep ? `setpts=PTS-STARTPTS,select='${keep}',setpts=N/FRAME_RATE/TB,` : '';
     graph.push(`[${idx}:v]${splice}scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=black@0${padTail},setpts=PTS-STARTPTS+${ov.enableStart.toFixed(3)}/TB[${shifted}]`);
-    graph.push(`${prev}[${shifted}]overlay=0:0:enable='between(t,${ov.enableStart.toFixed(3)},${ov.enableEnd.toFixed(3)})':eof_action=pass:format=auto${next}`);
+    // A low-fps sticker's last sample must hold until its exclusive end, even across a cut.
+    const sticker = ov.spec?.lottie || ov.spec?.lottieAssets;
+    const enabled = sticker ? `gte(t,${ov.enableStart.toFixed(3)})*lt(t,${ov.end.toFixed(3)})`
+      : `between(t,${ov.enableStart.toFixed(3)},${ov.enableEnd.toFixed(3)})`;
+    graph.push(`${prev}[${shifted}]overlay=0:0:enable='${enabled}':eof_action=${sticker ? 'repeat' : 'pass'}:format=auto${next}`);
     prev = next;
   });
   const part = output + '.mo.mp4';
@@ -483,10 +500,23 @@ function trimSourceRangesToDuration(ranges, targetDuration) {
   return out;
 }
 
+function mergeMotionSource(previous, patch) {
+  const next = { ...previous, ...patch };
+  if (patch.template != null && patch.template !== previous.template) {
+    if (!Object.hasOwn(patch, 'lottie')) delete next.lottie;
+    if (!Object.hasOwn(patch, 'lottieAssets')) delete next.lottieAssets;
+  } else if (previous.lottie && patch.lottie && typeof patch.lottie === 'object' && !Array.isArray(patch.lottie)) {
+    next.lottie = { ...previous.lottie, ...patch.lottie };
+  }
+  return next;
+}
+
 export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal, homeDir = null }) {
   const action = spec.action || 'add';
   need(['add', 'update', 'remove', 'frame', 'preflight'].includes(action), 'motion.action 须为 add、update、remove、frame 或 preflight');
-  const placement = spec.placement || 'clip';
+  const directSticker = !spec.placement && typeof spec.template === 'string' && spec.template.startsWith('pack:') &&
+    (spec.lottie != null || !resolveLibraryMotionTemplate(homeDir, spec.template));
+  const placement = spec.placement || (directSticker ? 'overlay' : 'clip');
   need(['clip', 'overlay'].includes(placement), 'motion.placement 须为 clip 或 overlay');
 
   if (action === 'remove') {
@@ -550,8 +580,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       if (prev.sourceRanges) trimmedLayer = prev;
       if (prev.spec && typeof prev.spec === 'object') {
         mergedSpec = {
-          ...prev.spec,
-          ...spec,
+          ...mergeMotionSource(prev.spec, spec),
           start: timing.start,
           end: timing.end,
           duration: Math.min(30, Math.max(1, timing.duration)),
@@ -568,7 +597,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       const prevAsset = s.assets.find(a => a.id === prevClip.id);
       if (inspectOnly) need(prevAsset?.motionSpec, '未找到片段对应的动效源码', 'NOT_FOUND');
       if (prevAsset?.motionSpec && typeof prevAsset.motionSpec === 'object') {
-        mergedSpec = { ...prevAsset.motionSpec, ...spec };
+        mergedSpec = mergeMotionSource(prevAsset.motionSpec, spec);
       }
     }
   }
@@ -597,7 +626,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
 
   const normalized = validateMotionSpec({
     ...mergedSpec, deliveryProfile: mergedSpec.deliveryProfile ?? p.policy?.('planDefaults')?.deliveryProfile
-  }, { homeDir });
+  }, { homeDir, projectRoot: p.root });
   if (s.plan.subtitle) normalized.captions = true;
   if (inspectOnly && placement === 'overlay') {
     if (trimmedLayer && spec.duration == null && spec.end == null) {
@@ -699,6 +728,12 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     };
   }
   const stored = { ...normalized, aspectRatio };
+  delete stored[LOTTIE_BUNDLE];
+  if (normalized.lottie) {
+    stored.template = mergedSpec.template;
+    delete stored.html;
+    delete stored.lottieAssets;
+  }
   if (sourceAssetId) {
     delete stored.html;
     stored.sourceAssetId = sourceAssetId;
@@ -829,7 +864,7 @@ export function sequenceDurations(spec) {
  * Validate and expand a batch_update request for motionOverlays before spawning a background job.
  * Supports either explicit `items: [{ id, ...overrides }]`, or shared `ids?` + `patch?` + `replacements?`.
  */
-export function planMotionBatchUpdate(s, spec, { homeDir = null } = {}) {
+export function planMotionBatchUpdate(s, spec, { homeDir = null, projectRoot = null } = {}) {
   const existing = s.plan.motionOverlays ?? [];
   need(existing.length > 0, '当前时间线没有可更新的透明动效层');
   need((spec.placement ?? 'overlay') === 'overlay', 'batch_update 目前仅支持 placement="overlay" 的透明动效层');
@@ -908,8 +943,7 @@ export function planMotionBatchUpdate(s, spec, { homeDir = null } = {}) {
   const tasks = targets.map(({ prev, overrides }) => {
     const timing = resolveOverlayTiming(prev, overrides);
     const merged = {
-      ...(prev.spec && typeof prev.spec === 'object' ? prev.spec : {}),
-      ...overrides,
+      ...mergeMotionSource(prev.spec ?? {}, overrides),
       start: timing.start,
       end: timing.end,
       duration: Math.min(30, Math.max(1, timing.duration)),
@@ -925,7 +959,7 @@ export function planMotionBatchUpdate(s, spec, { homeDir = null } = {}) {
       htmlMatched = matched;
       totalMatchedReplacements += matched;
     }
-    const normalized = validateMotionSpec(merged, { homeDir });
+    const normalized = validateMotionSpec(merged, { homeDir, projectRoot });
     const timingOnly = htmlMatched === 0 && isOverlayTimingOnlySpec(overrides);
     return {
       id: prev.id,

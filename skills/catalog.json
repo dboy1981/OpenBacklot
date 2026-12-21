@@ -44,7 +44,8 @@
     "boundary": "draft-then-confirm",
     "costHint": "本机预检不改时间线，添加和更新会写入剪辑",
     "whenToUse": [
-      "制作代码动效或检查小屏排版"
+      "制作代码动效或检查小屏排版",
+      "导入、预览和叠加 Lottie 矢量贴纸"
     ],
     "skipWhen": [
       "仅修改对白"

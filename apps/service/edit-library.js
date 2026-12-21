@@ -17,7 +17,7 @@ import {
   removeAssetPack
 } from '../../packages/project/asset-library.js';
 import { renderWebMotion } from '../../packages/media/web-motion.js';
-import { ratioToAspect } from './edit-motion.js';
+import { ratioToAspect, runEditMotion } from './edit-motion.js';
 
 const need = (ok, msg, code = 'INVALID') => { if (!ok) throw new ProjectError(code, msg); };
 const round3 = v => Math.round(v * 1000) / 1000;
@@ -193,6 +193,17 @@ export async function runLibraryOperation({
       }
       commit(plan);
       return { action: 'apply', applied: { kind: 'fx_preset', id: pack.id, clips: clipIndexes.map(i => i + 1) } };
+    }
+
+    if (pack.format === 'lottie') {
+      const motion = await runEditMotion({
+        p, s, folder, commit, seconds, signal, homeDir: home,
+        spec: { action: 'add', placement: 'overlay', template: 'pack:' + pack.id,
+          start: spec.start, duration: spec.duration, end: spec.end, lottie: spec.lottie ?? {},
+          mode: spec.mode, checkSheet: false }
+      });
+      const { id: overlayId, start, end } = motion.overlay;
+      return { action: 'apply', applied: { kind: pack.kind, id: pack.id, overlayId, start, end }, diagnostics: motion.diagnostics };
     }
 
     if (pack.format === 'web_motion') {

@@ -1,6 +1,6 @@
 ---
 name: openbacklot-web-motion
-description: Author deterministic 1080p Web/Code Motion clips and transparent overlays in OpenBacklot using built-in templates, custom_html, window.ob motion primitives, audio-reactive profiles, and sampled checks and mobile previews.
+description: Author deterministic 1080p Web/Code Motion clips and transparent overlays in OpenBacklot using built-in templates, custom_html, window.ob motion primitives, audio-reactive profiles, offline Lottie stickers, sampled checks and mobile previews.
 license: MIT
 ---
 
@@ -46,6 +46,13 @@ Every motion document receives a frozen, zero-dependency `window.ob` SDK:
 - `ob.ease`: `linear`, `easeIn`, `easeOut`, `easeInOut`, `easeBack`, `cubicBezier(x1, y1, x2, y2)`
 - `ob.measureText(text, font)` / `ob.fitText(text, { maxWidth, maxFontSize, minFontSize, fontFamily, fontWeight })`
 - `ob.audioLevel(t)` / `ob.audioPeak(t)` / `ob.isBeat(t, windowSec)` (when `audioAssetId` is supplied)
+
+### Offline Lottie stickers
+
+Use the optional `runtime-lottie-light.obpack.zip` from the OB repository’s resources directory. If missing, point the user to Import asset pack in the workbench library. Keep the player offline and never load a CDN.
+- Import self-contained vector JSON with `cutPlan={op:"library",action:"import",kind:"sticker",scope:"project",id:"logo",filePath:"/absolute/path/logo.json"}`. Inspect `library.pack.lottie.warning`. Expressions are ignored. Ask for a vector export without images, external fonts, audio or split assets if needed.
+- Preview with `{op:"motion",action:"frame",template:"pack:logo",at:0.5,lottie:{scale:0.3,x:0.75,y:0.25}}`. Change the action to `add` and supply `start` for a transparent layer. Positions are normalized center coordinates. Use `placement:"overlay",id` for subsequent updates. Keep sticker IDs distinct from HTML template IDs.
+- Custom layouts can map `lottieAssets:{logo:"pack:logo"}` and call `window.ob.lottie("#mark","logo",{t,loop:true,speed:1,startAt:0})` in the render function. Time is in seconds. The OB clock holds the first frame until startAt, then seeks from the source in-point and loops or holds the final frame. Check `diagnostics.lottieWarnings`.
 
 ## 4. Verify the actual frame and timing
 

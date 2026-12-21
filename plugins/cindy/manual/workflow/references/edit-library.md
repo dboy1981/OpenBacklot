@@ -30,3 +30,7 @@
 7. **在工作台查看与维护**：
    - 内置包和保存到 `scope:"global"` 的资源包会显示在工作台侧栏「全局资源库」，与用户的音效、配乐、参考素材同页。用户可在那里移除自己的全局包，内置包只读。
    - 需要同时了解用户的共享媒体素材时，用 `get_media(scope="library")`，返回里的 `presets` 即这里的内置包、全局包和蓝图。
+
+## 离线 Lottie 贴纸
+
+首次在工作台资源库导入 OB 源码 resources 目录下的 runtime-lottie-light.obpack.zip。自包含矢量 JSON 用 `{op:"library",action:"import",kind:"sticker",scope:"project",id:"logo",filePath:"/绝对路径/logo.json"}` 导入。用 `{op:"motion",action:"frame",template:"pack:logo",at:0.5,lottie:{scale:0.3,x:0.75,y:0.25}}` 看静帧，改用 action:"add" 和 start 添加透明叠层。x/y 是中心点比例。默认循环，loop:false 停在末帧。表达式会忽略，检查 diagnostics.lottieWarnings。需要 Chrome，图片、音频、外部字体与分段文件请先转为独立矢量动画。

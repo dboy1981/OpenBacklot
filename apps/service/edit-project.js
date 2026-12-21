@@ -1316,7 +1316,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         const batchUpdate=op==='motion'&&spec.action==='batch_update';
         if(promo||op==='narration'||op==='score'||sequence||batchUpdate){
           const segments=sequence?sequenceDurations(spec):null;
-          const batchTasks=batchUpdate?planMotionBatchUpdate(s,spec,{homeDir:home}):null;
+          const batchTasks=batchUpdate?planMotionBatchUpdate(s,spec,{homeDir:home,projectRoot:p.root}):null;
           let seqTransition=null;
           if(sequence&&spec.transitionIn!==undefined){
             try{seqTransition=normalizeTransitionIn(spec.transitionIn,1)}
@@ -1375,7 +1375,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
                 const item={...spec,...segment,action:'add',checkSheet:false,to:undefined};
                 delete item.transitionIn;
                 if(ids.length){delete item.html;item.basedOnAssetId=ids[0]}
-                const shot=await runEditMotion({p,s:stage,spec:item,signal,folder:part=>folder(p,part),
+                const shot=await runEditMotion({p,s:stage,spec:item,homeDir:home,signal,folder:part=>folder(p,part),
                   fileOf:id=>mediaFile(p,s,id),ingestFile:store,commit:plan=>{
                     if(seqTransition&&idx>0&&plan.clips.length>1){
                       plan={...plan,clips:plan.clips.map((c,ci)=>ci===plan.clips.length-1?{...c,transitionIn:seqTransition}:c)};

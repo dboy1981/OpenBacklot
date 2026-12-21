@@ -7,6 +7,8 @@ import { createHash, randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
 import { BUILTIN_ASSET_PACKS, getAssetPack, globalPacksDir, resolveHomeDir } from '../../packages/project/asset-library.js';
 import { generateCubeLut, sampleCubeLut } from '../../packages/media/lut-cube.js';
+import { stickerMotion } from './edit-lottie.js';
+import { LOTTIE_VERSION } from '../../packages/project/lottie-runtime.js';
 import { renderWebMotion } from '../../packages/media/web-motion.js';
 
 const LUT_GRID = 9;
@@ -75,13 +77,17 @@ export function describePackPreview(pack, packs = []) {
   };
   const rev = fileRevision(pack);
   if (!rev) return null;
-  if (pack.format === 'web_motion') return { type: 'motion', rev, ...layer, duration: motionDuration(pack) };
+  if (pack.format === 'web_motion' || pack.format === 'lottie') return { type: 'motion', rev, ...layer, duration: motionDuration(pack) };
   if (pack.format === 'image') return { type: 'image', rev, ...layer, scale: pack.defaults?.scale ?? 0.35 };
   if (pack.format === 'video_blend') return { type: 'video', rev, ...layer };
   return null;
 }
 
-const motionDuration = pack => Math.max(1, Math.min(6, Number(pack.defaults?.duration) || 2.5));
+function motionDuration(pack) {
+  const info = pack.lottie;
+  const native = info && (info.outPoint - info.inPoint) / info.fps;
+  return Math.max(1, Math.min(6, Number(pack.defaults?.duration) || native || 2.5));
+}
 
 function withParams(html, params) {
   if (!params || typeof params !== 'object' || !Object.keys(params).length) return html;
@@ -133,26 +139,28 @@ export async function libraryPresetPreviewFile({ home, category, id, signal } = 
     if (!file) throw new ProjectError('NOT_FOUND', '资源包媒体文件缺失');
     return { path: file, mime, size: fs.statSync(file).size };
   }
-  if (pack.format !== 'web_motion') throw new ProjectError('NOT_FOUND', '该资源包暂无预览');
+  const sticker = pack.format === 'lottie' ? stickerMotion({ template: 'pack:' + id }, { homeDir: home }) : null;
+  if (!sticker && pack.format !== 'web_motion') throw new ProjectError('NOT_FOUND', '该资源包暂无预览');
 
-  let html = pack.html;
+  let html = sticker?.html ?? pack.html;
   if (!html) {
     let file = null;
     try { file = insidePacks(home, pack.entryPath); } catch { file = null; }
     if (!file) throw new ProjectError('NOT_FOUND', '动效资源包缺少 HTML 入口');
     html = fs.readFileSync(file, 'utf8');
   }
-  html = withParams(html, pack.params);
+  if (!sticker) html = withParams(html, pack.params);
   const duration = motionDuration(pack);
   const dir = path.join(resolveHomeDir(home), 'library', '.preview-cache');
-  const out = path.join(dir, digest(MOTION_PREVIEW_VERSION, html, duration) + '.webm');
+  const content = sticker ? digest(LOTTIE_VERSION, pack.sha256, html) : html;
+  const out = path.join(dir, digest(MOTION_PREVIEW_VERSION, content, duration) + '.webm');
   if (!fs.existsSync(out)) {
     await renderOnce(out, async () => {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const tmp = path.join(dir, randomUUID() + '.webm');
       try {
         await renderWebMotion({
-          spec: { template: 'custom_html', html, duration, aspectRatio: 'landscape', mode: 'preview', transparent: true },
+          spec: { ...sticker, template: 'custom_html', html, duration, aspectRatio: 'landscape', mode: 'preview', transparent: true },
           output: tmp, step: 'library_preview', signal
         });
         fs.renameSync(tmp, out);

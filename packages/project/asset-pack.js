@@ -6,6 +6,7 @@
 // - caption style presets (.json, validated via normalizeCaptionStyle) -> ~/.openbacklot/library/caption-styles
 import fs from 'node:fs';
 import os from 'node:os';
+import { LOTTIE_RUNTIME_ID, LOTTIE_VERSION, verifiedRuntime, verifiedPlayer } from './lottie-runtime.js';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { buildZip, readZip } from '../media/zip.js';
@@ -75,10 +76,23 @@ function packsMetaPaths(homeDir) {
   return {
     root,
     registryFile: path.join(root, 'packs.json'),
+    player: path.join(root, 'runtime-lottie-light', 'player.txt'),
+    playerLicense: path.join(root, 'runtime-lottie-light', 'LICENSE.md'),
     motionDir: path.join(root, 'motion-templates'),
     captionDir: path.join(root, 'caption-styles'),
     blueprintsDir: path.join(root, 'blueprints')
   };
+}
+
+// Runtime packs never supply arbitrary executable code. Verify the pinned bytes again on use.
+export function loadLottieRuntime(homeDir) {
+  const paths = packsMetaPaths(homeDir);
+  const st = fs.lstatSync(paths.player, { throwIfNoEntry: false });
+  const player = st?.isFile() && st.size <= MAX_TEXT_ASSET_BYTES && fs.readFileSync(paths.player);
+  if (!verifiedPlayer(player) || !loadRegistry(paths.registryFile).packs.some(p => p.id === LOTTIE_RUNTIME_ID && p.version === LOTTIE_VERSION)) {
+    throw new Error('Lottie 离线播放器缺失或校验失败，请在工作台资源库导入官方 runtime-lottie-light.obpack.zip 后重试');
+  }
+  return player.toString('utf8');
 }
 
 function loadRegistry(registryFile) {
@@ -298,6 +312,12 @@ export function createAssetPackStore({ homeDir, library, ProjectError }) {
         fail('INVALID', `单个资源包最多包含 ${MAX_PACK_ITEMS} 项`);
       }
 
+      const runtime = packId === LOTTIE_RUNTIME_ID;
+      if (runtime && (packVersion !== LOTTIE_VERSION || license !== 'MIT' || fileMap.size !== 3 ||
+          manifest.items.length !== 1 || manifest.items[0]?.type !== 'lottie_runtime' ||
+          manifest.items[0].file !== 'player.txt' || !verifiedRuntime(fileMap.get('player.txt'), fileMap.get('LICENSE.md')))) {
+        fail('INVALID', 'Lottie 官方运行时包版本、文件或摘要校验失败');
+      }
       // Phase 1: Validate every item completely before writing anything to disk
       const stagedMedia = [];
       const stagedMotion = [];
@@ -317,6 +337,7 @@ export function createAssetPackStore({ homeDir, library, ProjectError }) {
         const ext = path.extname(rel).toLowerCase();
         const itemTags = cleanTags([...packTags, ...(raw.tags || []), `pack:${packId}`]);
 
+        if (runtime) continue;
         if (raw.type === 'media') {
           const meta = MEDIA_EXTS.get(ext);
           if (!meta) fail('INVALID', `不支持的媒体文件扩展名：${rel}`);
@@ -406,6 +427,10 @@ export function createAssetPackStore({ homeDir, library, ProjectError }) {
       }
 
       // Phase 2: Commit validated artifacts atomically
+      if (runtime) {
+        writeAtomic(paths.playerLicense, fileMap.get('LICENSE.md'));
+        writeAtomic(paths.player, fileMap.get('player.txt'));
+      }
       const importedMedia = [];
       for (const m of stagedMedia) {
         const added = library.addItem(m);
@@ -578,6 +603,10 @@ export function createAssetPackStore({ homeDir, library, ProjectError }) {
       if (idx < 0) fail('NOT_FOUND', `找不到资源包：${cleanId}`);
       const [removed] = reg.packs.splice(idx, 1);
 
+      if (cleanId === LOTTIE_RUNTIME_ID) {
+        fs.rmSync(paths.player, { force: true });
+        fs.rmSync(paths.playerLicense, { force: true });
+      }
       const stillUsedMotion = new Set(reg.packs.flatMap(p => (p.motionTemplates || []).map(t => t.id)));
       const stillUsedCaption = new Set(reg.packs.flatMap(p => (p.captionStyles || []).map(c => c.id)));
       const stillUsedBlueprints = new Set(reg.packs.flatMap(p => (p.blueprints || []).map(b => b.id)));
