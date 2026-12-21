@@ -870,6 +870,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         reopenable: p.state === 'cancelled' && reopenablePlan(endedPlans, p.spec?.episode)?.id === p.id && !open.some(o => o.spec?.episode === p.spec?.episode && ['shots', 'delivery'].includes(o.template)) };
     });
     const activeView = openViews.find(v => v.plan.state === 'running') || openViews.find(v => v.plan.state === 'paused') || openViews[0];
+    if (activeView?.preShootChecks?.audit) out.productionAudit = activeView.preShootChecks.audit;
     // Writing that is still open for later episodes; shooting an episode whose storyboard is settled comes first.
     const textNext = out.next ?? null;
     const perShotDraft = activeView?.plan.state === 'draft' && ['shots', 'delivery'].includes(activeView.plan.template);

@@ -115,6 +115,21 @@ async function setupBase(t, prefix, { extraPolicies = {} } = {}) {
   return { dir, svc, agent, web, pid, ep, approve };
 }
 
+test('MCP 剧本建议按指定版本送达，检查候选不改变已采纳剧本', async t => {
+  const { agent, pid, ep } = await setupBase(t, 'episode-advice');
+  const base = {projectId:pid,kind:'episode',episode:1};
+  const candidate = await agent('save_content',{...base,title:'临时反转',expectedBase:ep.id,
+    text:'【场景1】茶室\n△林夏突然改口。\n林夏：我不走了。',operationId:'ep-pilot'});
+  const draft = await agent('inspect_stage',{...base,revisionId:candidate.id});
+  assert.equal(draft.craftAdvice?.primary.id,'K04',JSON.stringify(draft));
+  assert.equal(draft.state,'candidate');
+  const old = await agent('inspect_stage',{...base,revisionId:ep.id});
+  assert.equal(old.state,'accepted');
+  assert.equal(old.craftAdvice,undefined);
+  const guide = await agent('get_writing_guide',{...base,includeStatic:false});
+  assert.equal(guide.craftAdvice,undefined);
+});
+
 test('开拍前提示词/文字关阻断 + confirm_plan 预警 + enforceTextGate 必须先过关', async t => {
   const { agent, web, pid, approve } = await setupBase(t, 'preshoot-gate', {
     extraPolicies: { planDefaults: { enforceTextGate: true } }
@@ -231,6 +246,11 @@ test('开拍前提示词/文字关阻断 + confirm_plan 预警 + enforceTextGate
   assert.equal(started.preShootChecks?.acceptedHasErrors, true, JSON.stringify(started.preShootChecks));
   assert.ok((started.preShootChecks?.promptErrors ?? 0) > 0, JSON.stringify(started.preShootChecks));
 
+  assert.equal(started.preShootChecks.audit.planId,deliv.plan.id);
+  assert.equal(started.preShootChecks.audit.boardRevision,sbCand.id);
+  const snapshot = await agent('get_plan',{projectId:pid,includeSteps:false});
+  assert.equal(snapshot.productionAudit?.planId,deliv.plan.id);
+  assert.ok(snapshot.productionAudit.pending.some(f=>f.code==='A07'));
   const blockedBeforeRepair = await agent('record_generation', {
     projectId: pid,
     planId: deliv.plan.id,

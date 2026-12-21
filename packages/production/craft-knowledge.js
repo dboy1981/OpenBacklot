@@ -1,3 +1,4 @@
+import { pilots } from './craft-pilots.js';
 // 专业创作知识条目，以及按当前创作任务挑选哪一条随指南送出。
 //
 // 每条知识记录它适合什么场面、什么时候会用错、两种做法各自的代价、依据来自哪里、验证到哪一步。
@@ -134,7 +135,8 @@ export const CRAFT_KNOWLEDGE = Object.freeze([
       return { hit: true, positions: where,
         reason: where.length ? `第 ${where.map(p => p.seq).join('、')} 镜有要让观众听见的声音，本集同时有配乐` : '本集有要让观众听见的声音，同时有配乐' };
     }
-  }
+  },
+  ...pilots.map(p => ({ ...p, status: CRAFT_STATUS.pilot }))
 ]);
 
 // 同一来源的多次转载只算一份依据。
@@ -159,7 +161,7 @@ export function affectedBy({ modelFamily = null, origin = null } = {}, catalog =
  * intentTexts：作者明确说过的要求（梗概、原话锚点、作品偏好）。推断出来的意图不放进来。
  * 没有命中、已关闭或全部被暂停时返回 null。
  */
-export function selectCraftAdvice({ stage, intentTexts = [], script = '', shots = [], hasMusic = false, paused = [], enabled = true, catalog = CRAFT_KNOWLEDGE } = {}) {
+export function selectCraftAdvice({ stage, intentTexts = [], script = '', shots = [], hasMusic = false, seams = [], cuts = [], paused = [], enabled = true, catalog = CRAFT_KNOWLEDGE } = {}) {
   if (!enabled) return null;
   const intent = intentTexts.filter(t => typeof t === 'string' && t).join('\n');
   const list = Array.isArray(shots) ? shots.filter(Boolean) : [];
@@ -168,7 +170,7 @@ export function selectCraftAdvice({ stage, intentTexts = [], script = '', shots 
     if (!entry.stages.includes(stage) || paused.includes(entry.id) || !deliverable(entry)) continue;
     if (entry.unless?.test(intent)) continue;          // 作者说了相反的目标，这条不适用
     if (entry.want && !entry.want.test(intent)) continue; // 需要明确意图的条目，没说就不提
-    const found = entry.evidence({ shots: list, script: String(script || ''), hasMusic });
+    const found = entry.evidence({ shots: list, script: String(script || ''), hasMusic, seams, cuts });
     if (found.hit) hits.push({ entry, ...found });
   }
   if (!hits.length) return null;
@@ -199,7 +201,7 @@ export function craftAdviceText(advice) {
 // 手册正文：供想追问出处的人按需查。
 export function craftKnowledgeManual(catalog = CRAFT_KNOWLEDGE) {
   const out = ['# 专业创作知识条目与出处', '',
-    '> 由 `packages/production/craft-knowledge.js` 生成。条目随 `get_writing_guide` 和 `inspect_stage` 按需送出，平时不用读这份手册；想核对依据时再查。',
+    '> 由 `packages/production/craft-knowledge.js` 生成。条目随写作指南、稿件检查、导出核对和非盲审片按需送出，平时不用读这份手册；想核对依据时再查。',
     '> 状态为“待验证”的条目只有资料依据，创作效果还没有经过试片，建议里会标“待试片”。所有建议都可以跳过。', ''];
   for (const e of catalog) {
     out.push(`## ${e.id} · ${e.title}（修订 ${e.rev}，${e.status}）`, '',

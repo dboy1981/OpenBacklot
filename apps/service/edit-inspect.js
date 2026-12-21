@@ -113,6 +113,7 @@ export async function buildEditContactSheet({
   file,
   plan,
   spec = {},
+  safeAreaOverride,
   signal
 }) {
   const info = await probe(file, { signal, step: 'contact_sheet' });
@@ -142,7 +143,11 @@ export async function buildEditContactSheet({
   const rules = mobile && craftRules({ width: srcW, height: srcH,
     deliveryProfile: spec.deliveryProfile ?? project.policy?.('planDefaults')?.deliveryProfile,
     captions: Boolean(plan?.subtitle) });
-  const safeArea = mobile && spec.showSafeArea !== false ? rules.safeArea : null;
+  if (safeAreaOverride) {
+    const {top,bottom,left,right} = safeAreaOverride;
+    need([top,bottom,left,right].every(v=>Number.isFinite(v) && v>=0) && top+bottom<1 && left+right<1,'安全区比例无效');
+  }
+  const safeArea = mobile && spec.showSafeArea !== false ? safeAreaOverride ?? rules.safeArea : null;
   const defaultCols = mobile ? 3 : count <= 3 ? count : count <= 12 ? 4 : 6;
   const cols = spec.columns == null ? defaultCols : Number(spec.columns);
   need(Number.isInteger(cols) && cols >= 1 && cols <= 8, '联系表列数 columns 须为 1–8 的整数');

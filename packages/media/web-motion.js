@@ -341,6 +341,7 @@ async function renderViaChromeFrames({
       try {
         await page.evaluate(`window.__obStep(${t}, ${localTime})`, { awaitPromise: true });
       } catch (error) {
+        if (error.code === 'OB_CANVAS_CLOSED') throw error;
         throw new MediaError('MOTION_SCRIPT_FAILED', `动效脚本在 ${t.toFixed(3)} 秒执行失败：${error.message.slice(0, 400)}`, { step, time: t });
       }
     };
@@ -581,8 +582,19 @@ export async function renderWebMotionFrame({ at = 0, ...options }) {
   return renderMotion(options, at);
 }
 
-export function preflightWebMotion(options) {
-  return renderMotion({ ...options, preflight: true });
+export async function preflightWebMotion(options) {
+  const runCheck = () => renderMotion({ ...options, preflight: true });
+  try {
+    return await runCheck();
+  } catch (error) {
+    // Only retry a lost local browser process. Never replay scripts, renders or cancellations.
+    const template = options.spec?.template ?? 'title_card';
+    if (error.code !== 'OB_CANVAS_CLOSED' || options.signal?.aborted ||
+        template === 'custom_html' || !WEB_MOTION_TEMPLATES.includes(template)) throw error;
+    const result = await runCheck();
+    result.diagnostics.browserRestarts = 1;
+    return result;
+  }
 }
 
 async function renderMotion({
