@@ -216,10 +216,11 @@ export async function runLibraryOperation({
           duration: dur,
           aspectRatio: ratioToAspect(plan.ratio === 'auto' ? (defaultAspect === 'portrait' ? '9:16' : defaultAspect === 'square' ? '1:1' : '16:9') : plan.ratio),
           mode: spec.mode === 'preview' ? 'preview' : 'final',
-          engine: spec.engine || 'auto'
+          engine: spec.engine || 'auto',
+          // The renderer reads transparency from the spec. Without it the layer gets an opaque backdrop and hides the film.
+          transparent: true
         },
         output: outPath,
-        transparent: true,
         step: 'library_web_motion',
         signal
       });
