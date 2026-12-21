@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.85",
-  "releaseNotes": "Redesigned Studio side panels with media search, grid and list views, collapsible settings and resizable panes. Remove export versions one at a time or in bulk and restore them from Trash. Music MV Studio now keeps the timeline aspect ratio, warns before cropping and handles narration in short versions. Also learns editing preferences from your requests and publish results, and adds overlay timing reuse and seam previews.",
+  "version": "0.40.86",
+  "releaseNotes": "Preview motion layouts and check phone readability before export. Studio now separates timeline clips from reusable motion assets. The global library adds offline Lottie stickers, music, sound effects and editable presets. Both plugins include nine production guides. Compare revisions in local blind screenings and review reference cuts at decoded frame timestamps. This release also fixes LUT strength and sticker transparency on export.",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
