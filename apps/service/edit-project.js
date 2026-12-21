@@ -65,7 +65,7 @@ import {keyReport} from './edit-key.js';
 import {promoPlan,buildPromo} from './edit-promo.js';
 import {brandStyle,isBrandStyle,applyBrandCaptions} from '../../packages/media/brand-captions.js';
 import {mixNarration} from '../../packages/media/narration.js';
-import {renderLocalScore} from '../../packages/media/local-score.js';
+import {renderLocalScore,SCORE_STYLES} from '../../packages/media/local-score.js';
 import {normalizeNarration,prepareNarration,changeNarration,createNarration,narrationBrief} from './edit-narration.js';
 import {buildBundle} from './edit-bundle.js';
 import {matchSources,relinkPlan,relinkWarnings,describe as describeSource} from './edit-relink.js';
@@ -1336,7 +1336,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           const marks=spec.cues??clipTimes(s.plan.clips).slice(1).map(c=>c.from);
           if(op==='score'){
             need((spec.action??'generate')==='generate'&&number(duration,1,600),'请先添加 1–600 秒的画面，再生成配乐');
-            need(['electronic','funk','lofi','cinematic','suspense'].includes(style)&&number(bpm,50,200)&&Number.isSafeInteger(seed)&&seed>=1,'请检查配乐风格、速度和种子');
+            need(SCORE_STYLES.includes(style)&&number(bpm,50,200)&&Number.isSafeInteger(seed)&&seed>=1,'请检查配乐风格（'+SCORE_STYLES.join('/')+'）、速度和种子');
             need(Array.isArray(marks)&&marks.length<=500&&marks.every(x=>number(x,0,duration))&&number(spec.volume??.35,0,1),'请检查配乐打点与音量');
           }
           const job={id:randomUUID(),kind:op,revision,state:'running',step:promo?'编排宣传片':sequence?'准备连续动效':batchUpdate?'准备批量更新动效层':narration?'生成本机旁白':'按时间线生成配乐',controller:new AbortController()};
