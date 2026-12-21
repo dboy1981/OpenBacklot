@@ -1,50 +1,125 @@
 # OpenBacklot
 
-**Local tools**　Cindy includes Node.js. Projects and writing need no separate Node.js or Python installation. Open Agent and media tools to check FFmpeg and install optional features after confirmation. Offline Whisper supports Apple silicon on macOS 14+ and Windows x64. The personal and research-only presenter engine uses a private Python environment on Apple silicon with macOS 15+. You can also import timed SRT or LRC files.
+**Make or edit a short video by describing it in Cindy.** OpenBacklot (OB) keeps the script, storyboard, footage, edit, captions and release files in one local project. Say what you want, let your agent do the work, and approve the versions that matter.
 
-**Speech recognition**　Under Agent and media tools, select an installed model or confirm a download for Tiny, Base, Small, Medium, Large-v3-Turbo or Large-v3. Verification uses a one-second silent sample and reports the detected backend when available. Changes apply to future speech edits, transcript cuts, episode subtitles and lyrics after a successful check. Existing transcripts and corrected lyrics are preserved. Automatic mode prefers installed Base below 8 GB RAM and Small otherwise.
+![Video Studio editing The Last Tram, with video, music and caption tracks below the picture](assets/readme/en/studio.webp)
 
-**Optional engines**　MLX Whisper, faster-whisper and WhisperX require separate local environments and weights. The faster-whisper adapter tries CUDA and falls back to CPU. WhisperX needs a local alignment model for each language. A local diarization pipeline adds anonymous speaker labels to dialogue edits and protects replies from duplicate removal.
+- **No editing software to learn.** Say “cut the pauses and add captions”. Open Video Studio when you want to edit by hand.
+- **Start with or without footage.** Begin with an idea, or bring your own videos, photos, song or copy.
+- **Change your mind.** You can undo edits, and your source files are never overwritten.
+- **Pick up later.** Name the project in a new chat to continue.
 
-**OpenBacklot (OB) is a local, end-to-end AI film and short-drama workspace in Cindy.** Go from a one-line story idea, script, and storyboard to asset review, filming, Video Studio editing, styled multi-platform release packs, publishing, and post-release analytics in one local folder. Already have clips or a finished cut? Import them directly to edit and publish.
+## Get started
 
-**OB handles the repetitive work. Your agent makes creative judgments.** You set the direction and choose what to review.
+1. **Install.** Download the `.cindy` file from [GitHub Releases](https://github.com/dboy1981/OpenBacklot/releases/latest), then import and enable it on the Plugins page in Cindy Desktop. Cindy includes Node.js.
+2. **Say what you want.** Open a new chat, copy any prompt below and change the details.
+3. **Check the result.** Reply with your approval or changes in chat, or open the link from your agent to review it in the web workbench.
 
-- **Your agent** writes scenes, plans shots, directs performances, reviews takes, prepares platform-fit captions, and turns analytics into next-episode improvements.
-- **OB** organizes media by episode and shot, tracks versions and orders, assembles picture/sound/captions/motion in Video Studio, and builds self-contained multi-platform release packs with styled poster covers and anti-duplicate publish ledgers.
+## Create a short video
 
-**Editing preferences**　Use the Video Studio toolbar to review suggestions from editing requests, notes, final cuts and your own changes in the workbench. Confirm their scope, ignore them or pause learning. Practices that three similar projects agree on apply automatically until you stop them, and the Creator profile carries your channel, platforms, brand styling and usual format into new projects. Final exports save reusable timing and layout blueprints locally. Source footage, caption text and custom code stay in the project.
-
-## Try this in chat
+### Start from an idea
 
 > Use OB to start a short drama called The Last Tram. On a rainy night, a conductor finds a ticket dated tomorrow beside the last tram. Write a one-minute suspense episode. Send me the script for review before generating any images or video.
 
-Your current agent can write the script and storyboard before you set up media models. If you already have a script, character references, or video, share them and say what to keep.
+Then work through these steps:
 
-Open the one-time review link in the OpenBacklot workbench. Click **Approve latest** to continue, or click **Return** with a note like “Let us hear the ticket punch. Wait until the conductor looks up before we see the date.”
+1. **Review the script.** Approve it or ask for a change, such as “Let us hear the ticket punch. Wait until the conductor looks up before we see the date.”
+2. **Check the storyboard.** Say “Turn the approved script into a storyboard and show me the pacing first.” Your current agent can write both, with no image or video model set up.
+3. **Choose the look.** Confirm the characters and locations before filming starts.
+4. **Render the final cut.** Once every shot has an approved video, say “Render the final cut” to get an MP4 and SRT captions.
 
-![Episode one script of The Last Tram awaiting review in the OpenBacklot workbench](assets/readme/review.webp)
+![Episode one script of The Last Tram awaiting review, with options to approve or return it](assets/readme/en/review.webp)
 
-## From first take to final cut
+Choose how involved you want to be:
 
-**Check the pacing.** Ask for a storyboard and preview it as an animatic. You can review each draft and take, check in at the storyboard, visual approval, and rough cut, or let the agent proceed within your permissions and budget once you approve the look.
+| Mode | When it asks you |
+| --- | --- |
+| **Full Auto** | After you confirm permissions and budget, it works through to the final cut without creative check-ins |
+| **Co-Director** (recommended) | Once before filming, to confirm the characters and look |
+| **Pro Control** | At every draft and every shot |
 
-**Try an edit before a reshoot.** Say “Shot 3 has no dialogue. I like the way the conductor picks up the ticket in take one and looks up in take two. Can we cut them together?” OB retrieves both takes and any marked ranges. Your agent checks the hand movement and eyeline. If the cut works, OB saves a separate preview and keeps both originals.
+All three modes stop and ask when they need new permission or run out of budget.
 
-**Resume in a new chat.** Say “Use OB to pick up episode one of The Last Tram.” The production sheet shows approved takes, pending jobs, and versions awaiting review. Your agent checks existing jobs before starting new ones.
+### Make another kind of video
 
-![The production sheet shows a script awaiting review and the steps that depend on it](assets/readme/production.webp)
+| What you want | Copy this prompt |
+| --- | --- |
+| **Brand film** | Use OB to turn this copy into a vertical brand film with narration, music and captions. Show me a preview first. |
+| **Talking-head video** | Use OB to cut this recording into a short video. Remove retakes and long pauses, and add these pictures when I mention the product. |
+| **Music video** | Use OB to find the beats in this song and cut these clips into a music video. Time the cuts to the chorus. |
+| **Vlog or montage** | Use OB to turn these videos and photos into a vertical vlog. Suggest an edit first. |
+| **Motion comic** | Use OB to make episode one as a motion comic. Show me the artwork and dialogue timing first. |
 
-**Export and multi-platform publishing**　A preview can include unapproved takes. Once each shot has an approved video matching the current storyboard, render the final cut. Episode one's MP4 and SRT files go in `04-交付/E001/` inside the project, with exports to FCPXML, OpenTimelineIO, or a Jianying draft. From Final cut, Video Studio, or homepage cards, generate self-contained release packs with styled poster covers (supporting cover regeneration, redo, and safe deletion) and spec preflight for 10 CN and global platforms (Douyin, Xiaohongshu, WeChat Channels, Bilibili, Kuaishou, TikTok, YouTube / Shorts, Instagram Reels, and X), post via local pack, browser draft (stopping before final publish), or external publishing MCP, and promote post-publish analytics lessons into project creative preferences for upcoming episodes.
+Attach your files to the chat, or tell your agent where they are on your computer.
 
-## Other ways to start
+## Edit a video
 
-- **Talking-head footage** — “Trim long pauses and false starts. Keep the speaker's natural rhythm, add relevant pictures, and show me a preview.”
-- **A song** — “Find the beats and storyboard a music video around the chorus.” OB can also compose a local score for a drama and let you audition it before mixing.
-- **Presenter samples** — Create a solo presentation or a two-person exchange with each presenter's consent. This requires a separate local engine on an Apple silicon Mac. Personal or research use only. Commercial use is prohibited.
+### Describe the change
 
-## Setup and storage
+> Use OB to edit this video. Remove retakes and long pauses, keep the natural rhythm, add captions and show me a preview.
 
-Projects live in `~/OpenBacklot/` by default. Choose tools for images, video, voice, and review in the workbench. Cloud models may incur charges and require permission to send project materials. Ask your agent to check for FFmpeg and ffprobe before extracting frames or rendering locally.
+Watch the preview, then keep asking for changes:
 
-To install, download the `.cindy` file from [GitHub Releases](https://github.com/dboy1981/OpenBacklot/releases/latest), then import and enable it on the Plugins page in Cindy Desktop.
+| What to change | What to say |
+| --- | --- |
+| **Pacing** | Make the first two seconds stronger and tighten the rest, but keep the emotional pauses. |
+| **One moment** | Cut seconds 3 to 5 and hold that look for another half second. |
+| **Captions** | Fix the typo in line 2, move the captions lower and highlight the key words. |
+| **Sound** | Add light music and lower it whenever someone speaks. |
+| **Picture** | Make the colors warmer, dissolve into clip 2 and slowly push in on the photos. |
+| **Format** | Make it vertical without cropping people out. |
+| **Two takes** | Use the ticket pickup from take one and the look up from take two. Try joining them before a reshoot. |
+| **Undo** | Undo the last change. |
+
+### Edit by hand
+
+1. Tell your agent “Open the OB workbench”, or click **Open local workbench** in the plugin settings.
+2. Click **New project** and choose **Free Edit Project**. For speech, choose **Talking Head Studio**.
+3. Click **Import** to add videos, photos, audio or SRT captions. Reorder and trim them on the timeline.
+4. Click **Preview** to check the edit, then **Export**. Finished videos appear under **Versions** on the right.
+
+**Edit speech like a document.** Open **Transcript**, listen to a line, then tick the ones you don't want. Picture and sound are cut together.
+
+![Listening to lines in the transcript and ticking the ones to cut](assets/readme/en/transcript.webp)
+
+**Keep the choices you repeat.** **Editing preferences** collects habits from your requests and manual changes. A choice that stays the same across three similar projects in a row is applied automatically. You can turn it off or clear it at any time, and your current request always comes first.
+
+**Swap in the original footage.** If you edited a compressed copy, click **Replace with original** on its media card. Once OB confirms both files are the same recording, your cuts, captions and motion stay in place.
+
+## Export and publish
+
+Click **Publish** on a drama's Final cut page or in Video Studio. Choose your platforms to create a video, cover, captions and post text, with checks for length, format and other requirements.
+
+![Release packs for several platforms on the publishing page](assets/readme/en/publish.webp)
+
+- **Global platforms:** TikTok, YouTube, YouTube Shorts, Instagram Reels and X
+- **Platforms in China:** Douyin, Xiaohongshu, WeChat Channels, Bilibili and Kuaishou
+
+Upload the files yourself, or let the browser helper fill in the post and click the final publish button yourself. A connected publishing tool can also post for you with your permission.
+
+Final cuts of short dramas are saved in the project's `04-交付/` folder. You can also export FCPXML, OpenTimelineIO or a Jianying draft for other editing software.
+
+## Continue later
+
+> Use OB to pick up episode one of The Last Tram. Check the previous jobs first, then tell me what I need to decide next.
+
+Your agent finds the approved versions and jobs in progress, and checks existing jobs to avoid ordering the same work twice.
+
+## Before you start
+
+- **Local tools:** Editing and export need FFmpeg and ffprobe. Ask your agent to “check OB's local tools”. Motion graphics and designed covers also need Chrome or Chromium.
+- **Speech recognition:** Transcript editing and automatic captions use Whisper on your computer. It installs automatically on Apple silicon Macs (macOS 14 or later) and Windows x64 after you confirm the download. You can also import SRT or LRC files.
+- **Models and cost:** Choose image, video, voice and review models under **Media tools**. Cloud models may charge you. OB needs your permission before sending scripts, reference images or video to an outside service.
+- **Files:** Projects are saved in `~/OpenBacklot/` by default. To back one up, copy the whole folder, including the hidden `.openbacklot` folder.
+- **Digital presenters:** Solo talks and two-person exchanges need a separate local engine on an Apple silicon Mac (macOS 15 or later) and each presenter's consent. Personal or research use only. Commercial use is prohibited.
+
+### Speech models and optional engines
+
+View or change the model in the local speech recognition section of **Media tools**. Talking-head edits, transcript editing, drama captions and lyrics share this setting.
+
+- Choose Tiny, Base, Small, Medium, Large-v3-Turbo or Large-v3. OB shows the download size and switches only after the model passes a check. Existing transcripts and corrected lyrics are kept.
+- Automatic mode prefers a recommended model you already have. It recommends Base below 8 GB of memory and Small otherwise.
+- If you have already set up the environment and weights, you can use MLX Whisper, faster-whisper or WhisperX. faster-whisper falls back to the CPU when CUDA is unavailable. WhisperX needs a local alignment model for each language.
+- With a local speaker model, transcripts label each speaker so replies are not mistaken for retakes.
+
+For detailed steps, read the [beginner's guide](https://github.com/dboy1981/OpenBacklot/blob/main/plugins/cindy/GUIDE.md).
