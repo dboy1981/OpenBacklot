@@ -7,6 +7,7 @@ import { createMediaStore, mediaSchema, reviewSchema } from './media.js';
 import { suggestionStore, suggestionSchema } from './preference-suggestions.js';
 import { preferenceStore, preferenceSchema } from './preferences.js';
 import { createPlanStore, planSchema } from './plans.js';
+import { createProductionCost } from './production-cost.js';
 import { createLineageStore, lineageSchema, lineageV21Schema, lineageV22Schema, lineageV23Schema, lineageV26Schema } from './lineage.js';
 import { createPublishStore, publishSchema } from './publish.js';
 import { POLICY_KEYS, normalizePolicy, validatePolicyPatch } from './policies.js';
@@ -60,7 +61,7 @@ export function targetInfo(target) {
 }
 
 // Additive schema for format 1. Projects written by 0.1.0 gain these on open.
-const schemaVersion = 32;
+const schemaVersion = 33;
 function migrate(db) {
   const version = () => db.prepare('PRAGMA user_version').get().user_version;
   if (version() >= schemaVersion) return;
@@ -231,6 +232,14 @@ function migrate(db) {
       CREATE TABLE IF NOT EXISTS craft_trials(id TEXT PRIMARY KEY, episode INTEGER NOT NULL, record TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS craft_trials_episode ON craft_trials(episode);
       PRAGMA user_version=32;
+    `);
+    if (version() < 33) db.exec(`
+      CREATE TABLE IF NOT EXISTS cindy_turn_parts (
+        turn_id TEXT NOT NULL REFERENCES cindy_turn_usage(id), episode INTEGER, shot TEXT, stage TEXT NOT NULL,
+        input INTEGER, output INTEGER, cache_read INTEGER, cache_write INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS cindy_turn_parts_episode ON cindy_turn_parts(episode);
+      PRAGMA user_version=33;
     `);
   });
 }
@@ -482,6 +491,7 @@ export function openProject(directory, { now = () => Date.now() } = {}) {
     }
   }
   const plans = createPlanStore({ db, transaction, emit, ProjectError, now, applyConsent });
+  const productionCost = createProductionCost({ db, now });
 
   // Submit a new version of any content target. expectedBase must be the accepted version or a current candidate
   // (null only when nothing is accepted yet).
@@ -626,6 +636,7 @@ export function openProject(directory, { now = () => Date.now() } = {}) {
     suggestions: suggestionStore(db, { targetInfo, ProjectError, transaction, emit }),
     media,
     plans,
+    productionCost,
     manifest,
     root,
     close: () => db.close(),

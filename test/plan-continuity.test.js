@@ -592,3 +592,105 @@ test('引导补全：开局未确认时制作单先出卡；计划内出片不�
   assert.equal(empty.error.code, 'INVALID');
   assert.match(empty.error.message, /审片结论是空的/);
 });
+
+for (const paused of [false, true]) test(paused ? '自动接续不会绕过已暂停的制作单另开一张' : '没有登记过会话的单子完成后，下一张也能正常接续', async t => {
+  const c = await setup(t, 'chain-' + paused, 'cindy');
+  const { agent, web, projectId, P } = c;
+  await agent('report_host', { host: 'cindy', executionLocation: 'local', supports: { sessionClaim: true, autoClaim: true } });
+  await web('/routing', { scope: 'workspace', capability: 'text', value: { method: 'host-agent', host: 'cindy' } });
+  const outline = { ...value('outline'), episodes: [value('outline').episodes[0]] };
+  for (const [kind, extra] of [['outline', { value: outline }], ['assets', { value: value('assets') }], ['episode', { episode: 1, text: value('episode').script }]]) {
+    const r = await agent('save_content', { projectId, kind, ...extra, expectedBase: null, operationId: kind });
+    await web(`${P}/revisions/${r.id}/approve`, { operationId: 'ok-' + kind });
+  }
+  const set = await web(`${P}/kickoff`, { preset: 'one_click_auto', grantEffectiveDefaults: true, clearManualReview: true, initialPlan: { create: false },
+    policies: { planDefaults: { oneClickAuto: true, autoChainEpisodes: true } } });
+  assert.equal(set.status, 200, JSON.stringify(set.data));
+  const control = (id, body) => web(`${P}/plans/${id}/control`, body);
+  if (paused) {
+    const stopped = (await agent('production_plan', { projectId, action: 'propose', template: 'delivery', episode: 1 })).plan.id;
+    await control(stopped, { action: 'start', runner: 'chat' });
+    await control(stopped, { action: 'pause' });
+  }
+  const planId = (await agent('production_plan', { projectId, action: 'propose', template: 'prepare' })).plan.id;
+  // Without a remembered conversation, as when one-click production starts the order itself.
+  await control(planId, { action: 'start', runner: 'manual' });
+  const { steps } = await agent('production_plan', { projectId, action: 'status', planId });
+  const task = await agent('manage_tasks', { action: 'claim', projectId, taskId: steps.find(s => s.key === 'storyboard:1').task.id });
+  const shot = { ...value('storyboard').shots[0], prop_refs: [], scene_view: '', first_frame_source: 'independent' };
+  await agent('complete_task', { projectId, taskId: task.task.id, leaseToken: task.leaseToken, inputBase: task.context.inputBase, content: JSON.stringify({ shots: [shot] }), operationId: 'sb' });
+  const done = await agent('production_plan', { projectId, action: 'status', planId });
+  assert.equal(done.error, undefined, JSON.stringify(done.error));
+  assert.equal(done.plan.state, 'completed');
+  const next = (await web(`${P}/plans?all=1`)).data.plans.filter(p => p.plan.template === 'delivery');
+  assert.deepEqual(next.map(p => p.plan.state), [paused ? 'paused' : 'running']);
+  // The order that follows must know it continues in the conversation, or nothing would ever pick it up.
+  if (!paused) assert.ok(next[0].runner?.chat, JSON.stringify(next[0].runner));
+});
+
+test('工作台采纳最后一镜后，制作单立即写入完成并推送事件，不必等再次打开计划页', async t => {
+  const c = await setup(t, 'adopt-completes-plan', 'cindy');
+  const { agent, web, projectId, P } = c;
+  const ids = await readyToShoot(c);
+  const planId = (await agent('production_plan', { projectId, action: 'propose', template: 'shots', episode: 1, fromSeq: 1, throughSeq: 1 })).plan.id;
+  await web(`${P}/plans/${planId}/control`, { action: 'start', maxInitial: 1, maxRetakes: 0 });
+  await web('/routing', { scope: 'project', projectId, capability: 'video', value: { method: 'agent-mcp', server: 'mivo-tool', modelHint: 'seedance-2.5' } });
+  await web(`${P}/grants`, { capability: 'video', provider: 'mcp:mivo-tool' });
+  const g = (await agent('record_generation', { projectId, action: 'reserve', planId, episode: 1, shot: ids[0], use: 'video', operationId: 'r-done' })).generation;
+  await agent('record_generation', { projectId, action: 'submitted', generationId: g.id, jobId: 'j-done', operationId: 's-done' });
+  const m = await agent('attach_media', { projectId, generationId: g.id, base64: mp4('done'), operationId: 'a-done' });
+  const dec = await web(`${P}/media/${m.media.id}/decide`, { verdict: 'approve', operationId: 'ok-done' });
+  assert.equal(dec.status, 200, JSON.stringify(dec.data));
+  // Without calling GET /plans or production_plan(status), the plan must already be persisted as completed.
+  const events = (await web(`${P}/events?after=0`)).data;
+  assert.ok(events.some(e => e.type === 'plan-completed' && e.target === 'plans/' + planId), JSON.stringify(events.slice(-6)));
+  const projPlan = (await web(`${P}/plan`)).data;
+  assert.equal(projPlan.productionPlans.length, 0, JSON.stringify(projPlan.productionPlans));
+  assert.equal(projPlan.recentPlans?.[0]?.id, planId);
+  assert.equal(projPlan.recentPlans?.[0]?.state, 'completed');
+});
+
+test('后台逐镜制作跨镜自动轮换新零历史任务并归档旧任务，彻底避免多镜上下文叠加', async t => {
+  const c = await setup(t, 'rotate-shot-worker');
+  const { agent, web, svc, projectId, P } = c;
+  const token = svc.workspace.addHost('cindy');
+  const runner = body => fetch(svc.url + '/api/cindy-runner', {
+    method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify(body)
+  }).then(r => r.json());
+  const poll = async () => (await runner({ action: 'poll' })).commands;
+
+  const ids = await readyToShoot(c);
+  await web('/routing', { scope: 'project', projectId, capability: 'video', value: { method: 'agent-mcp', server: 'mivo-tool', modelHint: 'seedance-2.5' } });
+  await web(`${P}/grants`, { capability: 'video', provider: 'mcp:mivo-tool' });
+  const planId = (await agent('production_plan', { projectId, action: 'propose', template: 'shots', episode: 1, fromSeq: 1, throughSeq: 2 })).plan.id;
+  await web(`${P}/plans/${planId}/control`, { action: 'start', runner: 'cindy', maxInitial: 2, maxRetakes: 0 });
+
+  // Shot 1: creates first isolated worker task t-shot-1
+  const [c1] = await poll();
+  assert.equal(c1.phase, 'create');
+  assert.equal(c1.retireTaskId, undefined);
+  await runner({ ...c1, action: 'ack', taskId: 't-shot-1' });
+  const [g1] = await poll();
+  await runner({ ...g1, action: 'ack', revision: 1 });
+  const [s1] = await poll();
+  await runner({ ...s1, action: 'ack', runId: 'run-1' });
+
+  // Complete Shot 1
+  const g = (await agent('record_generation', { projectId, action: 'reserve', planId, episode: 1, shot: ids[0], use: 'video', operationId: 'r-s1' })).generation;
+  await agent('record_generation', { projectId, action: 'submitted', generationId: g.id, jobId: 'j-s1', operationId: 's-s1' });
+  const m = await agent('attach_media', { projectId, generationId: g.id, base64: mp4('s1'), operationId: 'a-s1' });
+  await web(`${P}/media/${m.media.id}/decide`, { verdict: 'approve', operationId: 'ok-s1' });
+  const [w1] = await poll();
+  await runner({ ...w1, action: 'ack', status: 'completed' });
+
+  // Shot 2: must rotate to a brand-new task (phase='create', requestKey='-r1', retireTaskId='t-shot-1')
+  const [c2] = await poll();
+  assert.equal(c2.phase, 'create', '跨镜必须切新零历史任务，不沿用上一镜会话');
+  assert.equal(c2.requestKey, `ob-plan-${planId}-r1`);
+  assert.equal(c2.retireTaskId, 't-shot-1', '轮换时携带旧任务 ID 供插件归档');
+  await runner({ ...c2, action: 'ack', taskId: 't-shot-2' });
+  const [g2] = await poll();
+  assert.equal(g2.phase, 'get');
+  assert.equal(g2.taskId, 't-shot-2');
+  assert.equal(g2.retireTaskId, undefined);
+});

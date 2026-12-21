@@ -152,6 +152,33 @@ function slimSlot(slot, dropWaitingConfig = false) {
   return pruneEmpty(out);
 }
 
+// Episode and asset overviews only need current/active items; superseded versions and settled
+// orders are collapsed to counts unless includeDetails=true.
+function slimOverviewSlot(slot, dropWaitingConfig = false) {
+  const out = slimSlot(slot, dropWaitingConfig);
+  if (!out || typeof out !== 'object') return out;
+  if (Array.isArray(out.versions) && out.versions.length) {
+    const active = out.versions.filter(v => v.id === out.accepted || v.state === 'candidate');
+    const kept = (active.length ? active : out.versions.slice(-1)).map(v => {
+      const { submitted, source, inputs, decision, reviews, ...rest } = v;
+      if (submitted) rest.submitted = true;
+      if (source && source !== 'agent') rest.source = source;
+      if (decision && v.state !== 'accepted') rest.decision = decision;
+      if (reviews && v.state !== 'accepted') rest.reviews = reviews;
+      return pruneEmpty(rest);
+    });
+    if (kept.length < out.versions.length) out.hiddenVersions = out.versions.length - kept.length;
+    out.versions = kept;
+  }
+  if (Array.isArray(out.generations) && out.generations.length) {
+    const inFlight = out.generations.filter(g => ['unknown', 'reserved', 'submitted'].includes(g.state));
+    if (inFlight.length < out.generations.length) out.totalOrders = out.generations.length;
+    if (inFlight.length) out.generations = inFlight;
+    else delete out.generations;
+  }
+  return pruneEmpty(out);
+}
+
 function slimRouting(routing, includeCatalogs = false) {
   if (!routing || typeof routing !== 'object') return routing;
   const out = { ...routing };
@@ -166,7 +193,7 @@ function slimRouting(routing, includeCatalogs = false) {
 
 // Keep retry IDs, decisions and resume data intact. Only passive downstream waits
 // are counted instead of listed. The complete graph is available with includeSteps.
-function planBrief(body) {
+function planBrief(body, args = {}) {
   const { steps, next, blockers = [], pending = [], recentPlans, ...rest } = body;
   const out = { ...pruneEmpty(rest), brief: true, expand: 'includeSteps=true' };
   if (next) {
@@ -188,6 +215,17 @@ function planBrief(body) {
   // Explicit resume callers distinguish an empty queue from an unavailable one.
   for (const key of ['checkpoint','pendingDecisions','reconcileQueue','acceptedRefs'])
     if (Object.hasOwn(body, key)) out[key] = body[key];
+  const metaParts = [out.acceptedRefs ?? null, out.productionAudit ?? null, out.authorization ?? null];
+  if (metaParts.some(Boolean)) {
+    const planMetaDigest = createHash('sha256').update(JSON.stringify(metaParts)).digest('hex').slice(0, 16);
+    out.planMetaDigest = planMetaDigest;
+    if (args.knownPlanMetaDigest && args.knownPlanMetaDigest === planMetaDigest) {
+      delete out.acceptedRefs;
+      delete out.productionAudit;
+      delete out.authorization;
+      out.planMetaUnchanged = true;
+    }
+  }
   return out;
 }
 
@@ -278,7 +316,7 @@ export function compactMcpBody(toolName, args = {}, body) {
       ...((body.job?.state==='running'||args.cutPlan.op==='repair')&&{job:body.job}),guidance};
   }
   if (body.mode==='edit') return body;
-  if (toolName === 'get_plan' && args.includeSteps === false) return planBrief(body);
+  if (toolName === 'get_plan' && args.includeSteps === false) return planBrief(body, args);
 
   if (WRITE_TOOLS.has(toolName)) {
     const { value: _v, text: _t, content: _c, ...rest } = body;
@@ -434,8 +472,9 @@ export function compactMcpBody(toolName, args = {}, body) {
         if (!uses) return pruneEmpty(rest);
         const slimUses = {};
         for (const [u, slot] of Object.entries(uses)) {
-          const c = slimSlot(slot, routeBlocked);
-          if (c && Object.keys(c).length) slimUses[u] = c;
+          const c = slimOverviewSlot(slot, routeBlocked);
+          const hasData = c && (c.accepted || c.versions?.length || c.generations?.length || c.waiting || c.totalOrders || c.hiddenVersions || c.budget);
+          if (hasData) slimUses[u] = c;
         }
         return { ...pruneEmpty(rest), uses: slimUses };
       });
@@ -448,10 +487,11 @@ export function compactMcpBody(toolName, args = {}, body) {
         const slimUses = {};
         for (const [u, slot] of Object.entries(a.uses)) {
           if (!args.includeDetails && slot?.waiting?.reason === 'waiting_config' && !waitingConfig[u]) waitingConfig[u] = slot.waiting;
-          const c = slimSlot(slot, !args.includeDetails);
-          if (c && Object.keys(c).length) slimUses[u] = c;
+          const c = slimOverviewSlot(slot, !args.includeDetails);
+          const hasData = c && (c.accepted || c.versions?.length || c.generations?.length || c.waiting || c.totalOrders || c.hiddenVersions);
+          if (hasData) slimUses[u] = c;
         }
-        return { ...a, uses: slimUses };
+        return Object.keys(slimUses).length ? { ...a, uses: slimUses } : { name: a.name, type: a.type };
       });
       return { ...body, assets, ...(!args.includeDetails && Object.keys(waitingConfig).length ? { waitingConfig } : {}) };
     }
@@ -553,6 +593,18 @@ export function compactMcpBody(toolName, args = {}, body) {
       delete out.preferencePriority;
       out.preferencesUnchanged = true;
     }
+    if (out.creativeContext && typeof out.creativeContext === 'object' && args.includeDetails !== true) {
+      const { scene, layout, sceneProps, ...shotSpecific } = out.creativeContext;
+      if (layout || sceneProps) {
+        const creativeDigest = createHash('sha256')
+          .update(JSON.stringify({ scene: scene ?? null, layout: layout ?? null, sceneProps: sceneProps ?? null }))
+          .digest('hex').slice(0, 16);
+        out.creativeDigest = creativeDigest;
+        if (args.knownCreativeDigest && args.knownCreativeDigest === creativeDigest) {
+          out.creativeContext = pruneEmpty({ ...shotSpecific, ...(scene ? { scene } : {}), sceneContextUnchanged: true });
+        }
+      }
+    }
     const g = body.reservation?.generation;
     if (g) out.reservation = { id: g.id, state: g.state, ...(g.jobId ? { jobId: g.jobId } : {}) };
     if (args.use === 'next' && args.includeDetails !== true) return nextShotBrief(out);
@@ -610,6 +662,7 @@ export function compactMcpBody(toolName, args = {}, body) {
   if (toolName === 'production_plan' && args.includeDetails !== true) {
     const out = { ...body };
     delete out.events;
+    delete out.cost;
     if (out.plan && typeof out.plan === 'object') {
       const { created: _c, createdBy: _cb, started: _s, startedBy: _sb, updated: _u, templateLabel: _tl, spec, ...planRest } = out.plan;
       const slimSpec = spec && typeof spec === 'object'
@@ -654,6 +707,10 @@ export function compactMcpBody(toolName, args = {}, body) {
         ...(out.runner.error ? { error: out.runner.error, errorCode: out.runner.errorCode } : {})
       });
     }
+    if (out.preShootChecks?.audit && !out.preShootChecks.audit.changes?.length && !out.preShootChecks.audit.needsViewingCount) {
+      const { pendingCount, baseline } = out.preShootChecks.audit;
+      out.preShootChecks = { ...out.preShootChecks, audit: pruneEmpty({ pendingCount, baseline }) };
+    }
     const gMsg = typeof out.guidance?.message === 'string' ? out.guidance.message : '';
     if (gMsg) {
       if (out.next?.instruction && gMsg.includes(out.next.instruction)) {
@@ -663,6 +720,22 @@ export function compactMcpBody(toolName, args = {}, body) {
       if (out.status?.message && (gMsg.includes(out.status.message) || (body.next?.instruction && out.status.message.includes(body.next.instruction)))) {
         const { message: _sm, ...statusRest } = out.status;
         out.status = statusRest;
+      }
+    }
+    const planParts = [out.steps ?? null, out.motionComic ?? null, out.preShootChecks ?? null, out.estimate ?? null];
+    if (planParts.some(Boolean)) {
+      const planDigest = createHash('sha256').update(JSON.stringify(planParts)).digest('hex').slice(0, 16);
+      out.planDigest = planDigest;
+      if (args.knownPlanDigest && args.knownPlanDigest === planDigest) {
+        if (Array.isArray(out.steps)) {
+          const done = out.steps.filter(s => s.state === 'done').length;
+          out.stepsSummary = `${done}/${out.steps.length}`;
+        }
+        delete out.steps;
+        delete out.motionComic;
+        delete out.preShootChecks;
+        delete out.estimate;
+        out.planSnapshotUnchanged = true;
       }
     }
     return out;

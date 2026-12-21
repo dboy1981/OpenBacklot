@@ -210,3 +210,114 @@ test('Cindy plugin caches checklistDigest, guidelinesDigest and preferenceKey fr
   await handler({ type: 'tool-call', callId: 'c4', tool: 'prepare_generation', args: { projectId: 'p1', use: 'first_frame', session_context: sc } });
   assert.equal(seenCalls[3].args.knownPreferenceKey, 'pref-1');
 });
+
+test('planDigest / creativeDigest / planMetaDigest 去重与总览槽位瘦身，且 Cindy 主会话超限时升级 critical 熔断', async () => {
+  // 1) production_plan planDigest dedup
+  const planBody = {
+    projectId: 'p1',
+    plan: { id: 'pl1', state: 'running', spec: { episode: 5 } },
+    steps: [{ key: 'shot:s1', seq: 1, state: 'done', orders: 1 }, { key: 'shot:s2', seq: 2, state: 'pending', orders: 0 }],
+    motionComic: { routes: [{ seq: 1, id: 's1', route: 'hero' }] },
+    preShootChecks: { boardErrors: 0, audit: { pendingCount: 0, baseline: false, changes: [], needsViewingCount: 0 } },
+    estimate: { minCalls: 1, maxCalls: 2 },
+    next: { action: 'generate', shot: 's2' }
+  };
+  const p1 = compact('production_plan', { action: 'status', planId: 'pl1' }, planBody);
+  assert.ok(p1.planDigest);
+  assert.equal(p1.preShootChecks.audit.changes, undefined);
+  const p2 = compact('production_plan', { action: 'status', planId: 'pl1', knownPlanDigest: p1.planDigest }, planBody);
+  assert.equal(p2.planSnapshotUnchanged, true);
+  assert.equal(p2.stepsSummary, '1/2');
+  assert.equal(p2.steps, undefined);
+  assert.equal(p2.motionComic, undefined);
+  assert.equal(p2.preShootChecks, undefined);
+  assert.equal(p2.estimate, undefined);
+
+  // 2) prepare_generation creativeDigest dedup across shots in the same scene (cast may differ)
+  const prep1 = compact('prepare_generation', { episode: 5, shot: 1 }, {
+    projectId: 'p1',
+    creativeContext: { scene: '教室', layout: '夕阳长描述'.repeat(30), sceneProps: '折扇长描述'.repeat(20), cast: [{ name: 'A' }, { name: 'B' }], action: '镜1动作' }
+  });
+  assert.ok(prep1.creativeDigest);
+  const prep2 = compact('prepare_generation', { episode: 5, shot: 2, knownCreativeDigest: prep1.creativeDigest }, {
+    projectId: 'p1',
+    creativeContext: { scene: '教室', layout: '夕阳长描述'.repeat(30), sceneProps: '折扇长描述'.repeat(20), cast: [{ name: 'A' }], action: '镜2动作' }
+  });
+  assert.equal(prep2.creativeContext.sceneContextUnchanged, true);
+  assert.equal(prep2.creativeContext.layout, undefined);
+  assert.equal(prep2.creativeContext.sceneProps, undefined);
+  assert.deepEqual(prep2.creativeContext.cast, [{ name: 'A' }]);
+  assert.equal(prep2.creativeContext.action, '镜2动作');
+
+  // 3) get_plan planMetaDigest dedup
+  const gp1 = compact('get_plan', { includeSteps: false, resume: true }, {
+    projectId: 'p1', acceptedRefs: { outline: 'r1' }, productionAudit: { ok: true }, authorization: { grants: [] }, next: { action: 'shoot' }
+  });
+  assert.ok(gp1.planMetaDigest);
+  const gp2 = compact('get_plan', { includeSteps: false, resume: true, knownPlanMetaDigest: gp1.planMetaDigest }, {
+    projectId: 'p1', acceptedRefs: { outline: 'r1' }, productionAudit: { ok: true }, authorization: { grants: [] }, next: { action: 'shoot' }
+  });
+  assert.equal(gp2.planMetaUnchanged, true);
+  assert.equal(gp2.acceptedRefs, undefined);
+  assert.equal(gp2.productionAudit, undefined);
+
+  // 4) get_media(episode) overview trims superseded versions, settled orders and empty slots
+  const epSlim = compact('get_media', { scope: 'episode', episode: 5 }, {
+    projectId: 'p1', episode: 5,
+    shots: [{
+      id: 's1', seq: 1,
+      uses: {
+        video: {
+          slot: 'shot/E005/s1/video', use: 'video', accepted: 'm2',
+          versions: [
+            { id: 'm1', number: 1, state: 'superseded', reviews: [{ outcome: 'fail', note: '旧版长意见' }] },
+            { id: 'm2', number: 2, state: 'accepted', submitted: false, source: 'agent', decision: { verdict: 'accepted', note: '自动采纳' }, reviews: [{ outcome: 'pass', note: '长通过意见' }] }
+          ],
+          generations: [
+            { id: 'g1', state: 'succeeded', inputs: { planId: 'pl1' } },
+            { id: 'g2', state: 'submitted', jobId: 'j-live' }
+          ]
+        },
+        voice: { slot: 'shot/E005/s1/voice', use: 'voice' }
+      }
+    }]
+  });
+  assert.equal(epSlim.shots[0].uses.voice, undefined);
+  assert.equal(epSlim.shots[0].uses.video.hiddenVersions, 1);
+  assert.deepEqual(epSlim.shots[0].uses.video.versions.map(v => v.id), ['m2']);
+  assert.equal(epSlim.shots[0].uses.video.versions[0].reviews, undefined);
+  assert.equal(epSlim.shots[0].uses.video.totalOrders, 2);
+  assert.deepEqual(epSlim.shots[0].uses.video.generations.map(g => g.id), ['g2']);
+
+  // 5) Cindy plugin auto-caches planDigest/creativeDigest and escalates MAIN_SESSION_BLOATED to critical
+  const mainSrc = fs.readFileSync(new URL('../plugins/cindy/main.js', import.meta.url), 'utf8');
+  let handler;
+  const seenCalls = [], sent = [];
+  runInNewContext(mainSrc, {
+    BroadcastChannel: class {},
+    cindy: {
+      onHostMessage(fn) { handler ??= fn; },
+      async send(m) { sent.push(m); },
+      tasks: { capabilities: async () => ({}) },
+      node: {
+        async request({ params: { name, arguments: args } }) {
+          if (!String(name).startsWith('_')) seenCalls.push({ name, args: { ...args } });
+          if (name === 'production_plan') return { ok: true, result: { content: [{ type: 'text', text: JSON.stringify({ projectId: 'p1', planDigest: 'pd-1' }) }], structuredContent: { projectId: 'p1' } } };
+          if (name === 'prepare_generation') return { ok: true, result: { content: [{ type: 'text', text: JSON.stringify({ projectId: 'p1', creativeDigest: 'cd-1' }) }], structuredContent: { projectId: 'p1' } } };
+          return { ok: true, result: { content: [{ type: 'text', text: '{"ok":true}' }], structuredContent: { ok: true } } };
+        }
+      }
+    }
+  });
+  const sc = { session_id: 'sess-crit', task_kind: 'chat' };
+  await handler({ type: 'tool-call', callId: 'p1', tool: 'production_plan', args: { projectId: 'p1', planId: 'pl1', action: 'status', session_context: sc } });
+  await handler({ type: 'tool-call', callId: 'p2', tool: 'production_plan', args: { projectId: 'p1', planId: 'pl1', action: 'status', session_context: sc } });
+  assert.equal(seenCalls[1].args.knownPlanDigest, 'pd-1');
+  for (let i = 0; i < 5; i++) {
+    await handler({ type: 'tool-call', callId: 'g' + i, tool: 'prepare_generation', args: { projectId: 'p1', use: 'video', session_context: sc } });
+  }
+  assert.equal(seenCalls[3].args.knownCreativeDigest, 'cd-1');
+  const lastBody = JSON.parse(sent.at(-1).result.content[0].text);
+  assert.equal(lastBody.contextBudgetAlert?.level, 'critical');
+  assert.equal(lastBody.contextBudgetAlert?.stopMainSessionLoop, true);
+});

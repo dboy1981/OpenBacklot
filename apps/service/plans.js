@@ -364,8 +364,10 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     const epDelivered = epNo =>
       project.plans.plans().some(p => p.template === 'delivery' && p.state === 'completed' && p.spec?.episode === epNo) ||
       Boolean(project.media.listSlot(episodeSlot(epNo, 'final'))?.accepted);
+    // A paused order is a decision to stop. Opening a second order for that episode would work around it.
+    const paused = new Set(project.plans.plans().filter(p => p.state === 'paused' && ['shots', 'delivery'].includes(p.template)).map(p => p.spec?.episode));
     const eps = episodeNumbers(project);
-    const candidates = eps.length ? eps : [1];
+    const candidates = (eps.length ? eps : [1]).filter(n => !paused.has(n));
     let nextEp = null;
     if (finishedPlan.template === 'delivery') {
       nextEp = candidates.find(n => n > finishedPlan.spec.episode && !epDelivered(n))
@@ -885,7 +887,9 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
   function evaluate(project, plan, caller = null, readOnly = false) {
     const out = plan.template === 'delivery' ? tickDelivery(project, plan, caller, readOnly) : plan.template === 'shots' ? tickShots(project, plan, caller, readOnly) : tickContent(project, plan, caller, readOnly);
     const estimate = estimatePlan(project, out.plan, out.steps, out.motionComic);
-    return { ...out, estimate, plan: { ...out.plan, templateLabel: TEMPLATES[out.plan.template] }, events: project.plans.events(plan.id, 20) };
+    const cost = project.productionCost.forPlan(out.plan, out.steps);
+    const steps = cost ? out.steps.map(step => ({ ...step, cost: cost.byStep.get(step.key) ?? null })) : out.steps;
+    return { ...out, steps, ...(cost && { cost: cost.total }), estimate, plan: { ...out.plan, templateLabel: TEMPLATES[out.plan.template] }, events: project.plans.events(plan.id, 20) };
   }
 
   function proposePlan(input, caller) {

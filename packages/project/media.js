@@ -387,20 +387,22 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
 
   // A Cindy turn can cover several orders or none. Keep this ledger independent
   // of generation/review receipts so overlapping measurements are never summed.
-  function recordTurnUsage({ key, role, reason, targets, usage, engine, model }) {
+  function recordTurnUsage({ key, role, reason, targets, usage, engine, model, parts = [] }) {
     const validCount = n => n == null || (Number.isSafeInteger(n) && n >= 0);
     const fields = ['inputTokens','outputTokens','cacheReadTokens','cacheCreationTokens'];
-    const counts = fields.map(k => usage?.[k] ?? null);
+    const countsOf = u => fields.map(k => u?.[k] ?? null);
+    const counts = countsOf(usage);
     if (typeof key !== 'string' || !key || key.length > 512 ||
         !['chat','worker','reviewer'].includes(role) || !['completed','interrupted','error'].includes(reason) ||
-        !Array.isArray(targets) || !targets.length || targets.length > 128 ||
+        !Array.isArray(targets) || !targets.length || targets.length > 512 ||
         !counts.every(validCount) || !Number.isSafeInteger(counts.reduce((a,b) => a + (b ?? 0), 0)))
       throw new ProjectError('INVALID', 'Cindy 轮次用量格式无效');
     const episodes = new Set(), shots = new Set(), stages = new Set();
     const orderIds = new Set(), reviewIds = new Set();
     const knownStages = ['script','board','director','review','assets','generation','edit','feedback','mixed'];
-    for (const t of targets) {
-      if (knownStages.includes(t?.stage)) stages.add(t.stage);
+    const places = targets.map(t => {
+      const stage = knownStages.includes(t?.stage) ? t.stage : null;
+      if (stage) stages.add(stage);
       const order = typeof t?.generationId === 'string' && generation(t.generationId);
       const review = typeof t?.reviewId === 'string' &&
         db.prepare('SELECT media FROM media_reviews WHERE id=?').get(t.reviewId);
@@ -412,9 +414,24 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
       const ep = asset ? null : slot?.episode ?? t?.episode;
       if (Number.isSafeInteger(ep) && ep > 0) episodes.add(ep);
       if (asset) episodes.add('assets');
-      const shot = slot?.shotId ?? t?.shot;
-      if (ep && shot != null && /^[a-zA-Z0-9_-]{1,40}$/.test(String(shot))) shots.add(String(shot));
+      const rawShot = slot?.shotId ?? t?.shot;
+      const shot = ep && rawShot != null && /^[a-zA-Z0-9_-]{1,40}$/.test(String(rawShot)) ? String(rawShot) : null;
+      if (shot) shots.add(shot);
+      return { episode: Number.isSafeInteger(ep) && ep > 0 ? ep : null, shot, stage: asset ? 'assets' : stage ?? 'general' };
+    });
+    // Requests of this turn, grouped by the operation they led to. They are part of the turn
+    // total, so a breakdown that exceeds it cannot be trusted and is left out.
+    const shares = new Map();
+    for (const part of Array.isArray(parts) ? parts : []) {
+      const place = places[part?.target];
+      const values = countsOf(part?.usage);
+      if (!place || !values.every(validCount)) { shares.clear(); break; }
+      const id = JSON.stringify(place);
+      const share = shares.get(id) ?? { ...place, values: [null, null, null, null] };
+      values.forEach((n, i) => { if (n != null) share.values[i] = (share.values[i] ?? 0) + n; });
+      shares.set(id, share);
     }
+    if (counts.some((total, i) => [...shares.values()].reduce((sum, s) => sum + (s.values[i] ?? 0), 0) > (total ?? 0))) shares.clear();
     const only = set => set.size === 1 ? set.values().next().value : null;
     const scope = only(episodes) === 'assets' ? 'assets' : only(episodes) ? 'episode' : 'project';
     const episode = scope === 'episode' ? only(episodes) : null;
@@ -429,6 +446,9 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
       if (saved.changes) {
         db.prepare('INSERT INTO cindy_turn_context(turn_id,scope,generations,reviews) VALUES (?,?,?,?)')
           .run(id, scope, orderIds.size, reviewIds.size);
+        const addPart = db.prepare(`INSERT INTO cindy_turn_parts
+          (turn_id,episode,shot,stage,input,output,cache_read,cache_write) VALUES (?,?,?,?,?,?,?,?)`);
+        for (const s of shares.values()) addPart.run(id, s.episode, s.shot, s.stage, ...s.values);
         emit('turn-usage', 'cindy', id, 'agent:cindy');
       }
       return { recorded: !!saved.changes };
@@ -511,11 +531,63 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
     const total = db.prepare('SELECT ' + aggregate + ' FROM cindy_turn_usage').get();
     if (!total.turns) return null;
     // Pre-v29 rows have no reliable operation list. Never infer attribution from time alone.
+    // When a mixed turn has verified per-request parts in cindy_turn_parts, credit each part to
+    // its episode/assets bucket and keep only the unattributed remainder on the turn's own scope.
     const scope = `COALESCE(c.scope, CASE WHEN u.episode IS NOT NULL THEN 'episode' ELSE 'project' END)`;
     const source = 'FROM cindy_turn_usage u LEFT JOIN cindy_turn_context c ON c.turn_id=u.id';
-    const groups = db.prepare(`SELECT ${scope} AS workScope, episode, shot, stage, role, engine, model, ${aggregate}
-      ${source} GROUP BY workScope, episode, shot, stage, role, engine, model
-      ORDER BY episode IS NULL, episode, shot, stage, role, engine, model`).all().map(withTotal);
+    const partsByTurn = new Map();
+    for (const p of db.prepare('SELECT * FROM cindy_turn_parts').all()) {
+      const list = partsByTurn.get(p.turn_id) ?? [];
+      list.push(p);
+      partsByTurn.set(p.turn_id, list);
+    }
+    const grouped = new Map();
+    const addToGroup = ({ workScope, episode, shot, stage, role, engine, model }, counts, { countTurn = false, reported = false, reason = null } = {}) => {
+      const key = JSON.stringify([workScope, episode ?? null, shot ?? null, stage ?? 'general', role ?? null, engine ?? null, model ?? null]);
+      const g = grouped.get(key) ?? {
+        workScope, episode: episode ?? null, shot: shot ?? null, stage: stage ?? 'general', role: role ?? null,
+        engine: engine ?? null, model: model ?? null,
+        turns: 0, reported: 0, inputTokens: null, outputTokens: null, cacheReadTokens: null, cacheCreationTokens: null,
+        interrupted: 0, errors: 0
+      };
+      if (countTurn) {
+        g.turns++;
+        if (reported) g.reported++;
+        if (reason === 'interrupted') g.interrupted++;
+        if (reason === 'error') g.errors++;
+      } else if (reported && !g.reported) {
+        g.reported = 1;
+      }
+      const map = [['inputTokens', counts.input], ['outputTokens', counts.output], ['cacheReadTokens', counts.cache_read], ['cacheCreationTokens', counts.cache_write]];
+      for (const [k, v] of map) if (v != null) g[k] = (g[k] ?? 0) + v;
+      grouped.set(key, g);
+    };
+    const allRows = db.prepare(`SELECT u.id, ${scope} AS workScope, u.episode, u.shot, u.stage, u.role, u.engine, u.model,
+      u.reason, u.input, u.output, u.cache_read, u.cache_write ${source}`).all();
+    for (const u of allRows) {
+      const hasCounts = [u.input, u.output, u.cache_read, u.cache_write].some(v => v != null);
+      const parts = partsByTurn.get(u.id);
+      if (!parts?.length || !hasCounts) {
+        addToGroup(u, u, { countTurn: true, reported: hasCounts, reason: u.reason });
+        continue;
+      }
+      const rem = { input: u.input, output: u.output, cache_read: u.cache_read, cache_write: u.cache_write };
+      for (const p of parts) {
+        const partReported = [p.input, p.output, p.cache_read, p.cache_write].some(v => v != null);
+        const partScope = p.episode != null ? 'episode' : p.stage === 'assets' ? 'assets' : 'project';
+        addToGroup({ workScope: partScope, episode: p.episode, shot: p.shot, stage: p.stage, role: u.role, engine: u.engine, model: u.model }, p, { reported: partReported });
+        for (const k of ['input', 'output', 'cache_read', 'cache_write']) {
+          if (p[k] != null && rem[k] != null) rem[k] = Math.max(0, rem[k] - p[k]);
+        }
+      }
+      const remSum = (rem.input ?? 0) + (rem.output ?? 0) + (rem.cache_read ?? 0) + (rem.cache_write ?? 0);
+      addToGroup(u, remSum > 0 ? rem : { input: null, output: null, cache_read: null, cache_write: null },
+        { countTurn: true, reported: remSum > 0, reason: u.reason });
+    }
+    const groups = [...grouped.values()]
+      .filter(g => g.turns > 0 || [g.inputTokens, g.outputTokens, g.cacheReadTokens, g.cacheCreationTokens].some(v => v != null && v > 0))
+      .map(g => ({ ...withTotal(g), turns: Math.max(1, g.turns) }))
+      .sort((a, b) => (a.episode == null) - (b.episode == null) || (a.episode ?? 0) - (b.episode ?? 0) || String(a.shot ?? '').localeCompare(String(b.shot ?? '')) || String(a.stage).localeCompare(String(b.stage)));
     const recent = db.prepare(`SELECT ${scope} AS workScope, episode, shot, stage, role, engine, model, reason, created,
       c.generations, c.reviews, input AS inputTokens, output AS outputTokens, cache_read AS cacheReadTokens,
       cache_write AS cacheCreationTokens, COALESCE(input,output,cache_read,cache_write) IS NOT NULL AS reported

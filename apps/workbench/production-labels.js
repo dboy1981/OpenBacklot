@@ -35,6 +35,8 @@ export function planMessage(text) {
   if ((m = /^请看片确认第 (\d+) 镜，再继续整集制作$/.exec(text))) return msg`请看片确认第 ${m[1]} 镜，再继续整集制作`;
   if ((m = /^第 (\d+) 镜 · 开拍前须先通过文字关核对$/.exec(text))) return msg`第 ${m[1]} 镜 · 开拍前须先通过文字关核对`;
   if ((m = /^整集已通过审片与盲看，成片在交付页（含 (\d+) 镜超限择优兜底，请抽检）$/.exec(text))) return msg`整集已通过审片与盲看，成片在交付页（含 ${m[1]} 镜超限择优兜底，请抽检）`;
+  if ((m = /^成片第 (\d+) 版已送审，等你看片后采纳或退回$/.exec(text))) return msg`成片第 ${m[1]} 版已送审，等你看片后采纳或退回`;
+  if ((m = /^Agent 未能核对：(.+)$/.exec(text))) return msg`Agent 未能核对：${m[1].split('、').map(x => msg(x)).join(locale === 'en' || locale === 'ko' ? ', ' : '、')}`;
   if ((m = /^首拍额度已用完（(\d+)\/(\d+)）$/.exec(text))) return msg`首拍额度已用完（${m[1]}/${m[2]}）`;
   if ((m = /^第 (\d+) 镜要重拍，但重拍额度已用完（(\d+)\/(\d+)）$/.exec(text))) return msg`第 ${m[1]} 镜要重拍，但重拍额度已用完（${m[2]}/${m[3]}）`;
   if ((m = /^第 (\d+) 镜已自主出片 (\d+) 次，需要你为这一镜追加授权$/.exec(text))) return msg`第 ${m[1]} 镜已自主出片 ${m[2]} 次，需要你为这一镜追加授权`;
@@ -85,9 +87,9 @@ function actionSummary(next) {
 
 export function planStatus({ status, next }) {
   const { message, kind, nextStep } = status;
-  if (locale === 'zh-CN') return message + (nextStep ? '。' + nextStep : '');
   const instruction = kind === 'waiting_claim' && next?.instruction &&
     (message === next.instruction || message === `第 ${next.seq} 镜 · ${next.instruction}`);
   const display = (instruction && actionSummary(next)) || planMessage(message);
+  if (locale === 'zh-CN') return display.replace(/。$/, '') + (nextStep ? '。' + nextStep : '');
   return [display, planMessage(nextStep)].filter(Boolean).join(' · ');
 }

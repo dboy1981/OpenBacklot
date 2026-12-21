@@ -1128,6 +1128,8 @@ dialog.batch-modal { width: min(960px, 94vw); max-height: 86vh; overflow-y: auto
 .token-groups { max-height: 22rem; overflow-y: auto; }
 .token-group { border-top: 1px solid var(--line); padding: 8px 0; }
 .token-group > .row { margin-bottom: 4px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.token-group-head { display: grid; grid-template-columns: minmax(6em, 1fr) auto minmax(9em, 1fr); align-items: center; gap: 12px; margin-bottom: 4px; }
+.token-counts { text-align: center; white-space: nowrap; }
 .token-group a { font-weight: 600; }
 .token-series { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .token-series > span:first-child { white-space: nowrap; }

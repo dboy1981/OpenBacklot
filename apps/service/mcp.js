@@ -99,6 +99,7 @@ export const tools = [
     inputSchema: read({
       resume: bool('Include pending generation orders, active permissions, and current shot context for session resume.'),
       knownShotContext: str('Digest of previously read shot context to omit unchanged shot slices.'),
+      knownPlanMetaDigest: str('Digest of previously seen plan metadata to omit unchanged blocks.'),
       includeOverview: bool('Include project title, path, and episode summary.'),
       includeSteps: bool('Include detailed step checklist (true) or compact summary only (false).'),
       knownRevisions: arr(id, 'Already-read finalized revision IDs in this session to skip resending unchanged content.')
@@ -342,6 +343,7 @@ export const tools = [
       assetsRevisionId: ASSETS_REVISION,
       override: OVERRIDE,
       knownPreferenceKey: str('Previously seen creative preference key to skip repeating unchanged guidance.'),
+      knownCreativeDigest: str('Previously seen scene creativeDigest to skip repeating static layout/cast.'),
       director,
       requestKey: str('Caller-defined deduplication key for this generation request.'),
       includeDetails: bool('Include full resolved route and reference details.'),
@@ -590,6 +592,7 @@ export const tools = [
       motionComic: { type: 'boolean', description: 'Delivery only: preview artwork and measured speech before routing stills, subtle motion, and video.' },
       maxCalls: int('Hard upper limit on total generation calls for this plan.'),
       includeDetails: bool('Include full per-shot plan ledger in the response.'),
+      knownPlanDigest: str('Previously seen planDigest to omit unchanged steps and audit blocks.'),
       userConfirmation: str('User statement explicitly confirming plan start, budget, or check waivers.'),
       operationId
     }, ['action'])

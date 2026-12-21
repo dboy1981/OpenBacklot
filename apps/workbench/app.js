@@ -1,6 +1,7 @@
 import { libraryCategories } from './service-labels.js';
 import { presetPreviewCard } from './library-preview.js';
 import { libraryGrid } from './library-grid.js';
+import { planStatus } from './production-labels.js';
 import { msg } from './i18n.js';
 // OpenBacklot 工作台。与 MCP 共用同一套用例（同源 HTTP）。
 // 无框架；全部节点由 h() 生成，事件用 addEventListener，不写行内脚本与行内样式（CSP）。
@@ -9,7 +10,7 @@ import {
   $, S, h, icon, preferences, languageButton, api, apiRaw, opId, fileBase64, short, when, toast, clickable, showError, act,
   KIND, PRIMARY_TABS, TABS, STATE, SOURCE, USE_LABEL, WAIT_TONE, scopeLabel, textOf, route, go, mediaUrl,
   confirmDialog, formDialog, heading, moreMenu, checksBar, warningGroups, boardFixInstructions,
-  modKey, pathJoin, copyText, fieldLabel, formatContextMention
+  modKey, pathJoin, copyText, fieldLabel, formatContextMention, STATUS_TONE
 } from './dom.js';
 import { projectGallery, isFavorite, rememberStill } from './project-gallery.js';
 import { studioView } from './studio-view.js';
@@ -753,7 +754,8 @@ async function agentPanel() {
       h('span', { class: 'badge ' + (run.tone ?? 'info'), text: run.label ?? msg('进行中') })),
     h('div', { class: 'small', text: run.title }),
     run.target ? h('div', { class: 'small muted', text: msg`当前步骤：${run.target}` }) : null,
-    run.message ? h('div', { class: 'why ' + (run.error ? 'waiting_config' : 'in_progress'), text: run.message }) : null,
+    run.message ? h('div', { class: 'why ' + (run.error ? 'waiting_config' : STATUS_TONE[run.status?.kind] ?? 'in_progress'), text: run.status ? planStatus(run) : run.message }) : null,
+    run.status?.reason === 'final_review' ? h('a', { class: 'small', href: `#/p/${pid}/result/media/${run.status.mediaId}`, text: msg('直接审片') }) : null,
     h('div', { class: 'row' },
       (run.kind === 'plan' && run.error && S.me?.canApprove) ? h('button', {
         class: 'small primary', text: msg('重试'), onclick: e => act(e.currentTarget, async () => {
@@ -2501,11 +2503,25 @@ function listen(projectId) {
   const afterParam = S.lastSeq > 0 ? S.lastSeq : 'latest';
   const es = new EventSource(`/api/projects/${encodeURIComponent(projectId)}/events?after=${afterParam}&page=${PAGE_ID}`);
   es.addEventListener('command', e => { try { runCommand(JSON.parse(e.data)); } catch {} });
+  es.addEventListener('ready', e => { try { const seq = JSON.parse(e.data).seq; if (seq > S.lastSeq) S.lastSeq = seq; } catch {} });
   es.projectId = projectId;
   S.es = es;
   let timer = null;
-  es.onopen = () => paintLive(true);
+  let dropped = false;
+  const syncView = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (S.panel?.reload) { S.panel.reload().catch(() => {}); refreshPanel(); return; }
+      if (document.querySelector('dialog[open], .import-wizard, .kickoff-wizard')) { refreshPanel(); return; }
+      render({ quiet: true });
+    }, 250);
+  };
+  es.onopen = () => {
+    paintLive(true);
+    if (dropped) { dropped = false; syncView(); }
+  };
   es.onerror = async () => {
+    dropped = true;
     paintLive(false);
     const res = await fetch('/api/whoami', { credentials: 'same-origin' }).catch(() => null);
     if (res?.status === 401) { es.close(); showError(new Error(msg('工作台会话已失效。请运行 openbacklot web 或让宿主调用 open_workbench 获取新链接。'))); }
@@ -2513,12 +2529,7 @@ function listen(projectId) {
   es.addEventListener('change', e => {
     try { S.lastSeq = JSON.parse(e.data).seq; } catch {}
     S.scriptRefCache?.clear();
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      if (S.panel?.reload) { S.panel.reload().catch(() => {}); refreshPanel(); return; }
-      if (document.querySelector('dialog[open], .import-wizard, .kickoff-wizard')) { refreshPanel(); return; }
-      render({ quiet: true });
-    }, 250);
+    syncView();
   });
 }
 function paintLive(on) {

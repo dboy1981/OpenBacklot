@@ -254,6 +254,9 @@
           "knownShotContext": {
             "type": "string"
           },
+          "knownPlanMetaDigest": {
+            "type": "string"
+          },
           "includeOverview": {
             "type": "boolean"
           },
@@ -926,6 +929,9 @@
             "type": "object"
           },
           "knownPreferenceKey": {
+            "type": "string"
+          },
+          "knownCreativeDigest": {
             "type": "string"
           },
           "director": {
@@ -1729,6 +1735,9 @@
           },
           "includeDetails": {
             "type": "boolean"
+          },
+          "knownPlanDigest": {
+            "type": "string"
           },
           "userConfirmation": {
             "type": "string"

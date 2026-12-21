@@ -106,9 +106,11 @@ function productionUsage(pid, usage) {
       const counts = [row.attempts && msg('生成 ') + row.attempts + msg(' 次'),row.reviews && msg('审片 ') + row.reviews + msg(' 次')].filter(Boolean);
       const detail = receipts(row);
       return h('div',{class:'token-group'},
-        h('div',{class:'row between'}, h(href?'a':'b',{href,text:scopeLabel(row.key)}),
-          h('span',{class:'small muted',text:counts.join(' · ')}),
-          row.turnTokens != null && h('b',{class:'token-value',text:'Agent ' + formatTokens(row.turnTokens) + ' Token'})),
+        h('div',{class:'token-group-head'}, h(href?'a':'b',{href,text:scopeLabel(row.key)}),
+          h('span',{class:'small muted token-counts',text:counts.join(' · ')}),
+          row.turnTokens != null
+            ? h('b',{class:'token-value',text:'Agent ' + formatTokens(row.turnTokens) + ' Token'})
+            : h('span',{class:'small muted token-value',text:'—'})),
         detail && h('div',{class:'small',text:msg('独立回执 · ') + detail}));
     })),
     hasReceipts ? h('div',{class:'small muted',text:msg('独立回执合计 ') + formatTokens((total.agent??0)+(total.media??0)+(total.review??0)) +

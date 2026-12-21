@@ -279,5 +279,6 @@ test('whoami 返回宿主平台且 SSE after=latest 只推后续事件', async t
   while (!text.includes('E002')) text += new TextDecoder().decode((await reader.read()).value);
   controller.abort();
   assert.ok(!text.includes('E001'), 'after=latest 不重放历史事件');
+  assert.match(text, /id: \d+\nevent: ready\ndata: \{"seq":\d+\}/, 'after=latest 下发带 id 和 data 的 ready 事件以便断线续读');
   assert.match(text, /"target":"03-分集\/E002\/分镜.md"/);
 });

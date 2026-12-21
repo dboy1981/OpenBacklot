@@ -322,6 +322,40 @@ function calibrationWorkbench(pid, plan, st) {
       })));
 }
 
+function duration(ms) {
+  const minutes = Math.round(ms / 60000);
+  if (ms < 59500) return msg`${Math.round(ms / 1000)} 秒`;
+  return minutes < 60 ? msg`${minutes} 分钟` : msg`${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分钟`;
+}
+const compactTokens = new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 });
+const tokenText = n => n == null ? msg('Token 未回报') : 'Token ' + compactTokens.format(n);
+
+// Waiting for the media model and reviewing are listed apart: only one of them is the agent's own time.
+function stepCost(c) {
+  if (!c || (!c.totalMs && c.tokens == null)) return null;
+  return h('span', { class: 'muted small', text: [
+    c.totalMs ? msg`用时 ${duration(c.totalMs)}（等素材 ${duration(c.waitMs)}，审片 ${duration(c.reviewMs)}）` : '', tokenText(c.tokens)
+  ].filter(Boolean).join(' · ') });
+}
+function planCost(cost) {
+  if (!cost) return null;
+  const parts = [[msg('等图片'), cost.imageMs], [msg('等视频'), cost.videoMs], [msg('审片'), cost.reviewMs],
+    [msg('合成'), cost.composeMs], [msg('筹备与衔接'), cost.otherMs]].filter(([, ms]) => ms >= 1000);
+  const { steps, episode, shared } = cost.tokens;
+  const tokens = [
+    steps != null ? msg`各镜共 ${compactTokens.format(steps)}` : '',
+    episode ? msg`本集其他步骤 ${compactTokens.format(episode)}` : '',
+    shared ? (shared.tokens == null ? msg`同期另有 ${shared.turns} 轮未回报` : msg`同期另有 ${compactTokens.format(shared.tokens)} 只记到作品，分不到步骤`) : ''
+  ].filter(Boolean);
+  return h('details', { class: 'small plan-cost' },
+    h('summary', { text: [msg`开工后用时 ${duration(cost.activeMs)}`, steps == null && !episode ? tokenText(null) : tokenText((steps ?? 0) + (episode ?? 0))].join(' · ') }),
+    h('div', { class: 'stack muted' },
+      h('div', { text: parts.map(([label, ms]) => label + ' ' + duration(ms)).join(' · ') }),
+      cost.pausedMs ? h('div', { text: msg`另有停顿 ${duration(cost.pausedMs)}，未计入用时` }) : null,
+      tokens.length ? h('div', { text: 'Token: ' + tokens.join(' · ') }) : null,
+      h('div', { text: msg('用时按下单、交片和审片记录计算，超过 30 分钟没有动作算停顿。Token 含缓存，按请求时间归到随后的操作；没有依据的不分摊。') })));
+}
+
 export function planCard(p) {
   const pid = S.project.projectId, plan = p.plan;
   const title = planTitle(plan.title);
@@ -371,6 +405,8 @@ export function planCard(p) {
     plan.state === 'running' && p.runner?.chat?.message ? h('div', { class: 'small ' + (p.runner.chat.stalled ? 'why waiting_author' : 'muted'), text: planMessage(p.runner.chat.message) }) : null,
     plan.spec?.degradedShots?.length ? h('div', { class: 'why warn small', text: msg`超限自动择优兜底（${plan.spec.degradedShots.length} 镜）：第 ${plan.spec.degradedShots.map(d => msg`${d.seq}(第${d.number}版)`).join('、')} 镜已用最佳可用候选继续交付，建议抽检。` }) : null,
     st ? h('div', { class: 'why ' + (STATUS_TONE[st.kind] ?? ''), text: planStatus(p) }) : null,
+    st?.reason === 'final_review' ? h('div', { class: 'row' }, h('a', { class: 'small', href: `#/p/${pid}/result/media/${st.mediaId}`, text: msg('直接审片') })) : null,
+    planCost(p.cost),
     st?.reason === 'needs_grant' ? h('div', { class: 'row' }, h('button', {
       class: 'small primary', text: msg`为第 ${st.seq} 镜追加 1 次`,
       onclick: async e => act(e.target, async () => {
@@ -384,7 +420,8 @@ export function planCard(p) {
         return h('li', {}, h('div', { class: 'plan-step-row' }, h('span', { text: planStepLabel(s.label) }), h('span', { class: 'badge ' + stone, text: sl }),
           s.dependsOn?.length ? h('span', { class: 'muted small', text: msg`依赖：${s.dependsOn.map(planStepLabel).join(locale === 'en' || locale === 'ko' ? ', ' : '、')}` }) : null,
           shots ? h('span', { class: 'muted small', text: msg`出片 ${s.orders} 次 · 自主 ${s.budget.used}/${s.budget.limit + s.budget.granted}${s.budget.transientRetries ? msg`（豁免 ${s.budget.transientRetries}）` : ''}${s.unknown ? msg(' · 待核对') : ''}` })
-            : s.tasks > 1 ? h('span', { class: 'muted small', text: msg`已派 ${s.tasks} 次` }) : null));
+            : s.tasks > 1 ? h('span', { class: 'muted small', text: msg`已派 ${s.tasks} 次` }) : null,
+          stepCost(s.cost)));
       };
       const done = p.steps.filter(s => s.state === 'done').length;
       const active = p.steps.filter(s => ['working', 'queued', 'current', 'review', 'rejected'].includes(s.state));

@@ -408,7 +408,9 @@ export async function startService({
     let after = rawAfter === 'latest' ? useCases.latestEventSeq(projectId) : Number(rawAfter ?? 0);
     if (!Number.isSafeInteger(after) || after < 0) after = 0;
     res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-store', connection: 'keep-alive' });
-    res.write(rawAfter === 'latest' && after > 0 ? `retry: 2000\nid: ${after}\n\n` : 'retry: 2000\n\n');
+    res.write(rawAfter === 'latest' && after > 0
+      ? `retry: 2000\nid: ${after}\nevent: ready\ndata: ${JSON.stringify({ seq: after })}\n\n`
+      : 'retry: 2000\n\n');
     // A workbench page names itself so hosts can ask it to show something (show_review / show_compare / focus).
     const pageId = url.searchParams.get('page');
     const unbind = who.kind === 'user' && pageId && /^[\w-]{8,64}$/.test(pageId)

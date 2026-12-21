@@ -348,8 +348,10 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
         view.status = view.blockers.at(-1);
         return view;
       }
-      if (history.at(-1)?.outcome === 'pass' && final.state !== 'rejected') {
-        const audienceGate = evaluateAudienceGate(project, final, { plan });
+      // Adopting the cut settles what the agent could not verify; asking for another review would never end.
+      const adopted = final.state === 'accepted' && history.at(-1)?.outcome !== 'pass';
+      if (adopted || (history.at(-1)?.outcome === 'pass' && final.state !== 'rejected')) {
+        const audienceGate = adopted ? { ready: true } : evaluateAudienceGate(project, final, { plan });
         if (!audienceGate.ready) {
           if (audienceGate.step === 'viewer_cut') {
             next = {
@@ -387,7 +389,7 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
             kind: 'done',
             message: degradedCount
               ? `整集已通过审片与盲看，成片在交付页（含 ${degradedCount} 镜超限择优兜底，请抽检）`
-              : '整集已通过审片，成片在交付页',
+              : adopted ? '你已采纳本集成片，成片在交付页' : '整集已通过审片，成片在交付页',
             mediaId: final.id,
             ...(audienceGate.summary ? { audienceSummary: audienceGate.summary } : {}),
             ...(degradedCount ? { degradedShots: plan.spec.degradedShots } : {})
@@ -396,8 +398,18 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
         }
       } else {
         const work = reviewWork(final, history, '整集成片');
+        if (work.action && history.at(-1)?.outcome === 'pending')
+          work.instruction += `若剩下的项目确实无法由你核验，不要重复审片，直接调用 complete_task(action="submit_for_review", type="media", versionId="${final.id}") 送审，由用户看片决定。`;
         if (final.state === 'rejected') view.blockers.push(blocked('review', '本版成片已退回，请修订对应镜头'));
         else if (work.blocked) view.blockers.push(work.blocked);
+        else if (final.submitted && history.at(-1)?.outcome === 'pending') {
+          // The agent has checked what it can and handed the cut over. What is left (usually sound) needs a person.
+          const names = { visual: '画面', action: '动作', continuity: '衔接', pacing: '节奏', sound: '声音' };
+          const open = Object.entries(history.at(-1).checks ?? {}).filter(([k, c]) => names[k] && c?.conclusion === 'unverified').map(([k]) => names[k]);
+          view.blockers.push({ kind: 'waiting_author', reason: 'final_review', mediaId: final.id, unverified: open,
+            message: `成片第 ${final.number} 版已送审，等你看片后采纳或退回`,
+            ...(open.length && { nextStep: `Agent 未能核对：${open.join('、')}` }) });
+        }
         else next = work;
       }
     }

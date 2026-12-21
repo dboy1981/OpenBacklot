@@ -432,6 +432,8 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       recordWorkspaceTrustFromDecision(project, info);
       if (info?.verdict === 'accepted' || info?.verdict === 'rejected') {
         recordWorkspaceModelOutcomeFromMedia(project, info.media, info.verdict === 'accepted');
+        plans.tick(project, info.actor ? { actor: info.actor } : null);
+        runner?.wake?.();
       }
       mediaHooks.onUserMediaDecision?.(project, info);
     }
@@ -2752,8 +2754,9 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           const hasBlockers = Array.isArray(out.blockers) && out.blockers.length > 0;
           if (pd.oneClickAuto && ko.completed && mediaReady && !hasBlockers) {
             const autoCaller = { actor: 'agent:one-click-auto', kind: 'user', canApprove: true };
+            const defaultRunner = pd.runMode === 'background' && runner.isAvailable(project).available ? 'cindy' : 'chat';
             out = {
-              ...runner.control({ projectId: input.projectId, planId: out.plan.id, action: 'start', runner: input.runner ?? 'chat' }, autoCaller),
+              ...runner.control({ projectId: input.projectId, planId: out.plan.id, action: 'start', runner: input.runner ?? defaultRunner }, autoCaller),
               autoStarted: true
             };
           }

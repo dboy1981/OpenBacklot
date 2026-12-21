@@ -38,12 +38,21 @@ channel.onmessage = async function (event) {
 var readDigests = new Map();
 function readDigestSlots(tool, args, session) {
   if (!session || !args.projectId) return [];
-  if (tool === 'get_plan' && args.resume && args.includeSteps === false && !args.includeOverview && !args.knownRevisions)
-    return [{ key: JSON.stringify([session, args.projectId, tool]), arg: 'knownShotContext', read: b => b?.shotContextKey }];
+  if (tool === 'get_plan' && args.includeSteps === false && !args.includeOverview) {
+    const slots = [{ key: JSON.stringify([session, args.projectId, 'plan_meta']), arg: 'knownPlanMetaDigest', read: b => b?.planMetaDigest }];
+    if (args.resume && !args.knownRevisions)
+      slots.push({ key: JSON.stringify([session, args.projectId, tool]), arg: 'knownShotContext', read: b => b?.shotContextKey });
+    return slots;
+  }
+  if (tool === 'production_plan' && (args.action == null || args.action === 'status') && args.planId && args.includeDetails !== true)
+    return [{ key: JSON.stringify([session, args.projectId, 'plan_snapshot', args.planId]), arg: 'knownPlanDigest', read: b => b?.planDigest }];
   if (tool === 'get_writing_guide' && args.includeStatic === false && !args.taskId && !args.includeSchema && !args.includeExample && !args.shot && !args.shots && !args.range && !args.mode)
     return [{ key: JSON.stringify([session, args.projectId, tool, args.kind, args.episode]), arg: 'knownGuideDigest', read: b => b?.guideDigest }];
   if (tool === 'prepare_generation' && args.includeDetails !== true)
-    return [{ key: JSON.stringify([session, args.projectId, 'gen_preferences']), arg: 'knownPreferenceKey', read: b => b?.preferenceKey }];
+    return [
+      { key: JSON.stringify([session, args.projectId, 'gen_preferences']), arg: 'knownPreferenceKey', read: b => b?.preferenceKey },
+      { key: JSON.stringify([session, args.projectId, 'gen_creative']), arg: 'knownCreativeDigest', read: b => b?.creativeDigest }
+    ];
   if ((tool === 'inspect_review_media' || (tool === 'attach_media' && args.inspect)) && args.includeDetails !== true) {
     const slots = [];
     if (args.includeRubric !== true) {
@@ -70,8 +79,8 @@ function readDigestSlots(tool, args, session) {
 const usageTurns = new Map();
 const pendingUsage = new Map();
 const sessionHealth = new Map();
-const HEAVY_SHOT_TOOLS = new Set(['prepare_generation', 'attach_media', 'inspect_review_media']);
-const ALERT_TARGET_TOOLS = new Set(['prepare_generation', 'inspect_review_media', 'production_plan']);
+const HEAVY_SHOT_TOOLS = new Set(['prepare_generation', 'attach_media', 'inspect_review_media', 'compose_episode']);
+const ALERT_TARGET_TOOLS = new Set(['prepare_generation', 'inspect_review_media', 'production_plan', 'get_media', 'compose_episode']);
 function getSessionHealth(id) {
   if (!id) return null;
   let h = sessionHealth.get(id);
@@ -85,22 +94,27 @@ function getSessionHealth(id) {
 function isWorkerSessionContext(sessionContext) {
   return Boolean(sessionContext?.is_subagent || ['orca_worker', 'plugin_task', 'subagent'].includes(sessionContext?.task_kind));
 }
-function checkContextBudgetAlert(tool, sessionContext) {
+function checkContextBudgetAlert(tool, sessionContext, args = {}) {
   const id = sessionContext?.session_id;
   if (!id || isWorkerSessionContext(sessionContext)) return null;
   const h = getSessionHealth(id);
-  if (HEAVY_SHOT_TOOLS.has(tool)) h.shotCalls++;
+  const heavyMediaList = tool === 'get_media' && (args.scope === 'episode' || args.scope === 'asset' || (args.scope == null && args.shot == null));
+  if (HEAVY_SHOT_TOOLS.has(tool) || heavyMediaList) h.shotCalls++;
   if (!ALERT_TARGET_TOOLS.has(tool)) return null;
-  const bloated = h.lastCacheRead >= 80000 || h.shotCalls >= 4;
+  const critical = h.lastCacheRead >= 100000 || h.shotCalls >= 4;
+  const bloated = critical || h.lastCacheRead >= 60000 || h.shotCalls >= 2;
   if (!bloated) return null;
-  if (h.lastAlertAtCall != null && h.shotCalls - h.lastAlertAtCall < 8) return null;
+  if (h.lastAlertAtCall != null && h.shotCalls - h.lastAlertAtCall < 3) return null;
   h.lastAlertAtCall = h.shotCalls;
   return {
-    level: 'warn',
+    level: critical ? 'critical' : 'warn',
     code: 'MAIN_SESSION_BLOATED',
+    ...(critical && { stopMainSessionLoop: true }),
     shotToolCalls: h.shotCalls,
     ...(h.lastCacheRead > 0 ? { lastCacheReadTokens: h.lastCacheRead } : {}),
-    action: '当前主会话已累计多次逐镜操作或上下文已膨胀，严禁继续在主会话 Read 抽帧图或原地轮询出片。请将后续单镜生成、mivo-local wait_result 阻塞等待与审片委派给独立短上下文子 Agent（仅回 ≤300 字 JSON 回执），或在设置中切后台 runner="cindy"。'
+    action: critical
+      ? '主会话上下文已严重膨胀（继续逐镜执行会呈平方级浪费 cache_read Token）。立即停止在主会话内执行逐镜出图/出片、Read 抽帧图或原地轮询：改为按 1–3 镜委派全新短上下文子 Agent（仅回 ≤200 字 JSON，不回传原图或完整响应），或在工作台将连续制作方式设为后台 runner="cindy"（现已按镜头自动轮换零历史隔离线程）。'
+      : '当前主会话已累计多次逐镜操作或上下文已膨胀，严禁继续在主会话 Read 抽帧图或原地轮询出片。请将后续单镜生成、wait_result 阻塞等待与审片委派给独立短上下文子 Agent（仅回 ≤200 字 JSON 回执），或切后台 runner="cindy"（按镜头自动轮换零历史线程）。'
   };
 }
 function attachContextAlert(result, body, alert) {
@@ -152,18 +166,19 @@ function takeDispatch(id) {
   pendingUsage.delete(id);
   return row && Date.now() - row.at < 300000 ? row : null;
 }
-function noteUsageCall(msg, args, body, context) {
+async function noteUsageCall(msg, args, body, context, calledAt) {
+  await usageRestored;
   const id = context?.session_id;
   const projectId = args.projectId || (msg.tool === 'manage_project' && ['open', 'create'].includes(args.action) && body?.projectId);
   if (!id || !projectId || context.workdir_is_read_only || !msg.callId) return;
   const turn = usageTurns.get(id) || takeDispatch(id) || {
     projectId, key: 'call-' + msg.callId, role: isWorkerSessionContext(context) ? 'worker' : 'chat',
-    targets: [], at: Date.now()
+    targets: [], at: calledAt
   };
   if (turn.projectId !== projectId) turn.mixed = true;
   const target = {
     stage: usageStage(msg.tool, args),
-    episode: args.episode ?? body?.task?.episode,
+    episode: args.episode ?? body?.task?.episode ?? body?.plan?.spec?.episode,
     shot: args.shot ?? args.seq,
     asset: !!args.asset || args.scope === 'asset',
     mediaId: args.mediaId ?? body?.media?.id,
@@ -173,23 +188,71 @@ function noteUsageCall(msg, args, body, context) {
   };
   // Long productions often poll the same shot hundreds of times.
   const fingerprint = JSON.stringify(target);
-  if (!turn.seen) turn.seen = new Set();
+  if (!turn.seen) turn.seen = new Map();
   if (!turn.seen.has(fingerprint)) {
-    if (turn.targets.length < 128) {
-      turn.seen.add(fingerprint);
-      turn.targets.push(target);
-    } else turn.overflow = true;
+    if (turn.targets.length < 512) turn.seen.set(fingerprint, turn.targets.push(target) - 1);
+    else turn.overflow = true;
   }
+  // A subagent works alongside the main conversation, so its calls say nothing about the main requests.
+  if (!context.is_subagent && turn.seen.has(fingerprint) && (turn.marks ??= []).length < 2000)
+    turn.marks.push([calledAt, turn.seen.get(fingerprint)]);
   rememberUsage(usageTurns, id, turn);
+  saveUsageTurns();
+}
+// Requests carry their start time. Each one is charged to the first OB call that followed it in the
+// same conversation; requests without a time or a following call stay unassigned.
+function usageParts(turn, usage) {
+  const marks = [...(turn.marks || [])].sort((a, b) => a[0] - b[0]);
+  const sums = new Map();
+  for (const row of Array.isArray(usage?.requests) ? usage.requests : []) {
+    if (!Number.isFinite(row?.requestStartedAt) || row.agentRole === 'subagent' || row.includedInTurnTotal === false) continue;
+    const mark = marks.find(m => m[0] >= row.requestStartedAt);
+    if (!mark) continue;
+    const sum = sums.get(mark[1]) || {};
+    for (const key of usageFields) if (Number.isSafeInteger(row[key]) && row[key] >= 0) sum[key] = (sum[key] ?? 0) + row[key];
+    sums.set(mark[1], sum);
+  }
+  return [...sums].map(([target, sum]) => ({ target, usage: sum }));
+}
+// An update or a restart can replace this page in the middle of a long turn. Keep the open turns
+// in the plugin's own settings store, so what was done before it still counts.
+const usageRestored = (async () => {
+  try {
+    const saved = (await (await fetch('/kv')).json()).usageTurns;
+    for (const [id, turn] of Array.isArray(saved) ? saved : []) {
+      if (usageTurns.has(id) || !Array.isArray(turn?.targets) || !(Date.now() - turn.at < 86400000)) continue;
+      usageTurns.set(id, { ...turn, seen: new Map(turn.targets.map((t, i) => [JSON.stringify(t), i])) });
+    }
+  } catch {}
+})();
+let usageSaving = Promise.resolve(), usageSaveQueued = false;
+function saveUsageTurns() {
+  if (usageSaveQueued) return;
+  usageSaveQueued = true;
+  usageSaving = usageSaving.then(async () => {
+    usageSaveQueued = false;
+    try {
+      const kept = await (await fetch('/kv')).json();
+      const rows = [...usageTurns].map(([id, { seen, ...turn }]) => [id, turn]);
+      let body = JSON.stringify({ ...kept, usageTurns: rows });
+      while (rows.length && new TextEncoder().encode(body).length > 60000) {
+        rows.shift();
+        body = JSON.stringify({ ...kept, usageTurns: rows });
+      }
+      await fetch('/kv', { method: 'PUT', body });
+    } catch {}
+  });
 }
 async function handleUsageEvent(msg) {
-  if (msg.dropped) { usageTurns.clear(); pendingUsage.clear(); }
+  await usageRestored;
+  if (msg.dropped) { usageTurns.clear(); pendingUsage.clear(); saveUsageTurns(); }
   const data = msg.data || {}, id = data.sessionId;
   if (!id) return;
   if (msg.name === 'did-turn-start') {
     usageTurns.delete(id);
     const dispatch = takeDispatch(id);
     if (dispatch) rememberUsage(usageTurns, id, dispatch);
+    saveUsageTurns();
     return;
   }
   if (msg.name !== 'did-turn-end') return;
@@ -200,11 +263,13 @@ async function handleUsageEvent(msg) {
   }
   const turn = usageTurns.get(id) || takeDispatch(id);
   usageTurns.delete(id);
+  if (turn) saveUsageTurns();
   if (!turn || turn.mixed) return;
   const receipt = {
     projectId: turn.projectId, key: turn.key, role: turn.role,
     targets: turn.overflow ? [{ stage: 'mixed' }] : turn.targets,
-    engine: data.agent, model: data.model, reason: data.endReason, usage: measured
+    engine: data.agent, model: data.model, reason: data.endReason, usage: measured,
+    parts: turn.overflow ? [] : usageParts(turn, data.usage)
   };
   // Idempotent even if the worker saved the row before a connection was lost.
   try { await runnerRequest('_turn_usage', receipt); }
@@ -215,6 +280,7 @@ async function handleUsageEvent(msg) {
 }
 
 async function runHostToolCall(msg) {
+  const calledAt = Date.now();
   if (['manage_project', 'open_workbench', 'prepare_generation', 'service_status'].includes(msg.tool)) {
     await syncMediaCatalog().catch(() => {});
   }
@@ -291,8 +357,8 @@ async function runHostToolCall(msg) {
       if (readDigests.size > 128) readDigests.delete(readDigests.keys().next().value);
     }
   }
-  noteUsageCall(msg, toolArgs, body, sessionContext);
-  const contextAlert = checkContextBudgetAlert(msg.tool, sessionContext);
+  await noteUsageCall(msg, toolArgs, body, sessionContext, calledAt);
+  const contextAlert = checkContextBudgetAlert(msg.tool, sessionContext, effectiveArgs);
   if (result.content?.length) {
     const patched = attachContextAlert(result, null, contextAlert);
     await cindy.send({ type: 'tool-result', callId: msg.callId, ok: true, result: patched || { content: result.content } });
@@ -364,6 +430,9 @@ async function runCommand(cmd) {
           }
         : { requestKey: cmd.requestKey || ('ob-plan-' + cmd.planId), title: cmd.title };
       const task = await tasks.create(createOpts);
+      if (cmd.retireTaskId && caps.operations?.includes('archive')) {
+        await tasks.archive({ taskId: cmd.retireTaskId }).catch(() => {});
+      }
       if (cmd.hidden && caps.operations?.includes('setHidden')) {
         await tasks.setHidden({ taskId: task.taskId, hidden: true }).catch(() => {});
       }

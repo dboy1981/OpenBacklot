@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
 
 const MAX_AUTO_RETRIES = 2;
+// Rotate background worker tasks on shot/stage boundaries (and at most 3 steps per worker) so
+// multi-shot runs never accumulate O(N^2) repeated context across shots.
+const MAX_STEPS_PER_SESSION = 3;
 const TRANSIENT_CODES = new Set(['TRANSIENT', 'TIMEOUT', 'NETWORK', 'RATE_LIMITED', 'SERVICE_UNAVAILABLE', 'ECONNRESET', 'ETIMEDOUT']);
 const isDispatchPolicyError = (code, msg) => code === 'DISPATCH_POLICY_EXCEEDED' || /exceeds plugin dispatch policy/i.test(String(msg || ''));
 
@@ -12,26 +15,28 @@ function nextWork(view, project) {
     if (!view.next) return null;
     const n = view.next;
     const target = [n.seq != null && `seq=${n.seq}`, n.shot && `shot=${n.shot}`, n.use && `use=${n.use}`, n.mediaId && `mediaId=${n.mediaId}`, n.asset && `asset=${n.asset}`].filter(Boolean).join(' ');
-    return { key: n.key, instruction: `目标[${n.action}${target ? ' ' + target : ''}]：${n.instruction} 交回后刷新 status；整集通过用 compose_episode(action="status") 给成片与字幕路径。` };
+    const scope = n.shot ? 'shot:' + n.shot : n.asset ? 'asset:' + n.asset : 'stage:' + (n.action || n.key);
+    return { key: n.key, scope, instruction: `目标[${n.action}${target ? ' ' + target : ''}]：${n.instruction} 完成本目标并登记回执后立即结束，不要继续推进其他镜头；整集通过用 compose_episode(action="status") 给成片与字幕路径。` };
   }
   if (view.plan.template === 'shots') {
     if (!view.next?.shot) return null;
     const n = view.next;
+    const scope = 'shot:' + n.shot;
     if (n.action === 'prepare_reference' || n.action === 'review') {
       const target = [n.seq != null && `seq=${n.seq}`, `shot=${n.shot}`, n.mediaId && `mediaId=${n.mediaId}`, n.asset && `asset=${n.asset}`].filter(Boolean).join(' ');
-      return { key: n.key, instruction: `目标[${n.action} ${target}]：${n.instruction} 完成后刷新 status 再结束。` };
+      return { key: n.key, scope, instruction: `目标[${n.action} ${target}]：${n.instruction} 完成本目标后立即结束，不要继续推进下一镜。` };
     }
     const shot = view.steps.find(s => s.seq === n.seq);
     const use = n.use ?? 'video';
-    return { key: 'shot:' + n.shot + ':' + use + ':' + (use === 'video' ? shot.orders : (n.orders ?? 0)),
-      instruction: `目标[第 ${shot.seq} 镜 shot=${n.shot} use=${use}]：读该镜素材与退回意见，按路由生成（reserve 带 planId），登记、交回后结束；有在途/未知订单只查不重提。` };
+    return { key: 'shot:' + n.shot + ':' + use + ':' + (use === 'video' ? shot.orders : (n.orders ?? 0)), scope,
+      instruction: `目标[第 ${shot.seq} 镜 shot=${n.shot} use=${use}]：读该镜素材与退回意见，按路由生成（reserve 带 planId），登记、交回后立即结束；有在途/未知订单只查不重提，不要继续推进下一镜。` };
   }
   for (const step of view.steps) {
     if (!['queued', 'working'].includes(step.state)) continue;
     const task = project.task(step.task.id);
     if (task.receipts.some(r => r.status === 'late' && r.revisionState === 'candidate')) continue;
     if ((task.assignee && task.assignee !== 'cindy') || (task.lease && task.lease.holder !== 'agent:cindy')) continue;
-    return { key: task.id, instruction: `只领 taskId=${task.id}，按 claim_task 上下文、退回意见与指南写稿，complete_task 交回后结束。` };
+    return { key: task.id, scope: 'task:' + task.id, instruction: `只领 taskId=${task.id}，按 claim_task 上下文、退回意见与指南写稿，complete_task 交回后结束。` };
   }
   return null;
 }
@@ -229,19 +234,38 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
       }
       if (r.phase === 'idle' || r.phase === 'done' || r.work !== work.key) {
         if (r.work !== work.key) { r.retries = 0; r.staleRetries = 0; r.retryAt = null; r.errorCode = null; }
+        const isolatedMedia = ['shots', 'delivery'].includes(plan.template);
+        const shouldRotate = Boolean(
+          isolatedMedia && r.taskId &&
+          ((r.workScope && work.scope && r.workScope !== work.scope) || (r.sessionSteps ?? 0) >= MAX_STEPS_PER_SESSION)
+        );
+        if (shouldRotate) {
+          r.retireTaskId = r.taskId;
+          r.sessionSeq = (r.sessionSeq ?? 0) + 1;
+          r.taskId = null; r.revision = null; r.runId = null; r.sessionSteps = 0;
+        }
+        r.workScope = work.scope ?? null;
+        r.sessionSteps = (r.sessionSteps ?? 0) + 1;
         const oneClick = Boolean(project.policy?.('planDefaults')?.oneClickAuto);
-        const suffix = oneClick
-          ? ' 本项目已授权「一键成片」全自主模式：规则或审片通过后将自动采纳与续接后续镜头/分集；若遇单镜或预算上限，系统将自动择优兜底。仅在系统返回明确阻塞或计划全部完成时结束。'
-          : ' 遇到待审核、额度不足、暂停或目标已经变化时结束。不得自行采纳或转做其他任务。';
+        const suffix = isolatedMedia
+          ? (oneClick
+              ? ' 本项目已授权「一键成片」；本任务为单目标隔离短上下文工作线程，仅完成上方目标并登记回执后立即结束（系统会为下一目标自动开新零历史线程），严禁拉取整集素材或继续拍下一镜。'
+              : ' 本任务为单目标隔离短上下文工作线程，仅完成上方目标后立即结束，遇到待审核、额度不足、暂停或目标已变化即停。')
+          : (oneClick
+              ? ' 本项目已授权「一键成片」全自主模式：规则或审片通过后将自动采纳与续接后续镜头/分集；若遇单镜或预算上限，系统将自动择优兜底。仅在系统返回明确阻塞或计划全部完成时结束。'
+              : ' 遇到待审核、额度不足、暂停或目标已经变化时结束。不得自行采纳或转做其他任务。');
+        const lead = isolatedMedia
+          ? `在 OpenBacklot 处理作品 ${r.projectId} 的计划 ${r.planId}（第 ${view.plan.spec?.episode ?? 1} 集）。`
+          : `在 OpenBacklot 处理作品 ${r.projectId} 的计划 ${r.planId}。先调用 production_plan(action="status") 核对计划仍在运行、目标仍可执行。`;
         Object.assign(r, { work: work.key, key: randomUUID(), phase: r.taskId ? 'get' : 'create', runId: null, reconciling: false,
-          text: '在 OpenBacklot 处理作品 ' + r.projectId + ' 的计划 ' + r.planId + '。先调用 production_plan(action="status") 核对计划仍在运行、目标仍可执行。' +
-            work.instruction + suffix });
+          text: lead + work.instruction + suffix });
         save(r);
       }
     }
     return { projectId: r.projectId, planId: r.planId, episode: view.plan.spec?.episode, key: r.key, phase: r.phase, taskId: r.taskId, runId: r.runId, revision: r.revision,
       ...(r.sessionSeq ? { requestKey: 'ob-plan-' + r.planId + '-r' + r.sessionSeq } : {}),
-      title: ('开放片场 · ' + r.title).slice(0, 96), text: r.text };
+      ...(r.retireTaskId && r.phase === 'create' ? { retireTaskId: r.retireTaskId } : {}),
+      title: ('开放片场 · ' + r.title + (r.workScope?.startsWith('shot:') ? ' · 隔离单镜' : '')).slice(0, 96), text: r.text };
   }
   function inheritRunner(projectId, fromPlanId, nextPlan) {
     const project = handle(projectId);
@@ -254,7 +278,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
     if (prev?.enabled || (oneClick && !prev?.chat && defaults.runMode === 'background' && now() - lastPoll < 30000)) {
       next.enabled = true; next.chat = false;
     } else if (prev?.chat || oneClick) {
-      const sid = prev?.sessionId || sessions.get(projectId) || null;
+      const sid = prev?.sessionId ?? null;
       Object.assign(next, { enabled: false, chat: true, sessionId: sid, phase: 'idle', key: null, workKey: null, workSince: now(), nudgedFor: null });
     } else return null;
     save(next);
@@ -324,6 +348,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
       const label = r?.error ? '待接管'
         : r?.retrying ? `自动重试 ${r.retries}/${MAX_AUTO_RETRIES}`
         : r?.enabled ? (r.available ? (view.next ? '自动推进中' : (view.status?.label || '运行中')) : (r.sandboxSleeping ? '沙箱已休眠' : '等插件上线'))
+        : view.status?.kind === 'waiting_author' ? '等你决定'
         : (view.status?.label || '运行中');
       const tone = r?.error ? 'bad' : (r?.retrying || ['waiting_author', 'waiting_host', 'waiting_claim', 'waiting_grant'].includes(view.status?.kind)) ? 'warn' : 'info';
       const useText = view.next?.use ? ({ video: '视频', first_frame: '首帧', last_frame: '尾帧', voice: '配音', portrait: '定妆照', sheet: '多视图', voice_sample: '声音样本' }[view.next.use] || view.next.use) : '';
@@ -342,6 +367,9 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
         tone,
         target: targetText,
         message: view.status?.message || r?.message || '计划运行中',
+        status: view.status ?? null,
+        next: view.next ? { action: view.next.action, seq: view.next.seq, failedShot: view.next.failedShot,
+          manualMode: view.next.manualMode, instruction: view.next.instruction } : null,
         error: r?.error ?? null,
         href: `#/p/${encodeURIComponent(projectId)}/plan`
       });
@@ -435,7 +463,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
         r.errorCode = input.code;
         r.error = String(input.error).slice(0, 400) + ((r.planId.startsWith('task:') || r.planId.startsWith('media:')) ? '' : '。可直接在当前对话让 Agent 接手，或在工作台点击“重试当前步”。');
       } else if (r.phase === 'create' && input.taskId) {
-        r.taskId = input.taskId; r.phase = 'get';
+        r.taskId = input.taskId; r.retireTaskId = null; r.phase = 'get';
       } else if (r.phase === 'get' && input.revision != null) {
         r.revision = input.revision; r.phase = 'send';
       } else if (r.phase === 'send' && input.runId) {
