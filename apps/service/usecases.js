@@ -235,22 +235,32 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     const filter = Object.hasOwn(library.categories, query) ? { category: query, q: '' } : { category: null, q: query };
     const listed = library.list(filter);
     const usable = listed.items.filter(it => it.available !== false);
+    // The cap applies to the user's own entries. Built-ins are a fixed, compact set listed after them.
+    const own = usable.filter(it => it.source !== 'builtin');
+    const builtin = usable.filter(it => it.source === 'builtin');
     const presets = listLibraryPresets({ home: workspace.home, ...filter });
     return {
       projectId: project.manifest.projectId,
       library: {
         categories: listed.categories,
         total: usable.length,
-        ...(usable.length > LIBRARY_AGENT_LIMIT ? { truncated: true } : {}),
-        items: usable.slice(0, LIBRARY_AGENT_LIMIT).map(it => ({
-          id: it.id, name: it.name, category: it.category, kind: it.kind,
-          ...(it.tags?.length ? { tags: it.tags } : {}),
-          source: it.source, ...(it.mountLabel ? { mount: it.mountLabel } : {})
-        })),
+        ...(own.length > LIBRARY_AGENT_LIMIT ? { truncated: true } : {}),
+        items: [
+          ...own.slice(0, LIBRARY_AGENT_LIMIT).map(it => ({
+            id: it.id, name: it.name, category: it.category, kind: it.kind,
+            ...(it.tags?.length ? { tags: it.tags } : {}),
+            source: it.source, ...(it.mountLabel ? { mount: it.mountLabel } : {})
+          })),
+          ...builtin.map(it => ({
+            id: it.id, name: it.name, category: it.category, source: 'builtin', for: it.description, seconds: it.duration,
+            ...(it.stinger ? { sfxKind: it.stinger, volume: it.volume } : {})
+          }))
+        ],
         presets: presets.map(x => ({ id: x.id, name: x.name, category: x.category, scope: x.scope })),
         use: {
           bgm: 'compose_episode bgm=<item id>',
-          sfx: 'cutPlan shots[].sfxCues[].sfx=<item id>; plan_cut 会按分镜 sfx_cues 自动匹配音效名称与标签',
+          sfx: 'cutPlan shots[].sfxCues[].sfx=<item id>; plan_cut 会按分镜 sfx_cues 自动匹配音效名称与标签，先匹配用户自有音效',
+          builtin: 'source=builtin 为本机合成的内置条目，随时可用；音效的 volume 是建议音量，写进 sfxCues[].volume；纯剪辑项目把 sfxKind 写入 settings.sfxCues[].kind',
           presets: 'lut/sticker/overlay_fx/fx_preset 用 cutPlan op=library action=apply；blueprint 用 op=blueprint action=apply',
           write: '收藏、上传、挂载和导入到作品槽位由用户在工作台完成'
         }

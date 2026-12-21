@@ -11,6 +11,7 @@ import { BUILTIN_ASSET_PACKS, createAssetPack, importLocalAssetPack } from '../p
 import { generateCubeLut, sampleCubeLut } from '../packages/media/lut-cube.js';
 import { findChrome } from '../packages/media/headless-page.js';
 import { BUILTIN_BLUEPRINTS } from '../packages/production/blueprint.js';
+import { BUILTIN_AUDIO } from '../packages/media/builtin-audio.js';
 import { globalBlueprintsDir } from '../apps/service/blueprint-studio.js';
 import { serializeBlueprintMarkdown } from '../packages/production/blueprint.js';
 
@@ -58,9 +59,13 @@ test('全新安装的全局资源库直接列出内置预设，可按分类和�
 
   const fresh = await web('/library');
   assert.equal(fresh.status, 200);
-  assert.deepEqual(fresh.data.items, [], 'no user media on a fresh install');
-  const builtinCount = BUILTIN_ASSET_PACKS.length + BUILTIN_BLUEPRINTS.length;
-  assert.equal(fresh.data.presets.length, builtinCount);
+  // The only media on a fresh install are the built-in sounds and music, none of them rendered yet.
+  assert.deepEqual(fresh.data.items.map(it => it.id), BUILTIN_AUDIO.map(it => it.id));
+  assert.ok(fresh.data.items.every(it => it.source === 'builtin' && it.available && !('path' in it)));
+  assert.ok(!fs.existsSync(path.join(dir, 'home', 'library', '.builtin-cache', 'audio')), 'listing renders nothing');
+  const stockSfx = BUILTIN_AUDIO.filter(it => it.category === 'sfx').length, stockBgm = BUILTIN_AUDIO.length - stockSfx;
+  const builtinCount = BUILTIN_ASSET_PACKS.length + BUILTIN_BLUEPRINTS.length + BUILTIN_AUDIO.length;
+  assert.equal(fresh.data.presets.length, builtinCount - BUILTIN_AUDIO.length);
   assert.ok(fresh.data.presets.every(p => p.scope === 'builtin' && p.source === 'preset'));
   for (const p of fresh.data.presets) assert.ok(Object.hasOwn(fresh.data.categories, p.category), p.category);
   const bp = fresh.data.presets.find(p => p.category === 'blueprint');
@@ -75,7 +80,9 @@ test('全新安装的全局资源库直接列出内置预设，可按分类和�
   // Tab counts: every category is present, zero where empty, and they add up to the total.
   assert.deepEqual(Object.keys(fresh.data.counts).sort(), Object.keys(fresh.data.categories).sort());
   assert.equal(fresh.data.total, builtinCount);
-  assert.equal(fresh.data.counts.sfx, 0);
+  assert.equal(fresh.data.counts.sfx, stockSfx);
+  assert.equal(fresh.data.counts.bgm, stockBgm);
+  assert.equal(fresh.data.counts.voice, 0);
   assert.equal(fresh.data.counts.blueprint, BUILTIN_BLUEPRINTS.length);
   assert.equal(fresh.data.counts.lut, BUILTIN_ASSET_PACKS.filter(p => p.kind === 'lut').length);
   assert.equal(Object.values(fresh.data.counts).reduce((a, b) => a + b, 0), fresh.data.total);
@@ -91,19 +98,22 @@ test('全新安装的全局资源库直接列出内置预设，可按分类和�
 
   const hit = await web('/library?q=' + encodeURIComponent('赛博'));
   assert.ok(hit.data.presets.some(p => p.id === 'builtin-cyber-teal-lut'));
-  assert.equal(hit.data.total, hit.data.presets.length, 'counts follow the search text');
+  assert.equal(hit.data.total, hit.data.presets.length + hit.data.items.length, 'counts follow the search text');
   assert.ok(hit.data.total < builtinCount);
   const miss = await web('/library?q=zzz-no-such-thing');
   assert.deepEqual(miss.data.presets, []);
+  assert.deepEqual(miss.data.items, []);
   assert.equal(miss.data.total, 0);
 
   // User media is counted in its own category alongside presets.
   const saved = await web('/library/items', { name: '开门.wav', category: 'sfx', base64: wavBytes().toString('base64') });
   assert.equal(saved.status, 200, JSON.stringify(saved.data));
   const withMedia = await web('/library?category=bgm');
-  assert.equal(withMedia.data.counts.sfx, 1);
+  assert.equal(withMedia.data.counts.sfx, stockSfx + 1);
   assert.equal(withMedia.data.total, builtinCount + 1);
-  assert.deepEqual(withMedia.data.items, [], 'the bgm tab itself stays empty');
+  assert.equal(withMedia.data.items.length, stockBgm, 'the bgm tab holds only the built-in tracks');
+  // In its own tab the user's file leads, ahead of the built-in sounds.
+  assert.equal((await web('/library?category=sfx')).data.items[0].id, saved.data.item.id);
 });
 
 test('用户保存的全局资源包和蓝图出现在资源库页并可由用户移除，内置条目与 Agent 不能删除', async t => {
@@ -168,7 +178,8 @@ test('Agent 用 get_media scope=library 只读查看资源库：拿到可用于 
 
   const all = await agent('get_media', { projectId, scope: 'library' });
   assert.ok(!all.error, JSON.stringify(all.error));
-  assert.equal(all.library.total, 2);
+  assert.equal(all.library.total, 2 + BUILTIN_AUDIO.length);
+  assert.deepEqual(all.library.items.slice(0, 2).map(it => it.source).sort(), ['library', 'mount'], 'the user\'s entries lead');
   const bgm = all.library.items.find(it => it.category === 'bgm');
   assert.equal(bgm.id, saved.data.item.id);
   assert.deepEqual(bgm.tags, ['热血']);
@@ -180,10 +191,17 @@ test('Agent 用 get_media scope=library 只读查看资源库：拿到可用于 
   assert.match(all.library.use.bgm, /bgm=/);
 
   const onlySfx = await agent('get_media', { projectId, scope: 'library', query: 'sfx' });
-  assert.deepEqual(onlySfx.library.items.map(it => it.name), ['door-slam.wav']);
+  assert.deepEqual(onlySfx.library.items.filter(it => it.source !== 'builtin').map(it => it.name), ['door-slam.wav']);
+  assert.ok(onlySfx.library.items.every(it => it.category === 'sfx'));
   assert.deepEqual(onlySfx.library.presets, []);
   const search = await agent('get_media', { projectId, scope: 'library', query: '热血' });
-  assert.deepEqual(search.library.items.map(it => it.id), [saved.data.item.id]);
+  // The search also reads what a built-in sound is for, so the war drum ("热血") follows the user's track.
+  assert.deepEqual(search.library.items.map(it => it.id), [saved.data.item.id, 'builtin-sfx-war-drum']);
+  // Built-in entries reach the agent in a compact form: what each is for, its length, and the
+  // kind name that an edit project's sound cues take.
+  const stock = await agent('get_media', { projectId, scope: 'library', query: '雷声' });
+  assert.deepEqual(stock.library.items, [{ id: 'builtin-sfx-thunder', name: '雷声', category: 'sfx', source: 'builtin', for: '一声炸雷加滚雷', seconds: 4.5, sfxKind: 'thunder', volume: 0.55 }]);
+  assert.match(stock.library.use.builtin, /sfxCues\[\]\.kind/);
 
   const noMatch = await agent('get_media', { projectId, scope: 'library', query: 'nope-nothing' });
   assert.equal(noMatch.library.total, 0);

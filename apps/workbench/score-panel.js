@@ -5,7 +5,7 @@ import { suggestSaveToLibrary } from './library-suggest.js';
 
 const styles = {
   auto: msg('跟随分镜'), funk: msg('律动放克'), lofi: msg('舒缓 Lo-Fi'), suspense: msg('悬疑'),
-  cinematic: msg('电影感'), electronic: msg('电子舞曲')
+  cinematic: msg('电影感'), electronic: msg('电子舞曲'), guofeng: msg('古风'), piano: msg('抒情钢琴'), upbeat: msg('轻快活力')
 };
 const label = (text, input) => h('label', { class: 'field' }, text, input);
 

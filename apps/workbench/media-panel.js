@@ -309,7 +309,8 @@ async function importLibraryDialog(data, use, onDone) {
   const lib = await api('/library').catch(e => { showError(e); return null; });
   if (!lib) return;
   const categories = libraryCategories(lib.categories);
-  const matching = (lib.items ?? []).filter(it => it.kind === wantKind && it.available !== false);
+  // Built-in audio is effects and music, never a voice, so it is left out of this picker.
+  const matching = (lib.items ?? []).filter(it => it.kind === wantKind && it.available !== false && it.source !== 'builtin');
   if (!matching.length) {
     toast(msg`全局资源库中暂无可用的${wantKind === 'video' ? msg('视频') : wantKind === 'audio' ? msg('音频') : msg('图片')}，可前往侧栏「全局资源库」上传或挂载文件夹`);
     return;

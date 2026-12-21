@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { BUILTIN_AUDIO, builtinAudio, builtinAudioFile } from '../media/builtin-audio.js';
 
 export const LIBRARY_CATEGORIES = {
   sfx: '音效',
@@ -136,6 +137,8 @@ export function createGlobalLibrary(homeDir, ProjectError) {
   };
 
   const fileFor = item => path.join(filesDir, item.storedName);
+  // Built-in sounds and music are synthesized on first use and kept here. Listing never renders them.
+  const builtinDir = path.join(root, '.builtin-cache', 'audio');
 
   return {
     root,
@@ -161,7 +164,7 @@ export function createGlobalLibrary(homeDir, ProjectError) {
       const filterItem = it => {
         if (category && Object.hasOwn(LIBRARY_CATEGORIES, category) && it.category !== category) return false;
         if (query) {
-          const hay = `${it.name || ''} ${(it.tags || []).join(' ')} ${it.mountLabel || ''}`.toLowerCase();
+          const hay = `${it.name || ''} ${(it.tags || []).join(' ')} ${it.mountLabel || ''} ${it.description || ''}`.toLowerCase();
           if (!hay.includes(query)) return false;
         }
         return true;
@@ -169,7 +172,8 @@ export function createGlobalLibrary(homeDir, ProjectError) {
 
       return {
         categories: LIBRARY_CATEGORIES,
-        items: [...ownItems, ...mountItems].filter(filterItem),
+        // The user's own files come first: pickers and auto-match prefer them over built-ins.
+        items: [...ownItems, ...mountItems, ...BUILTIN_AUDIO.map(it => ({ ...it, available: true }))].filter(filterItem),
         mounts: mountSummaries
       };
     },
@@ -241,6 +245,7 @@ export function createGlobalLibrary(homeDir, ProjectError) {
     },
 
     removeItem(itemId) {
+      if (builtinAudio(itemId)) throw new ProjectError('INVALID', '内置音效和配乐不能移除');
       if (typeof itemId !== 'string' || !itemId.startsWith('lib_')) {
         throw new ProjectError('INVALID', '只能移除全局库自有资源（外部挂载请移除挂载目录）');
       }
@@ -326,6 +331,11 @@ export function createGlobalLibrary(homeDir, ProjectError) {
           category: mount.defaultCategory || 'reference',
           source: 'mount'
         };
+      }
+      const builtin = builtinAudio(itemId);
+      if (builtin) {
+        const file = builtinAudioFile(itemId, builtinDir);
+        return { ...builtin, path: file, size: fs.statSync(file).size };
       }
       const item = data.items.find(it => it.id === itemId);
       if (!item) throw new ProjectError('NOT_FOUND', '找不到该全局资源：' + itemId);

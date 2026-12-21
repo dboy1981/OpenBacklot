@@ -2328,14 +2328,15 @@ async function libraryView(r) {
       const fileUrl = `/api/library/items/${encodeURIComponent(it.id)}/file`;
       const preview = it.kind === 'image' ? h('img', { src: fileUrl, alt: it.name, loading: 'lazy', class: 'result-media' })
         : it.kind === 'video' ? h('video', { src: fileUrl, controls: true, preload: 'metadata', class: 'result-media' })
-        : h('audio', { src: fileUrl, controls: true, preload: 'metadata' });
-      return h('article', { class: 'library-item' },
+        // A built-in sound is synthesized when first played, so its file is not requested up front.
+        : h('audio', { src: fileUrl, controls: true, preload: it.source === 'builtin' ? 'none' : 'metadata' });
+      return h('article', { class: 'library-item', title: it.description || null },
         h('div', { class: 'library-preview' }, it.kind === 'audio' ? icon('music') : null, preview),
         h('div', { class: 'row between' },
           h('b', { text: it.name, title: it.name }),
           h('span', { class: 'badge', text: cats[it.category] ?? it.category })),
         h('div', { class: 'row filter-bar' },
-          h('span', { class: 'badge', text: it.source === 'mount' ? msg`挂载：${it.mountLabel}` : msg('全局库') }),
+          h('span', { class: 'badge', text: it.source === 'mount' ? msg`挂载：${it.mountLabel}` : it.source === 'builtin' ? msg('内置') : msg('全局库') }),
           (it.tags ?? []).slice(0, 3).map(t => h('span', { class: 'badge', text: t }))),
         it.source === 'library' ? h('div', { class: 'row' },
           h('button', { class: 'small danger ghost', text: msg('移除'), onclick: async () => {

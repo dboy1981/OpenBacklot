@@ -46,26 +46,32 @@ export function matchSfxFromLibrary(sfxText, libraryItems = []) {
 
   const matched = [];
   const usedIds = new Set();
+  // The user's own recordings are tried first. Built-in synthesized sounds only fill what is left.
+  // Built-in rain and wind stay out: the planner already covers them with room tone.
+  const pools = [sfxPool.filter(it => it.source !== 'builtin'), sfxPool.filter(it => it.source === 'builtin' && !it.roomTone)];
   for (const tok of tokens) {
     const lowTok = tok.toLowerCase();
     let best = null;
     let bestScore = 0;
-    for (const item of sfxPool) {
-      if (usedIds.has(item.id)) continue;
-      const hay = [item.name ?? '', ...(item.tags ?? []), item.relPath ?? ''].join(' ').toLowerCase();
-      let score = 0;
-      if (hay.includes(lowTok)) score += 3;
-      else {
-        // 2-char Chinese bigram / word overlap
-        for (let i = 0; i <= lowTok.length - 2; i++) {
-          const gram = lowTok.slice(i, i + 2);
-          if (hay.includes(gram)) score += 1;
+    for (const pool of pools) {
+      for (const item of pool) {
+        if (usedIds.has(item.id)) continue;
+        const hay = [item.name ?? '', ...(item.tags ?? []), item.relPath ?? ''].join(' ').toLowerCase();
+        let score = 0;
+        if (hay.includes(lowTok)) score += 3;
+        else {
+          // 2-char Chinese bigram / word overlap
+          for (let i = 0; i <= lowTok.length - 2; i++) {
+            const gram = lowTok.slice(i, i + 2);
+            if (hay.includes(gram)) score += 1;
+          }
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          best = item;
         }
       }
-      if (score > bestScore) {
-        bestScore = score;
-        best = item;
-      }
+      if (best && bestScore >= 2) break;
     }
     if (best && bestScore >= 2) {
       usedIds.add(best.id);
@@ -73,7 +79,8 @@ export function matchSfxFromLibrary(sfxText, libraryItems = []) {
         sfx: best.id,
         name: best.name,
         keyword: tok,
-        volume: 0.65,
+        // Built-in sounds carry their own level: a wind bed sits far lower than an impact.
+        volume: Number(best.volume) > 0 ? Number(best.volume) : 0.65,
         score: bestScore
       });
     }

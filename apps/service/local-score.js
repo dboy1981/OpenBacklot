@@ -13,7 +13,12 @@ const styles = {
   suspense: ['悬疑', 80, /悬疑|恐怖|诡异|惊悚|危机|紧张|暗中|suspense|thriller/i],
   electronic: ['电子舞曲', 132, /赛博|电子舞曲|电音|追逐|竞速|疾驰|未来感|electronic|EDM|techno/i],
   lofi: ['舒缓 Lo-Fi', 76, /治愈|日常|轻松|午后|温馨|咖啡|悠闲|lo[ -]?fi|chill/i],
-  cinematic: ['电影感', 96, /电影|史诗|宏大|深情|壮阔|cinematic|epic/i]
+  cinematic: ['电影感', 96, /电影|史诗|宏大|深情|壮阔|cinematic|epic/i],
+  // Chosen by name or by an explicit request for the instrument or mood, so boards that
+  // matched an earlier style keep it.
+  guofeng: ['古风', 80, /古风|国风|古筝|竹笛|洞箫|琵琶|仙侠|水墨|guofeng/i],
+  piano: ['抒情钢琴', 68, /钢琴|抒情|piano|ballad/i],
+  upbeat: ['轻快活力', 118, /轻快|欢快|活力|元气|upbeat|cheerful/i]
 };
 const digest = data => createHash('sha256').update(JSON.stringify(data)).digest('hex');
 const round = n => Math.round(n * 1000) / 1000;

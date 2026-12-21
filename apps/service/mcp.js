@@ -528,7 +528,7 @@ export const tools = [
         description: 'Local instrumental soundtrack options: get current state, generate audition tracks from storyboard, or select/clear a track using id and expectedSelectedId (null clears).',
         properties: {
           mode: { type: 'string', enum: ['get', 'generate', 'select'], description: 'Score operation: get, generate, or select.' },
-          style: { type: 'string', enum: ['auto', 'funk', 'lofi', 'suspense', 'cinematic', 'electronic'], description: 'Musical genre preset or auto.' },
+          style: { type: 'string', enum: ['auto', 'funk', 'lofi', 'suspense', 'cinematic', 'electronic', 'guofeng', 'piano', 'upbeat'], description: 'Musical genre preset or auto. guofeng is Chinese period style (plucked strings and flute), piano is a solo ballad, upbeat is light pop.' },
           bpm: num('Tempo in beats per minute (50 to 200).', { minimum: 50, maximum: 200 }),
           duration: num('Target music duration in seconds (1 to 600).', { minimum: 1, maximum: 600 }),
           seed: int('Deterministic random seed for reproducible synthesis.', { minimum: 1, maximum: 2147483647 }),
@@ -553,7 +553,7 @@ export const tools = [
       operationId,
       exportNle: { type: 'string', enum: ['fcpxml', 'otio', 'jianying'], description: 'Export editable timeline package in fcpxml, otio, or jianying format.' },
       voiceMix: { type: 'string', enum: ['replace', 'duck', 'keep_ambient'], description: 'How dialogue mixes with clip audio: replace, duck, or keep_ambient.' },
-      bgm: str('Background music library item ID (lib-*) or allowed local audio path.'),
+      bgm: str('Background music library item ID (the user\'s lib_* or a built-in builtin-bgm-*, listed by get_media scope="library") or allowed local audio path.'),
       bgmVolume: num('Background music volume level (0.02 to 1.0).'),
       subtitleMode: { type: 'string', enum: ['soft_srt', 'burn_in', 'srt_only', 'none'], description: 'Subtitle output mode: soft_srt, burn_in, srt_only, or none.' },
       animatic: bool('Render a storyboard animatic using stills and timing before video takes exist.'),

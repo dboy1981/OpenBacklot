@@ -1,9 +1,11 @@
 // Local instrumental scoring. A sixteenth-note sequencer drives a small bank of
 // synthesized instruments (with optional project CC0 WAV drum/stinger overrides).
 // All times are converted from the absolute beat grid (never by accumulating rounded sample lengths).
+import fs from 'node:fs';
 import { open } from 'node:fs/promises';
 import { setImmediate as yieldTurn } from 'node:timers/promises';
 import { synthesizeDrumMono, loadSamplePack } from './sound-bank.js';
+import { pluckSample } from './sound-fx.js';
 
 const RATE = 48000;
 const BLOCK = 16384;
@@ -44,8 +46,23 @@ const harmony = {
   electronic: [
     [33,52,57,60,64], [29,53,57,60,67], [36,55,60,64,67], [31,55,59,62,69],
     [33,52,57,60,64], [29,53,57,60,67], [38,53,57,62,65], [28,52,56,59,62]
+  ],
+  // The three below open on their tonic, so the closing chord lands at home.
+  // Upper voices stay on C D E G A: any melody drawn from them is pentatonic.
+  guofeng: [
+    [33,57,60,64,67], [29,57,60,62,67], [36,55,60,64,69], [31,55,62,64,69],
+    [33,52,57,60,64], [38,57,60,62,67], [28,55,62,64,67], [31,55,62,67,69]
+  ],
+  piano: [
+    [36,52,55,60,64], [35,50,55,59,62], [33,52,57,60,64], [31,52,55,59,64],
+    [29,53,57,60,65], [28,52,55,60,67], [38,53,57,60,65], [31,50,55,60,62]
+  ],
+  upbeat: [
+    [36,55,60,64,67], [31,55,59,62,67], [33,57,60,64,69], [29,57,60,65,69],
+    [36,55,60,64,72], [31,59,62,67,71], [29,53,57,60,65], [31,55,59,62,67]
   ]
 };
+export const SCORE_STYLES = Object.freeze(Object.keys(harmony));
 
 // Each pair is a sixteenth offset and a position in the upper voicing.
 // The short answer in bar four leaves space for the pickup of the second phrase.
@@ -66,6 +83,16 @@ const hooks = {
   electronic: [
     [[0,0],[2,2],[5,1],[7,2],[10,3],[12,2],[14,1]], [[0,0],[3,1],[6,3],[10,2],[12,1]],
     [[0,0],[2,2],[5,1],[7,2],[10,3],[13,2],[14,1]], [[0,1],[3,2],[6,3],[8,2],[11,1],[14,0]]
+  ],
+  guofeng: [
+    [[0,1],[4,2],[6,3],[8,2],[12,1]], [[0,3],[6,2],[8,1],[12,2]], [[2,1],[4,2],[8,3],[10,2],[12,3],[14,2]], [[0,2],[8,1]]
+  ],
+  piano: [
+    [[0,2],[6,1],[8,2],[12,3]], [[0,2],[4,1],[8,0],[14,1]], [[0,3],[6,2],[8,3],[10,2],[12,1]], [[0,1],[8,0]]
+  ],
+  upbeat: [
+    [[0,0],[3,1],[6,2],[8,3],[11,2],[14,1]], [[0,2],[4,3],[6,2],[10,1],[12,0]],
+    [[0,0],[3,1],[6,2],[8,3],[10,2],[12,3],[14,2]], [[0,1],[4,0],[8,1]]
   ]
 };
 
@@ -75,7 +102,7 @@ function arrange({ duration, bpm, style, seed, cues }) {
   const hookShift = Math.floor(rnd() * 4);
   const beat = 60 / bpm;
   const step = beat / 4;
-  const swing = {funk: .092, lofi: .16, suspense: .02, cinematic: 0, electronic: .012}[style];
+  const swing = {funk: .092, lofi: .16, suspense: .02, cinematic: 0, electronic: .012, guofeng: 0, piano: 0, upbeat: .03}[style];
   const endHit = Math.max(0, Math.floor(duration / beat - .72 + 1e-8)) * beat;
   const events = [];
   function note(kind, sec, midi, length, gain, pan = 0, send = .08) {
@@ -151,6 +178,31 @@ function arrange({ duration, bpm, style, seed, cues }) {
       if (mood===1) { kit('kick',10,.29); kit('snare',12,.18,-.06); }
       for (let n=0;n<16;n+=2) put('keys',n,chord[1+[0,1,2,3,1,2,3,2][n/2]],step*3.4,.122,n%4 ? -.38 : .28,.5);
       if (lift && swingAt(16) <= endHit) note('riser',swingAt(8),0,2*beat,.103,.22,.46);
+    } else if (style === 'guofeng') {
+      // Plucked eighths climb and fall through the voicing over a soft pad, a low drum and wood block.
+      chordHit('pad',0,16.4,.05);
+      low(0,root+12,7.5,.2); low(8,root+19,6,.13);
+      const shape = bar%2 ? [3,2,1,2,3,4,3,2] : [0,1,2,3,4,3,2,1];
+      for (let n=0;n<16;n+=2) {
+        const voice = shape[n/2];
+        put('pluck',n,voice ? chord[voice]+12 : root+24,step*5,.1*(n%8 ? .82 : 1),n%4 ? .3 : -.3,.42);
+      }
+      kit('kick',0,.2);
+      for (const n of lift ? [4,10,12,14] : [4,12]) kit('wood',n,.06,.4);
+    } else if (style === 'piano') {
+      // Solo piano: a held left-hand root, broken chords in eighths, strings only in the second phrase.
+      put('piano',0,root+12,step*14,.15,-.25,.4);
+      const shape = bar%2 ? [2,3,4,3,2,3,1] : [1,2,3,2,4,3,2];
+      for (let n=2;n<16;n+=2) put('piano',n,chord[shape[n/2-1]],step*6,.078*(n===8 ? 1.15 : 1),n%4 ? .22 : -.12,.45,.004*rnd());
+      if (mood===1) chordHit('pad',0,16.4,.04);
+    } else if (style === 'upbeat') {
+      for (const n of bar%2 ? [0,7,8,14] : [0,8,10]) kit('kick',n,n%8 ? .36 : .52);
+      for (const n of [4,12]) kit('snare',n,.36,-.08);
+      for (let n=0;n<16;n+=2) kit(n===14 && lift ? 'open' : 'hat',n,n%4 ? .075 : .05,.26);
+      low(0,root,3.2); low(6,root,1.6,.25); low(8,root+7,3,.27); low(14,root+12,1.4,.22);
+      for (const n of [2,6,10,14]) chordHit('pluck',n,1.6,.06,n%8===2 ? -.25 : .25);
+      chordHit('keys',0,7.5,.05); chordHit('keys',8,7.5,.045);
+      if (lift) for (const n of [13,14,15]) kit('snare',n,.1+(n-13)*.04,n%2 ? -.3 : .3);
     } else {
       for (let n=0;n<16;n+=4) {
         kit('kick',n,.59); kit('open',n+2,.094,.25);
@@ -162,9 +214,9 @@ function arrange({ duration, bpm, style, seed, cues }) {
     }
     if (!breakdown) {
       const motif = hooks[style][(bar + hookShift) % 4];
-      const tone = {funk:'lead',lofi:'keys',cinematic:'lead',suspense:'bell',electronic:'synth'}[style];
-      const level = {funk:.16,lofi:.158,cinematic:.125,suspense:.155,electronic:.144}[style];
-      const articulation = {funk:.77,lofi:1.13,cinematic:1.18,suspense:.7,electronic:.78}[style];
+      const tone = {funk:'lead',lofi:'keys',cinematic:'lead',suspense:'bell',electronic:'synth',guofeng:'flute',piano:'piano',upbeat:'bell'}[style];
+      const level = {funk:.16,lofi:.158,cinematic:.125,suspense:.155,electronic:.144,guofeng:.12,piano:.17,upbeat:.12}[style];
+      const articulation = {funk:.77,lofi:1.13,cinematic:1.18,suspense:.7,electronic:.78,guofeng:1.12,piano:1.25,upbeat:.9}[style];
       for (let j=0; j<motif.length; j++) {
         const [n, voice] = motif[j];
         const slot = 1 + ((voice + (bar%8 >= 4 && j === 1 ? 1 : 0)) % 4);
@@ -189,10 +241,13 @@ function arrange({ duration, bpm, style, seed, cues }) {
   }
   const home = harmony[style][0];
   const tail = duration - endHit;
-  note('kick',endHit,0,Math.min(tail,.46),.57,0,0);
-  note('bass',endHit,home[0],tail*.84,.36,0,.018);
-  for (let v=1;v<=4;v++) note('keys',endHit,home[v],tail*.79,.094,(v-2.5)*.23,.36);
-  note('lead',endHit,home[0]+36,tail*.69,.155,.05,.43);
+  // Each style closes on its own instruments: chord voice, top voice and how hard the last drum lands.
+  const [chordVoice,topVoice,thump] = {guofeng:['pluck','flute',.2],piano:['piano','piano',0],upbeat:['pluck','bell',.5]}[style] ?? ['keys','lead',.57];
+  if (thump) note('kick',endHit,0,Math.min(tail,.46),thump,0,0);
+  if (style === 'piano') note('piano',endHit,home[0]+12,tail*.84,.2,0,.3);
+  else note('bass',endHit,home[0],tail*.84,.36,0,.018);
+  for (let v=1;v<=4;v++) note(chordVoice,endHit,home[v],tail*.79,.094,(v-2.5)*.23,.36);
+  note(topVoice,endHit,home[0]+36,tail*.69,.155,.05,.43);
   accent(endHit,1.25,home);
   return events.sort((a,b)=>a.at-b.at);
 }
@@ -243,6 +298,28 @@ function instrument({ kind, pitch }, count, seed, style, samplePack) {
       case 'synth':
         x[i] = (.6*sin(p)+.44*sin(.995*p)+(.38*sin(2*p)+.28*sin(3.007*p)+.2*sin(4*p)+.155*sin(5.006*p))*exp(-7*t))*exp(-2*t);
         break;
+      case 'pluck':
+        x[i] = .6*pluckSample(hz(pitch),t)+.2*mid*exp(-t*240);
+        break;
+      case 'flute': {
+        // Vibrato of about 0.3% that grows in after the attack, with breath noise on the onset.
+        const a = p+.003*hz(pitch)/5.3*(1-exp(-t*3.5))*sin(TAU*5.3*t);
+        x[i] = (sin(a)+.3*sin(2*a)+.09*sin(3*a)+.04*sin(4*a)+mid*(.1+.45*exp(-t*18)))
+          *(1-exp(-t*36))*(.8+.2*(1-exp(-t*2.2)))*.62;
+        break;
+      }
+      case 'piano': {
+        // Stretched partials that die faster the higher they are, a second detuned string and a hammer thud.
+        const speed = (hz(pitch)/261.6)**.35;
+        let tone = .45*sin(p*1.0011)*exp(-t*.85*speed);
+        for (let k=1, top=Math.min(9,Math.floor(18000/hz(pitch))); k<=top; k++) {
+          const fall = t*(.85+.5*k)*speed;
+          if (fall > 7) break; // higher partials fade faster, so the rest are silent too
+          tone += sin(k*p*(1+.00038*k*k))/k**1.2*exp(-fall);
+        }
+        x[i] = (tone+.3*mid*exp(-t*150))*.62;
+        break;
+      }
     }
   }
   return x;
@@ -290,7 +367,7 @@ function ducking(dialogue, frames) {
 function space(style) {
   const l = new Float32Array(1789), r = new Float32Array(2269);
   const d = new Float32Array(3499);
-  const wet = style==='cinematic' || style==='suspense' ? .48 : .31;
+  const wet = ['cinematic','suspense','guofeng','piano'].includes(style) ? .48 : .31;
   const filter = style==='lofi' ? .51 : .93;
   let li=0,ri=0,di=0,dl=0,dr=0,al=0,ar=0;
   const pair = [0,0];
@@ -312,35 +389,37 @@ function space(style) {
   };
 }
 
-/** Render one deterministic 48 kHz stereo PCM score into a new, caller-owned file. */
-export async function renderLocalScore({ file, duration, bpm, style, seed, cues = [], dialogue = [], sampleDir = null }) {
+// Validates the request and returns a generator of WAV chunks. A `null` chunk marks a point where
+// the async writer lets other work run. The generator's return value is the render summary.
+function score({ file, duration, bpm, style, seed, cues = [], dialogue = [], sampleDir = null }) {
   if (!Number.isFinite(duration) || duration < 1 || duration > 600 || !Number.isFinite(bpm) || bpm<50 || bpm>200 ||
       !Object.hasOwn(harmony,style) || !Number.isSafeInteger(seed) || seed<1) throw new RangeError('配乐时长、节奏、风格或种子无效');
-  const samplePack = sampleDir ? loadSamplePack(sampleDir) : null;
-  const frames = samples(duration);
-  const events = arrange({duration,bpm,style,seed,cues});
-  const bank = new Map();
-  for (const v of events) {
-    v.key = v.kind + '-' + v.pitch;
-    const prior = bank.get(v.key);
-    if (!prior || prior.count < v.count) bank.set(v.key,v);
-  }
-  for (const [key,v] of bank) {
-    bank.set(key,instrument(v,v.count,seed,style,samplePack));
-    await yieldTurn();
-  }
-  const room = space(style);
-  const duck = ducking(dialogue,frames);
-  const [left,right,send,pulse] = Array.from({length:4},()=>new Float32Array(BLOCK));
-  const out = Buffer.allocUnsafe(BLOCK*4);
-  const fadeOut = samples(Math.min(.145,duration*.11));
-  const fadeIn = samples(.001);
-  const drive = {funk:1.61,electronic:1.54,cinematic:1.98,lofi:1.97,suspense:2.08}[style];
-  const f = await open(file,'wx');
-  let peak=0, next=0;
-  const active=[];
-  try {
-    await writeFully(f,waveHeader(frames));
+  return (function* () {
+    const samplePack = sampleDir ? loadSamplePack(sampleDir) : null;
+    const frames = samples(duration);
+    const events = arrange({duration,bpm,style,seed,cues});
+    const bank = new Map();
+    for (const v of events) {
+      v.key = v.kind + '-' + v.pitch;
+      const prior = bank.get(v.key);
+      if (!prior || prior.count < v.count) bank.set(v.key,v);
+    }
+    for (const [key,v] of bank) {
+      bank.set(key,instrument(v,v.count,seed,style,samplePack));
+      yield null;
+    }
+    const room = space(style);
+    const duck = ducking(dialogue,frames);
+    const [left,right,send,pulse] = Array.from({length:4},()=>new Float32Array(BLOCK));
+    const out = Buffer.allocUnsafe(BLOCK*4);
+    const fadeOut = samples(Math.min(.145,duration*.11));
+    const fadeIn = samples(.001);
+    const drive = {funk:1.61,electronic:1.54,cinematic:1.98,lofi:1.97,suspense:2.08,guofeng:2.2,piano:2.45,upbeat:1.7}[style];
+    // How far each kick pushes the sustained parts down. The solo piano has no kick to follow.
+    const pump = {electronic:.72,guofeng:.12,piano:0}[style] ?? .4;
+    let peak=0, next=0;
+    const active=[];
+    yield waveHeader(frames);
     for (let base=0;base<frames;base+=BLOCK) {
       const len = Math.min(BLOCK,frames-base);
       left.fill(0); right.fill(0); send.fill(0); pulse.fill(1);
@@ -348,7 +427,7 @@ export async function renderLocalScore({ file, duration, bpm, style, seed, cues 
       for (const v of active) {
         if (v.kind!=='kick') continue;
         for (let j=Math.max(0,v.at-base); j<Math.min(len,v.at+v.count-base); j++) {
-          pulse[j] = Math.min(pulse[j], 1 - (style === 'electronic' ? .72 : .4)*exp(-15*(base+j-v.at)/RATE));
+          pulse[j] = Math.min(pulse[j], 1 - pump*exp(-15*(base+j-v.at)/RATE));
         }
       }
       for (let k=active.length-1;k>=0;k--) {
@@ -375,11 +454,45 @@ export async function renderLocalScore({ file, duration, bpm, style, seed, cues 
         peak=Math.max(peak,Math.abs(a),Math.abs(b));
         out.writeInt16LE(a,4*j); out.writeInt16LE(b,4*j+2);
       }
-      await writeFully(f,out.subarray(0,len*4));
+      yield out.subarray(0,len*4);
+    }
+    return {file,duration:frames/RATE,frames,sampleRate:RATE,channels:2,peak:peak/32767};
+  })();
+}
+
+/** Render one deterministic 48 kHz stereo PCM score into a new, caller-owned file. */
+export async function renderLocalScore(options) {
+  const chunks = score(options);
+  // Build the instruments before the file exists, as a failed request must not leave one behind.
+  let step = chunks.next();
+  while (!step.done && step.value === null) { await yieldTurn(); step = chunks.next(); }
+  const f = await open(options.file,'wx');
+  try {
+    for (; !step.done; step = chunks.next()) {
+      if (step.value) await writeFully(f,step.value);
       await yieldTurn();
     }
   } finally {
     await f.close();
   }
-  return {file,duration:frames/RATE,frames,sampleRate:RATE,channels:2,peak:peak/32767};
+  return step.value;
+}
+
+/**
+ * Same samples as renderLocalScore, written in one blocking pass. For short on-demand renders
+ * (about half a second per minute of music) where the caller cannot wait on a promise.
+ */
+export function renderLocalScoreSync(options) {
+  const chunks = score(options);
+  let step = chunks.next();
+  while (!step.done && step.value === null) step = chunks.next();
+  const fd = fs.openSync(options.file,'wx');
+  try {
+    for (; !step.done; step = chunks.next()) {
+      for (let offset=0; step.value && offset<step.value.length;) offset += fs.writeSync(fd,step.value,offset);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return step.value;
 }

@@ -500,6 +500,10 @@ dialog.vs-projects-drawer {
   display: flex; flex-direction: column; gap: 8px;
   padding-top: 8px; border-top: 1px solid var(--line);
 }
+/* Built-in sounds fold away under the user's own audio. */
+.vs-stock-audio > summary { cursor: pointer; color: var(--muted); }
+.vs-stock-audio > summary:hover { color: var(--accent); }
+.vs-stock-audio[open] > summary { margin-bottom: 6px; }
 .vs-srt-editor {
   width: 100%; min-height: 180px; padding: 8px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--bg); color: var(--text);
