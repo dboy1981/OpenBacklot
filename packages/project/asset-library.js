@@ -20,6 +20,7 @@ import {
 import { normalizeSpeedCurve } from '../media/speed-ramp.js';
 import { normalizeKeyframes, normalizeCameraMotion } from '../media/keyframes.js';
 import { BLEND_MODE_NAMES, normalizeLayerMask } from '../media/compositor.js';
+import { MORE_BUILTIN_PACKS } from './builtin-packs.js';
 
 export const ASSET_PACK_SCHEMA = 'ob-asset/v1';
 
@@ -353,7 +354,8 @@ export const BUILTIN_ASSET_PACKS = Object.freeze([
       ]
     },
     source: { origin: 'builtin', license: 'MIT' }
-  }
+  },
+  ...MORE_BUILTIN_PACKS.map(pack => ({ schema: ASSET_PACK_SCHEMA, ...pack, source: { origin: 'builtin', license: 'MIT' } }))
 ]);
 
 // Materialize built-in .cube / .html files lazily into a cache directory under home when needed for FFmpeg rendering
