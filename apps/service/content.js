@@ -1159,15 +1159,25 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
     };
   }
 
-  function craftContext(project, episode) {
+  function craftContext(project, episode, kind) {
     const pd = project.policy?.('planDefaults') ?? {};
     const anchors = project.lineage?.listPromptAnchors ? project.lineage.listPromptAnchors() : [];
     const director = accepted(project, 'director')?.value ?? null;
+    const previousEpisodes = [];
+    if (kind === 'episode' && pd.craftAdvice !== false && Number.isInteger(episode)) {
+      for (let n = episode - 1; n >= Math.max(1, episode - 2); n--) {
+        const prior = accepted(project, 'episode', n);
+        if (!prior?.text) break;
+        previousEpisodes.unshift({ episode: n, revision: prior.id, text: prior.text.slice(-1600) });
+      }
+    }
     return {
+      previousEpisodes,
+      aspectRatio: pd.aspectRatio ?? aspectRatioFromString(director?.format?.aspect_ratio) ?? 'portrait',
       enabled: pd.craftAdvice !== false,
       paused: Array.isArray(pd.craftPaused) ? pd.craftPaused : [],
       intentTexts: [...anchors.map(a => a.promptQuote), ...(pd.redlines ?? [])].filter(Boolean),
-      shots: episode ? accepted(project, 'storyboard', episode)?.value?.shots ?? [] : [],
+      shots: episode && kind !== 'episode' ? accepted(project, 'storyboard', episode)?.value?.shots ?? [] : [],
       hasMusic: /配乐|音乐/u.test(JSON.stringify(director?.sound ?? director?.audio ?? '')) && !/无配乐|不用配乐/u.test(JSON.stringify(director ?? ''))
     };
   }
@@ -1218,7 +1228,7 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
         knownDirectorKey: input.knownDirectorKey,
         ...(guideText ? { text: guideText } : {}),
         ...(['episode', 'storyboard', 'shot_prompt'].includes(kind) && { craft: {
-          ...craftContext(project, kind !== 'episode' && input.episode ? Number(input.episode) : null),
+          ...craftContext(project, input.episode ? Number(input.episode) : null, kind),
           revision: input.episode ? project.view(contentTarget(kind === 'episode' ? 'episode' : 'storyboard', Number(input.episode))).accepted : null
         } }),
         ...(director ? { director } : {}),
@@ -1419,7 +1429,7 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
       : null;
     const promptAnchors = project.lineage?.listPromptAnchors ? project.lineage.listPromptAnchors() : [];
     // 检查的是这一版分镜本身，所以用它的镜头来指出冲突位置，而不是已采纳的那一版。
-    const adviceContext = ['episode','storyboard'].includes(kind) ? craftContext(project, null) : null;
+    const adviceContext = ['episode','storyboard'].includes(kind) ? craftContext(project, kind === 'episode' ? episode : null, kind) : null;
     const craft = adviceContext ? selectCraftAdvice({
       ...adviceContext, stage: kind,
       intentTexts: [projectInfo(project)?.premise, ...adviceContext.intentTexts],

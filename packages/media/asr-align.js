@@ -245,7 +245,7 @@ export async function alignDialogueToAudio({
       const inCue = shiftedWords.filter(w => w.start >= c.start - 0.08 && w.end <= c.end + 0.08);
       // Preserve authored text, even if the recognizer changed a character.
       return inCue.length && inCue.map(w=>w.word).join('').trim()===c.text.trim()
-        ? { ...c, words: inCue } : c;
+        ? { ...c, words: inCue, measuredWords: true } : c;
     });
     return {
       engine: asrResult.engine || 'asr',

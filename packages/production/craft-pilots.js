@@ -1,28 +1,7 @@
 import { DIALOGUE, normDialogue } from './scene-batch.js';
 
-// Attribution only. No third-party prompts or runtime code are loaded.
-const references = {
-  1: { origin: 'adoria111', url: 'https://github.com/adoria111/emma-screenwriting-skills/blob/main/skills/em-logic-chain/SKILL.md', supports: '从阶段结果回看前置条件，分清人物说法与场上事实' },
-  2: { origin: 'adoria111', url: 'https://github.com/adoria111/emma-screenwriting-skills/blob/main/skills/em-dialogue/SKILL.md', supports: '先弄清说话意图，再判断每句台词的贡献' },
-  5: { origin: 'zenstory-ai', url: 'https://github.com/zenstory-ai/drama-skills/blob/main/skills/short-drama-assets/SKILL.md', supports: '区分人物稳定特征与阶段性造型、伤势、持物' },
-  6: { origin: 'zenstory-ai', url: 'https://github.com/zenstory-ai/drama-skills/blob/main/skills/short-drama-storyboard/SKILL.md', supports: '写清动作两端、空间关系和首帧已发生的事实' },
-  8: { origin: 'calesthio', url: 'https://github.com/calesthio/generative-media-skills/blob/main/skills/production/creative-direction/lighting-direction/SKILL.md', supports: '结合场内光源、光向和反差判断连续性' },
-  11: { origin: 'xixihhhh', url: 'https://github.com/xixihhhh/ai-short-drama-skill/blob/main/skills/dramake/SKILL.md?plain=1', supports: '同场底噪延续，分开处理对白、音乐与环境声' },
-  12: { origin: 'zenstory-ai', url: 'https://github.com/zenstory-ai/drama-skills/blob/main/skills/short-drama-edit/SKILL.md', supports: '记录入出点、声音、字幕和选择理由' },
-  13: { origin: 'zenstory-ai', url: 'https://github.com/zenstory-ai/drama-skills/blob/main/skills/short-drama-review/SKILL.md', supports: '用具体位置和证据定位问题，审查与改稿分离' },
-};
-function pilot(id, title, domain, stages, refs, local, when, unless, skipWhen, options, verify, evidence) {
-  return { id, title, domains: [domain], stages, rev: 1, type: '创作建议', scope: domain + '阶段的本版材料',
-    when, unless, skipWhen, options: options.map(([action, cost]) => ({ do: action, cost })), verify, evidence,
-    sources: [{ origin: 'openbacklot', ref: local, supports: when }, ...refs.map(n => references[n])]
-      .map(source => ({ ...source, checked: '2026-12-21' })), validation: [] };
-}
+import { pilot, miss, found, scriptLines } from './craft-pilot-kit.js';
 
-const miss = { hit: false };
-const found = (reason, positions = []) => ({ hit: true, reason, positions });
-function scriptLines(script) {
-  return script.split(/\r?\n/u).map(t => t.trim()).filter(Boolean);
-}
 function adjacent(shots, compare) {
   for (let i = 1; i < shots.length; i++) {
     const a = shots[i - 1], b = shots[i];

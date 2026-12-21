@@ -60,6 +60,8 @@ test('source and extracted Cindy runtime serve identical Markdown and a separate
     const resources = (await call('resources/list')).resources.filter(r => r.uri.startsWith('openbacklot://skills/'));
     assert.equal(resources.length,catalog.length+1);
     const read = async slug => (await call('resources/read',{uri:'openbacklot://skills/'+slug})).contents[0];
+    const craft = await call('resources/read',{uri:'openbacklot://craft/K26'});
+    assert.match(craft.contents[0].text,/K26 · 返修归因/);
     const index = await read('catalog');
     assert.equal(index.mimeType,'application/json');
     assert.deepEqual(JSON.parse(index.text),catalog);

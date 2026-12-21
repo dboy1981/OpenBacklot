@@ -418,7 +418,7 @@ export function writingGuide(kind, context = {}) {
   // 只读作者明确说过的要求；最多突出一条，其余只列编号。
   const adviceStage = TOPIC_KINDS.has(kind) || kind === 'episode';
   const craft = adviceStage && (texts.length || context.craft?.shots?.length) ? selectCraftAdvice({
-    stage: kind, intentTexts: [project?.premise, ...(context.craft?.intentTexts ?? [])], script: text ?? '',
+    ...context.craft, stage: kind, intentTexts: [project?.premise, ...(context.craft?.intentTexts ?? [])], script: text ?? '',
     shots: context.craft?.shots ?? [], hasMusic: context.craft?.hasMusic === true,
     paused: context.craft?.paused ?? [], enabled: context.craft?.enabled !== false
   }) : null;
@@ -443,7 +443,7 @@ export function writingGuide(kind, context = {}) {
   const dynamicBlocks = [brief, treatment, storyNote].filter(Boolean);
   const dynamicHash = createHash('sha256')
     .update(JSON.stringify({ dynamicBlocks, situationalBlocks, storyContext: storyContext ?? null,
-      ...(craft && { evidence: craft.primary.positions, revision: context.craft?.revision }),
+      ...(craft && { evidence: craft.primary.positions, revision: context.craft?.revision, prior: context.craft?.previousEpisodes?.map(e => e.revision) }),
       ...(situationalTopics && { topics: situationalTopics.active.map(t => t.id + '@' + t.version) }) }))
     .digest('hex').slice(0, 12);
   // Hash the actual brief, independently of the stage. Never infer that another

@@ -76,6 +76,10 @@ test('DeepSeek 安装包独立注册 stdio，未安装技能也能创建与续�
   for (const [i, s] of catalog.entries()) {
     assert.equal(docs.results[i+1].contents[0].text, fs.readFileSync('skills/' + s.dir + '/SKILL.md', 'utf8'));
   }
+  const knowledge = await run(['catalog','K25'].map(id=>['resources/read',{uri:'openbacklot://craft/'+id}]));
+  assert.equal(knowledge.code,0,knowledge.stderr);
+  assert.equal(JSON.parse(knowledge.results[0].contents[0].text).length,27);
+  assert.match(knowledge.results[1].contents[0].text,/K25 · 字幕抢先揭示/);
   const resume = tool('get_plan',{projectId,resume:true});
   const second = await run([resume]);
   assert.equal(second.results[0].structuredContent.projectId,projectId);

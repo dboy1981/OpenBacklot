@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { openWorkspace } from '../apps/service/workspace.js';
@@ -93,4 +94,27 @@ test('1-to-N adaptation pipeline caches same source, forks branches, and compile
   const sb = useCases.getContent({ projectId: compiled.projectId, kind: 'storyboard', episode: 1 }, caller);
   assert.equal(sb.accepted.value.shots.length, 3);
   assert.equal(sb.accepted.value.shots[0].code_template, 'still');
+});
+
+test('参考片节奏只继承明确且未越界的标注，分镜指南按本剧原句估读',async t=>{
+  const {root,useCases,caller}=tempEnv(t);
+  t.after(()=>useCases.close());
+  const filePath=path.join(root,'reference.mp4');
+  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=blue:s=128x128:d=5','-c:v','mpeg4',filePath]);
+  const beats=[{sourceStart:1,sourceEnd:3,duration:2},{sourceStart:4,sourceEnd:6,duration:2},{duration:2}];
+  const {analysis}=await useCases.manageProject({action:'adapt_analyze',options:{filePath,beats}},caller);
+  assert.equal(analysis.beats[0].sourceStart,1);
+  assert.equal(analysis.beats[1].sourceStart,undefined);
+  const {sourceHash}=analysis;
+  const {run}=await useCases.manageProject({action:'adapt_draft',options:{sourceHash,beats:beats.map(b=>({
+    ...b,action:'甲拿出一封信',speaker:'主角A',line:'这封信原本是要在你离开的时候才交给你的。'
+  }))}},caller);
+  const {projectId}=await useCases.adaptCompileRun({sourceHash,runId:run.runId,path:path.join(root,'rehearse')},caller);
+  const args={projectId,kind:'storyboard',episode:1};
+  const {shots}=useCases.getContent(args,caller).accepted.value;
+  assert.match(shots[0].camera_reason,/参考片 1–3 秒/);
+  assert.ok(shots.slice(1).every(s=>!s.camera_reason.includes('参考片')));
+  const advice=useCases.getWritingGuide(args).craftAdvice;
+  assert.equal(advice.primary.id,'K09');
+  assert.match(advice.primary.reason,/估读/);
 });

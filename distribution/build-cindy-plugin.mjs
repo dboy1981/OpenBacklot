@@ -516,7 +516,7 @@ ghost.manual = {
     {
       dir: 'manual/craft-knowledge',
       name: 'craft-knowledge',
-      description: '专业创作建议条目（悬疑揭示、对白反应与停顿、配乐让位于关键音效）的适用条件、两种做法、出处和验证状态；建议已随写作指南送出，想核对依据时再读'
+      description: '剧本、分镜、剪辑、字幕与审片建议的适用条件、两种做法、出处和试片状态。按返回的 K 编号查阅'
     },
     {
       dir: 'manual/review-rubric',

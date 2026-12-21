@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { openProject, shotSlot } from '../packages/project/index.js';
 import { startService } from '../apps/service/server.js';
 import { run } from '../packages/media/tools.js';
 import { writingGuide } from '../packages/production/guides.js';
@@ -516,4 +517,56 @@ test('手动逐镜模式（runner=manual）在第一镜过审后停下等待采�
   assert.equal(stAfterApprove1.next?.action, 'generate', JSON.stringify(stAfterApprove1.next));
   assert.equal(stAfterApprove1.next?.seq, 2, JSON.stringify(stAfterApprove1.next));
   assert.equal(stAfterApprove1.next?.shot, shot2Id, JSON.stringify(stAfterApprove1.next));
+});
+
+test('跨集检查只读相邻采纳稿，改写上一集后更新指南摘要并撤回建议',async t=>{
+  const {agent,pid,ep,approve}=await setupBase(t,'episode-link');
+  const base={projectId:pid,kind:'episode'};
+  const save=(episode,text,expectedBase,operationId)=>agent('save_content',{...base,episode,title:'第'+episode+'集',
+    text:'【场景1】茶室\n'+text,expectedBase,operationId});
+  const q=await save(1,'△林夏拦住顾沉。\n林夏：你走还是留？',ep.id,'choice');
+  await approve(q.id);
+  const recap=await save(2,'旁白：故事发生在南方。\n△林夏望向窗外。',null,'recap');
+  const result=await agent('inspect_stage',{...base,episode:2,revisionId:recap.id});
+  assert.equal(result.craftAdvice?.primary.id,'K05',JSON.stringify(result));
+  await approve(recap.id);
+  const read=()=>agent('get_writing_guide',{...base,episode:2,includeStatic:false});
+  const a=await read();
+  assert.equal(a.craftAdvice.primary.id,'K05');
+  const next=await save(1,'△顾沉已经离开茶室。\n林夏：他走了。',q.id,'resolved');
+  assert.equal((await read()).craftAdvice.primary.id,'K05');
+  await approve(next.id);
+  const b=await read();
+  assert.notEqual(b.guideDigest,a.guideDigest);
+  assert.equal(b.craftAdvice,undefined);
+});
+
+test('返修证据经 MCP 只在同镜两版非盲审中送达，局部取证和盲审均隐藏',async t=>{
+  const {dir,agent,pid,approve}=await setupBase(t,'craft-retake');
+  const shot={id:'s001',seq:1,duration:3,scene:'茶室',framing:'中景',camera:'固定',characters:[],prop_refs:[],
+    action:'茶杯静置在木桌上。',image_prompt:'桌上的茶杯',video_prompt:'茶杯静置在木桌上。'};
+  const board=await agent('save_content',{projectId:pid,kind:'storyboard',episode:1,expectedBase:null,
+    operationId:'board-retake',value:{episode:1,shots:[shot]}});
+  assert.ok(board.id,JSON.stringify(board.error));
+  await approve(board.id);
+  const project=openProject(path.join(dir,'work'));
+  let mediaId;
+  try {
+    for (const duration of [2,3]) {
+      const file=path.join(dir,'take-'+duration+'.mp4');
+      await makeVideoClip(file,{duration});
+      const m=project.media.addMedia(shotSlot(1,shot.id,'video'),fs.readFileSync(file),{kind:'video',ext:'mp4',
+        inputs:{use:'video',seq:1,shotId:shot.id,storyboardRevision:board.id}});
+      project.media.addReview(m.id,{method:'frames',outcome:'fail',checks:{image:{conclusion:'fail',evidence:'1.2s 桌上的茶杯无故消失'}}});
+      mediaId=m.id;
+    }
+  } finally { project.close(); }
+  const read=extra=>agent('inspect_review_media',{projectId:pid,mediaId,forceFrames:true,frameCount:2,...extra});
+  const normal=await read({});
+  assert.equal(normal.craftAdvice?.primary.id,'K26',JSON.stringify(normal.error));
+  for (const extra of [{evidence:'blind'},{window:[0,.5]}]) {
+    const narrow=await read(extra);
+    assert.ok(narrow.media,JSON.stringify(narrow.error));
+    assert.equal(narrow.craftAdvice,undefined);
+  }
 });

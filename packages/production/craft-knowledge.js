@@ -1,3 +1,6 @@
+import { writingPilots } from './craft-writing.js';
+import { boardingPilots } from './craft-boarding.js';
+import { finishingPilots } from './craft-finishing.js';
 import { pilots } from './craft-pilots.js';
 // 专业创作知识条目，以及按当前创作任务挑选哪一条随指南送出。
 //
@@ -34,6 +37,8 @@ function reactsBesides(text, names, speaker) {
   return false;
 }
 const spoken = shot => Boolean(String(shot.line || '').trim()) && shot.speech_mode !== 'voiceover';
+
+export const craftUri = id => 'openbacklot://craft/' + id;
 
 export const CRAFT_KNOWLEDGE = Object.freeze([
   {
@@ -136,7 +141,7 @@ export const CRAFT_KNOWLEDGE = Object.freeze([
         reason: where.length ? `第 ${where.map(p => p.seq).join('、')} 镜有要让观众听见的声音，本集同时有配乐` : '本集有要让观众听见的声音，同时有配乐' };
     }
   },
-  ...pilots.map(p => ({ ...p, status: CRAFT_STATUS.pilot }))
+  ...[...pilots,...writingPilots,...boardingPilots,...finishingPilots].sort((a,b)=>a.id.localeCompare(b.id)).map(p => ({ ...p, status: CRAFT_STATUS.pilot }))
 ]);
 
 // 同一来源的多次转载只算一份依据。
@@ -161,7 +166,7 @@ export function affectedBy({ modelFamily = null, origin = null } = {}, catalog =
  * intentTexts：作者明确说过的要求（梗概、原话锚点、作品偏好）。推断出来的意图不放进来。
  * 没有命中、已关闭或全部被暂停时返回 null。
  */
-export function selectCraftAdvice({ stage, intentTexts = [], script = '', shots = [], hasMusic = false, seams = [], cuts = [], paused = [], enabled = true, catalog = CRAFT_KNOWLEDGE } = {}) {
+export function selectCraftAdvice({ stage, intentTexts = [], script = '', shots = [], hasMusic = false, seams = [], cuts = [], paused = [], enabled = true, catalog = CRAFT_KNOWLEDGE, ...context } = {}) {
   if (!enabled) return null;
   const intent = intentTexts.filter(t => typeof t === 'string' && t).join('\n');
   const list = Array.isArray(shots) ? shots.filter(Boolean) : [];
@@ -170,18 +175,18 @@ export function selectCraftAdvice({ stage, intentTexts = [], script = '', shots 
     if (!entry.stages.includes(stage) || paused.includes(entry.id) || !deliverable(entry)) continue;
     if (entry.unless?.test(intent)) continue;          // 作者说了相反的目标，这条不适用
     if (entry.want && !entry.want.test(intent)) continue; // 需要明确意图的条目，没说就不提
-    const found = entry.evidence({ shots: list, script: String(script || ''), hasMusic, seams, cuts });
+    const found = entry.evidence({ ...context, intent, shots: list, script: String(script || ''), hasMusic, seams, cuts });
     if (found.hit) hits.push({ entry, ...found });
   }
   if (!hits.length) return null;
   // 指得出具体镜头的排前面，其次按条目顺序。
   hits.sort((a, b) => Number(b.positions.length > 0) - Number(a.positions.length > 0));
-  const [{ entry, reason, positions }, ...rest] = hits;
+  const [{ entry, reason, positions, options }, ...rest] = hits;
   return {
     primary: {
       id: entry.id, rev: entry.rev, title: entry.title, status: entry.status === CRAFT_STATUS.verified ? '已验证' : '待试片',
       reason, ...(positions.length && { positions }),
-      options: entry.options, skipWhen: entry.skipWhen, verify: entry.verify, sourcesRef: 'craft-knowledge#' + entry.id
+      options: options ?? entry.options, skipWhen: entry.skipWhen, verify: entry.verify, sourcesRef: 'craft-knowledge#' + entry.id, sourcesUri: craftUri(entry.id)
     },
     ...(rest.length && { more: rest.map(h => ({ id: h.entry.id, title: h.entry.title, reason: h.reason })) }),
     keys: hits.map(h => h.entry.id + '@r' + h.entry.rev + (h.positions.length ? ':' + h.positions.map(p => p.seq).join('.') : ''))
@@ -211,7 +216,7 @@ export function craftKnowledgeManual(catalog = CRAFT_KNOWLEDGE) {
       ...e.options.map((o, i) => `- 做法 ${i + 1}：${o.do}。代价：${o.cost}`),
       `- 不适用：${e.skipWhen}`,
       `- 怎么验证：${e.verify}`,
-      ...independentSources(e).map(s => `- 出处（${s.origin}，${s.checked} 核对）：${s.url ?? s.ref}。支持的判断：${s.supports}`),
+      ...e.sources.map(s => `- 出处（${s.origin}，${s.checked} 核对）：${s.url ?? s.ref}。支持的判断：${s.supports}`),
       `- 验证记录：${e.validation.length ? e.validation.map(v => `${v.date} ${v.summary}`).join('；') : '暂无'}`, '');
   }
   return out.join('\n');

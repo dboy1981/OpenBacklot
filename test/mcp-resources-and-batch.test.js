@@ -36,7 +36,18 @@ test('MCP initialize declares resources capability and resources/list + resource
   assert.ok(uris.includes(`openbacklot://project/${pid}/snapshot`));
 
   const templates = await handleMcp({ jsonrpc: '2.0', id: 3, method: 'resources/templates/list' }, { useCases, caller, workbenchLink: () => ({}) });
-  assert.equal(templates.result.resourceTemplates.length, 2);
+  assert.ok(templates.result.resourceTemplates.some(t=>t.uriTemplate==='openbacklot://craft/{id}'));
+  assert.ok(uris.includes('openbacklot://craft/catalog'));
+  const read = uri => handleMcp({jsonrpc:'2.0',id:7,method:'resources/read',params:{uri}},{useCases,caller});
+  const entries = JSON.parse((await read('openbacklot://craft/catalog')).result.contents[0].text);
+  assert.equal(entries.length,27);
+  for (const entry of entries) {
+    const doc = (await read(entry.uri)).result.contents[0];
+    assert.equal(doc.mimeType,'text/markdown');
+    assert.ok(doc.text.includes('## '+entry.id+' · '+entry.title));
+    assert.equal(doc.text.match(/^## K/gm).length,1);
+  }
+  for (const name of ['K99','../skills/setup','K09/extra']) assert.ok((await read('openbacklot://craft/'+name)).error);
 
   const skillRead = await handleMcp({ jsonrpc: '2.0', id: 4, method: 'resources/read', params: { uri: 'openbacklot://skills/adaptation' } }, { useCases, caller, workbenchLink: () => ({}) });
   assert.match(skillRead.result.contents[0].text, /motivation/);

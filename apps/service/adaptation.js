@@ -56,10 +56,26 @@ function normalizeCausality(raw = {}, fallbackText = '') {
   };
 }
 
-function normalizeBeats(rawBeats, durationSeconds = 15) {
+// A beat duration can be a default. Only carry explicit in-bounds source times
+// from an actual video into the storyboard, never infer them by summing beats.
+function referenceTiming(beat, summary) {
+  const {sourceStart,sourceEnd}=beat;
+  if (summary?.kind!=='video' || summary.timingUnavailable || !Number.isFinite(sourceStart) || !Number.isFinite(sourceEnd) ||
+      sourceStart<0 || sourceEnd<=sourceStart || sourceEnd>summary.duration) return null;
+  return {sourceStart,sourceEnd};
+}
+
+function cameraReason(beat, summary) {
+  const timing=referenceTiming(beat,summary);
+  const prefix=timing ? '参考片 '+timing.sourceStart+'–'+timing.sourceEnd+' 秒，' : '';
+  return (prefix+'呼应参考节拍（'+(beat.role || 'beat')+'）').slice(0,60);
+}
+
+function normalizeBeats(rawBeats, durationSeconds = 15, summary = null) {
   if (Array.isArray(rawBeats) && rawBeats.length) {
     return rawBeats.map((b, idx) => ({
       seq: idx + 1,
+      ...referenceTiming(b,summary),
       duration: Math.max(2, Math.min(12, Number(b.duration) || 4)),
       framing: String(b.framing || (idx === 0 ? '特写' : idx === rawBeats.length - 1 ? '中近景' : '近景')),
       camera: String(b.camera || (idx === rawBeats.length - 1 ? '慢推' : '固定')),
@@ -179,13 +195,14 @@ export function createAdaptationService({ homeDir, createProjectFromAdaptation }
           const info = await probe(cachedPath);
           const audio = info.hasAudio ? await soundLevels(cachedPath).catch(() => null) : null;
           mediaSummary = summarizeReference({ kind: 'video', duration: info.duration ?? 15, audio });
+          if (!info.video || !(info.duration>0)) mediaSummary.timingUnavailable = true;
         } catch {
           mediaSummary = { duration: 15, note: '未提取音画细节（媒体工具不可用或非标准视频）' };
         }
       }
 
       const normCausality = normalizeCausality(causality ?? {}, storyText ?? label);
-      const normBeats = normalizeBeats(beats, mediaSummary?.duration ?? 15);
+      const normBeats = normalizeBeats(beats, mediaSummary?.duration ?? 15, mediaSummary);
       const normChars = Array.isArray(characters) && characters.length
         ? characters.slice(0, 5)
         : [
@@ -345,7 +362,7 @@ export function createAdaptationService({ homeDir, createProjectFromAdaptation }
         source_excerpt: b.summary || `第 ${i + 1} 拍`,
         story_evidence: b.story_evidence || b.summary || '',
         light: '主辅光清晰对比，突出人物情绪与关键细节',
-        camera_reason: `呼应参考节拍（${b.role || 'beat'}）`,
+        camera_reason: cameraReason(b, source.mediaSummary),
         business: '',
         emotion: i === 0 ? '平静→警觉' : (i === run.beats.length - 1 ? '蓄力→反转' : '试探→升级'),
         speaker: b.speaker || '',

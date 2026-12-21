@@ -1,7 +1,8 @@
-// MCP Resources provider for OpenBacklot: exposes vertical production Skills and live workspace/project snapshots.
+// MCP Resources provider for OpenBacklot: exposes production skills, craft references and live workspace/project snapshots.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CRAFT_KNOWLEDGE, craftKnowledgeManual, craftUri } from '../../packages/production/craft-knowledge.js';
 import { ProjectError } from '../../packages/project/index.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -44,6 +45,12 @@ export function listMcpResourceTemplates() {
       mimeType: 'text/markdown'
     },
     {
+      uriTemplate: craftUri('{id}'),
+      name: 'OpenBacklot Craft Reference',
+      description: 'Look up one craft suggestion by ID, including alternatives, exceptions, evidence and sources.',
+      mimeType: 'text/markdown'
+    },
+    {
       uriTemplate: 'openbacklot://project/{projectId}/snapshot',
       name: 'OpenBacklot Project Snapshot',
       description: 'Read live read-only snapshot of an OpenBacklot project (accepted revisions, pending reviews, missing assets, active plans).',
@@ -65,6 +72,10 @@ export async function listMcpResources({ useCases, caller, skillsRoot = SKILLS_D
       mimeType: 'text/markdown'
     });
   }
+  resources.push({
+    uri: craftUri('catalog'), name: 'OpenBacklot Craft Catalog',
+    description: 'Index of craft suggestions by stage and validation status.', mimeType: 'application/json'
+  });
   resources.push({
     uri: 'openbacklot://workspace/projects',
     name: 'OpenBacklot Workspace Projects',
@@ -97,6 +108,15 @@ export async function readMcpResource(uri, { useCases, caller, skillsRoot = SKIL
     throw new ProjectError('INVALID', '不支持的资源 URI：' + String(uri));
   }
   const rest = uri.slice('openbacklot://'.length);
+  if (rest === 'craft/catalog') {
+    const entries = CRAFT_KNOWLEDGE.map(({id,title,rev,status,stages}) => ({id,title,rev,status,stages,uri:craftUri(id)}));
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(entries) }] };
+  }
+  if (rest.startsWith('craft/')) {
+    const entry = CRAFT_KNOWLEDGE.find(e => craftUri(e.id) === uri);
+    if (!entry) throw new ProjectError('NOT_FOUND', '未找到该创作知识条目');
+    return { contents: [{ uri, mimeType: 'text/markdown', text: craftKnowledgeManual([entry]) }] };
+  }
   if (rest === 'workspace/projects') {
     const raw = await useCases.listProjects(caller);
     const items = (Array.isArray(raw) ? raw : (raw?.projects ?? raw?.items ?? [])).map(p => ({

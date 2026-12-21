@@ -1,5 +1,5 @@
 import { buildEditContactSheet } from './edit-inspect.js';
-import { reviewAdvice } from './craft-evidence.js';
+import { reviewAdvice, retakeAdvice, captionEvidence } from './craft-evidence.js';
 import { comicSheets } from '../../packages/media/comic-preview.js';
 import { comicSources } from './motion-comic.js';
 import { speechTiming, comicChecks } from '../../packages/production/motion-comic.js';
@@ -1063,6 +1063,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         const en = Number((st + durations[i]).toFixed(3));
         return {
           seq: r.seq, id: r.id, start: st, end: en, take: r.source, voice: r.voice,
+          ...(subtitleMode !== 'none' && srt && st === startTimes[i] && captionEvidence(r, st, durations[i])),
           ...(r.timelineClip && r.keepSegments?.length ? { keepSegments: r.keepSegments, speed: r.speed ?? 1 }
             : r.timelineClip ? { sourceStart: r.start ?? 0, sourceEnd: (r.start ?? 0) + (r.limit ?? durations[i] * (r.speed ?? 1)), speed: r.speed ?? 1 }
             // Whole-shot rows still trim (usable ranges, auto-trim, in/out). Record what was used so evidence on the source can be traced into this cut.
@@ -1925,14 +1926,17 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       }
       const blind = input.evidence === 'blind';
       let craftAdvice = null;
-      if (!blind && m.inputs?.timeline?.length && m.inputs.storyboardRevision && project.policy?.('planDefaults')?.craftAdvice !== false) {
+      const fullReview = !blind && !crop && !winRange && !dense && !shortCircuit;
+      if (fullReview && m.inputs?.timeline?.length && m.inputs.storyboardRevision && project.policy?.('planDefaults')?.craftAdvice !== false) {
         const slot = parseSlot(m.slot);
         const revision = m.inputs.storyboardRevision;
         if (slot?.scope === 'episode' && project.view(contentTarget('storyboard',slot.episode)).revisions.some(r=>r.id===revision)) {
           const board = content.getRevisionContent(project, revision, null, { includeChecks: false });
-          craftAdvice = reviewAdvice(project, m, board.value?.shots ?? [], report.audio ? audioSeams : [], soundOnly);
+          craftAdvice = reviewAdvice(project, m, board.value?.shots ?? [], report.audio ? audioSeams : [], soundOnly, Boolean(report.audio));
         }
       }
+      if (fullReview && !soundOnly && parsedSlot?.scope === 'shot' && parsedSlot.use === 'video' && m.kind === 'video' && previous?.outcome === 'fail')
+        craftAdvice = retakeAdvice(project, m);
       const detailed = input.includeRubric ?? blind;
       const rules = checklist(soundOnly ? 'audio' : context.kind);
       if (detailed && rules.image) Object.assign(rules.image, IMAGE_RULES);
