@@ -4,6 +4,7 @@
 // the service never disagree about tools or version.
 //   node distribution/build-cindy-plugin.mjs [--bump patch|minor|major] [--no-bump] [--notes "..."]
 import fs from 'node:fs';
+import { publicSkills } from './skill-files.mjs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -62,7 +63,15 @@ function listFiles(rootDir) {
 }
 
 const GENERATED_MANUALS = new Set(['guide-script', 'guide-director', 'guide-storyboard', 'review-rubric', 'craft-knowledge', 'model-knowledge']);
+const skills = publicSkills(repo);
+const indexFile = path.join(plugin, 'manual/workflow/references/skills.md');
+const skillIndex = skills.catalog.map(s => [
+  '## ' + s.slug + ' · ' + s.boundary, s.whenToUse.join(' / '), s.costHint,
+  '跳过情形为' + s.skipWhen.join(' / '), '可用工具 ' + s.tools.join(', '), s.starterPrompt
+].join('\n\n')).join('\n\n');
+fs.writeFileSync(indexFile, '# OB 内置技能索引\n\n由 skills/catalog.json 生成。按当前授权和工具返回执行。\n\n' + skillIndex + '\n');
 const runtimeFiles = [
+  ...skills.files,
   'LICENSE',
   ...dirs.flatMap(dir => listFiles(path.join(repo, dir)).map(f => path.join(dir, f)))
 ];
@@ -81,7 +90,7 @@ function computeSourceHash() {
   for (const rel of pluginShellFiles) {
     h.update('pl:' + rel + '\0').update(fs.readFileSync(path.join(plugin, rel))).update('\0');
   }
-  for (const rel of ['distribution/build-cindy-plugin.mjs', 'distribution/locale-translations.mjs']) {
+  for (const rel of ['distribution/build-cindy-plugin.mjs', 'distribution/skill-files.mjs', 'distribution/locale-translations.mjs']) {
     h.update('dist:' + rel + '\0').update(fs.readFileSync(path.join(repo, rel))).update('\0');
   }
   return h.digest('hex');

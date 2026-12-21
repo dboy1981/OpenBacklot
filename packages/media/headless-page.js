@@ -271,6 +271,7 @@ export async function pagePool(dir, { concurrency = 1, width, height, transparen
         const { frameTree } = await sendTab('Page.getFrameTree');
         const frameId = frameTree.frame.id;
 
+        let inspector;
         pages.push({
           blockedRequests: () => [...state.blockedRequests],
           diagnostics: () => ({
@@ -280,6 +281,7 @@ export async function pagePool(dir, { concurrency = 1, width, height, transparen
             ...(state.delayedHandles.length ? { delayedHandles: [...state.delayedHandles] } : {})
           }),
           async setHtml(html) {
+            inspector = null;
             state.blockedRequests = [];
             state.runtimeErrors = [];
             state.consoleWarnings = [];
@@ -299,9 +301,16 @@ export async function pagePool(dir, { concurrency = 1, width, height, transparen
             const res = await sendTab('Runtime.evaluate', { expression, awaitPromise, returnByValue: true }, { timeoutMs });
             return res.result?.value;
           },
-          async screenshot({ format = 'png', quality } = {}) {
+          // Keep measurements independent of globals and prototypes supplied by custom HTML.
+          async inspect(expression) {
+            inspector ??= (await sendTab('Page.createIsolatedWorld', { frameId, worldName: 'ob-inspector' })).executionContextId;
+            const res = await sendTab('Runtime.evaluate', { expression, contextId: inspector, awaitPromise: true, returnByValue: true });
+            return res.result?.value;
+          },
+          async screenshot({ format = 'png', quality, scale = 1 } = {}) {
             const fmt = format === 'jpeg' ? 'jpeg' : 'png';
             const params = { format: fmt, fromSurface: true };
+            if (scale !== 1) params.clip = { x: 0, y: 0, width: metrics.width, height: metrics.height, scale };
             if (fmt === 'jpeg') params.quality = Math.max(1, Math.min(100, Math.round(Number(quality) || 95)));
             const { data } = await sendTab('Page.captureScreenshot', params, { timeoutMs: 30000 });
             return Buffer.from(data, 'base64');

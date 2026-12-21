@@ -210,3 +210,64 @@ test('时间线透明动效图集按本地时间取帧，校验版本、访问�
   assert.notEqual((await get(0)).status,200);
   assert.equal((await edit(1,{op:'read'})).revision,1);
 });
+
+test('MCP motion preflight repairs only the render, keeps revision, stores original and separates safe-area sheet caches', { skip }, async t => {
+  const { edit, root } = await setup(t);
+  const html = '<style>body{margin:0;background:#222}p{margin:0;position:absolute;left:1px;top:160px;font:10px sans-serif;color:white}</style><p>末班列车</p>';
+  const spec = { template:'custom_html', html, duration:1, fps:12, resolution:'720p', checkSheet:false };
+  const check = await edit(0,{...spec, action:'preflight'});
+  assert.equal(check.revision,0,JSON.stringify(check.error));
+  assert.equal(check.motion.diagnostics.sampleCount,4);
+  assert.deepEqual(check.motion.diagnostics.appliedFixes.map(f=>f.code),['M01','M06']);
+  assert.equal((await probe(check.motion.mobilePreview)).video.width,1080);
+  const original = await edit(0,{...spec, action:'preflight', autoFix:'off', mobilePreview:false});
+  assert.equal(original.motion.mobilePreview,undefined);
+  assert.deepEqual(original.motion.diagnostics.appliedFixes,[]);
+  assert.ok(original.motion.diagnostics.craftWarnings.some(w=>w.code==='M01'));
+  const added = await edit(0,{...spec, action:'add'});
+  const state = JSON.parse(fs.readFileSync(path.join(root,'剪辑','时间线.json'),'utf8'));
+  const stored = state.assets.find(a=>a.id===added.motion.assetId).motionSpec;
+  assert.equal(stored.html,html);
+  assert.deepEqual(stored.autoFixSnapshot,added.motion.diagnostics.appliedFixes);
+  const sheet = async options => (await edit(1,{op:'contact_sheet',id:added.motion.assetId,mode:'mobile_readability',...options})).contactSheet;
+  const boxed = await sheet({});
+  assert.equal(boxed.tileWidth,360);
+  assert.equal(boxed.tileHeight,640);
+  assert.equal(boxed.columns,3);
+  assert.ok((await sheet({})).cached);
+  const clean = await sheet({showSafeArea:false});
+  assert.notEqual(clean.path,boxed.path);
+  assert.notDeepEqual(fs.readFileSync(clean.path),fs.readFileSync(boxed.path));
+  const changed = await edit(1,{action:'update',clip:1,autoFix:'off',checkSheet:false});
+  assert.deepEqual(changed.motion.diagnostics.appliedFixes,[]);
+});
+
+test('frame repairs M00, rolls back new text collisions and ignores hidden or decorative text', { skip }, async t => {
+  const { edit } = await setup(t);
+  const frame = async html => (await edit(0,{action:'frame',at:.5,template:'custom_html',resolution:'1080p',html})).motion.diagnostics;
+  const overflow = await frame('<div style="position:absolute;left:160px;top:220px;width:220px;white-space:nowrap;font-size:60px">可读的完整标题</div>');
+  assert.ok(overflow.appliedFixes.some(f=>f.code==='M00'),JSON.stringify(overflow));
+  const collision = await frame(`<style>div{position:absolute;left:220px;top:450px;font:10px monospace}</style>
+    <div>XXXX</div><div style="left:252px;font-size:32px">标题</div>
+    <div data-ob-ignore-craft>装饰</div><section style="opacity:0"><div>隐藏</div></section>`);
+  assert.deepEqual(collision.appliedFixes,[]);
+  assert.deepEqual(collision.craftWarnings.map(w=>w.code),['M01']);
+});
+
+test('4fps Chrome scan distinguishes fades, true gaps, static text and short cues without encoding', { skip }, async t => {
+  const { edit } = await setup(t);
+  const html = `<style>body{background:black}div{position:absolute;left:20%;top:30%;font:30px sans-serif;color:white}</style>
+    <div id="label">车站</div><script>
+      window.__obRender = t => {
+        const label = document.getElementById('label');
+        label.style.visibility = t < .25 || (t >= .75 && t < 1.25) ? 'hidden' : 'visible';
+        label.textContent = t < 4.5 ? '车站' : '下一班列车即将驶离本站';
+      };
+    </script>`;
+  const inspect = async placement => (await edit(0, { action:'preflight', template:'custom_html', html,
+    duration:4.75, placement, mobilePreview:false, resolution:'720p' })).motion.diagnostics.craftWarnings;
+  const warnings = await inspect('clip');
+  assert.deepEqual(warnings.map(w=>w.code).sort(), ['M02','M03','M04','M05']);
+  assert.equal(warnings.find(w=>w.code==='M05').start,.75);
+  assert.deepEqual((await inspect('overlay')).map(w=>w.code), ['M02']);
+});

@@ -1488,7 +1488,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             seconds,
             homeDir:home
           });
-          if(spec.action==='frame')return {projectId,mode:'edit',revision,motion};
+          if(['frame','preflight'].includes(spec.action))return {projectId,mode:'edit',revision,motion};
           return {...view(s),motion};
         }else if(op==='bundle'){
           const bundle=await buildBundle(p,s,spec,{file:id=>mediaFile(p,s,id).path,root:folder(p,'发布包'),

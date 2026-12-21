@@ -4,13 +4,16 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
 import { probe, run } from '../../packages/media/tools.js';
+import { DELIVERY_PROFILES } from '../../packages/production/delivery-profiles.js';
+import { craftRules } from '../../packages/media/craft-rules.js';
+import { clipTimes } from './edit-timeline.js';
 import { analyzeMotionOverlayContinuity } from './edit-motion.js';
 
 const need = (ok, msg, code = 'INVALID') => { if (!ok) throw new ProjectError(code, msg); };
 const round = n => Math.round(n * 1000) / 1000;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-const MODES = ['overview', 'overlay_seams', 'clip_seams', 'custom'];
+const MODES = ['overview', 'overlay_seams', 'clip_seams', 'custom', 'mobile_readability'];
 
 /**
  * Pure timestamp planner for contact_sheet modes.
@@ -38,6 +41,16 @@ export function selectContactSheetTimes({
     }
     return out;
   };
+
+  if (resolvedMode === 'mobile_readability') {
+    const mids = [
+      ...overlays.map(o => (o.start + o.end) / 2),
+      ...clipTimes(clips).map(c => (c.from + c.to) / 2)
+    ].filter(t => Number.isFinite(t) && t > 0 && t < dur);
+    const pts = dedupe([.05, ...(mids.length ? mids : [dur / 2]), dur - .15]);
+    const times = pts.length <= 12 ? pts : Array.from({ length: 12 }, (_, i) => pts[Math.round(i * (pts.length - 1) / 11)]);
+    return { mode: resolvedMode, times, continuity: null };
+  }
 
   if (resolvedMode === 'custom') {
     need(Array.isArray(times) && times.length >= 2 && times.length <= 24 &&
@@ -120,13 +133,23 @@ export async function buildEditContactSheet({
 
   const times = selected.times;
   const count = times.length;
-  const defaultCols = count <= 3 ? count : count <= 12 ? 4 : 6;
+  const mobile = selected.mode === 'mobile_readability';
+  if (mobile) {
+    need(spec.showSafeArea == null || typeof spec.showSafeArea === 'boolean', 'showSafeArea 须为布尔值');
+    need(spec.deliveryProfile == null || (typeof spec.deliveryProfile === 'string' &&
+      Object.hasOwn(DELIVERY_PROFILES, spec.deliveryProfile)), '未知的 deliveryProfile');
+  }
+  const rules = mobile && craftRules({ width: srcW, height: srcH,
+    deliveryProfile: spec.deliveryProfile ?? project.policy?.('planDefaults')?.deliveryProfile,
+    captions: Boolean(plan?.subtitle) });
+  const safeArea = mobile && spec.showSafeArea !== false ? rules.safeArea : null;
+  const defaultCols = mobile ? 3 : count <= 3 ? count : count <= 12 ? 4 : 6;
   const cols = spec.columns == null ? defaultCols : Number(spec.columns);
   need(Number.isInteger(cols) && cols >= 1 && cols <= 8, '联系表列数 columns 须为 1–8 的整数');
   const effectiveCols = Math.min(count, cols);
   const rows = Math.ceil(count / effectiveCols);
 
-  const rawTw = spec.tileWidth == null ? 300 : Number(spec.tileWidth);
+  const rawTw = spec.tileWidth == null ? (mobile ? rules.mobileWidth : 300) : Number(spec.tileWidth);
   need(Number.isFinite(rawTw) && rawTw >= 160 && rawTw <= 480, '单格宽度 tileWidth 须在 160–480 像素之间');
   const tw = Math.round(rawTw / 2) * 2;
   const th = Math.max(96, Math.min(640, Math.round((tw * srcH / srcW) / 2) * 2));
@@ -135,7 +158,7 @@ export async function buildEditContactSheet({
   need(stat?.isFile(), '目标视频文件不存在', 'NOT_FOUND');
   const key = createHash('sha256').update(JSON.stringify([
     'edit-sheet-v1', item.id, stat.size, Math.round(stat.mtimeMs),
-    times, effectiveCols, tw, th
+    times, effectiveCols, tw, th, ...(mobile ? [selected.mode, safeArea] : [])
   ])).digest('hex').slice(0, 20);
 
   const relative = `.openbacklot/cache/sheets/${key}.jpg`;
@@ -155,12 +178,16 @@ export async function buildEditContactSheet({
         count,
         tileWidth: tw,
         tileHeight: th,
+        ...(mobile && { safeArea }),
         times,
         ...(selected.continuity && { continuity: selected.continuity })
       }
     };
   }
 
+  const box = safeArea
+    ? `,drawbox=x=iw*${safeArea.left}:y=ih*${safeArea.top}:w=iw*${1-safeArea.left-safeArea.right}:h=ih*${1-safeArea.top-safeArea.bottom}:color=yellow@0.65:t=2`
+    : '';
   const tmpDir = fs.mkdtempSync(path.join(project.root, '.openbacklot', 'sheet-tmp-'));
   try {
     const framePaths = [];
@@ -172,7 +199,7 @@ export async function buildEditContactSheet({
         '-ss', times[i].toFixed(3),
         '-i', file,
         '-frames:v', '1',
-        '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:color=black`,
+        '-vf', `scale=${tw}:${th}:force_original_aspect_ratio=decrease,pad=${tw}:${th}:(ow-iw)/2:(oh-ih)/2:color=black${box}`,
         '-q:v', '3',
         frameFile
       ], { signal, step: 'contact_sheet', timeoutMs: 30_000 });
@@ -211,6 +238,7 @@ export async function buildEditContactSheet({
         count,
         tileWidth: tw,
         tileHeight: th,
+        ...(mobile && { safeArea }),
         times,
         ...(selected.continuity && { continuity: selected.continuity })
       }

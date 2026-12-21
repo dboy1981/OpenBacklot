@@ -9,39 +9,21 @@ const SKILLS_DIR = path.join(REPO_ROOT, 'skills');
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const PROJECT_ID_RE = /^[a-zA-Z0-9._-]{1,128}$/;
 
-function parseFrontmatter(markdown) {
-  const match = markdown.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-  if (!match) return {};
-  const meta = {};
-  for (const line of match[1].split(/\r?\n/)) {
-    const m = line.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.+)$/);
-    if (m) meta[m[1].trim()] = m[2].trim().replace(/^["']|["']$/g, '');
-  }
-  return meta;
+function catalog(skillsRoot = SKILLS_DIR) {
+  const file = path.join(skillsRoot, 'catalog.json');
+  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : [];
 }
 
 export function listBuiltInSkills(skillsRoot = SKILLS_DIR) {
-  if (!fs.existsSync(skillsRoot)) return [];
-  const entries = fs.readdirSync(skillsRoot, { withFileTypes: true })
-    .filter(d => d.isDirectory() && SLUG_RE.test(d.name))
-    .sort((a, b) => a.name.localeCompare(b.name));
-  const out = [];
-  for (const dir of entries) {
-    const file = path.join(skillsRoot, dir.name, 'SKILL.md');
-    if (!fs.existsSync(file)) continue;
-    const text = fs.readFileSync(file, 'utf8');
-    const meta = parseFrontmatter(text);
-    const slug = dir.name.replace(/^openbacklot-/, '') || 'openbacklot';
-    out.push({
-      dirName: dir.name,
-      slug: dir.name === 'openbacklot' ? 'setup' : slug,
-      uri: `openbacklot://skills/${dir.name === 'openbacklot' ? 'setup' : slug}`,
-      name: meta.name || dir.name,
-      description: meta.description || `OpenBacklot skill: ${dir.name}`,
-      file
-    });
-  }
-  return out;
+  return catalog(skillsRoot).map(({ dir, slug, boundary, whenToUse }) => {
+    if (!SLUG_RE.test(slug) || slug === 'catalog' || dir !== (slug === 'setup' ? 'openbacklot' : 'openbacklot-' + slug))
+      throw new ProjectError('INVALID', '技能目录项无效');
+    return {
+      dirName: dir, slug, uri: 'openbacklot://skills/' + slug, name: dir,
+      description: '[' + boundary + '] ' + whenToUse.join(' / '),
+      file: path.join(skillsRoot, dir, 'SKILL.md')
+    };
+  });
 }
 
 export function readSkillMarkdown(slug, skillsRoot = SKILLS_DIR) {
@@ -58,7 +40,7 @@ export function listMcpResourceTemplates() {
     {
       uriTemplate: 'openbacklot://skills/{slug}',
       name: 'OpenBacklot Production Skills',
-      description: 'Read built-in OpenBacklot production SOPs (short-drama, motion-comic, adaptation, preflight-audit, commercial-ad, publish, setup).',
+      description: 'Read OpenBacklot skills: ' + catalog().map(s => s.slug).join(', '),
       mimeType: 'text/markdown'
     },
     {
@@ -71,7 +53,10 @@ export function listMcpResourceTemplates() {
 }
 
 export async function listMcpResources({ useCases, caller, skillsRoot = SKILLS_DIR } = {}) {
-  const resources = [];
+  const resources = [{
+    uri: 'openbacklot://skills/catalog', name: 'OpenBacklot Skill Catalog',
+    description: 'When to use each built-in skill, cost boundaries and tools.', mimeType: 'application/json'
+  }];
   for (const skill of listBuiltInSkills(skillsRoot)) {
     resources.push({
       uri: skill.uri,
@@ -128,6 +113,9 @@ export async function readMcpResource(uri, { useCases, caller, skillsRoot = SKIL
         text: JSON.stringify({ count: items.length, projects: items }, null, 2)
       }]
     };
+  }
+  if (rest === 'skills/catalog') {
+    return { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(catalog(skillsRoot)) }] };
   }
   if (rest.startsWith('skills/')) {
     const slug = rest.slice('skills/'.length);

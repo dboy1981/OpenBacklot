@@ -4,7 +4,8 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
 import { resolveLibraryMotionTemplate } from '../../packages/project/asset-pack.js';
-import { renderWebMotion, renderWebMotionFrame, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
+import { DELIVERY_PROFILES } from '../../packages/production/delivery-profiles.js';
+import { preflightWebMotion, renderWebMotion, renderWebMotionFrame, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
 import { normalizeStageSpec } from '../../packages/media/knowledge-stage.js';
 import { extractMotionAudioProfile } from '../../packages/media/song-analysis.js';
 import { probe, run } from '../../packages/media/tools.js';
@@ -88,6 +89,12 @@ export function normalizeMotionOverlays(raw) {
 
 export function validateMotionSpec(spec, { homeDir = null } = {}) {
   need(spec && typeof spec === 'object' && !Array.isArray(spec), '动效参数须为对象');
+  need(['safe', 'off'].includes(spec.autoFix ?? 'safe'), 'autoFix 须为 safe 或 off');
+  for (const key of ['respectSafeArea', 'mobilePreview']) {
+    need(spec[key] == null || typeof spec[key] === 'boolean', key + ' 须为布尔值');
+  }
+  need(spec.deliveryProfile == null || (typeof spec.deliveryProfile === 'string' &&
+    Object.hasOwn(DELIVERY_PROFILES, spec.deliveryProfile)), '未知的 deliveryProfile');
   const rawTemplate = spec.template || 'kinetic_title';
   let template = rawTemplate;
   let packTemplate = null;
@@ -144,6 +151,9 @@ export function validateMotionSpec(spec, { homeDir = null } = {}) {
   }
   return {
     template,
+    ...(spec.autoFix != null && { autoFix: spec.autoFix }),
+    ...(spec.deliveryProfile && { deliveryProfile: spec.deliveryProfile }),
+    ...(spec.respectSafeArea != null && { respectSafeArea: spec.respectSafeArea }),
     ...(packTemplate && { packTemplate: packTemplate.ref }),
     theme,
     duration: round(duration),
@@ -475,7 +485,7 @@ function trimSourceRangesToDuration(ranges, targetDuration) {
 
 export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal, homeDir = null }) {
   const action = spec.action || 'add';
-  need(['add', 'update', 'remove', 'frame'].includes(action), 'motion.action 须为 add、update、remove 或 frame');
+  need(['add', 'update', 'remove', 'frame', 'preflight'].includes(action), 'motion.action 须为 add、update、remove、frame 或 preflight');
   const placement = spec.placement || 'clip';
   need(['clip', 'overlay'].includes(placement), 'motion.placement 须为 clip 或 overlay');
 
@@ -497,7 +507,8 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
 
   // When updating an existing overlay or clip, allow partial overrides merged onto the stored spec.
   let mergedSpec = spec, trimmedLayer;
-  if (action === 'update' || (action === 'frame' && (placement === 'overlay' ? spec.id != null : spec.clip != null))) {
+  const inspectOnly = action === 'frame' || action === 'preflight';
+  if (action === 'update' || (inspectOnly && (placement === 'overlay' ? spec.id != null : spec.clip != null))) {
     if (placement === 'overlay') {
       need(typeof spec.id === 'string' && spec.id, '更新动效层请提供 id');
       const prev = (s.plan.motionOverlays ?? []).find(o => o.id === spec.id);
@@ -555,7 +566,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       need(Number.isInteger(spec.clip) && spec.clip >= 1 && spec.clip <= s.plan.clips.length, '请提供有效的动效 clip 序号');
       const prevClip = s.plan.clips[spec.clip - 1];
       const prevAsset = s.assets.find(a => a.id === prevClip.id);
-      if (action === 'frame') need(prevAsset?.motionSpec, '未找到片段对应的动效源码', 'NOT_FOUND');
+      if (inspectOnly) need(prevAsset?.motionSpec, '未找到片段对应的动效源码', 'NOT_FOUND');
       if (prevAsset?.motionSpec && typeof prevAsset.motionSpec === 'object') {
         mergedSpec = { ...prevAsset.motionSpec, ...spec };
       }
@@ -584,7 +595,19 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     mergedSpec = { ...mergedSpec, assets: { ...mergedSpec.assets, primary: spec.assetId } };
   }
 
-  const normalized = validateMotionSpec(mergedSpec, { homeDir });
+  const normalized = validateMotionSpec({
+    ...mergedSpec, deliveryProfile: mergedSpec.deliveryProfile ?? p.policy?.('planDefaults')?.deliveryProfile
+  }, { homeDir });
+  if (s.plan.subtitle) normalized.captions = true;
+  if (inspectOnly && placement === 'overlay') {
+    if (trimmedLayer && spec.duration == null && spec.end == null) {
+      normalized.duration = trimmedLayer.spec.duration;
+    } else if (mergedSpec.end != null) {
+      const span = mergedSpec.end - (mergedSpec.start ?? 0);
+      need(Number.isFinite(span) && span > 0, '透明动效层须指定有效的 start 与 end');
+      normalized.duration = round(Math.min(30, Math.max(1, span)));
+    }
+  }
   if (normalized.template === 'knowledge_stage' && normalized.stage?.layout === 'host_compare') {
     need(normalized.assets?.primary && (normalized.assets.secondary || normalized.assets.img2 || normalized.stage.secondaryCrop),
       '人物双图需要 primary、secondary 两图，或同一图片的 secondaryCrop 裁切');
@@ -637,6 +660,17 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
   }
 
   const id = randomUUID();
+  if (action === 'preflight') {
+    const transparent = placement === 'overlay';
+    const result = await preflightWebMotion({
+      spec: { ...normalized, aspectRatio, transparent, mobilePreview: spec.mobilePreview,
+        ...(trimmedLayer && spec.duration == null && spec.end == null && { sourceRanges: trimmedLayer.sourceRanges }) },
+      output: path.join(folder('动效联看'), 'preflight-' + id + '.png'),
+      assets: inlineAssets, audio: audioProfile, signal
+    });
+    return { placement, preflight: true, engine: result.engine, diagnostics: result.diagnostics,
+      ...(result.mobilePreview && { mobilePreview: result.mobilePreview }) };
+  }
   if (action === 'frame') {
     const at = spec.at ?? 0;
     need(Number.isFinite(at) && at >= 0 && at <= 86400, '取帧时间 at 须为 0–86400 秒');
@@ -690,6 +724,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       previewSheet,
       signal
     });
+    if (rendered.diagnostics?.appliedFixes) stored.autoFixSnapshot = rendered.diagnostics.appliedFixes;
     const rel = path.relative(p.root, outFile).replace(/\\/g, '/');
     const entry = {
       id,
@@ -737,6 +772,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     const asset = await ingestFile(outFile, `${normalized.template}-${id.slice(0, 6)}.mp4`);
     // Ingest deduplicates by video bytes. Do not overwrite a shared source
     // when the next segment happens to render exactly the same pixels.
+    if (rendered.diagnostics?.appliedFixes) stored.autoFixSnapshot = rendered.diagnostics.appliedFixes;
     asset.motionSpec ??= { ...stored, engine: rendered.engine };
     const clips = s.plan.clips.slice();
     const newClip = { id: asset.id, start: 0, end: round(asset.duration), speed: 1, volume: 1 };

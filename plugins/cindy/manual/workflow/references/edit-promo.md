@@ -48,3 +48,7 @@ Studio「文稿 → 智能字幕」选择已导入的 SRT 或旁白生成的字�
 ```
 
 brand_gold、brand_ice、brand_paper 支持 accentColor 指定高亮色。优先选命中的手工关键词，其余句子按数字及分词自动选词，autoHighlight:false 可停用自动选词。auto 按每句期间的画面边缘密度和保护框选择位置，不做人脸或文字语义识别。保护框为 0–1 的相对坐标。也可固定 top、bottom、lower_third。以试播或正式成片的位置为准。
+
+## 动效预检
+
+`{op:"motion",action:"preflight",clip:1}` 可用模板与源稿代替 clip。Chrome 每秒取 4 帧，不改时间线。看 motion.mobilePreview、diagnostics.appliedFixes 和 craftWarnings。autoFix 默认 safe，仅修排版，off 看原稿。mobilePreview=false 跳过联看图。保留刻意淡入和静止。

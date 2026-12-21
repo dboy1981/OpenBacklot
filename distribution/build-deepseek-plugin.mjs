@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { publicSkills } from './skill-files.mjs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,7 @@ try {
     'popup.html', 'popup.css', 'popup.js', 'README.md',
     'icons/icon-16.png', 'icons/icon-48.png', 'icons/icon-128.png'
   ]) copy('extensions/publish-companion/' + rel);
+  for (const file of publicSkills(root).files) copy(file);
   // Runtime JSON is opt-in. Do not include arbitrary workspace or project data.
   for (const lang of ['zh-TW', 'en', 'ja', 'ko']) copy('apps/workbench/locales/' + lang + '.json');
   for (const file of [
@@ -62,7 +64,7 @@ try {
       './locale/*.json': './locale/*.json',
       './icon': './icon.png'
     },
-    files: ['plugins', 'apps', 'packages', 'extensions', 'bin', 'locale', 'cordis.patch.yml', 'icon.png', 'README.md', 'LICENSE'],
+    files: ['skills', 'plugins', 'apps', 'packages', 'extensions', 'bin', 'locale', 'cordis.patch.yml', 'icon.png', 'README.md', 'LICENSE'],
     dsh: { bundle: { patch: './cordis.patch.yml' } }
   };
   fs.writeFileSync(path.join(bundle, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');

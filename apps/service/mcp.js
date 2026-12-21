@@ -558,7 +558,7 @@ export const tools = [
       subtitleMode: { type: 'string', enum: ['soft_srt', 'burn_in', 'srt_only', 'none'], description: 'Subtitle output mode: soft_srt, burn_in, srt_only, or none.' },
       animatic: bool('Render a storyboard animatic using stills and timing before video takes exist.'),
       autoMix: bool('Automatically balance dialogue, SFX, and background music levels.'),
-      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (learning: read/feedback/collect/apply_style, promo, narration, score, motion, import, relink (swap a source for its original file, cuts kept), auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle).'),
+      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (learning: read/feedback/collect/apply_style, promo, narration, score, motion (action=preflight checks layout and timing without changing the timeline, autoFix=safe|off), contact_sheet (mode=mobile_readability), import, relink (swap a source for its original file, cuts kept), auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle).'),
       wait: num('Optional wait timeout in milliseconds for async edit/render jobs.'),
       force: bool('Force re-render even when cached outputs are up to date.')
     }, ['episode'])

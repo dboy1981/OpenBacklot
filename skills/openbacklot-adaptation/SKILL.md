@@ -1,6 +1,6 @@
 ---
 name: openbacklot-adaptation
-description: Break down a reference video, URL, or story outline into its dramatic causality chain (motivation -> trigger -> reaction -> outcome), propose 3 original adaptation directions, and compile an editable OpenBacklot project. Single source of truth for both Agents and OpenBacklot's adaptation backend.
+description: Break down a reference video, URL, or story outline into its dramatic causality chain (motivation -> trigger -> reaction -> outcome), propose original adaptation directions, and compile an editable OpenBacklot project. Single source of truth for both Agents and OpenBacklot's adaptation backend.
 license: MIT
 ---
 
@@ -16,7 +16,7 @@ Core rule: **Adapt dramatic craft, never clone or face-swap.** Keep the dramatic
    - `trigger`: The inciting action, line, or prop reveal that breaks equilibrium.
    - `reaction`: Visible emotional/physical reaction and escalation beats with timestamps.
    - `outcome`: Twist, payoff, or cliffhanger hook.
-4. Propose **3 distinct adaptation directions** (e.g., modern suspense, period intrigue, cyber motion-comic), explicitly naming `keptStructure` (which causality and pacing beats remain) and `changedWorld` (new setting/cast/hook).
+4. Separate observations from inference. Give just one direction when requested, otherwise compare original alternatives (e.g., modern suspense, period intrigue, cyber motion-comic), explicitly naming `keptStructure` (which causality and pacing beats remain) and `changedWorld` (new setting/cast/hook).
 
 ## Phase 2: 1-to-N Branch Screenwriting (保核换壳)
 1. Call `manage_project(action="adapt_draft", ...)` to create an independent adaptation branch (`runId`) under the same reference source — or fork an existing branch (`duplicateFromRunId`).

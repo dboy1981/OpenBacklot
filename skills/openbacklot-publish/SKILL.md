@@ -8,6 +8,8 @@ description: Multi-platform social & short-video publishing SOP for OpenBacklot 
 本 SOP 覆盖 OpenBacklot（OB）短剧成片与视频 Studio 导出成片向国内与海外短视频/社媒平台发布的全流程。
 核心原则：**OB 在本机准备发行包并维护发布台账；对外投递按平台选择最稳妥的通道（本地发行包 / 本机浏览器半自动草稿箱 / 外部发布 MCP），绝不擅自静默外发或绕过验证码。**
 
+仅做本地发行包时止于 prepare。草稿上传也会向平台发送素材。投递前核对目标账号、素材和已有授权，订单状态未知时按原记录回查。技能本身不授予发布权限。
+
 ## 1. 支持的平台与默认通道
 
 调用 `compose_episode(action="publish", projectId, episode, publish={mode:"platforms"})` 查看实时规格目录：

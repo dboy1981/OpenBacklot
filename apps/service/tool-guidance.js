@@ -528,6 +528,7 @@ function nextFor(name, args, r, cindyHost) {
     if(r.mixAudit)return agent(r.mixAudit.mode==='compare'?'已对比两版混音（见 delta 的说话段/停顿段与真峰值变化）。':r.mixAudit.mode==='plan'?'已测算原声与配乐响度平衡（见 planBalance.balance.recommendedVolumeRange）；调整配乐音量可用 patch settings.volume。':'已实测成片全片响度与说话/停顿段电平，可传 compareId 对比另一版导出。');
     if(r.sample)return agent('按本机画面和时间码核对取舍，按当前时间线保存。');
     if(r.job?.state==='done'&&['score','motion'].includes(r.job.kind))return agent('已保存到本作品，按新 revision 可用 patch（参数见 effects_catalog）调整转场、运镜、曲线变速、特效与调色，或直接 render 试播。');
+    if(r.motion?.preflight)return agent('已完成动效取样，时间线未改变。核对 diagnostics 中的修正和剩余问题，保留作者指定的节奏。');
     if(r.motion?.frame)return agent('已保存动效静帧，未改变时间线。可据此检查排版或选择封面。');
     if(r.promo)return agent('编排预览不会修改作品（已附默认段间转场，可传 transitions:false 关闭或指定转场名）。沿用参数提交 promo.generate，完成后用 render 导出。');
     if(r.job?.kind==='promo'&&r.job.state==='done')return agent('宣传片时间线已保存（已配段间转场）。可直接 render 试播，或先用 effects_catalog + patch 微调转场、运镜、特效与调色。');

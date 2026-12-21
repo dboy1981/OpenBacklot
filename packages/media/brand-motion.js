@@ -90,6 +90,6 @@ function stage(data){
 
 export function brandHtml({template,title='',subtitle='',badge='',theme},{width,height}){
   const json=JSON.stringify({template,title,subtitle,badge,theme}).replaceAll('<','\\u003c');
-  return '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;overflow:hidden}</style></head><body>'+
+  return '<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;overflow:hidden}canvas{display:block}</style></head><body>'+
     '<canvas width="'+width+'" height="'+height+'"></canvas><script>('+stage.toString()+')('+json+')</script></body></html>';
 }

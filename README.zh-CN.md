@@ -243,7 +243,8 @@ node bin/openbacklot.js host doctor
 
 ### MCP Resources 与开放扩展能力
 
-- **按需垂类 SOP 与作品快照**：通过 MCP Resources 暴露 `openbacklot://skills/*`（短剧、漫剧、拉片改编、发片前巡检、15 秒商业广告、多平台发布）与只读作品快照 `openbacklot://project/{projectId}/snapshot`，配合 20 个精简核心工具与 `edit_storyboard(action="batch")` 原子批量改镜。工作台「宿主与 Agent 接入中心」可一键复制各客户端接入命令。
+- **内置技能与作品快照**。源码与两种安装包都提供 `openbacklot://skills/catalog`，按用途和授权范围选择，再读对应的 `openbacklot://skills/{slug}`。可选 `setup`, `adaptation`, `web-motion`, `publish`, `motion-comic`, `short-drama`, `commercial-ad`, `preflight-audit`, `hook-doctor`。开场与集尾诊断只给建议。只读作品快照见 `openbacklot://project/{projectId}/snapshot`。Cindy 可查 `workflow/references/skills.md`。
+- **动效预检**。在纯剪项目用 `compose_episode(action="edit", projectId, episode=1, revision, cutPlan={op:"motion", action:"preflight", clip:1})` 检查首个动效片段。Chrome 本机取样，返回手机联看图和诊断，不改时间线。默认在渲染时尝试安全排版修正，可传 `autoFix:"off"` 保持原样。导出后用 `cutPlan={op:"contact_sheet",mode:"mobile_readability"}` 检查 360px 画面，可传 `deliveryProfile` 或 `showSafeArea:false`。
 - **可复用与可协作资产**：支持参数化模板 Remix、自动脱敏（剥离凭据/本机路径/废弃候选）的 `.ob.zip` 分享包、6 维创作预设、零依赖 SVG 资产-镜头血缘图与只读「导览模式」。
 
 ### Glama MCP 目录

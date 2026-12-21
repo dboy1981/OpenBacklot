@@ -6,7 +6,7 @@ license: MIT
 
 # OpenBacklot Pre-Flight Asset & Delivery Audit Skill
 
-Run this audit before batch video ordering or final `compose_episode` rendering.
+Read current-version evidence and order status. Mark missing measurements unverified. Describe the smallest repair and any creative exception. Do not place orders, approve work, or change the project.
 
 ## 1. Storyboard & Asset Wiring Check
 1. Read `openbacklot://project/<id>/snapshot` and run `inspect_stage(kind="storyboard")`.
@@ -15,9 +15,9 @@ Run this audit before batch video ordering or final `compose_episode` rendering.
 4. Check dialogue duration vs. shot duration (`timeBudget`) so audio will not clip or overrun the next shot.
 
 ## 2. Authorization & Cost Safety Check
-1. Confirm routing and workspace/project external-sharing grants before calling `prepare_generation`.
-2. Reconcile any `pending` or `unknown` generation orders by ID before creating a retry — never double-spend.
+1. Confirm routing and workspace/project external-sharing grants from current project status.
+2. Reconcile any `pending` or `unknown` generation orders by ID before recommending a retry — never double-spend.
 3. Check the cost ledger (`manage_project(action="cost_summary")`) to verify estimated spend aligns with the user's budget tier.
 
 ## 3. Final Master QC
-- Before final export, verify every shot has an accepted video matching the current accepted storyboard revision, check loudness/black-frames/silence via `inspect_review_media(evidence="qc")`, and perform blind full-cut review.
+- Before final export, verify every shot has an accepted video matching the current accepted storyboard revision, check loudness/black-frames/silence via `inspect_review_media(evidence="qc")`, and flag missing full-cut review evidence.

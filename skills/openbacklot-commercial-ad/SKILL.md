@@ -8,7 +8,9 @@ license: MIT
 
 Use this skill for 15–30s product ads, UGC testimonials, and brand launch reels (`specialty="ad"` or `mode="edit"`).
 
-## 1. 4-Beat Commercial Structure (15s)
+## 1. Optional 15-second example
+
+Keep mood films free of forced sales copy. Use metrics only with verifiable evidence.
 - **0–3s Hook**: Pain point question, visual contrast, or instant product close-up with bold kinetic title.
 - **3–8s Proof / Demo**: Show tangible mechanism, before/after, or clear usage shot (2–3 tight cuts, 1.5–2.5s each).
 - **8–12s Value / Social Proof**: Key metric overlay (`webMotion` kinetic card) + crisp voiceover/presenter beat.
