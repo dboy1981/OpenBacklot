@@ -242,3 +242,57 @@ test('短剧作品：同一个入口可用，参考片挂不到镜头上', async
   assert.deepEqual(after.material, { videos: 1 });
   assert.equal(after.reference.cached, true);
 });
+
+test('参考片按解码 PTS 向下取微秒，非整数帧率与变帧率重新定位到硬切第一帧', async t => {
+  if (!locate().ffmpeg || !locate().ffprobe) return t.skip('需要 FFmpeg');
+  const { agent, ff, f } = await setup(t, 'codex');
+  const { projectId } = await agent('manage_project', { action:'create', mode:'edit', path:f('对帧'), title:'对帧', prompt:'按原片核对' });
+  const ref = params => agent('compose_episode', { action:'edit', episode:1, projectId, cutPlan:{op:'reference', ...params} });
+  for (const [name, rate, frame, expected, vfr] of [
+    ['ntsc', '30000/1001', 32, 1.067733, false],
+    ['film', '24000/1001', 25, 1.042708, false],
+    ['vfr', '30000/1001', 31, 1.034366, true]
+  ]) {
+    const file = f(name+'.mp4');
+    const filters = ["drawbox=color=white:t=fill:enable='eq(n,"+frame+")'",
+      "drawbox=color=red:t=fill:enable='gt(n,"+frame+")'"];
+    if (vfr) filters.push("select='not(eq(n,10)+eq(n,16)+eq(n,17))'");
+    await ff(['-f','lavfi','-i','color=black:s=160x96:r='+rate+':d=2','-vf',filters.join(','),
+      '-fps_mode','passthrough','-c:v','libx264','-video_track_timescale',rate.split('/')[0],file]);
+    const { reference:r } = await ref({path:file});
+    assert.equal(r.cutTiming,'pts-us');
+    assert.equal(r.cuts[0],expected, name);
+    assert.equal(r.rhythm.firstCut,expected);
+    assert.equal(r.rhythm.longest.end,expected);
+    assert.equal(r.order.find(x=>x.what==='cut').at,expected);
+    const pixel = async time => (await run('ffmpeg',['-v','error','-ss',String(time),'-i',file,
+      '-frames:v','1','-vf','scale=2:2,format=gray','-f','rawvideo','pipe:1'])).stdout[0];
+    assert.ok(await pixel(expected)>240, '切点第一帧是白帧');
+    if(name==='ntsc') assert.ok(await pixel(1.068)<140,'旧毫秒四舍五入会跳过白帧');
+    await ref({id:r.id,observations:[{kind:'cut',at:expected,note:'核对第一帧'}]});
+    const refreshed=await ref({path:file,refresh:true});
+    assert.equal(refreshed.reference.notes[0].at,expected);
+    assert.equal((await ref({path:file})).reference.cached,true);
+  }
+});
+
+test('局部帧差只提示疑似跳切，短闪、连续动作、已知切点附近不重复计入节奏', async t => {
+  if (!locate().ffmpeg || !locate().ffprobe) return t.skip('需要 FFmpeg');
+  const {agent,ff,f}=await setup(t);
+  const {projectId}=await agent('manage_project',{action:'create',mode:'edit',path:f('候选'),title:'候选',prompt:'核对轻微跳切'});
+  const file=f('弱跳切.mp4');
+  await ff(['-f','lavfi','-i','color=black:s=160x96:r=25:d=4','-vf',
+    "drawbox=color=white:w=14:t=fill:enable='gte(n,25)',drawbox=color=white:x=20:w=14:t=fill:enable='eq(n,50)',drawbox=color=white:x=40:w=14:t=fill:enable='gte(n,73)',drawbox=color=white:t=fill:enable='gte(n,75)'",
+    '-c:v','libx264',file]);
+  const edit = cutPlan => agent('compose_episode',{action:'edit',episode:1,projectId,cutPlan});
+  const {reference:r}=await edit({op:'reference',path:file});
+  assert.deepEqual(r.cutCandidates,[1]);
+  assert.deepEqual(r.cuts,[3]);
+  assert.equal(r.rhythm.shots,2);
+  assert.deepEqual(r.frames.filter(x=>x.why.includes('疑似跳切')).map(x=>x.time),[.92,1]);
+  const draft=await edit({op:'blueprint',action:'from_reference',referenceId:r.id});
+  assert.deepEqual(draft.blueprint.shots.map(x=>x.duration),[3,1]);
+  const many=summarizeReference({kind:'video',duration:30,video:{sceneChanges:[],sceneCandidates:Array.from({length:24},(_,i)=>i+1)}});
+  assert.equal(many.cutCandidates.length,12);
+  assert.equal(many.rhythm.shots,1);
+});

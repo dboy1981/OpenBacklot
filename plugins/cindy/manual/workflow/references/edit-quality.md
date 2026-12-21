@@ -15,11 +15,11 @@
     - `fx:{voice:"dialogue",denoise:true}` 从双声道提取对白并降噪。center 取中置，side 取侧声，非双声道只能用 denoise。分离可能残留伴奏或丢失人声，试听后再决定。
     - `fx:{follow:{x:0.2,y:0.3,w:0.2,h:0.25}}` 从片段起始画面跟随框内目标，repair 自动使用 crop。patch 需同时设 fit:"crop"。先设置目标画幅。
     - `fx:{mask:{x:0.2,y:0.3,w:0.2,h:0.25,mode:"blur",track:true}}` 矩形选区处理。可改 brighten 提亮或 desaturate 去色。坐标相对原画面，左上为零，宽高至少 8 像素。track 默认关闭。跟踪要求 10 秒内的视频，不能叠加防抖。跟丢时缩短范围或重新框选。移动、裁剪或分割后复核新起始帧和边界。遮罩不保证全程覆盖。
-7. **参考片只学剪法**。用户说“参照这条的剪法、节奏、悬念”时，用 `{op:"reference",path:"本机绝对路径"}` 登记，不要 import；用户说“直接剪这条视频”才走 import。回执的 reference 里：cuts 是切点，rhythm 是镜头数、间隔中位数和最长最短的一镜，sound.hits 是声音明显出现的时间，sound.againstCuts 的 gap 为正表示先听到声音、过了这么久才切，order 按时间列出这些事件，notSeen 写明没看到的部分（没有音轨、只有封面、没有硬切）。
-    - 时间码是本机量的。第一次人物反应、第一次揭示、每处声音是什么、这样剪的用意，要按 frames 给出的画面自己看过再判断，用 `{op:"reference",id,observations:[{at:1.4,kind:"reaction",note:"人物回头"}]}` 整份记下。kind 可用 sound、reaction、reveal、cut、hold、intent、other。
-    - 参考片和抽出的画面进不了素材库，也挂不到短剧镜头上；成片只用本作品自己的素材，参考片与本剧要求冲突时服从本剧。`material.videos` 为 0 表示本作品还没有可用原片。
-    - `{op:"reference",id}` 读回已存的观察，原文件不在或断网时也能用；省略 path 和 id 列出全部。分享链接不会联网读取，先让用户下载到本机；超过 10 分钟的片子先截取要学的一段。用户改主意要直接剪它时，用 `{op:"reference",id,release:true}` 取消登记后再 import。
-    - 这一条在短剧作品里同样可用：`compose_episode(action="edit",projectId,episode,cutPlan={op:"reference",…})`，其他剪辑操作仍只限纯剪辑项目。
+7. **参考片只学剪法**。纯剪辑和短剧均可用 `compose_episode(action="edit",projectId,episode,cutPlan={op:"reference",path:"本机绝对路径"})`。分享链接须先下载，超过 10 分钟先截段。
+    - reference 里 cuts 为硬切，rhythm 为镜数、时长中位数与长短镜。sound.hits 为声音突起，sound.againstCuts 的 gap 为正表示声先画后。order 给出先后，notSeen 列出测量局限。
+    - `cutTiming:"pts-us"` 按帧时间向下取微秒，定位保留完整秒数。旧记录加 path 和 `refresh:true` 重测并保留观察。`cutCandidates` 最多 12 处疑似跳切，不计入镜数或蓝图。有空位时 frames 附首处前后帧，核对快速动作与遮挡。
+    - 看过 frames 再判断反应、揭示、声音及用意。`{op:"reference",id,observations:[{at:1.4,kind:"reaction",note:"人物回头"}]}` 整份替换观察。kind 可用 sound、reaction、reveal、cut、hold、intent、other。
+    - `{op:"reference",id}` 离线读回，省略 id 列出全部。原片与抽帧禁止入库、挂镜头。以本剧要求为准，`material.videos` 为 0 表示暂无可用原片。用户改为直接剪此片时才用 `{op:"reference",id,release:true}` 解除登记再 import。
 8. **纯剪辑荧光逐词字幕与要点弹卡**。在 `patch` 的 `settings` 中可设 `captionStyle:{preset:"neon_highlight"|"box_pop"|"clean_karaoke"|"minimal_bar", position?, accentColor?, maxCharsPerLine?, emphasisWords?}`（设为 `null` 恢复静态字幕）和 `callouts:[{start,end,kind,title,body?,items?,anchor?,theme?}]`（成片秒数）。启用荧光字幕时会自动跳过传统 ASS 硬烧避免双字幕重叠。
 9. **逐帧代码动效镜头与透明叠层（Web Motion）**。支持 8 套母版与离线沙箱 `custom_html`（`window.__obRender(t, meta)` 或 CSS `@keyframes`，支持 `assets` 多图注入，默认输出 5 帧 `checkSheet` 与运行时 `diagnostics`）。
     - 纯剪独立片/叠层：`{op:"motion",action:"add"|"update"|"remove"|"batch_update",placement:"clip"|"overlay",template,title,assets?,start?,end?,duration?,to?}`（`update`/`batch_update` 仅改 `start`/`end`/`duration` 且不拉长时直接复用原 `.mov` 零重渲；`batch_update` 后台批改单次提交；合成自动按 `start` 排序并克隆尾帧防黑闪）。

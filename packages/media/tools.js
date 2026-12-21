@@ -253,22 +253,54 @@ const pairs = (text, startKey, endKey, until) => {
   if(starts.length&&until>starts[0])out.push([starts[0],until]);
   return out;
 };
-export async function measure(file, { signal, step = 'measure', window, metadata } = {}) {
+// Only the reference scan requests frame metadata. Use the decoded PTS rather
+// than the rounded scdet log or frame / nominal FPS (wrong for VFR).
+function referenceScenes(buffer, step) {
+  const frames = [];
+  for (const block of buffer.toString('utf8').split(/^frame:/m).slice(1)) {
+    const pts = /\bpts:\s*(-?\d+)/.exec(block);
+    const score = /lavfi\.scd\.score=([\d.]+)/.exec(block);
+    const delta = /lavfi\.scd\.mafd=([\d.]+)/.exec(block);
+    if (!pts || !score || !delta) throw new MediaError('TOOL_FAILED', '无法核对参考片帧时间或画面变化', { step });
+    frames.push({ time: Math.floor(Number(pts[1]) / 1000) / 1e6, score: Number(score[1]),
+      delta: Number(delta[1]), hard: block.includes('lavfi.scd.time=') });
+  }
+  if (!frames.length) throw new MediaError('TOOL_FAILED', '参考片未解码到有效画面', { step });
+  const sceneChanges = [], candidates = [];
+  for (const [i, f] of frames.entries()) {
+    if (f.hard) {
+      if (f.time > .05) sceneChanges.push(f.time);
+      continue;
+    }
+    // A weaker impulse above the local motion floor can be a same-camera
+    // jump. Suppress sustained motion and flashes, never promote it to a cut.
+    if (f.score < 6 || i < 3 || i + 3 >= frames.length) continue;
+    const nearby = frames.slice(i - 3, i + 4).filter(row => row !== f).map(row => row.delta);
+    if (Math.max(...nearby) * 2 >= f.delta || nearby.sort((a,b) => a-b)[3] * 4 + 2 > f.delta) continue;
+    candidates.push(f.time);
+  }
+  return { sceneChanges, sceneCandidates: candidates };
+}
+
+export async function measure(file, { signal, step = 'measure', window, metadata, reference = false } = {}) {
   const info = metadata ?? await probe(file, { signal, step });
   const input = window ? ['-ss', String(window.start), '-t', String(window.end-window.start), '-i', file] : ['-i',file];
   const until = stream => window ? Math.max(0, Math.min(window.end, stream.duration ?? info.duration)-window.start) : stream.duration ?? info.duration;
   const report = { duration: info.duration, probe: info, video: null, audio: null };
   if (info.video) {
-    const graph = '[0:v]scale=320:-2,split=2[a][b];[a]blackdetect=d=0.1:pix_th=0.1,freezedetect=n=0.003:d=0.5,scdet=threshold=12[o1];[b]format=gray,blurdetect[o2]';
-    const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', ...input, '-filter_complex', graph, '-map', '[o1]', '-map', '[o2]', '-f', 'null', '-'], { step, signal });
+    const sceneFilter = reference
+      ? 'metadata=mode=delete,scdet=threshold=12,settb=1/1000000000,metadata=mode=print:file=-'
+      : 'scdet=threshold=12';
+    const graph = `[0:v]scale=320:-2,split=2[a][b];[a]blackdetect=d=0.1:pix_th=0.1,freezedetect=n=0.003:d=0.5,${sceneFilter}[o1];[b]format=gray,blurdetect[o2]`;
+    const { stdout, stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', ...input, '-filter_complex', graph, '-map', '[o1]', '-map', '[o2]', '-f', 'null', '-'], { step, signal });
     const black = [];
     for (const m of stderr.matchAll(/black_start:([\d.]+) black_end:([\d.]+)/g)) black.push([Number(m[1]), Number(m[2])]);
     const freeze = pairs(stderr, 'freezedetect\\.freeze_start', 'freezedetect\\.freeze_end', until(info.video));
-    const scenes = [...stderr.matchAll(/lavfi\.scd\.time: ([\d.]+)/g)].map(m => Number(m[1])).filter(t => t > 0.05);
+    const scenes = reference ? referenceScenes(stdout, step) : { sceneChanges: [...stderr.matchAll(/lavfi\.scd\.time: ([\d.]+)/g)].map(m => Number(m[1])).filter(t => t > 0.05) };
     const blur = /blur mean: ([\d.]+)/.exec(stderr);
     const frames = [...stderr.matchAll(/frame=\s*(\d+)/g)].map(m => Number(m[1])).pop() ?? null;
     report.video = { ...info.video, duration: info.video.duration ?? info.duration, framesAnalyzed: frames ?? Math.round((info.video.fps ?? 24) * (info.duration ?? 0)),
-      blackIntervals: black, freezeIntervals: freeze, sceneChanges: scenes, blur: blur ? { mean: Math.round(Number(blur[1]) * 100) / 100 } : null };
+      blackIntervals: black, freezeIntervals: freeze, ...scenes, blur: blur ? { mean: Math.round(Number(blur[1]) * 100) / 100 } : null };
   }
   if (info.audio) {
     const { stderr } = await run('ffmpeg', ['-hide_banner', '-nostats', ...input, '-map', '0:a:0', '-af', 'volumedetect,silencedetect=n=-50dB:d=0.5', '-f', 'null', '-'], { step, signal });

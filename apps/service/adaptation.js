@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ProjectError } from '../../packages/project/index.js';
 import { probe } from '../../packages/media/tools.js';
-import { soundLevels, summarizeReference } from './reference-film.js';
+import { analyzeReferenceMedia, MAX_REFERENCE_SECONDS } from './reference-film.js';
 import { readSkillMarkdown } from './mcp-resources.js';
 import { assertPublicUrl, downloadSafeReference, isPlatformVideoUrl, resolvePlatformReference } from './reference-ingest.js';
 
@@ -191,13 +191,19 @@ export function createAdaptationService({ homeDir, createProjectFromAdaptation }
       }
 
       if (cachedPath) {
-        try {
-          const info = await probe(cachedPath);
-          const audio = info.hasAudio ? await soundLevels(cachedPath).catch(() => null) : null;
-          mediaSummary = summarizeReference({ kind: 'video', duration: info.duration ?? 15, audio });
-          if (!info.video || !(info.duration>0)) mediaSummary.timingUnavailable = true;
-        } catch {
-          mediaSummary = { duration: 15, note: '未提取音画细节（媒体工具不可用或非标准视频）' };
+        const info = await probe(cachedPath).catch(() => null);
+        if (!info?.video || !(info.duration > 0)) {
+          mediaSummary = { duration: info?.duration ?? 15, timingUnavailable: true,
+            note: '未提取音画细节（媒体工具不可用或非标准视频）' };
+        } else {
+          // Keep verified duration and explicit beat annotations even if a
+          // full scan exceeds the Studio limit or a decoder is unavailable.
+          const timing = { kind: 'video', duration: info.duration };
+          mediaSummary = info.duration > MAX_REFERENCE_SECONDS
+            ? { ...timing, note: '超过 10 分钟，未自动分析切点，可截取片段后分析' }
+            : await analyzeReferenceMedia(cachedPath, info).catch(() => ({
+                ...timing, note: '已核对时长，未能提取切点与音轨细节'
+              }));
         }
       }
 

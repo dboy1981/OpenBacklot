@@ -8,6 +8,7 @@ import { createUseCases } from '../apps/service/usecases.js';
 import { planOralCut } from '../packages/production/oral-cut.js';
 import {
   BUILTIN_BLUEPRINTS,
+  draftBlueprintFromReference,
   parseBlueprintMarkdown,
   serializeBlueprintMarkdown
 } from '../packages/production/blueprint.js';
@@ -473,4 +474,13 @@ test('工作台 UI：包装/动效/蓝图面板模块无行内 style 且静态�
     const body = await res.text();
     assert.ok(body.length > 200);
   }
+});
+
+test('蓝图按绝对切点向下对齐毫秒，合并过短段且长镜拆分后总时长不变',()=>{
+  const draft = record => parseBlueprintMarkdown(draftBlueprintFromReference({id:'demo',record}).markdown);
+  const bp=draft({duration:4,cuts:[.3,1.067733,1.32,2.135466,3.2032,3.79]});
+  assert.deepEqual(bp.shots.map(s=>s.duration),[1.067,1.068,1.068,.797]);
+  const long=draft({duration:125,cuts:[1,2]});
+  assert.ok(long.shots.every(s=>s.duration<=60));
+  assert.equal(long.shots.reduce((sum,s)=>sum+s.duration,0),125);
 });

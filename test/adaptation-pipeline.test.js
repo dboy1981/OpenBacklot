@@ -118,3 +118,20 @@ test('参考片节奏只继承明确且未越界的标注，分镜指南按本�
   assert.equal(advice.primary.id,'K09');
   assert.match(advice.primary.reason,/估读/);
 });
+
+test('拉片改编与剪辑共用切点和音轨测量，候选不生成剧本标注',async t=>{
+  const {root,useCases,caller}=tempEnv(t);
+  t.after(()=>useCases.close());
+  const filePath=path.join(root,'reference-sound.mp4');
+  execFileSync('ffmpeg',['-nostdin','-v','error','-f','lavfi','-i','color=black:s=128x128:r=30000/1001:d=3',
+    '-f','lavfi','-i','sine=frequency=440:duration=3','-vf',"drawbox=color=white:t=fill:enable='gte(n,31)'",
+    '-c:v','libx264','-c:a','aac',filePath]);
+  const result=await useCases.manageProject({action:'adapt_analyze',options:{filePath}},caller);
+  const {mediaSummary:s,beats}=result.analysis;
+  assert.equal(s.cutTiming,'pts-us');
+  assert.deepEqual(s.seen,{picture:true,sound:true});
+  assert.equal(s.sound.firstSound,0);
+  assert.deepEqual(s.cuts,[1.034366]);
+  assert.ok(beats.every(b=>b.sourceStart==null));
+  assert.deepEqual((await useCases.adaptAnalyze({filePath},caller)).analysis.mediaSummary,s);
+});

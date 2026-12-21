@@ -226,18 +226,32 @@ export function draftBlueprintFromReference(film, options = {}) {
   need(total >= 0.5, '参考片缺少有效时长，无法生成蓝图');
 
   const cuts = (rec.cuts ?? []).filter(t => Number.isFinite(t) && t > 0.2 && t < total - 0.2).sort((a, b) => a - b);
-  const edges = [0, ...cuts, total];
-  const segments = [];
-  for (let i = 0; i < edges.length - 1; i++) {
-    const start = edges[i], end = edges[i + 1], dur = round3(end - start);
-    if (dur < 0.4) continue;
-    segments.push({ start: round3(start), end: round3(end), duration: dur });
+  // Blueprint durations use milliseconds. Floor each absolute boundary once,
+  // then take differences, so rounding never shifts later cuts cumulatively.
+  // Absorb sub-400ms fragments instead of dropping their time.
+  const totalMs = Math.round(total * 1000);
+  const edges = [0];
+  for (const t of cuts) {
+    const at = Math.floor(Math.round(t * 1e6) / 1000);
+    if (at - edges.at(-1) >= 400 && totalMs - at >= 400) edges.push(at);
   }
-  if (!segments.length) segments.push({ start: 0, end: round3(total), duration: round3(Math.max(1, total)) });
+  edges.push(totalMs);
+  const segments = [];
+  for (let i = 1; i < edges.length; i++) {
+    const start = edges[i - 1], end = edges[i];
+    // Long uninterrupted sections still need to fit the 60s blueprint limit.
+    const parts = Math.ceil((end - start) / 60000);
+    let from = start;
+    for (let j = 1; j <= parts; j++) {
+      const to = start + Math.floor((end - start) * j / parts);
+      segments.push({ start: from / 1000, end: to / 1000, duration: (to - from) / 1000 });
+      from = to;
+    }
+  }
 
   const againstCuts = rec.sound?.againstCuts ?? [];
   const notes = rec.notes ?? [];
-  const shots = segments.slice(0, 60).map((seg, i) => {
+  const shots = segments.map((seg, i) => {
     const cueNearCut = againstCuts.find(x => Math.abs(x.cut - seg.start) < 0.25);
     const noteInSeg = notes.find(n => n.at >= seg.start - 0.15 && n.at < seg.end);
     const role = i === 0 ? 'hook' : i === segments.length - 1 ? 'outro' : noteInSeg?.kind || 'beat';

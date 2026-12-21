@@ -10,7 +10,7 @@ Core rule: **Adapt dramatic craft, never clone or face-swap.** Keep the dramatic
 
 ## Phase 1: Reference Breakdown (拉片)
 1. Ingest a local video or verified URL via `manage_project(action="adapt_analyze", ...)` to reuse existing same-source analysis under `.adaptations/<sourceHash>/`.
-2. Inspect extracted keyframes and audio peaks (`soundLevels`, cut timestamps, pauses); never invent plot events from duration alone.
+2. For videos up to 10 minutes, inspect `analysis.mediaSummary` for `cuts`, `rhythm`, `sound` and any measurement limits. With `cutTiming: "pts-us"`, keep all decimal places when seeking in seconds. Check `cutCandidates` against the footage for same-camera jumps or rapid movement. They do not count toward shot totals. Keep explicit `sourceStart` and `sourceEnd` beat annotations separate from detected cuts. Never invent plot events from duration alone.
 3. Extract a structured causality chain:
    - `motivation`: What each core character (max 5) wants at the opening beat.
    - `trigger`: The inciting action, line, or prop reveal that breaks equilibrium.
