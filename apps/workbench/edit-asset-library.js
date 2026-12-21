@@ -53,9 +53,7 @@ export function assetLibraryPanel({ state, activeClip, send, perform, button, ch
   ui.packs ??= null;
   ui.loading ??= false;
 
-  const box = h('details', { class: 'ed-review', open: true },
-    h('summary', { text: msg('开放资源库（LUT / 贴纸 / 光效 / 预设包）') })
-  );
+  const box = h('div', { class: 'em-library' });
   const listEl = h('div', { class: 'vs-version-list' });
 
   const loadPacks = async () => {
@@ -68,7 +66,7 @@ export function assetLibraryPanel({ state, activeClip, send, perform, button, ch
       ui.packs = [];
     } finally {
       ui.loading = false;
-      paintList();
+      ui.paintList?.();
     }
   };
 
@@ -186,14 +184,16 @@ export function assetLibraryPanel({ state, activeClip, send, perform, button, ch
     button(msg('刷新库'), () => loadPacks(), running, 'small')
   );
 
+  if (!state.plan.clips.length) box.append(h('span', { class: 'muted small', text: msg('先把素材加入时间线，再应用资源。') }));
   box.append(
     wrap(msg('资源分类'), choose(KIND_TABS, ui.kind, v => { ui.kind = v; loadPacks(); })),
     controls,
     listEl
   );
 
+  ui.paintList = paintList;
+  paintList();
   if (!ui.packs && !ui.loading) loadPacks();
-  else paintList();
 
   return box;
 }

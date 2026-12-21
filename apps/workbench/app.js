@@ -2364,7 +2364,7 @@ async function libraryView(r) {
           (p.tags ?? []).slice(0, 3).map(t => h('span', { class: 'badge', text: t }))),
         detail ? h('p', { class: 'muted small', text: detail }) : null,
         h('p', { class: 'muted small', text: isBlueprint
-          ? msg('在视频 Studio 的「包装、代码动效与节奏蓝图」里套用，或让 Agent 按它来剪。')
+          ? msg('在视频 Studio 的「动效 → 节奏蓝图」中套用，或让 Agent 按它来剪。')
           : msg('在视频 Studio 的「开放资源库」里应用到时间线。') }),
         p.scope === 'global' ? h('div', { class: 'row' },
           h('button', { class: 'small danger ghost', text: msg('移除'), onclick: async () => {

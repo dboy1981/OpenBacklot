@@ -752,6 +752,9 @@ export async function editProject(project) {
       ? selected === a.id
       : Boolean(plan.clips[active] && plan.clips[active].id === a.id);
     const syncActiveAssetHighlight = () => {
+      root.querySelectorAll('[data-motion-clip]').forEach(el => {
+        el.classList.toggle('is-current', previewMode === 'timeline' && Number(el.dataset.motionClip) === active + 1);
+      });
       for (const [id, el] of assetCardEls) {
         const cardAsset = asset(id);
         el.classList.toggle('is-active', Boolean(cardAsset && isAssetCardActive(cardAsset)));
@@ -944,6 +947,7 @@ export async function editProject(project) {
           await perform(async () => {
             state = await send('webMotion', data);
             leftTab = 'compositions';
+            motionUi.section = data.insert ? 'timeline' : 'saved';
             if (data.insert) {
               active = data.at;
               const row = buildClipLayout(state.plan, state.assets).rows[active];
@@ -1382,7 +1386,6 @@ export async function editProject(project) {
     );
 
     // ── Left Resource Browser (Compositions / Assets / Captions / AI) ──
-    const motionAssets = assets.filter(a => a.webMotion);
     const leftTabBar = studioTabs(root, 'left', leftTab, [
       ['assets', msg('素材'), 'assets', msg`素材 ${assets.length}`],
       ['special', msg('专项'), 'studio', specialty === 'mv' ? msg('MV 专项') : specialty === 'ad' ? msg('买量专项') : msg('专项')],
@@ -1619,19 +1622,25 @@ export async function editProject(project) {
     } else if (leftTab === 'compositions') {
       const motionStudio = motionStudioPanel({
         state, send, patch, perform, button, choose, wrap, running, ui: motionUi,
-        reload: async () => { state = await api(route); draw(); }
-      });
-      leftBody.append(
-        h('div', { class: 'vs-pane-actions' },
-          button(msg('＋ 添加动效'), createMotionClip, running, 'small primary')
-        ),
-        h('p', { class: 'muted small', text: msg('选一个模板，改好文字，播放预览后加入时间线。') }),
-        assetLibraryPanel({
+        reload: async () => { state = await api(route); draw(); },
+        trackLocked: trackPrefs.lockedV || plan.lockedTrack, activeClip: previewMode === 'timeline' ? active + 1 : null,
+        locate: ({ clip, overlay }) => {
+          const row = clip ? layout.rows[clip - 1] : rowAtTime((overlay.start + overlay.end) / 2);
+          if (!row) return;
+          pauseMonitor();
+          previewMode = 'timeline';
+          selected = selectedLayerKey = selectedLayerObj = null;
+          active = row.index;
+          playhead = overlay ? (overlay.start + overlay.end) / 2 : (row.from + row.to) / 2;
+          draw();
+          currentTimeline?.setPlayhead?.(playhead, { follow: true });
+        },
+        library: () => assetLibraryPanel({
           state, activeClip: active, send, perform, button, choose, wrap, running, ui: libraryUi,
           onState: next => { state = next; draw(); }
         }),
-        motionStudio,
-        motionAssets.length ? h('div', { class: 'vs-asset-list' }, motionAssets.map(a => {
+        saved: sources => h('div', { class: 'vs-asset-list' }, sources.map(a => {
+          const spec = a.motionSpec ?? a.webMotion;
           const card = h('div', {
             class: 'vs-asset-card' + (isAssetCardActive(a) ? ' is-active' : '')
           },
@@ -1641,15 +1650,23 @@ export async function editProject(project) {
             },
               h('span', { class: 'vs-asset-kind is-motion', text: msg('动效') }),
               h('span', { class: 'vs-asset-info' },
-                h('strong', { text: a.webMotion.title || a.name }),
-                h('small', { text: `${motionTemplateNames[a.webMotion.template] || a.webMotion.template} · ${sec(a.duration)}` })
+                h('strong', { text: spec.title || a.name }),
+                h('small', { text: `${motionTemplateNames[spec.template] || spec.template} · ${sec(a.duration)}` })
               )
             ),
-            h('button', { type: 'button', class: 'vs-icon-btn', title: msg('插入时间线'), disabled: running, text: '+', onclick: () => patch({ op: 'insert', id: a.id }, n) })
+            h('button', { type: 'button', class: 'vs-icon-btn', title: msg('插入时间线'),
+              'aria-label': msg`插入动效「${spec.title || a.name}」`, disabled: running || trackPrefs.lockedV || plan.lockedTrack,
+              text: '+', onclick: () => patch({ op: 'insert', id: a.id }, n) })
           );
           assetCardEls.set(a.id, card);
           return card;
-        })) : h('div', { class: 'vs-pane-empty muted small', text: msg('添加过的动效会保存在这里，点 ＋ 可以再次使用。') })
+        }))
+      });
+      leftBody.append(
+        h('div', { class: 'em-start' },
+          button(msg('＋ 添加动效'), createMotionClip, running, 'small primary'),
+          h('p', { class: 'muted small', text: msg('选一个模板，改好文字，播放预览后加入时间线。') })),
+        motionStudio
       );
     } else if (leftTab === 'captions') {
       const narration = narrationPanel({

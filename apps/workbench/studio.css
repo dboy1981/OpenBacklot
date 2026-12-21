@@ -150,7 +150,6 @@ dialog.vs-projects-drawer {
 }
 .vs-pane-scroll > * { flex: none; min-width: 0; }
 .vs-pane-scroll :is(.em-split, .em-form-grid, .em-bp-grid, .ed-picture-form, .ed-options) { grid-template-columns: minmax(0,1fr); }
-.vs-pane-scroll :is(.em-item-actions,.em-summary-tags) { flex-wrap: wrap; }
 .vs-pane-scroll :is(.em-panel,.em-card,.ed-script,.card) { padding: 9px; }
 .vs-pane-scroll :is(button:not(.vs-asset-main), .btn) { white-space: normal; overflow-wrap: anywhere; }
 .vs-pane-actions { display: flex; flex-wrap: wrap; gap: 6px; }

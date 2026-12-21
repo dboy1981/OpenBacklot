@@ -426,7 +426,7 @@ function openPresetPreview(p, categoryLabel) {
         h('button', { class: 'small', text: msg('关闭'), onclick: () => dlg.close() })),
       body,
       h('p', { class: 'muted small', text: isBlueprint
-        ? msg('在视频 Studio 的「包装、代码动效与节奏蓝图」里套用，或让 Agent 按它来剪。')
+        ? msg('在视频 Studio 的「动效 → 节奏蓝图」中套用，或让 Agent 按它来剪。')
         : msg('在视频 Studio 的「开放资源库」里应用到时间线。') })));
   dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
   dlg.addEventListener('close', () => dlg.remove());

@@ -2,7 +2,7 @@ import { builtinMotionDialog } from './edit-asset-library.js';
 import { msg } from './i18n.js';
 // Pure-edit Packaging, Web Motion & Blueprint visual studio panel.
 // Zero inline style attributes (strict CSP compliant) and reuses shared caption-motion.js painter for 1:1 live preview.
-import { h, api, toast, showError, confirmDialog, formDialog } from './dom.js';
+import { h, icon, api, toast, showError, confirmDialog, formDialog } from './dom.js';
 import { estimateWordsFromCues, markEmphasisWords, paintCaptionOverlay } from './caption-motion.js';
 
 const PRESET_OPTIONS = [
@@ -68,7 +68,7 @@ const MOTION_TEMPLATE_OPTIONS = [
   ['countdown', msg('倒计时脉冲环（countdown）')],
   ['custom_html', msg('自定义 HTML 动效（custom_html）')]
 ];
-const MOTION_TEMPLATE_LABELS = Object.fromEntries(MOTION_TEMPLATE_OPTIONS.map(([k, v]) => [k, v.split('（')[0]]));
+const MOTION_TEMPLATE_LABELS = Object.fromEntries(MOTION_TEMPLATE_OPTIONS.map(([k, v]) => [k, v.split(/[（(]/)[0].trim()]));
 
 const CATEGORY_OPTIONS = [
   ['all', msg('全部蓝图')],
@@ -115,46 +115,32 @@ function buildSampleWords(captionStyle) {
   return markEmphasisWords(words, captionStyle?.emphasisWords?.length ? captionStyle.emphasisWords : ['OpenBacklot', msg('荧光字幕')]);
 }
 
-export function motionStudioPanel({ state, send, patch, perform, button, choose, wrap, running, ui, reload }) {
+// Timeline occurrences and reusable source files have different counts.
+// Both the visual composer and Agent-created motion clips can be reused.
+function motionInventory({ plan, assets = [] }) {
+  const sources = assets.filter(a => a.motionSpec || a.webMotion);
+  const byId = new Map(sources.map(a => [a.id, a]));
+  const clips = plan.clips.map((item, i) => ({
+    clip: i + 1, item, asset: byId.get(item.id)
+  })).filter(row => row.asset);
+  return { sources, clips, overlays: plan.motionOverlays ?? [] };
+}
+
+export function motionStudioPanel({ state, send, patch, perform, button, choose, wrap, running, ui, reload,
+  library, saved, locate, trackLocked, activeClip }) {
   const { plan, assets = [] } = state;
   const captionStyle = plan.captionStyle ?? null;
   const callouts = plan.callouts ?? [];
-  const motionOverlays = plan.motionOverlays ?? [];
-  const motionClips = plan.clips
-    .map((c, idx) => ({ clip: idx + 1, item: c, asset: assets.find(a => a.id === c.id) }))
-    .filter(x => x.asset?.motionSpec);
-
-  const badges = [];
-  if (captionStyle?.preset && captionStyle.preset !== 'none') badges.push(PRESET_LABELS[captionStyle.preset] ?? captionStyle.preset);
-  if (callouts.length) badges.push(callouts.length + msg(' 条弹卡'));
-  if (motionClips.length) badges.push(motionClips.length + msg(' 动效镜'));
-  if (motionOverlays.length) badges.push(motionOverlays.length + msg(' 透明叠层'));
-
-  const summary = h('summary', { class: 'em-summary' },
-    h('span', { text: msg('包装、代码动效与节奏蓝图') }),
-    badges.length
-      ? h('span', { class: 'em-summary-tags' }, ...badges.map(b => h('span', { class: 'em-pill', text: b })))
-      : h('span', { class: 'muted small', text: msg('荧光字幕 · 要点弹卡 · 8 套代码动效 · Blueprint.md') })
-  );
-
-  const panel = h('details', { class: 'ed-script ed-motion', open: !!ui.open }, summary);
+  const { sources, clips: motionClips, overlays: motionOverlays } = motionInventory(state);
+  const panel = h('div', { class: 'ed-motion' });
   let rafId = 0;
   const stopPreview = () => { if (rafId) { cancelAnimationFrame(rafId); rafId = 0; } };
-
-  panel.ontoggle = () => {
-    ui.open = panel.open;
-    if (!panel.open) stopPreview();
-    else if (ui.tab === 'blueprints' && !ui.blueprintsLoaded) loadBlueprints();
-  };
-
-  ui.tab = ui.tab || 'captions';
-  ui.bpCategory = ui.bpCategory || 'all';
-
-  const body = h('div', { class: 'em-body' });
+  ui.bpCategory ??= 'all';
 
   const loadBlueprints = async (force = false) => {
     if (ui.blueprintsLoading && !force) return;
     ui.blueprintsLoading = true;
+    ui.blueprintsError = null;
     try {
       const args = { action: 'list', ...(ui.bpCategory !== 'all' ? { category: ui.bpCategory } : {}) };
       const res = await send('blueprint', args);
@@ -164,7 +150,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
       ui.blueprintsError = e.message;
     } finally {
       ui.blueprintsLoading = false;
-      renderBody();
+      ui.refreshBlueprints?.();
     }
   };
 
@@ -384,7 +370,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
     }, false, 'small');
 
     const drawLive = now => {
-      if (!canvas.isConnected || !panel.open) { rafId = 0; return; }
+      if (!canvas.isConnected || !captions.open) { rafId = 0; return; }
       if (!paused) {
         const t = ((now / 1000) % 4.0);
         const ctx = canvas.getContext('2d');
@@ -424,7 +410,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
       }
       rafId = requestAnimationFrame(drawLive);
     };
-    if (panel.open) rafId = requestAnimationFrame(drawLive);
+    if (captions.open) rafId = requestAnimationFrame(drawLive);
 
     const swatchRow = h('div', { class: 'em-swatches', role: 'group', 'aria-label': msg('选择高亮色') },
       ...ACCENT_SWATCHES.map(([hex, label, cls]) => {
@@ -434,7 +420,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
           class: `em-swatch ${cls}${active ? ' is-active' : ''}`,
           title: `${label} (${hex})`,
           'aria-label': label,
-          onclick: () => { draft.accentColor = hex; renderBody(); }
+          onclick: () => { draft.accentColor = hex; refreshCaptions(); }
         });
       })
     );
@@ -472,7 +458,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
     const controls = h('div', { class: 'em-controls' },
       !plan.subtitle ? h('p', { class: 'em-notice', text: msg('当前尚未选择字幕文件：请先在上方「字幕」栏导入 SRT 或执行「按文稿剪辑 → 转写」，荧光字幕才会在导出时生效（要点弹卡可独立使用）。') }) : null,
       h('div', { class: 'em-form-grid' },
-        wrap(msg('字幕动效预设'), choose(PRESET_OPTIONS, draft.preset, v => { draft.preset = v; renderBody(); })),
+        wrap(msg('字幕动效预设'), choose(PRESET_OPTIONS, draft.preset, v => { draft.preset = v; refreshCaptions(); })),
         wrap(msg('字幕显示位置'), choose(POSITION_OPTIONS, draft.position, v => { draft.position = v; })),
         wrap(msg('字幕分页方式'), choose(PAGING_OPTIONS, draft.paging, v => { draft.paging = v; }))
       ),
@@ -516,34 +502,29 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
   }
 
   function renderMotionTab() {
-    const actions = h('div', { class: 'em-subhead' },
-      h('div', {},
-        h('strong', { text: msg('逐帧代码动效（Web Motion）') }),
-        h('p', { class: 'muted small', text: msg('内置 8 套审美母版 + 离线沙箱 custom_html（支持 __obRender(t) 与 CSS @keyframes）') })
-      ),
-      h('div', { class: 'ed-bar' },
-        button(msg('+ 独立动效片段'), () => openMotionDialog('clip'), running, 'small primary'),
-        button(msg('+ 透明前景叠层'), () => openMotionDialog('overlay'), running, 'small')
-      )
+    const actions = h('div', { class: 'vs-pane-actions' },
+      button(msg('＋ 独立片段'), () => openMotionDialog('clip'), running || trackLocked, 'small'),
+      button(msg('＋ 叠加动效'), () => openMotionDialog('overlay'), running, 'small')
     );
 
     const overlayBox = h('div', { class: 'em-subpanel' },
       h('div', { class: 'em-subhead' },
         h('strong', { text: msg`透明动效叠层（${motionOverlays.length}）` }),
-        h('span', { class: 'muted small', text: msg('带 Alpha 透明通道，直接叠在实拍视频上方') })
+        h('span', { class: 'muted small', text: msg('叠在原画面上，不改变片长。') })
       ),
       motionOverlays.length
         ? h('div', { class: 'em-list' }, ...motionOverlays.map(ov => h('div', { class: 'em-item' },
           h('div', { class: 'em-item-main' },
             h('div', { class: 'em-item-top' },
-              h('span', { class: 'em-tag em-tag-accent', text: MOTION_TEMPLATE_LABELS[ov.spec?.template] ?? ov.spec?.template ?? msg('动效层') }),
-              h('strong', { text: ov.spec?.title || ov.id.slice(0, 8) }),
+              h('span', { class: 'em-tag em-tag-accent', text: ov.spec?.libraryPackId ? msg('开放资源库') : MOTION_TEMPLATE_LABELS[ov.spec?.template] ?? ov.spec?.template ?? msg('动效层') }),
+              h('strong', { text: ov.spec?.title || ov.spec?.params?.title || ov.spec?.params?.label || ov.spec?.params?.text || msg('动效层') }),
               h('span', { class: 'muted small mono', text: `${ov.start}s – ${ov.end}s` })
             ),
             h('div', { class: 'muted small', text: msg`主题：${THEME_LABELS[ov.spec?.theme] ?? ov.spec?.theme ?? msg('默认')}${ov.spec?.subtitle ? ' · ' + ov.spec.subtitle : ''}` })
           ),
           h('div', { class: 'em-item-actions' },
-            button(msg('修改重渲'), () => openMotionDialog('overlay', { ...ov, placement: 'overlay' }), running, 'small'),
+            button(msg('定位'), () => locate({ overlay: ov }), !plan.clips.length, 'small'),
+            button(msg('编辑'), () => openMotionDialog('overlay', { ...ov, placement: 'overlay' }), running, 'small'),
             button(msg('移除'), () => perform(async () => {
               await send('motion', { action: 'remove', placement: 'overlay', id: ov.id });
               toast(msg('已移除透明动效叠层'));
@@ -551,41 +532,48 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
             }), running, 'small danger')
           )
         )))
-        : h('p', { class: 'muted small em-empty', text: msg('暂无透明动效叠层。可用来在实拍上叠加人物头衔条、动态角标或自定义 HTML 动效。') })
+        : h('p', { class: 'muted small em-empty', text: msg('选「叠加动效」添加人物头衔或角标。') })
     );
 
     const clipBox = h('div', { class: 'em-subpanel' },
       h('div', { class: 'em-subhead' },
-        h('strong', { text: msg`时间线中的代码动效镜（${motionClips.length}）` }),
-        h('span', { class: 'muted small', text: msg('可随时修改文案/配色后重渲替换，保留撤销历史') })
+        h('strong', { text: msg`独立片段（${motionClips.length}）` }),
+        h('span', { class: 'muted small', text: msg('在时间线上单独占一段。') })
       ),
       motionClips.length
-        ? h('div', { class: 'em-list' }, ...motionClips.map(({ clip, item, asset }) => h('div', { class: 'em-item' },
-          h('div', { class: 'em-item-main' },
-            h('div', { class: 'em-item-top' },
-              h('span', { class: 'em-tag', text: msg`第 ${clip} 段` }),
-              h('span', { class: 'em-tag em-tag-warn', text: MOTION_TEMPLATE_LABELS[asset.motionSpec.template] ?? asset.motionSpec.template }),
-              h('strong', { text: asset.motionSpec.title || asset.name })
+        ? h('div', { class: 'em-list' }, ...motionClips.map(({ clip, item, asset }) => {
+          const spec = asset.motionSpec ?? asset.webMotion;
+          const locked = running || trackLocked || item.locked;
+          return h('div', { 'data-motion-clip': clip, class: 'em-item' + (activeClip === clip ? ' is-current' : '') },
+            h('div', { class: 'em-item-main' },
+              h('div', { class: 'em-item-top' },
+                h('span', { class: 'em-tag', text: msg`第 ${clip} 段` }),
+                h('span', { class: 'em-tag em-tag-warn', text: MOTION_TEMPLATE_LABELS[spec.template] ?? spec.template }),
+                h('strong', { text: spec.title || asset.name })
+              ),
+              h('div', { class: 'muted small', text: msg`时长 ${Number(((item.end - item.start) / (item.speed || 1)).toFixed(2))}s · 主题 ${THEME_LABELS[spec.theme] ?? spec.theme ?? msg('默认')}` })
             ),
-            h('div', { class: 'muted small', text: msg`时长 ${Number(((item.end - item.start) / (item.speed || 1)).toFixed(2))}s · 主题 ${THEME_LABELS[asset.motionSpec.theme] ?? asset.motionSpec.theme}` })
-          ),
-          h('div', { class: 'em-item-actions' },
-            button(msg('修改重渲'), () => openMotionDialog('clip', { clip, placement: 'clip', spec: asset.motionSpec }), running, 'small'),
-            button(msg('移出'), () => perform(async () => {
-              await send('motion', { action: 'remove', placement: 'clip', clip });
-              toast(msg('已移出代码动效片段'));
-              await reload();
-            }), running, 'small danger')
-          )
-        )))
-        : h('p', { class: 'muted small em-empty', text: msg('当前时间线还没有代码动效片段。适合做大字钩子开场、产品 UI 聚光演示、数据对比或手机聊天气泡。') })
+            h('div', { class: 'em-item-actions' },
+              button(msg('定位'), () => locate({ clip }), false, 'small'),
+              asset.motionSpec ? button(msg('编辑'), () => openMotionDialog('clip', { clip, placement: 'clip', spec }), locked, 'small') : null,
+              button(msg('移出'), () => perform(async () => {
+                await send('motion', { action: 'remove', placement: 'clip', clip });
+                toast(msg('已移出代码动效片段'));
+                await reload();
+              }), locked, 'small danger')
+            )
+          );
+        }))
+        : h('p', { class: 'muted small em-empty', text: msg('选「独立片段」制作片头、标题或数据卡。') })
     );
 
-    return h('div', { class: 'em-tab-content' }, actions, overlayBox, clipBox);
+    return h('div', { class: 'em-tab-content' }, actions,
+      motionClips.length || !motionOverlays.length ? clipBox : null,
+      motionOverlays.length || !motionClips.length ? overlayBox : null);
   }
 
   function renderBlueprintsTab() {
-    if (!ui.blueprintsLoaded && !ui.blueprintsLoading) {
+    if (!ui.blueprintsLoaded && !ui.blueprintsLoading && !ui.blueprintsError) {
       loadBlueprints();
     }
     const bar = h('div', { class: 'em-subhead' },
@@ -654,33 +642,55 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
     return h('div', { class: 'em-tab-content' }, bar, legend, cards);
   }
 
-  function renderBody() {
-    stopPreview();
-    const tabs = h('div', { class: 'em-tabs', role: 'tablist' },
-      ...([
-        ['captions', msg`荧光字幕与弹卡${callouts.length ? ' (' + callouts.length + ')' : ''}`],
-        ['motion', msg`代码动效与叠层${motionClips.length + motionOverlays.length ? ' (' + (motionClips.length + motionOverlays.length) + ')' : ''}`],
-        ['blueprints', msg('节奏蓝图库（Blueprint.md）')]
-      ]).map(([key, label]) => h('button', {
-        type: 'button',
-        role: 'tab',
-        'aria-selected': String(ui.tab === key),
-        class: 'em-tab' + (ui.tab === key ? ' is-active' : ''),
-        text: label,
-        onclick: () => { ui.tab = key; renderBody(); }
-      }))
-    );
-
-    const content = ui.tab === 'captions'
-      ? renderCaptionsTab()
-      : ui.tab === 'motion'
-        ? renderMotionTab()
-        : renderBlueprintsTab();
-
-    body.replaceChildren(tabs, content);
+  // Show each task directly in the narrow Studio pane. A closed section
+  // does not fetch a library, build a long list, or run a canvas preview.
+  function section(key, symbol, title, hint, count, render) {
+    const body = h('div', { class: 'em-body' });
+    const details = h('details', { class: 'em-section', name: 'studio-motion', 'data-motion': key },
+      h('summary', {}, icon(symbol),
+        h('span', { class: 'em-section-name' }, h('strong', { text: title }),
+          count ? h('span', { class: 'em-count', text: count }) : null),
+        icon('chevron'), h('span', { class: 'em-hint muted', text: hint })),
+      body);
+    const refresh = () => {
+      if (key === 'captions') stopPreview();
+      if (details.open) body.replaceChildren(render());
+    };
+    details.open = ui.section === key;
+    details.ontoggle = () => {
+      if (!details.isConnected) return;
+      if (details.open) {
+        ui.section = key;
+        if (!body.childElementCount) refresh();
+      } else {
+        if (ui.section === key) ui.section = null;
+        if (key === 'captions') stopPreview();
+        body.replaceChildren();
+      }
+    };
+    panel.append(details);
+    return { details, refresh };
   }
 
-  renderBody();
-  panel.append(body);
+  const counts = [];
+  if (motionClips.length) counts.push(msg`${motionClips.length} 段`);
+  if (motionOverlays.length) counts.push(msg`${motionOverlays.length} 层`);
+  const timeline = section('timeline', 'layers', msg('时间线动效'),
+    counts.length ? msg('点「定位」跳到动效所在的画面。') : msg('添加独立片段，或在原画面上叠加动效。'),
+    counts.join(' · '), renderMotionTab);
+  const packs = section('library', 'assets', msg('开放资源库'),
+    msg('选贴纸、花字、滤镜或光效，应用到视频。'), '', library);
+  const { details: captions, refresh: refreshCaptions } = section('captions', 'captions', msg('字幕与弹卡'),
+    msg('高亮正在说的字，或弹出一条重点。'),
+    callouts.length ? msg`${callouts.length} 条弹卡` : captionStyle?.preset && captionStyle.preset !== 'none' ? PRESET_LABELS[captionStyle.preset] : '',
+    renderCaptionsTab);
+  const blueprints = section('blueprints', 'clock', msg('节奏蓝图'),
+    msg('套用镜头顺序和时长，再换上你的素材。'), '', renderBlueprintsTab);
+  ui.refreshBlueprints = blueprints.refresh;
+  const reuse = sources.length ? section('saved', 'final', msg('复用动效片段'),
+    msg('点 ＋ 再插入一次。同一素材只列一次。'), msg`${sources.length} 个素材`, () => saved(sources)) : null;
+  // Restore content synchronously so the pane can also restore scroll position.
+  for (const group of [timeline, packs, blueprints, reuse]) if (group?.details.open) group.refresh();
+  if (captions.open) refreshCaptions();
   return panel;
 }

@@ -448,3 +448,56 @@ test('旁白面板同步模型配音设置：自动项显示跟随路由、展�
     await page.close();
   }
 });
+
+test('动效栏按时间线次数和素材分别计数，定位重复片段，按需打开资源库和蓝图', async t => {
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir = mkdtempSync(join(tmpdir(), 'ob-motion-pane-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const page = await pageSession(dir, { width: 1024, height: 720 });
+  try {
+    await page.setHtml(`<!doctype html>${importMapTag('edit-project.js')}<style>${read('style.css')}\n${read('studio.css')}</style><main class="vs-shell"></main>`);
+    const result = await page.evaluate(`(async () => {
+      const { editProject } = await import('${moduleSpec('edit-project.js')}');
+      const calls = [];
+      const spec = { template:'title_card', title:'开场', theme:'midnight' };
+      const state = { revision:1, duration:18, outputs:[], assets:[
+        { id:'motion', name:'title.mp4', kind:'video', duration:2, width:1280, height:720, motionSpec:spec },
+        { id:'saved', name:'saved.mp4', kind:'video', duration:2, width:1280, height:720, webMotion:spec }
+      ], plan:{ ratio:'16:9', clips:Array.from({length:9},()=>({id:'motion',start:0,end:2,speed:1,volume:1})) } };
+      window.fetch = async (url, options={}) => {
+        if (options.method === 'POST') {
+          const op = JSON.parse(options.body).cutPlan?.op;
+          if (op === 'library' || op === 'blueprint') calls.push(op);
+          return Response.json({library:{packs:[]},blueprints:[]});
+        }
+        return Response.json(state);
+      };
+      const root = await editProject({projectId:'example',title:'片段定位',mode:'edit'});
+      document.querySelector('main').append(root);
+      const el = s => root.querySelector(s);
+      const open = async key => {
+        const group = el('[data-motion="'+key+'"]');
+        const toggled = new Promise(resolve=>group.addEventListener('toggle',resolve,{once:true}));
+        group.querySelector('summary').click();
+        await toggled;
+      };
+      el('.vs-left-pane [aria-label="动效"]').click();
+      const before = calls.length;
+      const label = key => el('[data-motion="'+key+'"] .em-count').textContent;
+      const counts = [label('timeline'),label('saved')];
+      await open('timeline');
+      const rows = root.querySelectorAll('[data-motion="timeline"] .em-item');
+      rows[4].querySelector('button').click();
+      const position = Number(el('.vs-transport-scrub').value);
+      const current = el('[data-motion="timeline"] .is-current .em-tag')?.textContent;
+      await open('saved');
+      const reusable = root.querySelectorAll('[data-motion="saved"] .vs-asset-card').length;
+      await open('library');
+      await open('blueprints');
+      const pane = el('.vs-left-pane .vs-pane-scroll');
+      return {before, counts, rows:rows.length, position, current, reusable, calls, fits:pane.scrollWidth<=pane.clientWidth+1};
+    })()`,{awaitPromise:true});
+    assert.deepEqual(result, {before:0, counts:['9 段','2 个素材'], rows:9, position:9, current:'第 5 段',
+      reusable:2, calls:['library','blueprint'], fits:true});
+  } finally { await page.close(); }
+});

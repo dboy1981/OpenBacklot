@@ -2484,15 +2484,36 @@ dialog.et-direction[open] {
 
 
 
-/* ---------- 包装、代码动效与节奏蓝图面板（零行内 style，双主题适配） ---------- */
-.em-summary { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; cursor: pointer; font-weight: 600; }
-.em-summary-tags { display: inline-flex; flex-wrap: wrap; gap: 6px; }
-.em-pill { display: inline-flex; align-items: center; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 600; background: var(--accent-soft); color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 26%, transparent); }
-.em-body { display: grid; gap: 14px; margin-top: 12px; }
-.em-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
-.em-tab { min-height: 32px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--soft); color: var(--muted); font-size: 13px; font-weight: 500; box-shadow: none; }
-.em-tab:hover { color: var(--text); border-color: var(--line-strong); }
-.em-tab.is-active { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+/* Motion tools in the Studio resource pane. */
+.em-start { display: grid; justify-items: start; gap: 8px; }
+.em-start p { margin: 0; line-height: 1.55; }
+.ed-motion { border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
+.em-section { border-block-end: 1px solid var(--line); min-width: 0; }
+.em-section > summary {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) 16px; gap: 4px 9px;
+  align-items: center; list-style: none; padding: 13px 2px; cursor: pointer;
+}
+.em-section > summary::-webkit-details-marker { display: none; }
+.em-section > summary > .ui-icon { width: 17px; height: 17px; color: var(--muted); }
+.em-section > summary > .ui-icon:last-of-type { width: 14px; height: 14px; justify-self: end; }
+.em-section[open] > summary > .ui-icon:last-of-type { transform: rotate(90deg); }
+.em-section:is([open], :hover) > summary > .ui-icon:first-child { color: var(--accent); }
+.em-section-name { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 14px; line-height: 1.45; }
+.em-count { font-size: 11px; line-height: 1.6; font-weight: 600; color: var(--accent); background: var(--accent-soft); padding: 1px 7px; border-radius: 99px; font-variant-numeric: tabular-nums; }
+.em-hint { grid-column: 2 / -1; font-size: 12px; line-height: 1.55; text-wrap: pretty; }
+.em-body { padding: 0 0 14px; }
+.em-library { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); }
+.em-library .ed-field { min-width: 0; }
+.em-library select { width: 100%; }
+.ed-motion :is(.em-tab-content, .em-item-main, .em-subpanel, .em-list, .em-bp-card, .em-preview-box) { grid-template-columns: minmax(0, 1fr); }
+.ed-motion :is(.em-item-actions, .em-bp-head, .em-legend) { flex-wrap: wrap; min-width: 0; }
+.ed-motion :is(.em-subhead, .em-item-top) { font-size: 13px; gap: 6px; }
+.ed-motion .em-subpanel { padding: 9px; }
+.ed-motion .em-item { padding: 9px; gap: 7px; }
+.ed-motion .em-item.is-current { border-color: var(--accent); }
+.ed-motion .em-item-actions button { font-size: 12px; padding: 4px 9px; min-height: 28px; }
+.ed-motion .em-legend { gap: 6px 10px; }
+.ed-motion .em-subhead p { margin: 0; }
 .em-tab-content { display: grid; gap: 14px; }
 .em-split { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 .em-preview-box { display: grid; gap: 8px; }
