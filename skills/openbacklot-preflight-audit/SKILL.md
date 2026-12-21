@@ -6,18 +6,19 @@ license: MIT
 
 # OpenBacklot Pre-Flight Asset & Delivery Audit Skill
 
-Run this audit before batch video ordering or final `compose_episode` rendering.
+Read current-version evidence and order status. Mark missing measurements unverified. Describe the smallest repair and any creative exception. Do not place orders, approve work, or change the project.
 
 ## 1. Storyboard & Asset Wiring Check
-1. Read `openbacklot://project/<id>/snapshot` and run `inspect_stage(kind="storyboard")`.
-2. Verify every speaking or recurring character in the storyboard exists in accepted `assets` with an accepted portrait/sheet.
-3. Verify continuous action cuts reference the upstream shot's `tail_frame` or explicit `continuity_state` anchors.
-4. Check dialogue duration vs. shot duration (`timeBudget`) so audio will not clip or overrun the next shot.
+1. Read `get_plan(projectId)` once. Use `productionAudit` for the active delivery plan. Check the episode, storyboard and asset revision IDs first. Changes are relative to the last in-process inspection. A fresh session starts with the whole board.
+2. Follow unresolved entries, changed shots and adjacent seams. Check B07 (cast), A07 (images), B21/B31 (continuity) and P12 (request references) separately. A saved portrait alone does not establish that a particular request used it.
+3. If evidence is absent or truncated, use `inspect_stage(kind="storyboard")`, `inspect_stage(kind="prompt")` or `inspect_stage(kind="gate", includeWarnings=true)` for that version. Omit all review and resolution fields. G18–G21 are optional camera, copy, framing and dialogue reminders.
+4. Separate script estimates from measured voice timing. Mark missing media, unsupported bindings and unviewed cuts unverified. Give a time and a reason for each suggested change.
 
 ## 2. Authorization & Cost Safety Check
-1. Confirm routing and workspace/project external-sharing grants before calling `prepare_generation`.
-2. Reconcile any `pending` or `unknown` generation orders by ID before creating a retry — never double-spend.
+1. Confirm routing and workspace/project external-sharing grants from current project status.
+2. Reconcile any `pending` or `unknown` generation orders by ID before recommending a retry — never double-spend.
 3. Check the cost ledger (`manage_project(action="cost_summary")`) to verify estimated spend aligns with the user's budget tier.
 
 ## 3. Final Master QC
-- Before final export, verify every shot has an accepted video matching the current accepted storyboard revision, check loudness/black-frames/silence via `inspect_review_media(evidence="qc")`, and perform blind full-cut review.
+- Read the matching delivery evidence by media and render ID. A previous version’s receipt cannot clear this one.
+- Before final export, verify every shot has an accepted video matching the current accepted storyboard revision, check loudness/black-frames/silence via `inspect_review_media(evidence="qc")`, and flag missing full-cut review evidence.

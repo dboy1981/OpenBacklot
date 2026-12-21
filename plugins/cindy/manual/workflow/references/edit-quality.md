@@ -6,11 +6,11 @@
 2. **并排取帧**。用 `{op:"pair",id:左版,compareId:右版,times:[0.2,1],offsetSeconds:0.3}`。可混用视频素材和导出编号。右侧取左侧时间加偏移秒数，可为负。times 取重叠区内 1–6 个左侧秒数，省略则在重叠区前、中、后取样。看 pair.preview 指向的本机图片，按 rows 核对实际取帧时间。动作连贯性仍需播放核实。
     - 两版录下相同原声时，传 `{op:"pair",id,compareId,sync:true}`，省略 offsetSeconds。取最多 60 秒共同录音，查找 ±15 秒内的固定偏移。sync.checked 是左侧核对范围。多段不一致、静音或重复节拍会返回 uncertain，此时手选共同事件定位。不会自动裁片。
 3. **查原片**。用 `{op:"trace",id:导出编号,start:2,end:4}`，也可用 at 替换起止时间查播放头前后各半秒。不传 id 查当前时间线。parts 按片段列出成片区间、原片编号、变速换算后的原片秒数和配图。offset、count 可翻页。候选按试剪时的剪辑记录查，旧记录缺失时不猜测。
-4. **长片与批量后台检查**。用 `{op:"batch_qc",ids:[a,b]}`，省略 ids 检查项目中的视频、音频和导出文件。每批最多 500 份。用 `{op:"batch_status",offset:0,count:12}` 查看进度、失败数和每份的区间数，按 nextOffset 翻页，每页最多 50 份。详细时间点用qc 查询。运行中按 job.id 取消，重开项目后按 `{op:"batch_qc",resumeId:qcBatch.id}` 接续中断、失败或取消的批次。保留最近一批的续查记录。长片每 120 秒保存一次区间检测结果，复查文件完整性，整轨响度仍按完整文件测量。
+4. **长片与批量后台检查**。用 `{op:"batch_qc",ids:[a,b]}`，省略 ids 检查项目中的视频、音频和导出文件。每批至多 500 份。用 `{op:"batch_status",offset:0,count:12}` 查进度、失败数和区间数，按 nextOffset 翻页，最多 50 份。时间点查 qc。运行中按 job.id 取消，重开项目后按 `{op:"batch_qc",resumeId:qcBatch.id}` 接续中断、失败或取消的批次。保留最近一批的续查记录。长片每 120 秒保存一次区间检测结果，复查文件完整性，整轨响度仍按完整文件测量。
 5. **切点联看、区间抽段、联系表与混音**。切点用 `{op:"seam",id,clip:1,radius:1.5}`；任意区间或剪前拼缝抽音画 MP4（0.04–30s，省 `id` 取最新导出，`width` 240–960）用 `{op:"seam",id?,start,end}` 或 `{op:"seam",id?,ranges:[{start,end},...]}`（附 `preview` 与 `joins`）。
-    - **单张联系表**：`{op:"contact_sheet",id?,mode?:"overview"|"overlay_seams"|"clip_seams"|"custom",times?,count?,columns?,tileWidth?,seamSpread?}`（省略 `id` 取最新导出；`overlay_seams` 自动抽动效层切点与空档并附 `continuity`）。
+    - **单张联系表**：`{op:"contact_sheet",id?,mode?:"overview"|"overlay_seams"|"clip_seams"|"custom"|"mobile_readability",times?,count?,columns?,tileWidth?,seamSpread?}`。默认最新导出。overlay_seams 附切点、空档与 continuity。手机模式默认 360px 三列，可传 deliveryProfile、showSafeArea:false。
     - **混音诊断**：`{op:"mix_audit",id?,compareId?,speechWindow?,pauseWindow?}`。省略 `id` 测原声与 BGM 的 LUFS 平衡及 `recommendedVolumeRange`；传 `id` 测整片 LUFS/真峰值/说话段与停顿段电平；同传 `compareId` 输出两版 `delta`。
-6. **局部修复**。用 `{op:"repair",clip:1}` 生成修复前、后两版完整试片，默认降噪锐化并对有声片段降噪。用 read 查 job.results，依次是前后两版编号。完全相同的请求可复用。只将选定的修复后版本交给 adopt。原始素材不变。直接确定要修改时间线时可用 patch 中的 `{op:"set",clip:1,fx:{enhance:true}}`，fx:null 清除本段处理。显式 fx 替换该段的整组处理。
+6. **局部修复**。用 `{op:"repair",clip:1}` 生成修复前、后两版完整试片，默认降噪锐化并对有声片段降噪。用 read 查 job.results，取前后两版编号。相同请求可复用。只 adopt 选定版本，保留原片。直接修改用 patch 中的 `{op:"set",clip:1,fx:{enhance:true}}`，fx:null 清除本段处理。显式 fx 替换该段的整组处理。
     - `{op:"repair",clip:2,fx:{stabilize:true,enhance:true,match:参考素材编号,amount:0.5}}` 防抖、降噪锐化，按另一段视频或图片的采样颜色调整。amount 为 0–1，默认 0.65。
     - `fx:{voice:"dialogue",denoise:true}` 从双声道提取对白并降噪。center 取中置，side 取侧声，非双声道只能用 denoise。分离可能残留伴奏或丢失人声，试听后再决定。
     - `fx:{follow:{x:0.2,y:0.3,w:0.2,h:0.25}}` 从片段起始画面跟随框内目标，repair 自动使用 crop。patch 需同时设 fit:"crop"。先设置目标画幅。

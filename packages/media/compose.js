@@ -1,6 +1,7 @@
 // 成片合成：逐镜统一画幅、帧率与声道得到中间片段，支持多段可用区间、倍速、跨镜色彩拉齐、
 // 硬件加速编码、单次编码调色、视音频解耦多轨混音（J/L-Cut、微淡防爆、Room Tone 底噪、SFX 拟音、分场 BGM 情绪包络）、
 // 场间 xfade 转场与软/硬字幕封装。
+import { craftRules } from './craft-rules.js';
 import { subtitleLayers } from './caption-track.js';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -718,6 +719,22 @@ export function parseSrtCues(srtText = '') {
   return cues;
 }
 
+// Layout intent only. Glyphs, overlap with graphics and real phone readability still need the exported frames.
+export function subtitleCraft(cues, {width, height}, deliveryProfile) {
+  const {safeArea, minFontPx, maxCps} = craftRules({width,height,deliveryProfile,captions:true});
+  const fontSize = Math.max(minFontPx, Math.min(Math.max(18,Math.round(width*.042)),Math.floor(height*.1)));
+  const marginL = Math.ceil(width*safeArea.left), marginR = Math.ceil(width*safeArea.right);
+  const marginV = Math.ceil(height*safeArea.bottom);
+  const fast = [];
+  for (const c of cues) {
+    const chars = Array.from(c.text.replace(/\s/gu,'')).length, span = c.end-c.start;
+    if (span>0 && chars>maxCps*span) fast.push({start:c.start,end:c.end,cps:Math.round(chars/span*10)/10,
+      recommendedDuration:Math.ceil(chars/maxCps*10)/10});
+  }
+  return {basis:'layout',fontSize,minFontPx,marginL,marginR,marginV,safeArea,maxCps,
+    cueCount:cues.length,fastCount:fast.length,fast:fast.slice(0,12)};
+}
+
 async function hasAudibleAudio(file, { step, signal }) {
   try {
     const res = await run('ffmpeg', ['-hide_banner', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'], { step, signal, timeoutMs: 20_000 });
@@ -762,6 +779,7 @@ export async function composeEpisodeMaster({
   srt = null,
   burnSrt = null,
   burnAss = null,
+  deliveryProfile = null,
   burnFallbackToSoft = false,
   manifestDigest = null,
   audioCrossfadeMs = 0,
@@ -838,7 +856,8 @@ export async function composeEpisodeMaster({
   const rtVolume = clamp(Number(typeof roomTone === 'object' ? roomTone?.volume : null) || rtPreset?.defaultVolume || 0.016, 0.002, 0.3);
 
   const burnFile = (burnAss && fs.existsSync(burnAss) && hasSubFilter) ? burnAss : (burnSrt && fs.existsSync(burnSrt) ? burnSrt : null);
-  const cues = burnFile && !burnFile.endsWith('.ass') ? parseSrtCues(fs.readFileSync(burnFile, 'utf8')).slice(0, 120) : [];
+  const cues = burnSrt && fs.existsSync(burnSrt) ? parseSrtCues(fs.readFileSync(burnSrt, 'utf8')) : [];
+  const layout = burnFile && subtitleCraft(cues,format,deliveryProfile);
   const wantsBurn = Boolean(burnFile && (burnFile.endsWith('.ass') || cues.length > 0));
   const canBurn = wantsBurn && (hasSubFilter || Boolean(subtitleRenderer) || Boolean(findChrome()));
   const effectiveSrt = (wantsBurn && !canBurn && burnFallbackToSoft && burnSrt && fs.existsSync(burnSrt)) ? (srt || burnSrt) : srt;
@@ -936,7 +955,10 @@ export async function composeEpisodeMaster({
           if (burnFile.endsWith('.ass')) {
             vGraph.push(`[${curLabel}]subtitles='${escPath}'[vout]`);
           } else {
-            vGraph.push(`[${curLabel}]subtitles='${escPath}':force_style='FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H66000000,BorderStyle=3,MarginV=36'[vout]`);
+            // libass reads SRT in its default 384 × 288 script coordinates.
+            const scaleX = px => Math.ceil(px*384/format.width), scaleY = px => Math.ceil(px*288/format.height);
+            const style = `FontSize=${scaleY(layout.fontSize)},MarginL=${scaleX(layout.marginL)},MarginR=${scaleX(layout.marginR)},MarginV=${scaleY(layout.marginV)}`;
+            vGraph.push(`[${curLabel}]subtitles='${escPath}':force_style='${style},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H66000000,BorderStyle=3'[vout]`);
           }
           curLabel = 'vout';
         } else {
@@ -945,7 +967,7 @@ export async function composeEpisodeMaster({
             throw new MediaError('TOOL_MISSING', '本机 FFmpeg 缺少 subtitles(libass) 滤镜且未检测到 Chrome/Chromium，无法烧录硬字幕', { step });
           }
           const layers = await subtitleLayers({
-            cues, width: format.width, height: format.height, workDir, chrome, subtitleRenderer, signal
+            cues, width: format.width, height: format.height, workDir, chrome, subtitleRenderer, signal, captionStyle:layout
           });
           for (let i = 0; i < layers.length; i++) {
             const layer = layers[i];
@@ -1353,6 +1375,7 @@ export async function composeEpisodeMaster({
       aiMetadataApplied,
       ...(exportedStems ? { stems: exportedStems } : {}),
       ...(saveCleanVideoTo ? { cleanVideoFile: saveCleanVideoTo } : {}),
+      ...(needBurn && {subtitleCraft:{...layout,renderer:hasSubFilter ? 'libass' : subtitleRenderer ? 'custom' : 'chrome'}}),
       burnedSubtitles: needBurn ? (burnFile.endsWith('.ass') ? Math.max(1, shots.filter(s => s.line).length) : cues.length) : 0,
       colorGradeApplied: COLOR_GRADES[colorGradePreset] ? colorGradePreset : 'none',
       grainStrength: Math.max(0, Math.min(15, Math.round(Number(grainStrength) || 0))),

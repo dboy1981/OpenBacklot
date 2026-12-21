@@ -14,7 +14,7 @@ import { previewCommit, timedEvidence, guardSource, renderOnce } from './take-re
 const requireValue = (ok,message) => { if (!ok) throw new ProjectError('INVALID',message); };
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0,32);
 const overlaps = (a,b,pad=0) => a.start < b.end+pad && b.start < a.end+pad;
-const filmSlot = (m,episode) => {
+export const filmSlot = (m,episode) => {
   const slot = parseSlot(m.slot);
   requireValue(slot?.scope === 'episode' && (!episode || slot.episode === episode) && m.kind === 'video' && !m.inputs?.animatic,
     '请选择同一集已合成的预览、试剪或成片视频');
@@ -26,6 +26,24 @@ const clear = dir => {
   try { fs.rmSync(dir,{recursive:true,force:true}); directories.delete(dir); } catch { /* retry on exit */ }
 };
 process.once('exit', () => { for (const dir of directories) clear(dir); });
+
+export async function viewingCopy(project,source,dir,label) {
+  const guard = await guardSource(project,source);
+  const file = path.join(dir,label+'.mp4');
+  const original = project.media.mediaPath(source.id);
+  const before = await probe(original);
+  const languages = before.subtitles.flatMap((s,i)=>/^[a-z]{3}$/i.test(s.language ?? '')
+    ? ['-metadata:s:s:'+i,'language='+s.language] : []);
+  // Remux without generation tags, chapters or original container title. Keep soft subtitles.
+  await run('ffmpeg',['-v','error','-i',original,'-map','0:v:0','-map','0:a?',
+    '-map','0:s?','-map_metadata','-1','-map_metadata:s','-1','-map_chapters','-1',...languages,'-c','copy',file]);
+  guard();
+  const info = await probe(file);
+  requireValue(info.video?.duration > 0 && Math.abs(info.video.duration-before.video.duration) < .1 &&
+    Boolean(info.audio) === Boolean(before.audio) && info.subtitles.length === before.subtitles.length,
+    '原片和看片文件的轨道不一致');
+  return {file,info,guard};
+}
 
 export async function audienceView(project,m,input) {
   const {episode} = filmSlot(m,input.episode);
@@ -41,21 +59,8 @@ export async function audienceView(project,m,input) {
   try {
     const files = [];
     for (const source of sources) {
-      const guard = await guardSource(project,source);
       const label = files.length ? 'B' : 'A';
-      const file = path.join(dir,label+'.mp4');
-      const original = project.media.mediaPath(source.id);
-      const before = await probe(original);
-      const languages = before.subtitles.flatMap((s,i)=>/^[a-z]{3}$/i.test(s.language ?? '')
-        ? ['-metadata:s:s:'+i,'language='+s.language] : []);
-      // Remux without generation tags, chapters or original container title. Keep soft subtitles.
-      await run('ffmpeg',['-v','error','-i',original,'-map','0:v:0','-map','0:a?',
-        '-map','0:s?','-map_metadata','-1','-map_metadata:s','-1','-map_chapters','-1',...languages,'-c','copy',file]);
-      guard();
-      const info = await probe(file);
-      requireValue(info.video?.duration > 0 && Math.abs(info.video.duration-before.video.duration) < .1 &&
-        Boolean(info.audio) === Boolean(before.audio) && info.subtitles.length === before.subtitles.length,
-        '原片和看片文件的轨道不一致');
+      const {file,info} = await viewingCopy(project,source,dir,label);
       let contactSheet = null;
       try {
         const sheetFile = path.join(dir, label + '-sheet.jpg');

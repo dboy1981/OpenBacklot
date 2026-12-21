@@ -520,7 +520,7 @@ export const tools = [
       action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit', 'publish'], description: 'Episode finishing action: compose (default), verify, status, voice, plan_cut, save_cut_plan, score, oral_cut, avatar, viewer_cut, edit, or publish.' },
       includeDetails: bool('Include full render, timeline, or pack metadata in the response.'),
       publish: { type: 'object', description: 'Publishing payload for action="publish". mode: platforms|status|matrix|prepare|regenerate_cover|delete_pack|stage_upload|unstage_upload|extension_handoff|reserve|record. See openbacklot://skills/publish.' },
-      audience: { type: 'object', description: 'mode=plan(viewId,watched,story,emotion,issues),read,preview(planKey),compare(viewId,watched,prefer,evidence). See workflow/references/finishing.md.' },
+      audience: { type: 'object', description: 'mode=plan(viewId,watched,story,emotion,issues),read,preview(planKey),compare(viewId,watched,prefer,evidence),craft_report (episode screening counts only, no mediaId). See workflow/references/finishing.md.' },
       avatar: { type: 'object', description: 'Local presenter payload for action="avatar". mode: check|list|register|remove|plan|render|status|cancel.' },
       oral: { type: 'object', description: 'Talking-head cut payload for action="oral_cut". mode: analyze(sources,images?)|status|read|sample|revise|render|cancel; reuse sessionId and revision.' },
       score: {
@@ -528,7 +528,7 @@ export const tools = [
         description: 'Local instrumental soundtrack options: get current state, generate audition tracks from storyboard, or select/clear a track using id and expectedSelectedId (null clears).',
         properties: {
           mode: { type: 'string', enum: ['get', 'generate', 'select'], description: 'Score operation: get, generate, or select.' },
-          style: { type: 'string', enum: ['auto', 'funk', 'lofi', 'suspense', 'cinematic', 'electronic'], description: 'Musical genre preset or auto.' },
+          style: { type: 'string', enum: ['auto', 'funk', 'lofi', 'suspense', 'cinematic', 'electronic', 'guofeng', 'piano', 'upbeat'], description: 'Musical genre preset or auto. guofeng is Chinese period style (plucked strings and flute), piano is a solo ballad, upbeat is light pop.' },
           bpm: num('Tempo in beats per minute (50 to 200).', { minimum: 50, maximum: 200 }),
           duration: num('Target music duration in seconds (1 to 600).', { minimum: 1, maximum: 600 }),
           seed: int('Deterministic random seed for reproducible synthesis.', { minimum: 1, maximum: 2147483647 }),
@@ -553,12 +553,12 @@ export const tools = [
       operationId,
       exportNle: { type: 'string', enum: ['fcpxml', 'otio', 'jianying'], description: 'Export editable timeline package in fcpxml, otio, or jianying format.' },
       voiceMix: { type: 'string', enum: ['replace', 'duck', 'keep_ambient'], description: 'How dialogue mixes with clip audio: replace, duck, or keep_ambient.' },
-      bgm: str('Background music library item ID (lib-*) or allowed local audio path.'),
+      bgm: str('Background music library item ID (the user\'s lib_* or a built-in builtin-bgm-*, listed by get_media scope="library") or allowed local audio path.'),
       bgmVolume: num('Background music volume level (0.02 to 1.0).'),
       subtitleMode: { type: 'string', enum: ['soft_srt', 'burn_in', 'srt_only', 'none'], description: 'Subtitle output mode: soft_srt, burn_in, srt_only, or none.' },
       animatic: bool('Render a storyboard animatic using stills and timing before video takes exist.'),
       autoMix: bool('Automatically balance dialogue, SFX, and background music levels.'),
-      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (learning: read/feedback/collect/apply_style, promo, narration, score, motion, import, relink (swap a source for its original file, cuts kept), auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle).'),
+      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (learning: read/feedback/collect/apply_style, promo, narration, score, motion (action=preflight checks layout and timing without changing the timeline, autoFix=safe|off), contact_sheet (mode=mobile_readability), import, relink (swap a source for its original file, cuts kept), auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle).'),
       wait: num('Optional wait timeout in milliseconds for async edit/render jobs.'),
       force: bool('Force re-render even when cached outputs are up to date.')
     }, ['episode'])

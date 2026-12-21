@@ -1150,15 +1150,34 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
   }
 
   // 专业创作建议的输入：作者原话锚点是明确要求，已采纳分镜用来指出具体镜头。开关和暂停名单在作品策略里。
-  function craftContext(project, episode) {
+  function gateContext(project) {
+    const pd = project.policy?.('planDefaults') ?? {};
+    const instructions = [...(pd.redlines ?? []), ...(project.lineage?.listPromptAnchors?.() ?? []).map(a => a.promptQuote)];
+    return {
+      aspectRatio: pd.aspectRatio ?? aspectRatioFromString(directorOf(project)?.format?.aspect_ratio) ?? 'portrait',
+      dialogueLocks: instructions.filter(t => typeof t === 'string' && /锁定台词|锁定对白|原话不改|逐字保留|台词不得改|对白不得改/u.test(t))
+    };
+  }
+
+  function craftContext(project, episode, kind) {
     const pd = project.policy?.('planDefaults') ?? {};
     const anchors = project.lineage?.listPromptAnchors ? project.lineage.listPromptAnchors() : [];
     const director = accepted(project, 'director')?.value ?? null;
+    const previousEpisodes = [];
+    if (kind === 'episode' && pd.craftAdvice !== false && Number.isInteger(episode)) {
+      for (let n = episode - 1; n >= Math.max(1, episode - 2); n--) {
+        const prior = accepted(project, 'episode', n);
+        if (!prior?.text) break;
+        previousEpisodes.unshift({ episode: n, revision: prior.id, text: prior.text.slice(-1600) });
+      }
+    }
     return {
+      previousEpisodes,
+      aspectRatio: pd.aspectRatio ?? aspectRatioFromString(director?.format?.aspect_ratio) ?? 'portrait',
       enabled: pd.craftAdvice !== false,
       paused: Array.isArray(pd.craftPaused) ? pd.craftPaused : [],
-      intentTexts: anchors.map(a => a.promptQuote).filter(Boolean),
-      shots: episode ? accepted(project, 'storyboard', episode)?.value?.shots ?? [] : [],
+      intentTexts: [...anchors.map(a => a.promptQuote), ...(pd.redlines ?? [])].filter(Boolean),
+      shots: episode && kind !== 'episode' ? accepted(project, 'storyboard', episode)?.value?.shots ?? [] : [],
       hasMusic: /配乐|音乐/u.test(JSON.stringify(director?.sound ?? director?.audio ?? '')) && !/无配乐|不用配乐/u.test(JSON.stringify(director ?? ''))
     };
   }
@@ -1197,7 +1216,7 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
       }
       // 分镜和提示词规范按本集剧本的内容决定带哪几节（接触与悬挂、打斗等）；设定库参考当前媒介判断写实/动画规则。
       const pd = project.policy?.('planDefaults') ?? {};
-      const episodeText = input.episode && ['storyboard', 'shot_prompt', 'blocking', 'shot_expression'].includes(kind) ? (accepted(project, 'episode', Number(input.episode))?.text ?? '') : '';
+      const episodeText = input.episode && ['episode', 'storyboard', 'shot_prompt', 'blocking', 'shot_expression'].includes(kind) ? (accepted(project, 'episode', Number(input.episode))?.text ?? '') : '';
       const assetStyleText = kind === 'assets'
         ? [pd.mediaStylePreset?.medium, director?.format?.visual_style, accepted(project, 'assets')?.value?.find?.(a => a?.type === 'style')?.description].filter(Boolean).join('\n')
         : '';
@@ -1208,7 +1227,10 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
         ...(input.mode ? { mode: input.mode } : {}),
         knownDirectorKey: input.knownDirectorKey,
         ...(guideText ? { text: guideText } : {}),
-        ...(['storyboard', 'shot_prompt'].includes(kind) && { craft: craftContext(project, input.episode ? Number(input.episode) : null) }),
+        ...(['episode', 'storyboard', 'shot_prompt'].includes(kind) && { craft: {
+          ...craftContext(project, input.episode ? Number(input.episode) : null, kind),
+          revision: input.episode ? project.view(contentTarget(kind === 'episode' ? 'episode' : 'storyboard', Number(input.episode))).accepted : null
+        } }),
         ...(director ? { director } : {}),
         ...(storyContext ? { storyContext } : {})
       };
@@ -1334,13 +1356,14 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
         if (preShoot) {
           // Both checks see the same shot history, previous tails and asset library.
           const reviews = project.gateReviewsForEpisode(episode);
-          const gate = splitReport(inspectStage('gate', { episode: { no: episode, blocking }, shots, assets, blocking, reviews }));
-          return { promptReport: checks, gateReport: gate };
+          const gate = splitReport(inspectStage('gate', { ...gateContext(project), episode: { no: episode, blocking }, shots, assets, blocking, reviews }));
+          const assetReport = splitReport(inspectStage('assets', {assets, director:directorOf(project)}));
+          return { promptReport: checks, gateReport: gate, assetReport, portraits: assets };
         }
         return { projectId: project.manifest.projectId, kind: 'prompt', episode, revisionId: sbId, checks };
       }
       const reviews = project.gateReviewsForEpisode(episode);
-      const gateInput = { episode: { no: episode, blocking }, shots, assets, blocking, reviews };
+      const gateInput = { ...gateContext(project), episode: { no: episode, blocking }, shots, assets, blocking, reviews };
       if (input.seq != null) {
         const seq = Number(input.seq);
         need(Number.isSafeInteger(seq) && seq >= 1, 'seq 须为正整数');
@@ -1406,10 +1429,12 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
       : null;
     const promptAnchors = project.lineage?.listPromptAnchors ? project.lineage.listPromptAnchors() : [];
     // 检查的是这一版分镜本身，所以用它的镜头来指出冲突位置，而不是已采纳的那一版。
-    const craft = kind === 'storyboard' ? selectCraftAdvice({
-      ...craftContext(project, null), stage: 'storyboard',
-      intentTexts: [projectInfo(project)?.premise, ...craftContext(project, null).intentTexts],
-      script: accepted(project, 'episode', episode)?.text ?? '', shots: rev.value?.shots ?? []
+    const adviceContext = ['episode','storyboard'].includes(kind) ? craftContext(project, kind === 'episode' ? episode : null, kind) : null;
+    const craft = adviceContext ? selectCraftAdvice({
+      ...adviceContext, stage: kind,
+      intentTexts: [projectInfo(project)?.premise, ...adviceContext.intentTexts],
+      script: kind === 'episode' ? rev.text : accepted(project, 'episode', episode)?.text ?? '',
+      shots: kind === 'storyboard' ? rev.value?.shots ?? [] : []
     }) : null;
     return {
       projectId: project.manifest.projectId, kind, episode, revisionId: id, state: rev.state, checks: rev.checks, ...(input.warningResolutions != null && { autoApproved }),
@@ -1494,5 +1519,5 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
   }
 
   return { shouldAutoApproveContent, autoApprove, syncDirectorPolicies, syncStoryboardTags, getContent, getRevisionContent, submitContent, submitTrial, approveRevision, rejectRevision, listOriginals, importOriginal,
-    getOverview, getPlan, guide, inspect, timeBudgetFor, context, acceptedRefs, encode, checks, accepted, acceptedAssets, applyTaskPatchOps, ...shotOps, ...assetOps };
+    getOverview, getPlan, guide, inspect, gateContext, timeBudgetFor, context, acceptedRefs, encode, checks, accepted, acceptedAssets, applyTaskPatchOps, ...shotOps, ...assetOps };
 }

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { renderLocalScore } from '../packages/media/local-score.js';
+import { renderLocalScore, SCORE_STYLES } from '../packages/media/local-score.js';
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-配乐 '));
@@ -26,10 +26,10 @@ function fixture(t) {
   };
 }
 
-test('五种配乐均为双声道 PCM、采样点精确、无削波、首尾静音，编曲由种子复现',async t=>{
+test('每种配乐风格均为双声道 PCM、采样点精确、无削波、首尾静音，编曲由种子复现',async t=>{
   const render = fixture(t);
   const hashes = new Set();
-  for (const style of ['funk','lofi','suspense','cinematic','electronic']) {
+  for (const style of SCORE_STYLES) {
     const {meta,wav,energy} = await render({style});
     const frames = Math.round(2.23155*48000);
     assert.equal(meta.frames,frames);
@@ -50,7 +50,7 @@ test('五种配乐均为双声道 PCM、采样点精确、无削波、首尾静�
     assert.ok(Array.from({length:96},(_,i)=>44+i*132).some(i=>wav.readInt16LE(i)!==wav.readInt16LE(i+2)));
     hashes.add(createHash('sha256').update(wav).digest('hex'));
   }
-  assert.equal(hashes.size,5);
+  assert.equal(hashes.size,8);
   const a=await render();
   assert.deepEqual((await render()).wav,a.wav);
   assert.ok(!(await render({seed:8512})).wav.equals(a.wav));

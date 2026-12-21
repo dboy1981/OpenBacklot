@@ -202,8 +202,17 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
     const spec = existing?.spec ?? {};
     const packData = await api('/library/packs').catch(() => ({ motionTemplates: [] }));
     const packOptions = (packData.motionTemplates ?? []).map(t => [t.ref, msg`资源包：${t.name}（${t.ref}）`]);
+    const library = await send('library', { action: 'list', kind: 'sticker' }).catch(() => null);
+    const stickers = (library?.library?.packs ?? []).filter(p => p.format === 'lottie');
     const templateOptions = [...MOTION_TEMPLATE_OPTIONS, ...packOptions];
+    for (const item of stickers) {
+      const ref = 'pack:' + item.id;
+      if (!packOptions.some(([id]) => id === ref)) templateOptions.push([ref, 'Lottie · ' + item.name]);
+    }
     const currentTemplate = spec.packTemplate ?? spec.template ?? (presetPlacement === 'overlay' ? 'lower_third_callout' : 'kinetic_title');
+    if (spec.lottie && !templateOptions.some(([id]) => id === currentTemplate)) {
+      templateOptions.push([currentTemplate, 'Lottie · ' + currentTemplate]);
+    }
     const fields = [
       ...(!isUpdate ? [{
         name: 'placement', label: msg('添加方式'), type: 'select', value: presetPlacement,

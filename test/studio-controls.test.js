@@ -1251,3 +1251,128 @@ test('选择入场转场、运镜关键帧、动态特效后自动跳到起始�
     await page.close();
   }
 });
+
+test('全局资源库分批显示卡片：先出第一批，滚到接近末尾再加下一批，没有滚动监听时可点按钮加载', async t => {
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir = mkdtempSync(join(tmpdir(), 'ob-library-grid-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  const page = await pageSession(dir, { width: 1000, height: 800 });
+  try {
+    await page.setHtml(`<!doctype html>${importMapTag('library-grid.js')}<style>${source('style.css')}</style><main></main>`);
+    const result = await page.evaluate(`(async () => {
+      const { libraryGrid, LIBRARY_BATCH } = await import('${moduleSpec('library-grid.js')}');
+      const main = document.querySelector('main');
+      const settle = () => new Promise(done => setTimeout(done, 250));
+      const mount = (total, height, initial = 0) => {
+        const built = [];
+        const makers = Array.from({ length: total }, (_, i) => () => {
+          built.push(i);
+          const card = document.createElement('article');
+          card.className = 'library-item';
+          card.style.height = height + 'px';
+          return card;
+        });
+        const reported = [];
+        const node = libraryGrid(makers, initial, n => reported.push(n));
+        main.replaceChildren(node);
+        scrollTo(0, 0);
+        return { built, reported, node, read: () => ({
+          cards: node.querySelectorAll('.library-item').length,
+          built: built.length,
+          inOrder: built.every((value, i) => value === i),
+          status: node.querySelector('.library-more span')?.textContent ?? null,
+          button: !!node.querySelector('.library-more button')
+        }) };
+      };
+      const toEnd = async list => { list.node.querySelector('.library-item:last-child').scrollIntoView({ block: 'end' }); await settle(); };
+
+      const long = mount(60, 300);
+      await settle();
+      const opened = long.read();
+      await toEnd(long);
+      const second = long.read();
+      await toEnd(long);
+      const third = long.read();
+
+      const short = mount(10, 300);
+      await settle();
+      const few = { ...short.read(), footer: !!short.node.querySelector('.library-more'), isGrid: short.node.classList.contains('library-grid') };
+
+      const tall = mount(60, 20);
+      await settle(); await settle(); await settle();
+      const fillsWindow = tall.read();
+
+      const resumed = mount(60, 300, 48);
+      await settle();
+      const kept = resumed.read();
+
+      const Observer = window.IntersectionObserver;
+      window.IntersectionObserver = undefined;
+      const manual = mount(60, 20);
+      await settle();
+      const beforeClick = manual.read();
+      manual.node.querySelector('.library-more button').click();
+      const afterClick = manual.read();
+      window.IntersectionObserver = Observer;
+
+      return { batch: LIBRARY_BATCH, opened, second, third, reported: long.reported, few, fillsWindow, kept, beforeClick, afterClick };
+    })()`, { awaitPromise: true });
+    assert.equal(result.batch, 24);
+    assert.deepEqual(result.opened, { cards: 24, built: 24, inOrder: true, status: '已显示 24 / 60', button: true }, '打开时只生成第一批卡片');
+    assert.deepEqual(result.second, { cards: 48, built: 48, inOrder: true, status: '已显示 48 / 60', button: true }, '滚到末尾加一批');
+    assert.deepEqual(result.third, { cards: 60, built: 60, inOrder: true, status: '已显示 60 / 60', button: false }, '加载完后不再有按钮');
+    assert.deepEqual(result.reported, [24, 48, 60]);
+    assert.deepEqual(result.few, { cards: 10, built: 10, inOrder: true, status: null, button: false, footer: false, isGrid: true }, '不足一批时没有页脚');
+    assert.equal(result.fillsWindow.cards, 60, '窗口比第一批高时继续加载到填满');
+    assert.deepEqual(result.kept, { cards: 48, built: 48, inOrder: true, status: '已显示 48 / 60', button: true }, '重绘后保留已加载的数量');
+    assert.equal(result.beforeClick.cards, 24);
+    assert.deepEqual(result.afterClick, { cards: 48, built: 48, inOrder: true, status: '已显示 48 / 60', button: true }, '点按钮加载下一批');
+  } finally {
+    await page.close();
+  }
+});
+
+test('320px 试片弹窗隐藏片名和变更信息，未完整播放只能作为演练',async t=>{
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir=mkdtempSync(join(tmpdir(),'ob-screening-'));
+  t.after(()=>removeDirWithRetry(dir));
+  const page=await pageSession(dir,{width:320,height:760});
+  try {
+    await page.setHtml('<!doctype html>'+importMapTag('craft-trials.js')+'<style>'+source('style.css')+source('production-ui.css')+'</style>');
+    const result=await page.evaluate(`(async()=>{
+      try {
+        const {openCraftTrials}=await import('ob/craft-trials.js');
+        const versions=[{mode:'preview',number:20,id:'orig'},{mode:'final',number:61,id:'variant'}];
+        let ballot;
+        const item={id:'K11',rev:1,title:'交接动作',question:'谁接过票？'};
+        window.fetch=async(url,opts)=>{
+          if (url.endsWith('/start')) return Response.json({id:'random',question:item.question,items:[{label:'A'},{label:'B'}]});
+          if (url.endsWith('/submit')) {
+            ballot=JSON.parse(opts.body);
+            return Response.json({...ballot,created:new Date().toISOString(),versions,variant:'B',outcome:'tie',craftId:item.id,rev:1,title:item.title});
+          }
+          return Response.json({catalog:[item],records:[],report:{groups:[]}});
+        };
+        await openCraftTrials('project',1,versions,'orig');
+        const d=document.querySelector('dialog.craft-trial');
+        const setupWidth=d.scrollWidth-d.clientWidth;
+        d.querySelector('input').value='仅延长交接';
+        d.querySelector('form').requestSubmit();
+        await new Promise(resolve=>setTimeout(resolve,30));
+        const hidden=!/V20|V61|延长交接|交接动作|orig|variant|K11/.test(d.innerHTML);
+        const blindWidth=d.scrollWidth-d.clientWidth;
+        const disabled=d.querySelector('input[type=checkbox]').disabled;
+        const videos=d.querySelectorAll('video').length;
+        d.querySelector('select').value='tie';
+        d.querySelector('textarea').value='看不出区别';
+        d.querySelector('form').requestSubmit();
+        await new Promise(resolve=>setTimeout(resolve,30));
+        const shown=d.textContent.includes('V20')&&d.textContent.includes('V61');
+        d.close();
+        return {setupWidth,blindWidth,hidden,disabled,videos,shown,ballot};
+      } catch(e) {return {error:e.message};}
+    })()`,{awaitPromise:true});
+    assert.deepEqual(result,{setupWidth:0,blindWidth:0,hidden:true,disabled:true,videos:2,shown:true,
+      ballot:{id:'random',sample:'rehearsal',choice:'tie',quote:'看不出区别',full:false}});
+  } finally { await page.close(); }
+});

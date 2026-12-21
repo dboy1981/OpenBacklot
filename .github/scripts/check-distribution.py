@@ -31,10 +31,17 @@ def check_packages(version):
     deepseek = Path(f"dist/dsh-plugin-openbacklot-{version}.zip")
     root = "dsh-plugin-openbacklot/"
     with ZipFile(cindy) as plugin, ZipFile(deepseek) as bundle:
-        for archive in (plugin, bundle):
+        catalog = json.loads(Path("skills/catalog.json").read_text())
+        public = {"skills/catalog.json"} | {f"skills/{entry['dir']}/SKILL.md" for entry in catalog}
+        for archive, prefix in ((plugin, "node/openbacklot/"), (bundle, root)):
             check_paths(archive.namelist())
-            if any(PurePosixPath(name).name.casefold() == "skill.md" for name in archive.namelist()):
-                raise SystemExit(f"Unexpected bundled skill in {archive.filename}")
+            actual = [name for name in archive.namelist() if not name.endswith("/") and
+                      ("skills" in PurePosixPath(name).parts or PurePosixPath(name).name.casefold() == "skill.md")]
+            if sorted(actual) != sorted(prefix + name for name in public):
+                raise SystemExit(f"Unexpected or missing skill in {archive.filename}")
+            for name in public:
+                if archive.read(prefix + name) != Path(name).read_bytes():
+                    raise SystemExit(f"Stale skill file: {name}")
             if archive.testzip() is not None:
                 raise SystemExit(f"Corrupt archive: {archive.filename}")
         ghost = json.loads(plugin.read("ghost.json"))

@@ -16,8 +16,8 @@
 
 - 通过 `{op:"motion",action:"frame",template:"custom_html",html,assets,aspectRatio:"landscape",at:1.5}` 渲染 PNG 封面，返回 motion.frame.path，不改时间线。也可以用 `{op:"motion",action:"frame",clip:2,at:0.5}` 取已有动效的源画面。纯剪正式动效默认 1080p，可指定 resolution 为 720p，预览仍用低分辨率。
 - 同一份离线 HTML 可用 `{op:"motion",action:"sequence",template:"custom_html",html,assets,aspectRatio:"landscape",duration:40,cuts:[4,8,14,20,26,32,36]}` 一次生成并追加独立片段。最多 600 秒、99 个内部切点，间隔至少 1 秒，超过 30 秒的区间自动细分。按帧率对齐，全段成功才保存一次，失败不留半条时间线。需要段间过渡时可一并传 `transitionIn:{type:"fade",duration:0.3}`（不传则保持无缝硬切）。已有源码也可单段用 action:"add"、basedOnAssetId、startSeconds 和 duration 复用。`window.__obRender(t,meta)` 的 t 是整片秒数，meta.localTime 是片段内秒数，window.__obAssets 提供素材。先取帧核对文字和画幅。
-- 按当前时间线配乐用 `{op:"score",style:"electronic",bpm:120,seed:3,volume:0.35}`。支持 1–600 秒、50–200 BPM，可选 funk、lofi、suspense、cinematic、electronic。默认跟随切点，或传 cues 秒数数组。音乐入库并成为当前配乐，之前曲目保留。
-- 打点用 `{op:"patch",changes:[{op:"settings",sfxCues:[{kind:"slate",at:1.5},{kind:"rain",at:3.56,duration:4},{kind:"bell",at:5.25},{kind:"punch",at:7.5},{kind:"keypress",at:20.25}]}]}`。这是整组替换，先读取已有音效。用 `{op:"render"}` 并在外层传 mode:"preview" 或 "final"。完成后以返回的导出编号检查 `{op:"qc",id}`。
+- 按当前时间线配乐用 `{op:"score",style:"electronic",bpm:120,seed:3,volume:0.35}`。支持 1–600 秒、50–200 BPM，可选 funk、lofi、suspense、cinematic、electronic、guofeng、piano、upbeat。默认跟随切点，或传 cues 秒数数组。音乐入库并成为当前配乐，之前曲目保留。
+- 打点用 `{op:"patch",changes:[{op:"settings",sfxCues:[{kind:"slate",at:1.5},{kind:"rain",at:3.56,duration:4},{kind:"bell",at:5.25},{kind:"punch",at:7.5},{kind:"keypress",at:20.25}]}]}`。种类共 49 种，见 [score.md](score.md)。这是整组替换，先读取已有音效。用 `{op:"render"}` 并在外层传 mode:"preview" 或 "final"。完成后以返回的导出编号检查 `{op:"qc",id}`。
 
 ## 文案直接编排品牌宣传片
 
@@ -48,3 +48,7 @@ Studio「文稿 → 智能字幕」选择已导入的 SRT 或旁白生成的字�
 ```
 
 brand_gold、brand_ice、brand_paper 支持 accentColor 指定高亮色。优先选命中的手工关键词，其余句子按数字及分词自动选词，autoHighlight:false 可停用自动选词。auto 按每句期间的画面边缘密度和保护框选择位置，不做人脸或文字语义识别。保护框为 0–1 的相对坐标。也可固定 top、bottom、lower_third。以试播或正式成片的位置为准。
+
+## 动效预检
+
+`{op:"motion",action:"preflight",clip:1}` 可用模板与源稿代替 clip。Chrome 每秒取 4 帧，不改时间线。看 motion.mobilePreview、diagnostics.appliedFixes 和 craftWarnings。autoFix 默认 safe，仅修排版，off 看原稿。mobilePreview=false 跳过联看图。保留刻意淡入和静止。

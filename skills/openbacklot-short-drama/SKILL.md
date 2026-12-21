@@ -1,6 +1,6 @@
 ---
 name: openbacklot-short-drama
-description: Direct and produce 9:16 vertical short dramas in OpenBacklot with 3-second opening hooks, shot-reverse-shot continuity, cost-tiered video routing, and blind review before final delivery.
+description: Direct and produce 9:16 vertical short dramas in OpenBacklot with intentional opening beats, shot-reverse-shot continuity, cost-tiered video routing, and blind review before final delivery.
 license: MIT
 ---
 
@@ -9,9 +9,9 @@ license: MIT
 Use this skill when producing serialized vertical short dramas (`9:16`) in OpenBacklot.
 
 ## 1. Pacing & Hook Architecture
-- **First 3 Seconds Hook**: Open directly on conflict, an unanswered question, a reaction beat, or a mystery prop — never on slow empty exposition.
-- **Shot Length Budget**: Target 2.0–4.5s per shot for dialogue/reaction beats; hold key reveal props for at least 2.0s and keep 0.4–0.6s breathing pause before twists.
-- **Continuity Locks**: Define character `appearance` and `costume_lock` in `assets` before generating any keyframes; carry `tail_frame` from the previous shot whenever continuous action crosses a cut.
+- **First 3 Seconds Hook**: For a fast opening, try conflict or an unanswered question. Preserve intentional silence, slow reveals and long takes. Consult hook-doctor only on request.
+- **Shot Length Budget**: One optional example uses 2.0–4.5s per shot for dialogue/reaction beats; hold key reveal props for at least 2.0s and keep 0.4–0.6s breathing pause before twists.
+- **Continuity Locks**: Define character `appearance` and `costume_lock` in `assets` before generating any keyframes; use `tail_frame` for same-camera continuations. Across angles, reference action, eyelines and screen direction without locking the old composition.
 
 ## 2. OpenBacklot Execution Loop
 1. Read live state via `openbacklot://project/<id>/snapshot` or `get_plan(resume=true)`.

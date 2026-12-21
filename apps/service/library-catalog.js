@@ -3,6 +3,7 @@
 import { ProjectError } from '../../packages/project/index.js';
 import { PACK_KIND_NAMES, listAssetPacks, removeAssetPack } from '../../packages/project/asset-library.js';
 import { listLibraryBlueprints, removeLibraryBlueprint } from './blueprint-studio.js';
+import { describePackPreview } from './library-preview.js';
 
 export const PRESET_CATEGORIES = [...PACK_KIND_NAMES, 'blueprint'];
 
@@ -14,15 +15,19 @@ const matches = (item, query) => {
 
 /**
  * List presets for the library page and for agents. `category` narrows to one preset category;
- * a media-only category (sfx, bgm, ...) yields an empty list.
+ * a media-only category (sfx, bgm, ...) yields an empty list. `previews` adds what the page draws on each card.
  */
-export function listLibraryPresets({ home, category = null, q = '' } = {}) {
+export function listLibraryPresets({ home, category = null, q = '', previews = false } = {}) {
   if (category && !PRESET_CATEGORIES.includes(category)) return [];
   const query = String(q || '').trim().toLowerCase();
   const out = [];
 
   if (category !== 'blueprint') {
-    for (const pack of listAssetPacks({ home, kind: category || null })) {
+    // A style pack may point at a LUT from another category, so previews read every pack once.
+    const packs = listAssetPacks({ home, kind: previews ? null : category || null, includePaths: previews });
+    for (const pack of packs) {
+      if (category && pack.kind !== category) continue;
+      const preview = previews ? describePackPreview(pack, packs) : null;
       out.push({
         id: pack.id,
         name: pack.name,
@@ -31,6 +36,7 @@ export function listLibraryPresets({ home, category = null, q = '' } = {}) {
         scope: pack.scope === 'builtin' ? 'builtin' : 'global',
         tags: pack.tags || [],
         format: pack.format || null,
+        ...(preview && { preview }),
         source: 'preset'
       });
     }
@@ -48,6 +54,8 @@ export function listLibraryPresets({ home, category = null, q = '' } = {}) {
         shots: bp.shots,
         targetDuration: bp.targetDuration,
         aspectRatio: bp.aspectRatio,
+        rules: bp.rules,
+        beats: bp.beats,
         source: 'preset'
       });
     }

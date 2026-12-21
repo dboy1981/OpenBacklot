@@ -1,3 +1,4 @@
+import { createProductionAudit } from './production-audit.js';
 import { pendingWarnings, WARNING_REPAIR } from './board-warnings.js';
 import { isBoardWaived, boardWaiver } from './board-waivers.js';
 import { clearRepairs, repairHandoff, repairSnapshot } from './repair-handoff.js';
@@ -29,6 +30,7 @@ const fallbackOnExhaust = project => Boolean(project.policy?.('retryPolicy')?.fa
 const autoChainEnabled = project => Boolean(project.policy?.('planDefaults')?.autoChainEpisodes || isOneClick(project));
 
 export function createPlans({ handle, content, explainTask, onlineHosts, assigneeFor, cutManifest, prepareGeneration, resolveFor, onPlanChained = null, now = () => Date.now(), staleReserveMs = 10 * 60_000, runtimeContext = null }) {
+  const audit = createProductionAudit();
   const isInterruptedReserved = (g, caller = null) => {
     if (g.state !== 'reserved' || g.jobId) return false;
     if (runtimeContext?.bootId && g.inputs?.bootId && g.inputs.bootId !== runtimeContext.bootId) return true;
@@ -740,7 +742,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
         const hasEpisodeScript = Boolean(accepted(project, 'episode', episode));
         const inspectionFailure = boardRev.checks?.errors?.find(e => e.code === 'INSPECTION_FAILED');
         if (inspectionFailure) throw new Error(inspectionFailure.message);
-        const { promptReport, gateReport } = content.inspect({
+        const { promptReport, gateReport, assetReport, portraits } = content.inspect({
           projectId, kind: 'prompt', episode, revisionId: boardRev.id
         }, null, { board: boardRev.value, assets: assetsObj });
         const promptErrors = (promptReport?.errors ?? []).filter(
@@ -781,13 +783,15 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
           gateWarnings: gateWarnings.length,
           gatePendingSeqs
         };
-        preShoot = { boardRev, gatePerShot, gateWarnings, summaryMeta };
+        const auditInput = {project,plan,rows,board:boardRev,assetsRevision:resolved.assetsRevisionId ?? accepted(project,'assets'),
+          portraits,reports:[boardRev.checks,assetReport,promptReport,gateReport]};
+        preShoot = { boardRev, gatePerShot, gateWarnings, summaryMeta, auditInput };
         if (plan.state === 'running' && repairItems.length) {
           const handoff = repairHandoff(project, plan, repairSnapshot(boardRev, repairItems), readOnly, {
             drafts: resolved.repairDrafts, expectedCurrent: boardView.accepted
           });
           const res = waiting(handoff.status, handoff.next);
-          res.preShootChecks = summaryMeta;
+          res.preShootChecks = { ...summaryMeta, audit: audit(auditInput) };
           return res;
         }
       } catch (error) {
@@ -797,12 +801,17 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       }
     }
     const wasRunning = plan.state === 'running';
-    const out = deliveryState(project, plan, rows, { board, used: usage(rows, project, plan), readOnly,
+    const selected = new Map();
+    const out = deliveryState(project, plan, rows, { board, selected, used: usage(rows, project, plan), readOnly,
       gate: row => shotGate(plan, rows, row, project), cutManifest, reviewRoute: resolveFor(project, 'review', { caller }), prepare: (shot, use = 'video') => prepareGeneration({
         projectId: project.manifest.projectId, episode: plan.spec.episode, shot: shot.id, use, planId: plan.id,
         ...(use === 'video' && videoChoice?.slot === shotSlot(episode, shot.id, 'video') ? { usePrevizVideo: videoChoice.enabled } : {})
       }, caller?.kind === 'host' ? caller : undefined) });
-    if (preShoot) out.preShootChecks = preShoot.summaryMeta;
+    if (preShoot) {
+      const result = audit({...preShoot.auditInput, selected, comicTiming:out.motionComic?.timing});
+      if (out.deliveryEvidence) result.delivery = out.deliveryEvidence;
+      out.preShootChecks = {...preShoot.summaryMeta, audit:result};
+    }
     if (plan.state === 'running' && out.next?.action === 'generate' && out.next.use === 'video' && preShoot && !preShoot.summaryMeta?.boardWaived) {
       const curGate = preShoot.gatePerShot.find(g => g.seq === out.next.seq);
       const enforceGate = project.policy?.('planDefaults')?.enforceTextGate === true;

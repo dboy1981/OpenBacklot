@@ -133,12 +133,18 @@ test('P0-4：Schema v20 持久化、verifyDelivery 服务闭环与回执缓存�
   const v1 = await uc.composeEpisode({ action: 'verify', projectId: pid, episode: 1, mode: 'final', channelProfile: 'cn-microdrama-vertical' }, { kind: 'user', actor: 'user:test', canApprove: true });
   assert.equal(v1.cached, false);
   assert.equal(v1.mediaId, added.id);
+  assert.equal(v1.mobilePreview.tileWidth, 360);
+  assert.equal(v1.mobilePreview.safeArea.bottom, .30);
+  assert.ok(fs.existsSync(v1.mobilePreview.path));
+  await assert.rejects(uc.verifyDelivery({projectId:pid,episode:2,mediaId:added.id}),/本集/);
   assert.equal(v1.receipt.verdict, 'pass', JSON.stringify(v1.receipt.items.filter(i => i.verdict === 'fail')));
 
   // 同文件摘要 + 同模板应命中缓存
   const v2 = await uc.composeEpisode({ action: 'verify', projectId: pid, episode: 1, mode: 'final', channelProfile: 'cn-microdrama-vertical' }, { kind: 'user', actor: 'user:test', canApprove: true });
   assert.equal(v2.cached, true);
   assert.equal(v2.receiptId, v1.receiptId);
+  assert.equal(v2.mobilePreview.cached,true);
+  assert.equal(v2.mobilePreview.path,v1.mobilePreview.path);
 
   // getDelivery 应透传 deliveryProfiles 与每版 qcReceipt
   const deliv = uc.getDelivery({ projectId: pid, episode: 1 });

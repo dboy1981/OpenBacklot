@@ -16,7 +16,9 @@ test('DeepSeek 安装包独立注册 stdio，未安装技能也能创建与续�
   const archive = new URL('../dist/dsh-plugin-openbacklot-' + APP_VERSION + '.zip', import.meta.url);
   t.after(() => fs.rmSync(dir, {recursive:true,force:true}));
   for (const entry of readZip(fs.readFileSync(archive), {maxEntries:1000})) {
-    assert.notEqual(entry.name.toLowerCase(), 'skill.md');
+    if (entry.name.toLowerCase() === 'skill.md') {
+      assert.match(entry.path, /^dsh-plugin-openbacklot\/skills\/openbacklot(?:-[a-z-]+)?\/SKILL\.md$/);
+    }
     const file = path.resolve(dir, entry.path);
     assert.ok(file.startsWith(root + path.sep));
     fs.mkdirSync(path.dirname(file), {recursive:true});
@@ -66,8 +68,21 @@ test('DeepSeek 安装包独立注册 stdio，未安装技能也能创建与续�
   assert.equal(list.tools.find(t => t.name === 'production_plan').inputSchema.properties.motionComic.type, 'boolean');
   const {projectId} = created.structuredContent;
   assert.ok(projectId,JSON.stringify(created.structuredContent.error));
+  const catalog = JSON.parse(fs.readFileSync(path.join(root, 'skills/catalog.json'), 'utf8'));
+  const docs = await run(['catalog', ...catalog.map(s => s.slug)].map(slug =>
+    ['resources/read', { uri: 'openbacklot://skills/' + slug }]));
+  assert.equal(docs.code, 0, docs.stderr);
+  assert.deepEqual(JSON.parse(docs.results[0].contents[0].text), catalog);
+  for (const [i, s] of catalog.entries()) {
+    assert.equal(docs.results[i+1].contents[0].text, fs.readFileSync('skills/' + s.dir + '/SKILL.md', 'utf8'));
+  }
+  const knowledge = await run(['catalog','K25'].map(id=>['resources/read',{uri:'openbacklot://craft/'+id}]));
+  assert.equal(knowledge.code,0,knowledge.stderr);
+  assert.equal(JSON.parse(knowledge.results[0].contents[0].text).length,27);
+  assert.match(knowledge.results[1].contents[0].text,/K25 · 字幕抢先揭示/);
   const resume = tool('get_plan',{projectId,resume:true});
-  const second = await run([resume]);
+  const second = await run([resume,tool('compose_episode',{projectId,episode:1,action:'viewer_cut',audience:{mode:'craft_report'}})]);
+  assert.deepEqual(second.results[1].structuredContent.craftReport,{episode:1,rehearsals:0,groups:[],unit:'self_reported_screenings'});
   assert.equal(second.results[0].structuredContent.projectId,projectId);
   svc.workspace.revokeHost('deepseek-harness');
   const denied = await run([resume]);

@@ -9,6 +9,8 @@ import { once } from 'node:events';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { findChrome, pagePool, removeDirWithRetry } from './headless-page.js';
+import { LOTTIE_BUNDLE } from './lottie.js';
+import { inspectMotion, installMotionStyles } from './motion-inspect.js';
 import { formatFor } from './compose.js';
 import { locate, run, MediaError } from './tools.js';
 import {
@@ -266,7 +268,7 @@ function buildSampleIndices(totalFrames, count = 5) {
 }
 
 async function renderViaChromeFrames({
-  chromePath, html, format, duration, output, transparent = false, frameAt, startSeconds,
+  chromePath, html, format, duration, output, spec, preflight, transparent = false, frameAt, startSeconds,
   assets = {}, audio = null, template = 'title_card', previewSheet = null, previewFrames = 5,
   concurrency: requestedConcurrency = null, motionBlur = null, signal, step, onProgress
 }) {
@@ -276,7 +278,7 @@ async function renderViaChromeFrames({
   const blur = still ? null : resolveMotionBlur(motionBlur);
   const subSamples = blur ? blur.samples : 1;
   const renderFrames = still ? 1 : totalFrames * subSamples;
-  const concurrency = resolveConcurrency({ still, template, html, renderFrames, requested: requestedConcurrency });
+  const concurrency = resolveConcurrency({ still: still || preflight, template, html, renderFrames, requested: requestedConcurrency });
   const captureFormat = !transparent && !still ? 'jpeg' : 'png';
   const captureOpts = captureFormat === 'jpeg' ? { format: 'jpeg', quality: 95 } : { format: 'png' };
 
@@ -313,7 +315,7 @@ async function renderViaChromeFrames({
   let pool;
   try {
     pool = await pagePool(tmpDir, {
-      concurrency,
+      concurrency: concurrency + (still || preflight ? 0 : 1),
       width: format.width,
       height: format.height,
       transparent,
@@ -321,6 +323,7 @@ async function renderViaChromeFrames({
       chrome: chromePath
     });
     const wrapped = wrapMotionDocument(html, {
+      [LOTTIE_BUNDLE]: spec[LOTTIE_BUNDLE],
       meta: { duration, fps, width: format.width, height: format.height, template, startSeconds, localTime: 0 },
       assets,
       audio,
@@ -335,6 +338,34 @@ async function renderViaChromeFrames({
       ));
     }
 
+    const stepAt = async (page, localTime) => {
+      const t = startSeconds + localTime;
+      try {
+        await page.evaluate(`window.__obStep(${t}, ${localTime})`, { awaitPromise: true });
+      } catch (error) {
+        if (error.code === 'OB_CANVAS_CLOSED') throw error;
+        throw new MediaError('MOTION_SCRIPT_FAILED', `动效脚本在 ${t.toFixed(3)} 秒执行失败：${error.message.slice(0, 400)}`, { step, time: t });
+      }
+    };
+    // A separate probe tab keeps stateful legacy scripts off the encoding clock.
+    const probePage = still || preflight ? primaryPage : pool.pages.pop();
+    const craft = await inspectMotion(probePage, {
+      spec: { ...spec, template }, format, duration, transparent, frameAt, stepAt,
+      signal, sourceRanges: preflight ? spec.sourceRanges : null, preview: preflight && spec.mobilePreview !== false
+    });
+    if (preflight) {
+      if (craft.strip) {
+        fs.writeFileSync(part, craft.strip, { flag: 'wx', mode: 0o600 });
+        signal?.throwIfAborted();
+        fs.renameSync(part, output);
+      }
+      const raw = pool.diagnostics();
+      return { engine: 'chrome', width: format.width, height: format.height, duration, transparent,
+        ...(craft.strip && { mobilePreview: output }),
+        diagnostics: { ...Object.fromEntries(Object.entries(raw).filter(([, v]) => v?.length)), ...craft.diagnostics } };
+    }
+    if (!still && craft.styles.length) await Promise.all(pool.pages.map(p => installMotionStyles(p, craft.styles)));
+
     const renderOneFrame = async (page, idx, keyCache) => {
       signal?.throwIfAborted();
       const { logicalFrame, isSample, localTime, t } = frameTiming(idx);
@@ -347,11 +378,7 @@ async function renderViaChromeFrames({
           return cached;
         }
       }
-      try {
-        await page.evaluate(`window.__obStep(${t}, ${localTime})`, { awaitPromise: true });
-      } catch (error) {
-        throw new MediaError('MOTION_SCRIPT_FAILED', `动效脚本在 ${t.toFixed(3)} 秒执行失败：${error.message.slice(0, 400)}`, { step, time: t });
-      }
+      if (!still) await stepAt(page, localTime);
       const buf = await page.screenshot(captureOpts);
       if (key !== null) {
         if (keyCache.size >= 16) keyCache.delete(keyCache.keys().next().value);
@@ -507,6 +534,7 @@ async function renderViaChromeFrames({
     const allSamplesIdentical = template === 'custom_html' && samples.length >= 2 && samples.every(buf => buf.compare(samples[0]) === 0);
     const staticWarning = Boolean(!still && template === 'custom_html' && (!hasMotionDriver || allSamplesIdentical));
     const diagnostics = {
+      ...craft.diagnostics,
       ...(diagRaw.runtimeErrors?.length ? { runtimeErrors: diagRaw.runtimeErrors } : {}),
       ...(diagRaw.consoleWarnings?.length ? { consoleWarnings: diagRaw.consoleWarnings } : {}),
       ...(diagRaw.delayedHandles?.length ? { delayedHandles: diagRaw.delayedHandles } : {}),
@@ -556,8 +584,23 @@ export async function renderWebMotionFrame({ at = 0, ...options }) {
   return renderMotion(options, at);
 }
 
+export async function preflightWebMotion(options) {
+  const runCheck = () => renderMotion({ ...options, preflight: true });
+  try {
+    return await runCheck();
+  } catch (error) {
+    // Only retry a lost local browser process. Never replay scripts, renders or cancellations.
+    const template = options.spec?.template ?? 'title_card';
+    if (error.code !== 'OB_CANVAS_CLOSED' || options.signal?.aborted ||
+        template === 'custom_html' || !WEB_MOTION_TEMPLATES.includes(template)) throw error;
+    const result = await runCheck();
+    result.diagnostics.browserRestarts = 1;
+    return result;
+  }
+}
+
 async function renderMotion({
-  spec = {}, output, signal, step = 'web_motion', assets = {}, audio = null, previewSheet = null, onProgress = null
+  preflight = false, spec = {}, output, signal, step = 'web_motion', assets = {}, audio = null, previewSheet = null, onProgress = null
 }, frameAt = null) {
   signal?.throwIfAborted();
   if (spec.resolution != null && !['720p', '1080p'].includes(spec.resolution)) {
@@ -580,7 +623,8 @@ async function renderMotion({
   if (frameAt != null && template !== 'custom_html' && frameAt > duration) {
     throw new MediaError('INPUT_INVALID', '模板取帧时间超出片段时长', { step });
   }
-  const requested = spec.engine || process.env.OPENBACKLOT_WEB_MOTION_ENGINE || 'auto';
+  if (preflight && spec.engine === 'builtin') throw new MediaError('INPUT_INVALID', '动效预检需要 Chrome 引擎', { step });
+  const requested = preflight ? 'chrome' : spec.engine || process.env.OPENBACKLOT_WEB_MOTION_ENGINE || 'auto';
   if (!['auto', 'builtin', 'chrome'].includes(requested)) {
     throw new MediaError('INPUT_INVALID', 'engine 须为 auto、builtin 或 chrome', { step });
   }
@@ -602,10 +646,12 @@ async function renderMotion({
   if (useChrome && chromePath) {
     try {
       const res = await renderViaChromeFrames({
-        chromePath, html, format, duration, output, transparent, assets, audio, template,
+        chromePath, html, format, duration, output, spec, preflight, transparent, assets, audio, template,
         previewSheet, previewFrames, concurrency: spec.concurrency, motionBlur: spec.motionBlur,
         signal, step, onProgress, startSeconds, frameAt
       });
+      const warnings = spec[LOTTIE_BUNDLE]?.warnings;
+      if (warnings?.length) res.diagnostics = { ...res.diagnostics, lottieWarnings: warnings };
       return { ...res, html };
     } catch (error) {
       if (mustChrome || signal?.aborted) throw error;

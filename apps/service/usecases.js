@@ -1,3 +1,4 @@
+import { createCraftTrials, trialReport } from './craft-trials.js';
 import { compareReplacement } from '../../packages/media/reuse-seams.js';
 import { guardSource } from './take-rescue.js';
 import { createEditStudio } from './edit-project.js';
@@ -12,6 +13,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { openProject, ProjectError, parseSlot, shotSlot, assetSlot, contentTarget, createGlobalLibrary } from '../../packages/project/index.js';
 import { listLibraryPresets, removeLibraryPreset } from './library-catalog.js';
+import { libraryPresetPreviewFile } from './library-preview.js';
 import { createAssetPackStore } from '../../packages/project/asset-pack.js';
 import { exportProjectPack as buildProjectPack, exportTemplatePack as buildTemplatePack, importProjectPack as unpackProjectPack } from '../../packages/project/project-pack.js';
 import { detectMedia } from '../../packages/production/media-format.js';
@@ -179,6 +181,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     return project;
   }
 
+  const craftTrials = createCraftTrials(handle,now);
   const content = createContent({
     // An older adapter cannot return evidence. Never strand its active plans on a new protocol.
     warningReviewEnabled: project => {
@@ -234,22 +237,32 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     const filter = Object.hasOwn(library.categories, query) ? { category: query, q: '' } : { category: null, q: query };
     const listed = library.list(filter);
     const usable = listed.items.filter(it => it.available !== false);
+    // The cap applies to the user's own entries. Built-ins are a fixed, compact set listed after them.
+    const own = usable.filter(it => it.source !== 'builtin');
+    const builtin = usable.filter(it => it.source === 'builtin');
     const presets = listLibraryPresets({ home: workspace.home, ...filter });
     return {
       projectId: project.manifest.projectId,
       library: {
         categories: listed.categories,
         total: usable.length,
-        ...(usable.length > LIBRARY_AGENT_LIMIT ? { truncated: true } : {}),
-        items: usable.slice(0, LIBRARY_AGENT_LIMIT).map(it => ({
-          id: it.id, name: it.name, category: it.category, kind: it.kind,
-          ...(it.tags?.length ? { tags: it.tags } : {}),
-          source: it.source, ...(it.mountLabel ? { mount: it.mountLabel } : {})
-        })),
+        ...(own.length > LIBRARY_AGENT_LIMIT ? { truncated: true } : {}),
+        items: [
+          ...own.slice(0, LIBRARY_AGENT_LIMIT).map(it => ({
+            id: it.id, name: it.name, category: it.category, kind: it.kind,
+            ...(it.tags?.length ? { tags: it.tags } : {}),
+            source: it.source, ...(it.mountLabel ? { mount: it.mountLabel } : {})
+          })),
+          ...builtin.map(it => ({
+            id: it.id, name: it.name, category: it.category, source: 'builtin', for: it.description, seconds: it.duration,
+            ...(it.stinger ? { sfxKind: it.stinger, volume: it.volume } : {})
+          }))
+        ],
         presets: presets.map(x => ({ id: x.id, name: x.name, category: x.category, scope: x.scope })),
         use: {
           bgm: 'compose_episode bgm=<item id>',
-          sfx: 'cutPlan shots[].sfxCues[].sfx=<item id>; plan_cut 会按分镜 sfx_cues 自动匹配音效名称与标签',
+          sfx: 'cutPlan shots[].sfxCues[].sfx=<item id>; plan_cut 会按分镜 sfx_cues 自动匹配音效名称与标签，先匹配用户自有音效',
+          builtin: 'source=builtin 为本机合成的内置条目，随时可用；音效的 volume 是建议音量，写进 sfxCues[].volume；纯剪辑项目把 sfxKind 写入 settings.sfxCues[].kind',
           presets: 'lut/sticker/overlay_fx/fx_preset 用 cutPlan op=library action=apply；blueprint 用 op=blueprint action=apply',
           write: '收藏、上传、挂载和导入到作品槽位由用户在工作台完成'
         }
@@ -859,6 +872,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         reopenable: p.state === 'cancelled' && reopenablePlan(endedPlans, p.spec?.episode)?.id === p.id && !open.some(o => o.spec?.episode === p.spec?.episode && ['shots', 'delivery'].includes(o.template)) };
     });
     const activeView = openViews.find(v => v.plan.state === 'running') || openViews.find(v => v.plan.state === 'paused') || openViews[0];
+    if (activeView?.preShootChecks?.audit) out.productionAudit = activeView.preShootChecks.audit;
     // Writing that is still open for later episodes; shooting an episode whose storyboard is settled comes first.
     const textNext = out.next ?? null;
     const perShotDraft = activeView?.plan.state === 'draft' && ['shots', 'delivery'].includes(activeView.plan.template);
@@ -1091,6 +1105,11 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     getProjectTokenUsage({ projectId }, caller) {
       userOnly(caller);
       return handle(projectId).media.projectTokenUsage();
+    },
+    craftTrial(input,caller) {
+      if (caller?.kind!=='user' || !caller.canApprove || caller.reviewOnly)
+        throw new ProjectError('FORBIDDEN','请在作品工作台中管理试片');
+      return craftTrials.request(input);
     },
     getProductionReport({ projectId }, caller) {
       userOnly(caller);
@@ -2390,6 +2409,8 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       }
       if(input.projectId && handle(input.projectId).manifest.mode==='edit')
         throw new ProjectError('INVALID','纯剪辑项目请使用 compose_episode(action=edit)');
+      if (input?.action==='viewer_cut' && input.audience?.mode==='craft_report')
+        return {projectId:input.projectId,craftReport:trialReport(handle(input.projectId),input.episode)};
       if (input?.action === 'viewer_cut') return delivery.viewerCut(input, job => media.repairLocal(job,caller));
       if (input?.audience != null) throw new ProjectError('INVALID','盲看剪辑请指定 action=viewer_cut');
       if (input?.action === 'avatar') return avatars.run(input, caller);
@@ -2949,7 +2970,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     listLibrary(input = {}) {
       const q = input.q || '';
       const all = library.list({ category: null, q });
-      const allPresets = listLibraryPresets({ home: workspace.home, category: null, q });
+      const allPresets = listLibraryPresets({ home: workspace.home, category: null, q, previews: true });
       const counts = Object.fromEntries(Object.keys(all.categories).map(k => [k, 0]));
       for (const it of [...all.items, ...allPresets]) if (Object.hasOwn(counts, it.category)) counts[it.category] += 1;
       const category = Object.hasOwn(all.categories, input.category ?? '') ? input.category : null;
@@ -2960,6 +2981,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       userOnly(caller, '移除全局资源库预设');
       return removeLibraryPreset({ home: workspace.home, category: input.category, id: input.id });
     },
+    libraryPresetPreviewFile: input => libraryPresetPreviewFile({ home: workspace.home, category: input.category, id: input.id }),
     libraryItemFile(input) {
       const item = library.resolveItem(input.itemId);
       return { path: item.path, mime: item.mime || 'application/octet-stream', size: item.size };
@@ -3223,6 +3245,6 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       });
     },
     abortRunnerWaiters() { runner.close(); },
-    close() { engines.close(); edits.close(); avatars.close(); oralEditor.close(); runner.close(); for (const project of handles.values()) project.close(); handles.clear(); routing.close(); }
+    close() { craftTrials.close(); engines.close(); edits.close(); avatars.close(); oralEditor.close(); runner.close(); for (const project of handles.values()) project.close(); handles.clear(); routing.close(); }
   };
 }

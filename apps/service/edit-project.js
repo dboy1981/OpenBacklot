@@ -1,3 +1,4 @@
+import { editAdvice } from './craft-evidence.js';
 // Independent, local edits. The source bin, timeline snapshots and exports move
 // together with the project. No storyboard, generation slot or model is involved.
 import fs from 'node:fs';
@@ -64,7 +65,7 @@ import {keyReport} from './edit-key.js';
 import {promoPlan,buildPromo} from './edit-promo.js';
 import {brandStyle,isBrandStyle,applyBrandCaptions} from '../../packages/media/brand-captions.js';
 import {mixNarration} from '../../packages/media/narration.js';
-import {renderLocalScore} from '../../packages/media/local-score.js';
+import {renderLocalScore,SCORE_STYLES} from '../../packages/media/local-score.js';
 import {normalizeNarration,prepareNarration,changeNarration,createNarration,narrationBrief} from './edit-narration.js';
 import {buildBundle} from './edit-bundle.js';
 import {matchSources,relinkPlan,relinkWarnings,describe as describeSource} from './edit-relink.js';
@@ -1166,10 +1167,16 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         need(!(spec.ids!=null&&spec.id!=null),'请选择单个编号或一组编号');
         const ids=spec.ids??[spec.id];
         const result=await localQC(p,ids,resolve,{offset:spec.offset,count:spec.count});
+        let visualIndex;
         for(const item of result.qc.items){
           const output=s.outputs.find(o=>o.id===item.id);
           if(!output||item.error)continue;
           item.outputRevision=output.revision;
+          const actual=outputPlan(s,output.id,true);
+          if(actual && p.policy?.('planDefaults')?.craftAdvice!==false){
+            const advice=editAdvice(p,output,actual.plan,item,visualIndex??=observations(p,s),instruction);
+            if(advice)item.craftAdvice=advice;
+          }
           for(const interval of item.intervals){
             const trace=traceRange(s,{id:item.id,start:interval.from,end:interval.to,count:3},true);
             if(trace?.parts.length){
@@ -1309,7 +1316,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         const batchUpdate=op==='motion'&&spec.action==='batch_update';
         if(promo||op==='narration'||op==='score'||sequence||batchUpdate){
           const segments=sequence?sequenceDurations(spec):null;
-          const batchTasks=batchUpdate?planMotionBatchUpdate(s,spec,{homeDir:home}):null;
+          const batchTasks=batchUpdate?planMotionBatchUpdate(s,spec,{homeDir:home,projectRoot:p.root}):null;
           let seqTransition=null;
           if(sequence&&spec.transitionIn!==undefined){
             try{seqTransition=normalizeTransitionIn(spec.transitionIn,1)}
@@ -1329,7 +1336,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           const marks=spec.cues??clipTimes(s.plan.clips).slice(1).map(c=>c.from);
           if(op==='score'){
             need((spec.action??'generate')==='generate'&&number(duration,1,600),'请先添加 1–600 秒的画面，再生成配乐');
-            need(['electronic','funk','lofi','cinematic','suspense'].includes(style)&&number(bpm,50,200)&&Number.isSafeInteger(seed)&&seed>=1,'请检查配乐风格、速度和种子');
+            need(SCORE_STYLES.includes(style)&&number(bpm,50,200)&&Number.isSafeInteger(seed)&&seed>=1,'请检查配乐风格（'+SCORE_STYLES.join('/')+'）、速度和种子');
             need(Array.isArray(marks)&&marks.length<=500&&marks.every(x=>number(x,0,duration))&&number(spec.volume??.35,0,1),'请检查配乐打点与音量');
           }
           const job={id:randomUUID(),kind:op,revision,state:'running',step:promo?'编排宣传片':sequence?'准备连续动效':batchUpdate?'准备批量更新动效层':narration?'生成本机旁白':'按时间线生成配乐',controller:new AbortController()};
@@ -1368,7 +1375,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
                 const item={...spec,...segment,action:'add',checkSheet:false,to:undefined};
                 delete item.transitionIn;
                 if(ids.length){delete item.html;item.basedOnAssetId=ids[0]}
-                const shot=await runEditMotion({p,s:stage,spec:item,signal,folder:part=>folder(p,part),
+                const shot=await runEditMotion({p,s:stage,spec:item,homeDir:home,signal,folder:part=>folder(p,part),
                   fileOf:id=>mediaFile(p,s,id),ingestFile:store,commit:plan=>{
                     if(seqTransition&&idx>0&&plan.clips.length>1){
                       plan={...plan,clips:plan.clips.map((c,ci)=>ci===plan.clips.length-1?{...c,transitionIn:seqTransition}:c)};
@@ -1488,7 +1495,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             seconds,
             homeDir:home
           });
-          if(spec.action==='frame')return {projectId,mode:'edit',revision,motion};
+          if(['frame','preflight'].includes(spec.action))return {projectId,mode:'edit',revision,motion};
           return {...view(s),motion};
         }else if(op==='bundle'){
           const bundle=await buildBundle(p,s,spec,{file:id=>mediaFile(p,s,id).path,root:folder(p,'发布包'),

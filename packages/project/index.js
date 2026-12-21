@@ -60,7 +60,7 @@ export function targetInfo(target) {
 }
 
 // Additive schema for format 1. Projects written by 0.1.0 gain these on open.
-const schemaVersion = 31;
+const schemaVersion = 32;
 function migrate(db) {
   const version = () => db.prepare('PRAGMA user_version').get().user_version;
   if (version() >= schemaVersion) return;
@@ -227,6 +227,11 @@ function migrate(db) {
       if (!pubCols.includes('metrics')) db.exec('ALTER TABLE publish_records ADD COLUMN metrics TEXT');
       db.exec('PRAGMA user_version=31');
     }
+    if (version() < 32) db.exec(`
+      CREATE TABLE IF NOT EXISTS craft_trials(id TEXT PRIMARY KEY, episode INTEGER NOT NULL, record TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS craft_trials_episode ON craft_trials(episode);
+      PRAGMA user_version=32;
+    `);
   });
 }
 

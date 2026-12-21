@@ -20,6 +20,7 @@ import {
 import { normalizeSpeedCurve } from '../media/speed-ramp.js';
 import { normalizeKeyframes, normalizeCameraMotion } from '../media/keyframes.js';
 import { BLEND_MODE_NAMES, normalizeLayerMask } from '../media/compositor.js';
+import { MORE_BUILTIN_PACKS } from './builtin-packs.js';
 
 export const ASSET_PACK_SCHEMA = 'ob-asset/v1';
 
@@ -75,25 +76,61 @@ function validateSvgSafe(svgText) {
 }
 
 function validateLottieJson(raw) {
-  let obj;
-  try {
-    obj = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  } catch {
-    throw new Error('Lottie JSON 语法无效');
+  const text = typeof raw === 'string' ? raw : JSON.stringify(raw);
+  if (!text || Buffer.byteLength(text) > MAX_TEXT_BYTES) throw new Error('Lottie JSON 内容为空或超过 8 MiB');
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error('Lottie JSON 语法无效'); }
+  if (!Array.isArray(data?.layers) || !Number.isFinite(data.fr) || data.fr <= 0 || data.fr > 240) {
+    throw new Error('不是有效的 Lottie 动效 JSON（请检查 fr 与 layers）');
   }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj) || !Array.isArray(obj.layers) || !Number.isFinite(obj.fr)) {
-    throw new Error('不是有效的 Lottie 动效 JSON（缺少 fr 与 layers）');
+  for (const [key, fallback] of Object.entries({ w: 512, h: 512, ip: 0, op: 60 })) data[key] ??= fallback;
+  if (![data.w, data.h].every(n => Number.isFinite(n) && n > 0 && n <= 16384) ||
+      ![data.ip, data.op].every(Number.isFinite) || data.op - data.ip < 1 || data.op - data.ip > 1e6) {
+    throw new Error('Lottie 画幅或帧区间无效');
   }
-  return {
-    version: String(obj.v || ''),
-    fps: Number(obj.fr),
-    inPoint: Number(obj.ip ?? 0),
-    outPoint: Number(obj.op ?? 60),
-    width: Number(obj.w ?? 512),
-    height: Number(obj.h ?? 512),
-    layerCount: obj.layers.length,
-    text: JSON.stringify(obj)
-  };
+  let expressions = 0;
+  function inspect(node, depth = 0) {
+    if (!node || typeof node !== 'object') return;
+    if (depth > 100 || Object.hasOwn(node, '__proto__') || Object.hasOwn(node, 'constructor')) throw new Error('Lottie 数据结构无效');
+    // Preserve numeric x and easing handles. Only string x properties are expressions.
+    if (typeof node.x === 'string') { delete node.x; expressions++; }
+    for (const child of Object.values(node)) inspect(child, depth + 1);
+  }
+  inspect(data);
+  const meta = { fps: data.fr, width: data.w, height: data.h, inPoint: data.ip, outPoint: data.op,
+    layerCount: data.layers.length, ...(expressions && { expressions, warning: '已忽略表达式，仅渲染关键帧曲线' }) };
+  return { data, meta, text };
+}
+
+// Resolve again for every render. Keep the imported JSON unchanged, never pass expressions to Chrome.
+export function readLottieSticker(pack) {
+  if (pack?.kind !== 'sticker' || pack.format !== 'lottie' || path.basename(pack.packDir) !== pack.id ||
+      !['animation.json', 'asset.json'].includes(pack.entry) || pack.entryPath !== path.join(pack.packDir, pack.entry)) {
+    throw new Error('Lottie 贴纸入口无效');
+  }
+  const st = fs.lstatSync(pack.entryPath, { throwIfNoEntry: false });
+  if (!st?.isFile() || st.size > MAX_TEXT_BYTES) throw new Error('Lottie 贴纸文件缺失或超过 8 MiB');
+  const bytes = fs.readFileSync(pack.entryPath);
+  if (sha256(bytes) !== pack.sha256) throw new Error('Lottie 贴纸文件校验失败，请重新导入');
+  const { data, meta } = validateLottieJson(bytes.toString('utf8'));
+  if (data.segments?.length || (data.fonts?.list || []).some(font => font.fPath) ||
+      (data.assets || []).some(asset => !Array.isArray(asset.layers) || asset.p || asset.u)) {
+    throw new Error('离线 Lottie 仅支持自包含矢量贴纸，请移除图片、音频、外部字体和分段文件');
+  }
+  const comps = new Map((data.assets || []).map(asset => [asset.id, asset.layers]));
+  let budget = 10000;
+  function checkLayers(layers, depth) {
+    if (depth > 32) throw new Error('Lottie 预合成嵌套过深或循环引用');
+    for (const layer of layers) {
+      if (--budget < 0 || ![0, 1, 3, 4, 5].includes(layer?.ty)) throw new Error('Lottie 图层类型不支持或数量超限');
+      if (layer.ty === 0) {
+        if (!comps.has(layer.refId)) throw new Error('Lottie 预合成素材缺失');
+        checkLayers(comps.get(layer.refId), depth + 1);
+      }
+    }
+  }
+  checkLayers(data.layers, 0);
+  return { data, meta, bytes: bytes.length };
 }
 
 function normalizeFxPreset(raw) {
@@ -353,7 +390,8 @@ export const BUILTIN_ASSET_PACKS = Object.freeze([
       ]
     },
     source: { origin: 'builtin', license: 'MIT' }
-  }
+  },
+  ...MORE_BUILTIN_PACKS.map(pack => ({ schema: ASSET_PACK_SCHEMA, ...pack, source: { origin: 'builtin', license: 'MIT' } }))
 ]);
 
 // Materialize built-in .cube / .html files lazily into a cache directory under home when needed for FFmpeg rendering
@@ -400,7 +438,7 @@ function readDiskPacks(rootDir, scope) {
 /**
  * List all available asset packs (project overrides global overrides builtin).
  */
-export function listAssetPacks({ home, projectRoot = null, kind = null, tag = null, query = null } = {}) {
+export function listAssetPacks({ home, projectRoot = null, kind = null, tag = null, query = null, includePaths = false } = {}) {
   if (kind && !PACK_KIND_NAMES.includes(kind)) {
     throw new Error('未知资源包分类，可选 ' + PACK_KIND_NAMES.join(' / '));
   }
@@ -409,14 +447,15 @@ export function listAssetPacks({ home, projectRoot = null, kind = null, tag = nu
     const { html: _h, lutRecipe: _r, ...meta } = b;
     byId.set(`${b.kind}:${b.id}`, { ...meta, scope: 'builtin' });
   }
+  // Local paths stay inside the service unless a caller that never forwards them asks for them.
   for (const g of readDiskPacks(globalPacksDir(home), 'global')) {
     const { packDir: _d, entryPath: _e, ...meta } = g;
-    byId.set(`${g.kind}:${g.id}`, meta);
+    byId.set(`${g.kind}:${g.id}`, includePaths ? g : meta);
   }
   if (projectRoot) {
     for (const p of readDiskPacks(projectPacksDir(projectRoot), 'project')) {
       const { packDir: _d, entryPath: _e, ...meta } = p;
-      byId.set(`${p.kind}:${p.id}`, meta);
+      byId.set(`${p.kind}:${p.id}`, includePaths ? p : meta);
     }
   }
 
@@ -522,7 +561,7 @@ export function createAssetPack({ home, projectRoot = null, scope = 'global', sp
       format = 'lottie';
       entry = 'animation.json';
       payloadBytes = Buffer.from(info.text, 'utf8');
-      extraMeta = { lottie: { fps: info.fps, width: info.width, height: info.height, layerCount: info.layerCount } };
+      extraMeta = { lottie: info.meta };
     } else {
       throw new Error('创建 sticker 资源包须提供 html、svg 或 lottieJson');
     }
@@ -642,7 +681,7 @@ export function importLocalAssetPack({
     validateSvgSafe(bytes.toString('utf8'));
   } else if (format === 'lottie') {
     const info = validateLottieJson(bytes.toString('utf8'));
-    extraMeta = { lottie: { fps: info.fps, width: info.width, height: info.height, layerCount: info.layerCount } };
+    extraMeta = { lottie: info.meta };
   }
 
   const normDefaults = normalizeDefaults(defaults);

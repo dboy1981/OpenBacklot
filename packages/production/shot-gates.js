@@ -10,13 +10,13 @@
 //   previousReady / previousReason（上一镜本版视频是否就绪，可选）。
 // 文字关的判断记录（原 kit_cache 里 gate_review）由调用方保存，按 {fingerprint,checks,verdict,note,at,by,history} 传回。
 import {submissionMark} from './shot-prompt-template.js';
-import {isBatch,batchParts,withoutDialogue,withoutSoundEffects} from './scene-batch.js';
+import {isBatch,batchParts,normDialogue,batchQuotes,withoutDialogue,withoutSoundEffects} from './scene-batch.js';
 import {buildPrompt} from './frame-prompt.js';
 import {fingerprint} from './frame-verdict.js';
 import {shotContext,parseBlocking} from './scene-plan.js';
 import {invalid as bad,conflict} from './errors.js';
 
-export const GATE_KIT_VERSION='2026-12-12.1';
+export const GATE_KIT_VERSION='2026-12-21.1';
 export const GATES=['text'];
 export const GATE_LABELS={text:'对文字'};
 export const GATE_THRESHOLDS={
@@ -40,6 +40,10 @@ export const GATE_RULES=[
   ['G15','warn','打斗子镜动作过密或含双线左右手微操'],
   ['G16','warn','关键动作可能在画外'],
   ['G17','warn','短时间内多人的动作关系可能难以辨认'],
+  ['G18','warn','同一拍运镜互斥'],
+  ['G19','warn','视频提示词堆叠静态画质词'],
+  ['G20','warn','构图可能与画幅冲突'],
+  ['G21','warn','锁定原话可能没有进入对白'],
 ];
 const rule=id=>{
   const [,level,title]=GATE_RULES.find(r=>r[0]===id);
@@ -123,7 +127,7 @@ export function previousOf(shots,index) {
 function contextOf(input,index) {
   const shots=input.shots || [];
   const scenes=parseBlocking(input.blocking);
-  return {assets:input.assets || [],episodeNo:input.episode?.no ?? null,link:input.links?.[shots[index].seq] || null,
+  return {aspectRatio:input.aspectRatio, dialogueLocks:input.dialogueLocks, assets:input.assets || [],episodeNo:input.episode?.no ?? null,link:input.links?.[shots[index].seq] || null,
     previous:previousOf(shots,index),scene:scenes.length ? shotContext(scenes,shots,index) : null,before:index>0 ? shots[index-1] : null};
 }
 
@@ -213,7 +217,37 @@ export function judgedState(record,current) {
     ...(repeated.length ? {reframe:repeated,advice:'同一项连续 '+GATE_THRESHOLDS.repeatBeforeReframe+' 次不过：不再改措辞，改取景——把出问题的部位裁到画外、换机位，或在段内切到特写让接触点成为画面主体。'} : {})};
 }
 
+// Only compare directions that apply to the same beat. Never parse speech as camera instructions.
+function promptWarnings(data,ctx,add) {
+  const prompt = data.video_prompt;
+  if (!prompt) return;
+  const parts = batchParts(prompt);
+  const blocks = parts.length ? parts : [{no:1, text:prompt}];
+  for (const {no,text,framing=''} of blocks) {
+    const visual = withoutSoundEffects(withoutDialogue(framing+' '+text))
+      .replace(/(?:不要|禁止|避免|无需|不能|取消|并非|不做|不用|无须|不采用|不)[^，,；;。\n]{0,24}/gu,'');
+    const fixed = /固定机位|锁死机位|镜头固定|固定镜头/u;
+    const moving = /360\s*(?:度|°)\s*环绕|急速推进|快速推镜|环绕运镜/u;
+    const conflict = visual.split(/随后|然后|接着|之后|再转|转为|改为|切到|切至|后再|再(?=急速|快速|推进|环绕)|\d+(?:\.\d+)?秒后|[；;。\n]/u)
+      .find(t=>fixed.test(t) && moving.test(t));
+    if (conflict) add('G18','画面 '+no+' 同时写了“'+conflict.match(fixed)[0]+'”和“'+conflict.match(moving)[0]+'”',
+      '保留一种运镜，或标明固定和移动各自的时段。',{part:no});
+    const terms = new Set(visual.toLowerCase().match(/\b(?:8k|16k|masterpiece|photorealistic|trending on artstation|best quality|ultra detailed)\b/gu));
+    if (terms.size>=3) add('G19','画面 '+no+' 堆叠了 '+[...terms].join('、'),'将笼统画质词改为光源位置、景别、主体动作和运镜。',{part:no});
+    if (['portrait','9:16'].includes(ctx.aspectRatio) && /极宽横向全景|超宽横向全景|横向大远景|横向全景/u.test(visual)
+      && /左右(?:两侧|两端)|画面两端/u.test(visual) && /同框|同时入画/u.test(visual))
+      add('G20','画面 '+no+' 要在竖屏同时容纳横向全景两端的人物','用前后景错位或拆出反应镜。有意留边时可保留。',{part:no});
+  }
+  if (!data.line || data.speech_mode!=='onscreen') return;
+  const line = normDialogue(data.line);
+  const locked = line && ctx.dialogueLocks?.some(t=>normDialogue(t).includes(line));
+  if (!locked) return;
+  const words = parts.length ? batchQuotes(prompt) : [...prompt.matchAll(/\{([^{}]+)\}|“([^”]+)”|「([^」]+)」|"([^"]+)"/gu)].map(m=>m[1]||m[2]||m[3]||m[4]);
+  if (!normDialogue(words.join('')).includes(line)) add('G21','本镜开口台词与锁定原话不一致或漏写','对照本镜 line，在说话人后用花括号恢复原话。若已改为后配，请核对发声方式。');
+}
+
 function machineText(data,ctx,plan,add) {
+  promptWarnings(data,ctx,add);
   for (const cut of supportCuts(data)) {
     if (!visibleEvidence(cut.after)) add('G09',cut.question.split('：')[0]+'的起幅缺少可辨认的支撑或空间参照','在起幅写明身体哪一部分由哪里承托，并给镜头留下可见参照。');
   }
@@ -252,7 +286,7 @@ function machineText(data,ctx,plan,add) {
     const refs=buildPrompt(data,ctx.assets,ctx.episodeNo).references.filter(r=>r.type==='character').map(r=>r.name);
     const unwritten=refs.filter(name=>!opening.includes(name));
     const outside=submitted ? [] : refs.filter(name=>clauses(opening).some(s=>s.includes(name) && OFFSCREEN.test(s)));
-    if (unwritten.length) add('G02','出片会带上 '+unwritten.join('、')+' 的定妆图，但'+(submitted?'提交稿':'首帧描述')+'里没写'+(unwritten.length>1?'这几个角色':'这个角色')+'，模型会自行画进画面','入画就写明位置、姿势和朝向；全程不入画就移出本镜出镜名单，提示词里也不要点名',{names:unwritten});
+    if (unwritten.length) add('G02','出片会带上 '+unwritten.join('、')+' 的定妆图，但'+(submitted?'提交稿':'首帧描述')+'里没写'+(unwritten.length>1?'这几个角色':'这个角色')+'，模型会自行画进画面','入画就写明位置、姿势和朝向，用定妆图锚定外观与衣着；全程不入画就移出本镜出镜名单，提示词里也不要点名',{names:unwritten});
     if (outside.length) add('G02','首帧描述写了 '+outside.join('、')+' 在画外，但出图仍会带上定妆图','全程不入画的人移出本镜出镜名单；只是起幅不入画的，把取景收紧到拍不到的范围',{names:outside});
   }
   const body=[data.video_prompt,data.action].filter(Boolean).join('。');

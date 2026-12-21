@@ -2,7 +2,7 @@ import { msg } from './i18n.js';
 // Open Asset Library 2.0 browser & author panel for Video Studio.
 // Supports .cube 3D LUTs, dynamic stickers, blend overlays, and reusable fx_preset stacks.
 // Zero frameworks, strict CSP (no inline style attributes).
-import { h, formDialog, confirmDialog, toast } from './dom.js';
+import { h, opId, formDialog, confirmDialog, toast } from './dom.js';
 
 const KIND_TABS = [
   ['', msg('全部资源包')],
@@ -60,6 +60,7 @@ export function assetLibraryPanel({ state, activeClip, send, perform, button, ch
       listEl.append(h('div', { class: 'vs-version-card' },
         h('strong', { text: pack.name }),
         h('small', { class: 'muted', text: tagLine }),
+        pack.lottie?.warning ? h('small', { text: pack.lottie.warning }) : null,
         pack.description ? h('p', { class: 'muted small', text: pack.description }) : null,
         h('div', { class: 'vs-pane-actions' },
           button(msg('应用到时间线'), () => perform(async () => {
@@ -81,6 +82,23 @@ export function assetLibraryPanel({ state, activeClip, send, perform, button, ch
   };
 
   const controls = h('div', { class: 'vs-pane-actions' },
+    button(msg('导入 Lottie 贴纸'), async () => {
+      const ans = await formDialog(msg('导入 Lottie 贴纸'), [
+        { name: 'file', label: msg('自包含矢量动画（.json，最大 3 MiB）'), type: 'file', accept: '.json,application/json', required: true }
+      ], msg('导入'));
+      if (!ans?.file) return;
+      await perform(async () => {
+        if (ans.file.size > 3 * 1024 * 1024) throw new Error(msg('自包含矢量动画（.json，最大 3 MiB）'));
+        const lottieJson = JSON.parse(await ans.file.text());
+        const result = await send('library', {
+          action: 'create', kind: 'sticker', scope: 'global', id: 'lottie-' + opId(),
+          name: ans.file.name, origin: 'user', license: 'user', lottieJson
+        });
+        toast(result.library.pack.lottie.warning || msg('已导入 Lottie 贴纸'));
+        ui.kind = 'sticker';
+        await loadPacks();
+      });
+    }, running, 'small'),
     button(msg('新建 .cube LUT'), async () => {
       const ans = await formDialog(msg('生成自定义 .cube 3D LUT'), [
         { name: 'name', label: msg('滤镜名称'), required: true, placeholder: msg('例如：霓虹暗夜青橙') },

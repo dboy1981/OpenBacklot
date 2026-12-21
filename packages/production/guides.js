@@ -416,12 +416,13 @@ export function writingGuide(kind, context = {}) {
   const topicText = new Set(topics.map(t => t.text));
   // 专业创作建议跟专题走同一条通道：命中的条目计入摘要，改意图或撤回后清单整份替换。
   // 只读作者明确说过的要求；最多突出一条，其余只列编号。
-  const craft = TOPIC_KINDS.has(kind) && texts.length ? selectCraftAdvice({
-    stage: kind, intentTexts: [project?.premise, ...(context.craft?.intentTexts ?? [])], script: text ?? '',
+  const adviceStage = TOPIC_KINDS.has(kind) || kind === 'episode';
+  const craft = adviceStage && (texts.length || context.craft?.shots?.length) ? selectCraftAdvice({
+    ...context.craft, stage: kind, intentTexts: [project?.premise, ...(context.craft?.intentTexts ?? [])], script: text ?? '',
     shots: context.craft?.shots ?? [], hasMusic: context.craft?.hasMusic === true,
     paused: context.craft?.paused ?? [], enabled: context.craft?.enabled !== false
   }) : null;
-  const situationalBlocks = texts.length
+  const situationalBlocks = texts.length || craft
     ? [...topics.map(t => t.text), ...staticBody.filter(line => !baseSet.has(line) && !topicText.has(line)),
        ...(craft ? [craftAdviceText(craft)] : [])] : [];
   const active = [
@@ -429,7 +430,7 @@ export function writingGuide(kind, context = {}) {
     ...(craft ? craft.keys.map((key, i) => ({ id: key.split('@')[0], title: i ? craft.more[i - 1].title : craft.primary.title,
       version: key.split('@')[1], kind: 'advice' })) : [])
   ];
-  const situationalTopics = TOPIC_KINDS.has(kind) && texts.length ? {
+  const situationalTopics = (TOPIC_KINDS.has(kind) && texts.length) || (adviceStage && (context.craft || craft)) ? {
     replacesPrevious: true,
     active,
     ...(active.length ? {} : { note: '本集当前没有命中按剧情加载的专题。之前若收到过专题要点，现已不再适用。' })
@@ -442,6 +443,7 @@ export function writingGuide(kind, context = {}) {
   const dynamicBlocks = [brief, treatment, storyNote].filter(Boolean);
   const dynamicHash = createHash('sha256')
     .update(JSON.stringify({ dynamicBlocks, situationalBlocks, storyContext: storyContext ?? null,
+      ...(craft && { evidence: craft.primary.positions, revision: context.craft?.revision, prior: context.craft?.previousEpisodes?.map(e => e.revision) }),
       ...(situationalTopics && { topics: situationalTopics.active.map(t => t.id + '@' + t.version) }) }))
     .digest('hex').slice(0, 12);
   // Hash the actual brief, independently of the stage. Never infer that another

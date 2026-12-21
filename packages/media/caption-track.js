@@ -19,17 +19,18 @@ export function captionTimeline(cues){
 
 // Runs inside an empty page. Form lines using the actual installed fonts,
 // retaining Unicode graphemes, explicit line breaks and long unspaced words.
-function captionPainter(width,height){
+function captionPainter(width,height,style){
   const canvas=document.createElement('canvas');
   canvas.width=width;canvas.height=height;
   const ctx=canvas.getContext('2d');
   const words=new Intl.Segmenter(undefined,{granularity:'word'});
   const glyphs=new Intl.Segmenter(undefined,{granularity:'grapheme'});
-  const max=width*.82;
+  const available=style?width-style.marginL-style.marginR:width;
+  const max=style?Math.max(1,available-1.2*style.fontSize):width*.82;
   return text=>{
     ctx.clearRect(0,0,width,height);
     if(text){
-      const size=Math.min(Math.max(18,Math.round(width*.042)),Math.max(12,Math.floor(height*.1)));
+      const size=style?.fontSize??Math.min(Math.max(18,Math.round(width*.042)),Math.max(12,Math.floor(height*.1)));
       ctx.font='600 '+size+'px -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif';
       ctx.textAlign='center';ctx.textBaseline='middle';
       const measure=t=>ctx.measureText(t).width;
@@ -50,9 +51,9 @@ function captionPainter(width,height){
       }
       const row=size*1.38,pad=size*.35,h=lines.length*row+2*pad;
       const w=Math.min(width,lines.reduce((w,line)=>Math.max(w,measure(line)),0)+1.2*size);
-      const scale=Math.min(1,height*.9/h);
+      const scale=Math.min(1,(style?height*(1-style.safeArea.top)-style.marginV:height*.9)/h);
       ctx.save();
-      ctx.translate(width/2,height*.93);
+      ctx.translate(style?style.marginL+available/2:width/2,style?height-style.marginV:height*.93);
       ctx.scale(scale,scale);
       ctx.fillStyle='rgba(0,0,0,.65)';
       ctx.beginPath();ctx.roundRect(-w/2,-h,w,h,Math.min(10,pad));ctx.fill();
@@ -64,11 +65,11 @@ function captionPainter(width,height){
   };
 }
 
-async function renderTrack({cues,width,height,workDir,chrome,signal,painter=captionPainter,layout}){
+async function renderTrack({cues,width,height,workDir,chrome,signal,painter=captionPainter,layout,captionStyle}){
   const page=await canvasSession(workDir,signal,chrome);
   const cache=new Map(),script=['ffconcat version 1.0'];
   try{
-    await page.evaluate('const paint=('+painter.toString()+')('+JSON.stringify(width)+','+JSON.stringify(height)+');true');
+    await page.evaluate('const paint=('+painter.toString()+')('+JSON.stringify(width)+','+JSON.stringify(height)+','+JSON.stringify(captionStyle??null)+');true');
     const frames=captionTimeline(cues);
     for(const [i,frame] of frames.entries()){
       signal?.throwIfAborted();

@@ -95,6 +95,10 @@ flowchart LR
 - **跟进拍摄与预算**　「制作现场」按镜号列出生成中、待确认、遇到问题的镜头及订单数；结果不明的订单标为“待核对原单”，避免盲目重下。支持经济 / 均衡 / 旗舰三档单集成本估算。
 - **核对关键动作与溯源**　查“手指离开车票”会列出看到动作的原片和秒数，搜“回首”也能命中记成“回头”的片段并标出命中词。对比任意两版剪辑与退回意见，多作品积累的脱敏通过率也会按风险类别辅助新作品选模。
 - **创作建议只在用得上时出现**　例如设定“最后才看清日期”而第 1 镜提前露出时，OB 在分镜指南里附带具体建议与权衡，可跳过也可在项目设置里关闭。
+- **按变化巡检**　制作计划的 `preShootChecks.audit` 列出变化镜头、相邻接缝和待核实证据。用 `inspect_stage(kind="gate", includeWarnings=true)` 查看运镜、画幅和锁词提醒。剧本、分镜、非盲审片和剪辑质检按证据给一条主建议，可用 `craftAdvice=false` 关闭或用 `craftPaused` 暂停指定编号。 27 条建议仍待试片。跨集检查只读相邻的已采纳剧本。字幕提前揭示须有与原文一致的识别词时码，返修对比须有同镜连续两版的相同失败记录。建议不会改稿或触发重拍。
+- **查阅创作依据**　用 MCP 读取 `openbacklot://craft/catalog` 查看目录，按建议的 `sourcesUri`（如 `openbacklot://craft/K09`）查看两种做法、代价和出处。改编视频时可在 `adapt_analyze` 和 `adapt_draft` 的 `options.beats` 中标注 `sourceStart` 与 `sourceEnd`（秒）。只有明确标注且与计划镜长匹配时才比较对白估读时长。
+- **创作试片**　在「成片 → 创作试片」选同集两版和一条建议，写明唯一改动，可附新增成本。OB 随机排列 A/B。看完两版后确认独立观众反馈，未确认只记演练。作者可单独复核误报、删除记录。用 `compose_episode(action="viewer_cut", projectId, episode, audience={mode:"craft_report"})` 读取汇总。结果不影响采纳或知识条目状态。
+- **手机复查交付版**　`compose_episode(action="verify", projectId, episode, mediaId)` 附带 360 像素安全区联看图。新烧录字幕按渠道留边，过快的句子只提示、不改时码。实际字形是否被遮挡仍需看成片。
 - **漫剧原画与台词预演**　对 Agent 说「用漫剧方式做第 1 集，先看整集原画和对白节奏，空镜尽量用本机运镜」，或传 `production_plan(action="propose", template="delivery", episode=1, motionComic=true)`：先用原画联看图与配音试听核对台词时长，适合的空镜与反应镜走本机运镜，不消耗视频生成额度。
 
 ![工作台制作单显示待审剧本和后续步骤](plugins/cindy/assets/readme/production.webp)
@@ -179,7 +183,7 @@ flowchart LR
 - **控制台管理与 5 种界面语言**　支持简体中文、繁體中文、English、日本語和 한국어（顶栏或 Studio 侧栏地球图标切换，保留原稿语言）。项目设置支持智能试拍选镜、模型与外发授权管理，以及工作区缓存盘点与安全清理（原片与已采纳版本始终受保护）。
 - **口播精剪**　在纯剪辑项目里让 Agent 先听原声、看波形与预看拼缝，再剪掉半句和重录。`listen` 支持拼接慢放、查静音、输出 RMS dBFS 能量包络并定位原片，`seam` 支持任意区间与剪前多段拼接的轻量音画预览；`speech_edit` 先预检，再把音画删减、字幕改字/调时与动效跟随一次保存、一起撤销（动效层纯平移/截短直接复用已渲染 `.mov` 免重渲）。用 `knowledge_stage` 的 `host_compare` 和 `host_note` 在人物上方展示双图或提示。[调用示例](plugins/cindy/manual/workflow/references/edit-speech.md)
 - **品牌宣传片、定时旁白与智能避让字幕**　在自由剪辑打开「品牌宣传片」填文案与配图即可自动编排；在「文稿 → 配音旁白」可粘贴口播或导入 SRT 并自动压低背景音乐；「智能避让字幕」自动避开画面主体并高亮重点词。[宣传片与旁白指南](plugins/cindy/manual/workflow/references/edit-promo.md)
-- **进阶剪辑、MV / 广告 Studio 与资产库**　支持音频对齐机位、自动切镜与相似画面检索、参考片节奏提取并存为 `Blueprint.md`、配乐自动踩小节线对齐片长、绿幕抠像体检与换背景，以及 24 层画中画、关键帧运镜、变速曲线与开放资产库（`ob-asset/v1`）。侧栏「全局资源库」同页列出内置预设和你收藏的跨作品素材，Agent 可只读查看并在配乐、配音效时引用。[剪辑命令](plugins/cindy/manual/workflow/references/edit.md) · [MV 与广告工作台](plugins/cindy/manual/workflow/references/edit-mv-ad.md) · [开放资产库](plugins/cindy/manual/workflow/references/edit-library.md)
+- **进阶剪辑、MV / 广告 Studio 与资产库**　支持音频对齐机位、自动切镜与相似画面检索、参考片节奏提取并存为 `Blueprint.md`、配乐自动踩小节线对齐片长、绿幕抠像体检与换背景，以及 24 层画中画、关键帧运镜、变速曲线与开放资产库（`ob-asset/v1`）。侧栏「全局资源库」同页列出内置预设和你收藏的跨作品素材，另带 49 个本机合成的内置音效和 8 首内置配乐（含古风、抒情钢琴、轻快等风格），无需下载。Agent 可只读查看并在配乐、配音效时引用。[剪辑命令](plugins/cindy/manual/workflow/references/edit.md) · [MV 与广告工作台](plugins/cindy/manual/workflow/references/edit-mv-ad.md) · [开放资产库](plugins/cindy/manual/workflow/references/edit-library.md)
 - **智能歌词卡点与原速分屏**　导入歌曲或有声视频可自动逐词识别或导入 TXT/LRC 校时，支持逐词弹出/放大/卡拉 OK 等动效，以及带原字幕画面重构的「清晰卡点」和「原速分屏」（适用于 96 秒内有声视频，保留原片）。
 - **授权数字人问答（仅限个人或研究用途）**　使用本人授权的声画样本制作单人讲解或双人问答，需在 Apple Silicon Mac（macOS 15+）另装独立本地引擎，禁止商用。[数字人说明](plugins/cindy/manual/workflow/references/avatar.md)
 - **本机工具与语音识别引擎**　Cindy 已内置 Node.js；FFmpeg/ffprobe、Whisper（Apple Silicon macOS 14+ / Windows x64 自动安装，支持 Tiny 至 Large-v3）及可选加速后端（MLX Whisper / faster-whisper / WhisperX 与说话人分离）均可在「Agent 与媒体工具」按需检测和配置。
@@ -243,7 +247,9 @@ node bin/openbacklot.js host doctor
 
 ### MCP Resources 与开放扩展能力
 
-- **按需垂类 SOP 与作品快照**：通过 MCP Resources 暴露 `openbacklot://skills/*`（短剧、漫剧、拉片改编、发片前巡检、15 秒商业广告、多平台发布）与只读作品快照 `openbacklot://project/{projectId}/snapshot`，配合 20 个精简核心工具与 `edit_storyboard(action="batch")` 原子批量改镜。工作台「宿主与 Agent 接入中心」可一键复制各客户端接入命令。
+- **内置技能与作品快照**。源码与两种安装包都提供 `openbacklot://skills/catalog`，按用途和授权范围选择，再读对应的 `openbacklot://skills/{slug}`。可选 `setup`, `adaptation`, `web-motion`, `publish`, `motion-comic`, `short-drama`, `commercial-ad`, `preflight-audit`, `hook-doctor`。开场与集尾诊断只给建议。只读作品快照见 `openbacklot://project/{projectId}/snapshot`。Cindy 可查 `workflow/references/skills.md`。
+- **离线 Lottie 贴纸**。在工作台资源库点「导入资源包」，选择[可选播放器包](resources/runtime-lottie-light.obpack.zip)（[lottie-web](https://github.com/airbnb/lottie-web) 5.13.0 light，MIT）。在视频 Studio 的开放资源库导入自包含矢量 JSON（界面上限 3 MiB），点「应用到时间线」。也可用 `cutPlan={op:"library",action:"import",kind:"sticker",id:"logo",filePath:"/绝对路径/logo.json"}` 导入本机文件（上限 8 MiB），再用 `{op:"motion",action:"add",template:"pack:logo",start:1,lottie:{scale:0.3,x:0.7,y:0.3}}` 添加透明层。需要本机 Chrome。表达式会被忽略，图片、音频、外部字体与分段文件请先转为独立矢量动画。
+- **动效预检**。在纯剪项目用 `compose_episode(action="edit", projectId, episode=1, revision, cutPlan={op:"motion", action:"preflight", clip:1})` 检查首个动效片段。Chrome 本机取样，返回手机联看图和诊断，不改时间线。默认在渲染时尝试安全排版修正，可传 `autoFix:"off"` 保持原样。导出后用 `cutPlan={op:"contact_sheet",mode:"mobile_readability"}` 检查 360px 画面，可传 `deliveryProfile` 或 `showSafeArea:false`。
 - **可复用与可协作资产**：支持参数化模板 Remix、自动脱敏（剥离凭据/本机路径/废弃候选）的 `.ob.zip` 分享包、6 维创作预设、零依赖 SVG 资产-镜头血缘图与只读「导览模式」。
 
 ### Glama MCP 目录

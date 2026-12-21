@@ -73,11 +73,18 @@ function summarize(entry) {
 }
 
 // Cross-project view for the global library page: built-in masters plus the user's saved library blueprints.
+// Each entry also carries its rules and per-segment beats so the page can draw the pacing without opening a project.
 export function listLibraryBlueprints(explicitHome) {
   return [
     ...BUILTIN_BLUEPRINTS.map(b => ({ scope: 'builtin', blueprint: b })),
     ...readDirBlueprints(globalBlueprintsDir(explicitHome), 'library')
-  ].map(summarize);
+  ].map(entry => ({
+    ...summarize(entry),
+    rules: entry.blueprint.rules,
+    beats: entry.blueprint.shots.map(s => ({
+      role: s.role, duration: s.duration, carrier: s.carrier, template: s.template, overlay: s.overlay, audioCue: s.audioCue
+    }))
+  }));
 }
 
 export function removeLibraryBlueprint(explicitHome, id) {

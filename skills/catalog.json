@@ -1,0 +1,195 @@
+[
+  {
+    "slug": "setup",
+    "dir": "openbacklot",
+    "boundary": "draft-then-confirm",
+    "costHint": "本地连通检查可离线完成，下载和安装需核对范围",
+    "whenToUse": [
+      "接入、检查连接或定位工具故障"
+    ],
+    "skipWhen": [
+      "已连接且只需制作"
+    ],
+    "starterPrompt": "检查本机接入状态，先给出离线诊断。",
+    "tools": [
+      "manage_project",
+      "get_plan",
+      "save_content",
+      "prepare_generation"
+    ],
+    "operations": {
+      "diagnose": "plan-only",
+      "install": "draft-then-confirm"
+    }
+  },
+  {
+    "slug": "adaptation",
+    "dir": "openbacklot-adaptation",
+    "boundary": "draft-then-confirm",
+    "costHint": "本机拆解后可保存改编候选，远程地址需联网",
+    "whenToUse": [
+      "从参考片提取因果与原创方向"
+    ],
+    "skipWhen": [
+      "只剪原片"
+    ],
+    "starterPrompt": "区分看见的线索和推断，给一个改编方向。",
+    "tools": [
+      "manage_project"
+    ]
+  },
+  {
+    "slug": "web-motion",
+    "dir": "openbacklot-web-motion",
+    "boundary": "draft-then-confirm",
+    "costHint": "本机预检不改时间线，添加和更新会写入剪辑",
+    "whenToUse": [
+      "制作代码动效或检查小屏排版",
+      "导入、预览和叠加 Lottie 矢量贴纸"
+    ],
+    "skipWhen": [
+      "仅修改对白"
+    ],
+    "starterPrompt": "检查标题在手机上的可读性，保留原稿。",
+    "tools": [
+      "compose_episode"
+    ],
+    "operations": {
+      "preflight": "plan-only",
+      "add": "draft-then-confirm",
+      "update": "draft-then-confirm"
+    }
+  },
+  {
+    "slug": "publish",
+    "dir": "openbacklot-publish",
+    "boundary": "full-with-authorization",
+    "costHint": "本地打包不上传，浏览器草稿和外部投递需相应外发授权",
+    "whenToUse": [
+      "准备发行包、平台草稿或投递"
+    ],
+    "skipWhen": [
+      "仅审看样片"
+    ],
+    "starterPrompt": "只准备本地发行包，不上传。",
+    "tools": [
+      "compose_episode",
+      "manage_project"
+    ],
+    "operations": {
+      "platforms": "plan-only",
+      "prepare": "draft-then-confirm",
+      "browser_draft": "full-with-authorization",
+      "mcp_relay": "full-with-authorization"
+    }
+  },
+  {
+    "slug": "motion-comic",
+    "dir": "openbacklot-motion-comic",
+    "boundary": "full-with-authorization",
+    "costHint": "先查面板与配音，付费出图和视频需已有预算与授权",
+    "whenToUse": [
+      "漫剧预演、配音测时与动作选择"
+    ],
+    "skipWhen": [
+      "只看剧本"
+    ],
+    "starterPrompt": "检查哪些镜头可用静帧预演。",
+    "tools": [
+      "production_plan",
+      "attach_media"
+    ],
+    "operations": {
+      "status": "plan-only",
+      "propose": "draft-then-confirm",
+      "generate": "full-with-authorization"
+    }
+  },
+  {
+    "slug": "short-drama",
+    "dir": "openbacklot-short-drama",
+    "boundary": "full-with-authorization",
+    "costHint": "候选可先保存，生成受项目授权和预算限制",
+    "whenToUse": [
+      "分集短剧、接戏与拍摄准备"
+    ],
+    "skipWhen": [
+      "只查导出规格"
+    ],
+    "starterPrompt": "保留慢热开场，检查上下镜动作能否接上。",
+    "tools": [
+      "get_plan",
+      "save_content",
+      "edit_storyboard",
+      "inspect_stage",
+      "production_plan",
+      "inspect_review_media",
+      "record_review",
+      "compose_episode",
+      "approve_version"
+    ],
+    "operations": {
+      "inspect": "plan-only",
+      "draft": "draft-then-confirm",
+      "generate": "full-with-authorization"
+    }
+  },
+  {
+    "slug": "commercial-ad",
+    "dir": "openbacklot-commercial-ad",
+    "boundary": "full-with-authorization",
+    "costHint": "可先写方案，生成和素材外发需已有授权",
+    "whenToUse": [
+      "品牌片、产品演示与广告"
+    ],
+    "skipWhen": [
+      "没有商业传播目标"
+    ],
+    "starterPrompt": "按品牌素材核对能证实的卖点。",
+    "tools": [
+      "manage_project",
+      "compose_episode"
+    ],
+    "operations": {
+      "plan": "plan-only",
+      "draft": "draft-then-confirm",
+      "generate": "full-with-authorization"
+    }
+  },
+  {
+    "slug": "preflight-audit",
+    "dir": "openbacklot-preflight-audit",
+    "boundary": "plan-only",
+    "costHint": "只核对现有证据和订单，不补拍、不投递",
+    "whenToUse": [
+      "开拍前或交付前核对缺口"
+    ],
+    "skipWhen": [
+      "仅写创意提案"
+    ],
+    "starterPrompt": "列出当前版尚未核实的镜头和声音。",
+    "tools": [
+      "inspect_stage",
+      "manage_project",
+      "inspect_review_media",
+      "get_plan"
+    ]
+  },
+  {
+    "slug": "hook-doctor",
+    "dir": "openbacklot-hook-doctor",
+    "boundary": "plan-only",
+    "costHint": "只读诊断，不提交订单、不外发素材",
+    "whenToUse": [
+      "明确要求诊断开场、集尾或比较节奏方案"
+    ],
+    "skipWhen": [
+      "只做导出或已锁定节奏"
+    ],
+    "starterPrompt": "保留空镜，判断观众何时察觉异常。",
+    "tools": [
+      "get_plan",
+      "get_content"
+    ]
+  }
+]

@@ -13,7 +13,7 @@ This skill only handles **installation, MCP connection, environment checks, upda
 
 ## Step 1: Check whether OpenBacklot MCP is already connected
 
-Inspect the tools available in your current session.
+Inspect the tools available in your current session. Separate offline checks from downloads. Keep connection credentials outside the project.
 
 - **If `openbacklot` MCP tools are already available** (such as `manage_project`, `get_plan`, `save_content`, or `prepare_generation`) and the user is not asking to reinstall, reconnect, inspect tools, or revoke access:
   - Skip installation completely and start working with the MCP tools.

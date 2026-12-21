@@ -30,11 +30,14 @@ const staticFiles = {
   '/web-motion-schema.js': ['../../packages/media/web-motion-schema.js', 'text/javascript; charset=utf-8'],
   '/packages/media/brand-motion.js': ['../../packages/media/brand-motion.js', 'text/javascript; charset=utf-8'],
   '/packages/media/knowledge-stage.js': ['../../packages/media/knowledge-stage.js', 'text/javascript; charset=utf-8'],
+  '/packages/media/lottie.js': ['../../packages/media/lottie.js', 'text/javascript; charset=utf-8'],
   '/packages/media/web-motion-templates.js': ['../../packages/media/web-motion-templates.js', 'text/javascript; charset=utf-8'],
   '/edit-motion-panel.js': ['edit-motion-panel.js', 'text/javascript; charset=utf-8'],
   '/edit-mv-ad.js': ['edit-mv-ad.js', 'text/javascript; charset=utf-8'],
   '/edit-asset-library.js': ['edit-asset-library.js', 'text/javascript; charset=utf-8'],
   '/library-suggest.js': ['library-suggest.js', 'text/javascript; charset=utf-8'],
+  '/library-preview.js': ['library-preview.js', 'text/javascript; charset=utf-8'],
+  '/library-grid.js': ['library-grid.js', 'text/javascript; charset=utf-8'],
   '/engine-setup.js': ['engine-setup.js', 'text/javascript; charset=utf-8'],
   '/edit-script.js': ['edit-script.js', 'text/javascript; charset=utf-8'],
   '/edit-picture.js': ['edit-picture.js', 'text/javascript; charset=utf-8'],
@@ -74,6 +77,7 @@ const staticFiles = {
   '/lineage-graph.js': ['lineage-graph.js', 'text/javascript; charset=utf-8'],
   '/mention-picker.js': ['mention-picker.js', 'text/javascript; charset=utf-8'],
   '/guide-mode.js': ['guide-mode.js', 'text/javascript; charset=utf-8'],
+  '/craft-trials.js': ['craft-trials.js', 'text/javascript; charset=utf-8'],
   '/delivery-view.js': ['delivery-view.js', 'text/javascript; charset=utf-8'],
   '/publish-panel.js': ['publish-panel.js', 'text/javascript; charset=utf-8'],
   '/publish-bridge': ['publish-bridge.html', 'text/html; charset=utf-8'],
@@ -734,6 +738,18 @@ export async function startService({
     if (req.method === 'POST' && parts[0] === 'projects' && parts[2] === 'stage' && parts[3] === 'blockout' && parts.length === 4) {
       return send(res, 200, useCases.buildStageBlockout({ ...(await readJson(req)), projectId: parts[1] }));
     }
+    if (parts[0]==='projects' && parts[2]==='craft-trials') {
+      const base={projectId:parts[1],episode:Number(parts[3])};
+      if (req.method==='GET' && parts.length===6) {
+        const file=await useCases.craftTrial({...base,action:'file',input:{id:parts[4]},file:parts[5]},who);
+        return sendFile(req,res,file,{'cache-control':'private, no-store'});
+      }
+      if (req.method==='GET' && parts.length===4)
+        return send(res,200,await useCases.craftTrial({...base,action:'list'},who));
+      if (req.method==='POST' && parts.length===5 && ['start','submit','cancel','assess','remove'].includes(parts[4]))
+        return send(res,200,await useCases.craftTrial({...base,action:parts[4],input:await readJson(req)},who));
+      throw new HttpError('NOT_FOUND','没有这个试片接口');
+    }
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'cost' && parts.length === 3) {
       const ep = url.searchParams.get('episode');
       return send(res, 200, useCases.projectCostSummary({ projectId: parts[1], episode: ep ? Number(ep) : null }));
@@ -865,6 +881,11 @@ export async function startService({
     }
     if (req.method === 'GET' && parts[0] === 'library' && parts[1] === 'items' && parts[3] === 'file' && parts.length === 4) {
       return sendFile(req, res, useCases.libraryItemFile({ itemId: parts[2] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'library' && parts[1] === 'presets' && parts[4] === 'preview' && parts.length === 5) {
+      // Pack files are third-party content. The sandbox keeps one opened directly from running in this origin.
+      return sendFile(req, res, await useCases.libraryPresetPreviewFile({ category: parts[2], id: parts[3] }),
+        { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
     }
     if (req.method === 'GET' && parts[0] === 'library' && parts.length === 1) {
       return send(res, 200, useCases.listLibrary({ category: url.searchParams.get('category') || null, q: url.searchParams.get('q') || '' }));

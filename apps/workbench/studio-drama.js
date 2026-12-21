@@ -1364,21 +1364,28 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
         }), { count: h('span', { class: 'vs-mini-count', text: String(shotSources.length) }) });
       }
     } else if (leftTab === 'audio') {
+      const ownAudio = audioLib.filter(a => a.source !== 'builtin'), stockAudio = audioLib.filter(a => a.source === 'builtin');
+      // A built-in entry is either music or an effect, so it offers only the matching button and its own level.
+      const audioCard = a => h('div', { class: 'vs-asset-card', title: a.description || null },
+        h('div', { class: 'vs-asset-info' }, h('strong', { text: a.name }), h('small', { text: a.category || msg('音频') })),
+        a.source === 'builtin' && a.category === 'sfx' ? null : h('button', {
+          type: 'button', class: 'vs-icon-btn', disabled: !plan, text: '+BGM',
+          onclick: () => mutate(() => { (plan.bgmTracks ||= []).push({ bgm: a.id, start: round(playhead), volume: 0.16, fadeIn: 0.6, fadeOut: 0.8 }); })
+        }),
+        a.source === 'builtin' && a.category === 'bgm' ? null : h('button', {
+          type: 'button', class: 'vs-icon-btn', disabled: !plan || !rows[selected], text: '+SFX',
+          onclick: () => mutate(() => { (rows[selected].clip.sfxCues ||= []).push({ sfx: a.id, offset: round(playhead - rows[selected].start), volume: a.volume ?? 0.65 }); })
+        }));
       leftBody.append(
         scoreWidget,
         h('section', { class: 'vs-side-block' },
-          h('strong', { class: 'small', text: msg`全局音频资源库 (${audioLib.length})` }),
-          audioLib.length ? h('div', { class: 'vs-asset-list' }, audioLib.map(a => h('div', { class: 'vs-asset-card' },
-            h('div', { class: 'vs-asset-info' }, h('strong', { text: a.name }), h('small', { text: a.category || msg('音频') })),
-            h('button', {
-              type: 'button', class: 'vs-icon-btn', disabled: !plan, text: '+BGM',
-              onclick: () => mutate(() => { (plan.bgmTracks ||= []).push({ bgm: a.id, start: round(playhead), volume: 0.16, fadeIn: 0.6, fadeOut: 0.8 }); })
-            }),
-            h('button', {
-              type: 'button', class: 'vs-icon-btn', disabled: !plan || !rows[selected], text: '+SFX',
-              onclick: () => mutate(() => { (rows[selected].clip.sfxCues ||= []).push({ sfx: a.id, offset: round(playhead - rows[selected].start), volume: 0.65 }); })
-            })
-          ))) : h('p', { class: 'muted small', text: msg('全局资源库暂无音频，可在左侧栏「全局资源库」导入音乐或音效。') })
+          h('strong', { class: 'small', text: msg`全局音频资源库 (${ownAudio.length})` }),
+          ownAudio.length ? h('div', { class: 'vs-asset-list' }, ownAudio.map(audioCard))
+            : h('p', { class: 'muted small', text: msg('全局资源库暂无音频，可在左侧栏「全局资源库」导入音乐或音效。') }),
+          // Built-in sounds stay folded: there are dozens, and the user's own files should lead.
+          stockAudio.length ? h('details', { class: 'vs-stock-audio' },
+            h('summary', { class: 'small', text: msg`内置音效与配乐 (${stockAudio.length})` }),
+            h('div', { class: 'vs-asset-list' }, stockAudio.map(audioCard))) : null
         )
       );
     } else if (leftTab === 'captions') {

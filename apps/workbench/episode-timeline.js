@@ -347,12 +347,14 @@ export async function openEpisodeTimeline({ projectId, episode, seq = null }) {
       const r = layoutEpisode(plan)[selected]; playhead = key === 'in' ? r.start : r.end;
     })));
     const tr = c.transitionIn;
-    const audioChoices = [['', msg('从全局资源库选择')], ...audio.map(a => [a.id, a.name])];
+    // Built-in entries are either an effect or music, so each list leaves out the other kind.
+    const choicesFor = skip => [['', msg('从全局资源库选择')], ...audio.filter(a => !(a.source === 'builtin' && a.category === skip)).map(a => [a.id, a.name])];
+    const audioChoices = choicesFor('bgm'), musicChoices = choicesFor('sfx');
     const addAudio = (type, id) => {
       if (!id) return;
       change(() => {
         if (type === 'bgm') (plan.bgmTracks ||= []).push({ bgm: id, start: round(playhead), volume: 0.16, fadeIn: 0.6, fadeOut: 0.8 });
-        else (c.sfxCues ||= []).push({ sfx: id, offset: round(playhead - rows[selected].start), volume: 0.65 });
+        else (c.sfxCues ||= []).push({ sfx: id, offset: round(playhead - rows[selected].start), volume: audio.find(a => a.id === id)?.volume ?? 0.65 });
       });
     };
     const audioRows = (tracks, key, max) => (tracks || []).map((item, i) => {
@@ -385,7 +387,7 @@ export async function openEpisodeTimeline({ projectId, episode, seq = null }) {
         label(msg('交叉淡化（毫秒）'), numeric(plan.audioCrossfadeMs, 0, 80, n => change(() => { plan.audioCrossfadeMs = n; }), 1)),
         audio.length ? label(msg('本段音效'), choice(audioChoices, '', v => addAudio('sfx', v))) : h('small', { text: msg('全局资源库暂无音频。添加音乐或音效后再打开即可放入时间轴。') }),
         audioRows(c.sfxCues, 'offset', duration), audioRows(plan.sfxTracks, 'at', total()),
-        audio.length ? label(msg('整集配乐'), choice(audioChoices, '', v => addAudio('bgm', v))) : null,
+        audio.length ? label(msg('整集配乐'), choice(musicChoices, '', v => addAudio('bgm', v))) : null,
         audioRows(plan.bgmTracks, 'start', total())),
       section(msg('合成选项'), [['colorMatch',msg('同场拉色')], ['alignSubtitles',msg('对白字幕对齐')]].map(([key, name]) =>
         label(name, h('input', { type: 'checkbox', checked: !!plan[key], onchange: e => change(() => { plan[key] = e.target.checked; }) }))),

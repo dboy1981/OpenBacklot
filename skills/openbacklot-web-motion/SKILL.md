@@ -1,6 +1,6 @@
 ---
 name: openbacklot-web-motion
-description: Author deterministic 1080p Web/Code Motion clips and transparent overlays in OpenBacklot using built-in templates, custom_html, window.ob motion primitives, audio-reactive profiles, and single-frame preflight checks.
+description: Author deterministic 1080p Web/Code Motion clips and transparent overlays in OpenBacklot using built-in templates, custom_html, window.ob motion primitives, audio-reactive profiles, offline Lottie stickers, sampled checks and mobile previews.
 license: MIT
 ---
 
@@ -10,9 +10,10 @@ Use this skill whenever designing or debugging programmatic motion graphics (`te
 
 ## 1. Choose Built-in Templates Before Writing `custom_html`
 
-Prefer built-in templates when they fit the shot (all 12 built-in templates render deterministically with multi-tab concurrency by default):
+Prefer built-in templates when they fit the shot (all 13 built-in templates render deterministically with multi-tab concurrency by default):
 - **Titles & Chapters**: `title_card`, `chapter_card`, `kinetic_title`, `countdown`
 - **Data & Product**: `metric_counter`, `feature_showcase`, `chat_bubble`
+- **Presenter stage**: `knowledge_stage`
 - **Transparent Overlays**: `lower_third_callout` (`placement="overlay"`)
 - **Brand Spots**: `brand_intro`, `brand_feature`, `brand_compare`, `brand_outro`
 
@@ -46,22 +47,17 @@ Every motion document receives a frozen, zero-dependency `window.ob` SDK:
 - `ob.measureText(text, font)` / `ob.fitText(text, { maxWidth, maxFontSize, minFontSize, fontFamily, fontWeight })`
 - `ob.audioLevel(t)` / `ob.audioPeak(t)` / `ob.isBeat(t, windowSec)` (when `audioAssetId` is supplied)
 
-## 4. Video Typography & Safe-Area Rules
+### Offline Lottie stickers
 
-Design for video, not web pages:
-- Set `html, body { width: 100vw; height: 100vh; margin: 0; overflow: hidden; }` and use `unit = Math.min(meta.width, meta.height)` for all typography and spacing.
-- Minimum readable sizes at 1080p: main headline `>= 0.065 * unit` (~70px), body/subtitle `>= 0.032 * unit` (~34px), kicker/badge `>= 0.022 * unit` (~24px).
-- Keep all text and focal graphics inside an **8–10% safe margin** (`padding: 8%–10%`); reserve the bottom 18–22% on portrait video if captions are enabled.
-- Always fit dynamic copy with `ob.fitText(...)` to prevent horizontal overflow.
-- For fast camera pans or kinetic entrances, optionally enable `motionBlur: { samples: 3, shutterAngle: 180 }`.
+Use the optional `runtime-lottie-light.obpack.zip` from the OB repository’s resources directory. If missing, point the user to Import asset pack in the workbench library. Keep the player offline and never load a CDN.
+- Import self-contained vector JSON with `cutPlan={op:"library",action:"import",kind:"sticker",scope:"project",id:"logo",filePath:"/absolute/path/logo.json"}`. Inspect `library.pack.lottie.warning`. Expressions are ignored. Ask for a vector export without images, external fonts, audio or split assets if needed.
+- Preview with `{op:"motion",action:"frame",template:"pack:logo",at:0.5,lottie:{scale:0.3,x:0.75,y:0.25}}`. Change the action to `add` and supply `start` for a transparent layer. Positions are normalized center coordinates. Use `placement:"overlay",id` for subsequent updates. Keep sticker IDs distinct from HTML template IDs.
+- Custom layouts can map `lottieAssets:{logo:"pack:logo"}` and call `window.ob.lottie("#mark","logo",{t,loop:true,speed:1,startAt:0})` in the render function. Time is in seconds. The OB clock holds the first frame until startAt, then seeks from the source in-point and loops or holds the final frame. Check `diagnostics.lottieWarnings`.
 
-## 5. Fast Verification Workflow (Frame Before Full Render)
+## 4. Verify the actual frame and timing
 
-1. Call `compose_episode(..., cutPlan: { op: "motion", action: "frame", at: ... })` at ~`15%`, `50%`, and `85%` of duration first.
-2. Inspect `diagnostics` before committing to a full video render:
-   - `runtimeErrors` -> fix JS exception immediately.
-   - `delayedHandles` -> ensure every `ob.delayRender` calls `ob.continueRender` in `finally`.
-   - `overflowFrames` -> shrink font via `ob.fitText` or tighten container width.
-   - `blockedRequests` -> remove external URLs and inline assets via `window.__obAssets`.
-   - `staticWarning` -> confirm `window.__obRender` updates visual styles from `t` (not `rAF`).
-3. Only after frames and diagnostics are clean, run `action: "add"` (clip or `placement: "overlay"`).
+Use `compose_episode(action="edit", projectId, episode=1, revision, cutPlan={op:"motion",action:"preflight",clip:1})` for a stored clip. For a new draft supply the template and source instead of a clip number. The offline Chrome check returns `motion.mobilePreview` and `motion.diagnostics` without changing the timeline. Use `action:"frame", at:1.25` for a single local timestamp.
+
+- Check runtime errors, blocked requests, delayed handles and overflow. Compare `appliedFixes` and remaining `craftWarnings`. Use `autoFix:"off"` to inspect the original. Keep imagery and fonts local. Use `ob.fitText` for dynamic copy.
+- Report one issue per line with time, location, problem, remedy and what to preserve. Use error, warn and info without a total score. Review timing suggestions with the soundtrack before changing duration. Keep intentional pauses and fades.
+- Use `deliveryProfile` for the intended destination. Verify the exported cut with `cutPlan={op:"contact_sheet",mode:"mobile_readability"}` at 360px per tile. Compare with `showSafeArea:false` to see the clean frame. Check legibility on the image, including text baked into Canvas or images.

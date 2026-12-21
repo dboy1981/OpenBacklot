@@ -1,6 +1,7 @@
 // Deterministic frame-driven Web Motion HTML templates and sandboxed clock bridge.
 // Every built-in template implements window.__obRender(t, meta); custom_html also supports standard CSS @keyframes / WAAPI.
 
+import { LOTTIE_BUNDLE, createLottieClock } from './lottie.js';
 import {brandHtml,BRAND_TEMPLATES} from './brand-motion.js';
 import {knowledgeStageHtml} from './knowledge-stage.js';
 export const WEB_MOTION_TEMPLATES = [
@@ -67,7 +68,7 @@ const safeJson = obj => JSON.stringify(obj ?? null).replace(/</g, '\\u003c').rep
  * into any HTML document.
  * Works for both built-in templates (window.__obRender) and arbitrary custom_html using CSS @keyframes / WAAPI.
  */
-export function wrapMotionDocument(html, { meta, assets = {}, audio = null, transparent = false } = {}) {
+export function wrapMotionDocument(html, { meta, assets = {}, audio = null, transparent = false, [LOTTIE_BUNDLE]: bundle } = {}) {
   const fullMeta = {
     fps: 30,
     duration: 3,
@@ -77,7 +78,8 @@ export function wrapMotionDocument(html, { meta, assets = {}, audio = null, tran
     ...meta,
     totalFrames: Math.max(1, Math.round((meta?.duration || 3) * (meta?.fps || 30)))
   };
-  const bootstrap = `${STRICT_CSP_META}<script>
+  const player = bundle ? '<script>' + bundle.player + '</script>' : '';
+  const bootstrap = `${STRICT_CSP_META}${player}<script>
 (function(){
   window.__obMeta = ${safeJson(fullMeta)};
   window.__obAssets = ${safeJson(assets)};
@@ -292,7 +294,9 @@ export function wrapMotionDocument(html, { meta, assets = {}, audio = null, tran
     return { delayedHandles: __timedOutHandles.slice(0, 20) };
   };
 
+  ${bundle ? 'const stickerClock = (' + createLottieClock.toString() + ')(' + safeJson(bundle.assets) + ');' : ''}
   window.ob = Object.freeze({
+    ${bundle ? 'lottie: stickerClock.mount,' : ''}
     clamp,
     ease: easeMap,
     interpolate,
@@ -321,8 +325,10 @@ export function wrapMotionDocument(html, { meta, assets = {}, audio = null, tran
     }
     if (typeof window.__obRender === 'function') {
       await window.__obRender(t, window.__obMeta);
+      ${bundle ? 'stickerClock.seek(t);' : ''}
       return true;
     }
+    ${bundle ? 'stickerClock.seek(t);' : ''}
     if (typeof document.getAnimations === 'function') {
       for (const anim of document.getAnimations({ subtree: true })) {
         try {
@@ -370,7 +376,7 @@ export function buildWebMotionHtml(spec = {}, format = { width: 1080, height: 19
       -webkit-font-smoothing: antialiased;
     }
     .stage { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; align-items: center; padding: 9%; }
-    .glow { position: absolute; width: 62%; aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, ${theme.cssAccent}36 0%, transparent 70%); top: 18%; left: 19%; filter: blur(36px); pointer-events: none; }
+    .glow { position: absolute; width: min(62%, 78vh); aspect-ratio: 1; border-radius: 50%; background: radial-gradient(circle, ${theme.cssAccent}36 0%, transparent 70%); top: 18%; left: max(19%, calc(50% - 39vh)); filter: blur(36px); pointer-events: none; }
     .bar { width: ${Math.round(unit * 0.09)}px; height: ${Math.max(4, Math.round(unit * 0.006))}px; border-radius: 999px; background: ${theme.cssAccent}; margin-bottom: ${Math.round(unit * 0.028)}px; transform-origin: left center; }
     h1 { font-size: ${Math.round(unit * 0.082)}px; line-height: 1.22; font-weight: 800; text-align: center; letter-spacing: 0.02em; z-index: 1; }
     p.sub { margin-top: ${Math.round(unit * 0.022)}px; font-size: ${Math.round(unit * 0.038)}px; line-height: 1.5; color: ${theme.muted}; text-align: center; max-width: 86%; z-index: 1; }
@@ -418,7 +424,7 @@ export function buildWebMotionHtml(spec = {}, format = { width: 1080, height: 19
       return `<div class="msg ${side}" data-idx="${idx}">${sender}<div class="bubble">${escapeHtml(item.text ?? item)}</div></div>`;
     }).join('');
     return `<!doctype html><html><head><meta charset="utf-8"><style>${baseCss}
-      .stage { justify-content: flex-start; padding: 9% 7%; gap: ${Math.round(unit * 0.022)}px; }
+      .stage { justify-content: flex-start; padding: 9vh 9vw; gap: ${Math.round(unit * 0.022)}px; }
       .phone-head { width: 100%; text-align: center; padding-bottom: ${Math.round(unit * 0.018)}px; border-bottom: 1px solid ${theme.border}; font-size: ${Math.round(unit * 0.032)}px; font-weight: 700; color: ${theme.muted}; }
       .msg { width: 100%; display: flex; flex-direction: column; opacity: 0; will-change: transform, opacity; }
       .msg.left { align-items: flex-start; }
@@ -511,12 +517,12 @@ export function buildWebMotionHtml(spec = {}, format = { width: 1080, height: 19
     const hl = spec.highlight && typeof spec.highlight === 'object' ? spec.highlight : null;
     const badge = escapeHtml(spec.badge || 'FEATURE');
     return `<!doctype html><html><head><meta charset="utf-8"><style>${baseCss}
-      .stage { justify-content: flex-start; padding: 7% 6%; gap: ${Math.round(unit * 0.026)}px; }
+      .stage { justify-content: flex-start; padding: 9vh 8vw; gap: ${Math.round(unit * 0.026)}px; }
       .hdr { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; z-index: 2; }
       .pill { padding: 6px 16px; border-radius: 999px; background: ${theme.cssAccent}22; border: 1px solid ${theme.cssAccent}66; color: ${theme.cssAccent}; font-size: ${Math.round(unit * 0.024)}px; font-weight: 700; letter-spacing: 0.08em; }
       h1 { font-size: ${Math.round(unit * 0.062)}px; }
       p.sub { margin-top: 0; font-size: ${Math.round(unit * 0.030)}px; }
-      .frame-wrap { flex: 1; width: 100%; display: flex; align-items: center; justify-content: center; perspective: 1400px; z-index: 1; }
+      .frame-wrap { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; perspective: 1400px; z-index: 1; }
       .device { position: relative; width: 92%; max-height: 100%; aspect-ratio: 16/10; border-radius: ${Math.round(unit * 0.024)}px; overflow: hidden; background: ${theme.surface}; border: 1px solid ${theme.border}; box-shadow: 0 28px 80px rgba(0,0,0,0.45); transform-style: preserve-3d; }
       .topbar { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 16px; border-bottom: 1px solid ${theme.border}; background: rgba(0,0,0,0.16); }
       .dot { width: 10px; height: 10px; border-radius: 50%; background: ${theme.muted}; opacity: 0.55; }

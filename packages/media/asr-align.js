@@ -245,7 +245,7 @@ export async function alignDialogueToAudio({
       const inCue = shiftedWords.filter(w => w.start >= c.start - 0.08 && w.end <= c.end + 0.08);
       // Preserve authored text, even if the recognizer changed a character.
       return inCue.length && inCue.map(w=>w.word).join('').trim()===c.text.trim()
-        ? { ...c, words: inCue } : c;
+        ? { ...c, words: inCue, measuredWords: true } : c;
     });
     return {
       engine: asrResult.engine || 'asr',
@@ -281,9 +281,9 @@ function assTime(seconds) {
 /**
  * 生成带词级高亮（Karaoke \kf）的动态 ASS 字幕，供 libass 硬字幕直接烧录。
  */
-export function buildDynamicAss(cues = [], { width = 720, height = 1280, fontName = 'PingFang SC', highlightColor = '&H0000E5FF' } = {}) {
-  const fontSize = Math.max(24, Math.round(width * 0.048));
-  const marginV = Math.round(height * 0.075);
+export function buildDynamicAss(cues = [], { width = 720, height = 1280, fontName = 'PingFang SC', highlightColor = '&H0000E5FF', layout } = {}) {
+  const fontSize = layout?.fontSize ?? Math.max(24, Math.round(width * 0.048));
+  const marginV = layout?.marginV ?? Math.round(height * 0.075);
   const header = [
     '[Script Info]',
     'ScriptType: v4.00+',
@@ -293,7 +293,7 @@ export function buildDynamicAss(cues = [], { width = 720, height = 1280, fontNam
     '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-    `Style: Default,${fontName},${fontSize},${highlightColor},&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,1,0,1,2.5,1.2,2,36,36,${marginV},1`,
+    `Style: Default,${fontName},${fontSize},${highlightColor},&H00FFFFFF,&H00000000,&H80000000,1,0,0,0,100,100,1,0,1,2.5,1.2,2,${layout?.marginL ?? 36},${layout?.marginR ?? 36},${marginV},1`,
     '',
     '[Events]',
     'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text'

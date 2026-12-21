@@ -2,12 +2,14 @@
 // user/CC0 WAV sample pack overrides (<project>/00-音乐/采样包/<slot>.wav).
 import fs from 'node:fs';
 import path from 'node:path';
+import { FX_PRESETS, renderFx, rng, makeSvf } from './sound-fx.js';
 
 export const SAMPLE_RATE = 48000;
 const TAU = Math.PI * 2;
 const { sin, cos, exp, tanh, min, max, abs, PI } = Math;
 const MAX_SAMPLE_BYTES = 4 * 1024 * 1024;
-const ALLOWED_SLOTS = new Set(['kick', 'snare', 'hat', 'open', 'wood', 'boom', 'riser', 'whoosh', 'hit', 'pop', 'drop', 'slate', 'bell', 'rain', 'keypress', 'punch']);
+const ALLOWED_SLOTS = new Set(['kick', 'snare', 'hat', 'open', 'wood', 'boom', 'riser', 'whoosh', 'hit', 'pop', 'drop', 'slate', 'bell', 'rain', 'keypress', 'punch',
+  ...Object.keys(FX_PRESETS)]);
 
 export const STINGER_PRESETS = Object.freeze({
   slate: Object.freeze({ label:'场记板', defaultDuration:.45, defaultVolume:.65 }),
@@ -20,7 +22,8 @@ export const STINGER_PRESETS = Object.freeze({
   whoosh: Object.freeze({ label: '转场破空 Whoosh', defaultDuration: 0.65, defaultVolume: 0.5 }),
   hit: Object.freeze({ label: '卡点重音 Hit', defaultDuration: 0.45, defaultVolume: 0.58 }),
   pop: Object.freeze({ label: '弹卡提示 Pop', defaultDuration: 0.22, defaultVolume: 0.45 }),
-  drop: Object.freeze({ label: '卡点切入 Drop', defaultDuration: 0.95, defaultVolume: 0.58 })
+  drop: Object.freeze({ label: '卡点切入 Drop', defaultDuration: 0.95, defaultVolume: 0.58 }),
+  ...FX_PRESETS
 });
 export const STINGER_KINDS = Object.freeze(Object.keys(STINGER_PRESETS));
 
@@ -51,29 +54,6 @@ export function bgmSpeedFilter(speed = 1) {
   const s = Number(speed);
   if (!Number.isFinite(s) || s < 0.75 || s > 1.25) throw new RangeError('配乐速度须在 0.75 至 1.25 之间');
   return abs(s - 1) < 0.001 ? '' : `atempo=${s.toFixed(4)}`;
-}
-
-function rng(seed) {
-  let state = Math.imul((seed >>> 0) ^ 0x517cc1b7, 0x27d4eb2d) || 1;
-  return () => {
-    state ^= state << 13;
-    state ^= state >>> 17;
-    state ^= state << 5;
-    return (state >>> 0) / 4294967296;
-  };
-}
-
-// State-variable filter helper for resonant sweeps (whoosh / riser / snare air).
-function makeSvf() {
-  let low = 0, band = 0;
-  return (x, freq, q = 1.4) => {
-    const f = min(0.85, 2 * sin(PI * min(freq, SAMPLE_RATE * 0.42) / SAMPLE_RATE));
-    const damp = 1 / max(0.55, q);
-    low += f * band;
-    const high = x - low - damp * band;
-    band += f * high;
-    return { low, band, high };
-  };
 }
 
 // ──────────────────────── Optional CC0 WAV Sample Pack ────────────────────────
@@ -316,6 +296,8 @@ export function synthesizeStingerStereo(kind, { duration, seed = 1337, samplePac
     const len = min(frames, custom.left.length);
     left.set(custom.left.subarray(0, len));
     right.set(custom.right.subarray(0, len));
+  } else if (Object.hasOwn(FX_PRESETS, kind)) {
+    renderFx(kind, { left, right, duration: dur, seed });
   } else {
     const rndL = rng(seed + kind.charCodeAt(0) * 911);
     const rndR = rng(seed + kind.charCodeAt(0) * 1777 + 7);
