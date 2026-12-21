@@ -22,32 +22,63 @@ export async function detectSpeechIntervals(file, {
   const totalDur = Number(info.audio?.duration ?? info.duration) || 0;
   if (!info.audio || totalDur <= 0.1) return { duration: totalDur, speechRanges: [], silences: [] };
 
-  const { stderr } = await run('ffmpeg', [
-    '-hide_banner', '-nostats', '-i', file, '-map', '0:a:0',
-    '-af', `highpass=f=85,lowpass=f=3800,silencedetect=n=${thresholdDb}dB:d=${minSilenceSec}`,
-    '-f', 'null', '-'
-  ], { step, signal, timeoutMs: 30_000 });
-
-  const silences = [];
-  const starts = [];
-  for (const line of stderr.split(/\r?\n/)) {
-    const s = /silence_start:\s*([\d.]+)/.exec(line);
-    if (s) starts.push(Number(s[1]));
-    const e = /silence_end:\s*([\d.]+)/.exec(line);
-    if (e && starts.length) silences.push([starts.shift(), Number(e[1])]);
-  }
-  if (starts.length) silences.push([starts.shift(), totalDur]);
-
-  const speechRanges = [];
-  let cursor = 0;
-  for (const [ss, se] of silences) {
-    if (ss - cursor >= minSpeechSec) {
-      speechRanges.push({ start: Number(cursor.toFixed(3)), end: Number(ss.toFixed(3)) });
+  const runSilencePass = async db => {
+    const { stderr } = await run('ffmpeg', [
+      '-hide_banner', '-nostats', '-i', file, '-map', '0:a:0',
+      '-af', `highpass=f=85,lowpass=f=3800,silencedetect=n=${db}dB:d=${minSilenceSec}`,
+      '-f', 'null', '-'
+    ], { step, signal, timeoutMs: 30_000 });
+    const silences = [];
+    const starts = [];
+    for (const line of stderr.split(/\r?\n/)) {
+      const s = /silence_start:\s*([\d.]+)/.exec(line);
+      if (s) starts.push(Number(s[1]));
+      const e = /silence_end:\s*([\d.]+)/.exec(line);
+      if (e && starts.length) silences.push([starts.shift(), Number(e[1])]);
     }
-    cursor = Math.max(cursor, se);
-  }
-  if (totalDur - cursor >= minSpeechSec) {
-    speechRanges.push({ start: Number(cursor.toFixed(3)), end: Number(totalDur.toFixed(3)) });
+    if (starts.length) silences.push([starts.shift(), totalDur]);
+    const speechRanges = [];
+    let cursor = 0;
+    for (const [ss, se] of silences) {
+      if (ss - cursor >= minSpeechSec) {
+        speechRanges.push({ start: Number(cursor.toFixed(3)), end: Number(ss.toFixed(3)) });
+      }
+      cursor = Math.max(cursor, se);
+    }
+    if (totalDur - cursor >= minSpeechSec) {
+      speechRanges.push({ start: Number(cursor.toFixed(3)), end: Number(totalDur.toFixed(3)) });
+    }
+    return { speechRanges, silences };
+  };
+
+  let { speechRanges, silences } = await runSilencePass(thresholdDb);
+  // AI video clips often carry -32dB..-22dB ambient room noise/SFX that hides lead-in silence
+  // from a fixed -34dB threshold. When a >=1.8s clip has no silence or starts immediately at <=0.2s,
+  // check speech-band peak vs mean loudness and retry at a broadcast speech gate (maxDb - 14dB).
+  const leadStartsAtZero = speechRanges.length > 0 && speechRanges[0].start <= 0.2;
+  if (totalDur >= 1.8 && (silences.length === 0 || leadStartsAtZero)) {
+    try {
+      const { stderr: volErr } = await run('ffmpeg', [
+        '-hide_banner', '-nostats', '-i', file, '-map', '0:a:0',
+        '-af', 'highpass=f=120,lowpass=f=3600,volumedetect',
+        '-f', 'null', '-'
+      ], { step, signal, timeoutMs: 20_000 });
+      const meanM = /mean_volume:\s*(-?[\d.]+)\s*dB/i.exec(volErr);
+      const maxM = /max_volume:\s*(-?[\d.]+)\s*dB/i.exec(volErr);
+      if (meanM && maxM) {
+        const meanDb = Number(meanM[1]), maxDb = Number(maxM[1]);
+        if (Number.isFinite(meanDb) && Number.isFinite(maxDb) && maxDb - meanDb >= 6) {
+          const adaptiveDb = Math.round(clamp(maxDb - 14, thresholdDb + 4, -14));
+          if (adaptiveDb > thresholdDb) {
+            const retried = await runSilencePass(adaptiveDb);
+            if (retried.speechRanges.length) {
+              speechRanges = retried.speechRanges;
+              silences = retried.silences;
+            }
+          }
+        }
+      }
+    } catch {}
   }
   return { duration: Number(totalDur.toFixed(3)), speechRanges, silences };
 }

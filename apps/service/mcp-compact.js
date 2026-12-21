@@ -424,6 +424,18 @@ export function compactMcpBody(toolName, args = {}, body) {
       const out = { ...body };
       if (out.policies) delete out.defaults;
       if (out.routing) out.routing = slimRouting(out.routing, args.includeCatalogs === true);
+      if (args.includeDetails !== true) {
+        // visualPreviews carries base64 data URIs for the workbench UI (~175 KB); never feed them to LLM text context.
+        delete out.visualPreviews;
+        if (Array.isArray(out.assets) && out.assets.length) {
+          out.assets = out.assets.map(a => pruneEmpty({
+            name: a?.name,
+            type: a?.type,
+            hasPortrait: Boolean(a?.hasPortrait || a?.portrait || a?.uses?.portrait?.accepted),
+            hasVoice: Boolean(a?.hasVoice || a?.voiceSample || a?.uses?.voice_sample?.accepted)
+          }));
+        }
+      }
       if (args.action === 'kickoff_apply') {
         delete out.presets;
         delete out.allowedMediaDirs;

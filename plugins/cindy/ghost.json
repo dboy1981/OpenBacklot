@@ -1158,6 +1158,9 @@
           "repairFromMediaId": {
             "type": "string"
           },
+          "extractAudio": {
+            "type": "object"
+          },
           "localRepair": {
             "type": "object",
             "description": "{autoTrim?,headCut?,tailCut?,cutRanges?,speed?,zoomEnd?,colorAnchor?,spliceTakes?,spliceProposal?,static25d?,sliceGrid?}"

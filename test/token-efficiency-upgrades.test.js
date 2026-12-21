@@ -518,3 +518,116 @@ test('approve_version、inspect_stage 与横屏默认交付模板优化（瘦身
   const qc02 = verified.receipt.items.find(i => i.ruleId === 'QC02');
   assert.equal(qc02.verdict, 'pass', '横屏成片首版即应通过 QC02 画幅质检');
 });
+
+test('kickoff 剥离 Base64 预览、分集审片预算隔离、字幕避头尾点换行、自适应 VAD 与原生音色抽取+精校字幕', { skip: !hasFfmpeg }, async t => {
+  const { wrapCaptionLines } = await import('../packages/media/caption-track.js');
+  const { detectSpeechIntervals } = await import('../packages/media/asr-align.js');
+  const { readPerceptualBudgetState, recordPerceptualBudgetUsage } = await import('../packages/media/perceptual-packet.js');
+
+  // 1) kickoff_inspect / kickoff_apply strips base64 visualPreviews and slims assets
+  const rawKickoff = {
+    projectId: 'p1',
+    visualPreviews: { portrait: 'data:image/png;base64,' + 'A'.repeat(20000) },
+    assets: [{ name: '神崎凛', type: 'character', appearance: '超长外貌'.repeat(50), hasPortrait: true, hasVoice: false }]
+  };
+  const slimKickoff = compactMcpBody('manage_project', { action: 'kickoff_apply' }, rawKickoff);
+  assert.equal(slimKickoff.visualPreviews, undefined, 'kickoff_apply 必须剥离 Base64 visualPreviews');
+  assert.deepEqual(slimKickoff.assets, [{ name: '神崎凛', type: 'character', hasPortrait: true, hasVoice: false }]);
+  const fullKickoff = compactMcpBody('manage_project', { action: 'kickoff_inspect', includeDetails: true }, rawKickoff);
+  assert.ok(fullKickoff.visualPreviews.portrait);
+
+  // 2) CJK kinsoku line wrapping never puts comma/period at line start or opening quote at line end
+  const mono = s => [...String(s)].length * 10;
+  const wrapped = wrapCaptionLines('真正要他命的人，已经进了这所学校。', mono, 70);
+  for (const line of wrapped) {
+    assert.ok(!/^[，。！？、；：,.!?;:）】》」』”’]/u.test(line), `行首不能出现标点：${JSON.stringify(wrapped)}`);
+    assert.ok(!/[（【《「『“‘]$/u.test(line), `行尾不能遗留左括号/引号：${JSON.stringify(wrapped)}`);
+  }
+  const wrappedQuote = wrapCaptionLines('他冷笑着说「别动我同桌！」', mono, 60);
+  for (const line of wrappedQuote) {
+    assert.ok(!/^[，。！？、；：」』]/u.test(line), `行首不能出现标点：${JSON.stringify(wrappedQuote)}`);
+    assert.ok(!/[「『“‘]$/u.test(line), `行尾不能遗留左引号：${JSON.stringify(wrappedQuote)}`);
+  }
+
+  // 3) Per-episode perceptual budget: exhausting Ep1 never starves Ep5
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-prod-polish-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const budgetDir = path.join(dir, 'budget-proj');
+  createProject(budgetDir, '分集预算');
+  const proj = openProject(budgetDir);
+  t.after(() => proj.close());
+  proj.media.saveMeasurement('project-perceptual-budget', 'limits-v1', { maxObservationCalls: 2, maxSampledFrames: 100, maxAudioSeconds: 60 });
+  recordPerceptualBudgetUsage(proj, { calls: 2, frames: 20, audioSeconds: 10, slot: 'shot/E001/s1/video' });
+  assert.equal(readPerceptualBudgetState(proj, { slot: 'shot/E001/s2/video' }).exceeded, true, '第 1 集超限应生效');
+  assert.equal(readPerceptualBudgetState(proj, { slot: 'shot/E005/s1/video' }).exceeded, false, '第 5 集应有独立审片预算');
+
+  // 4) Adaptive VAD catches lead-in ambient noise (-26dB noise for 1.8s + -6dB speech tone for 1.2s)
+  const noisyWav = path.join(dir, 'noisy-lead.wav');
+  await run('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'anoisesrc=color=pink:amplitude=0.05:r=16000:d=1.8',
+    '-f', 'lavfi', '-i', 'sine=frequency=500:sample_rate=16000:duration=1.2',
+    '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1[out]',
+    '-map', '[out]', noisyWav
+  ], { step: 'test_noisy_wav' });
+  const vad = await detectSpeechIntervals(noisyWav);
+  assert.ok(vad.speechRanges.length >= 1 && vad.speechRanges[0].start >= 1.3,
+    `自适应 VAD 应过滤掉 -26dB 环境底噪段首，实得 ${JSON.stringify(vad.speechRanges)}`);
+
+  // 5) Native extractAudio from shot video into asset voice_sample + cutPlan.shots[].cues calibrated subtitles
+  const clip = path.join(dir, 'shot-with-voice.mp4');
+  await run('ffmpeg', [
+    '-y', '-v', 'error',
+    '-f', 'lavfi', '-i', 'testsrc2=size=720x1280:rate=24:duration=4.0',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=4.0',
+    '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k',
+    clip
+  ], { step: 'test_voice_clip' });
+
+  const ws = openWorkspace(path.join(dir, 'ws'));
+  const uc = createUseCases(ws);
+  t.after(() => uc.close());
+  const user = { kind: 'user', actor: 'user:test', canApprove: true };
+  const agent = { kind: 'host', actor: 'agent:cindy', canApprove: false };
+  const { projectId } = await uc.manageProject({ action: 'create', path: path.join(dir, 'p2'), title: '原生能力测试' }, user);
+  const assetsRev = await uc.saveContent({
+    projectId, kind: 'assets', expectedBase: null, operationId: 'as-1',
+    value: [
+      { type: 'style', name: '整体画风', description: '2D赛璐珞漫剧风格' },
+      { type: 'character', name: '神崎玄一郎', appearance: '冷峻家主', costume: '深黑长袍', personality: '威严冷酷', voice: '低沉男声' },
+      { type: 'scene', name: '教室', description: '傍晚教室' }
+    ]
+  }, agent);
+  await uc.approveVersion({ projectId, type: 'content', versionId: assetsRev.revision?.id ?? assetsRev.id, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-as-1' }, agent);
+  const sbRev = await uc.saveContent({
+    projectId, kind: 'storyboard', episode: 1, expectedBase: null, operationId: 'sb-1',
+    value: {
+      shots: [{ id: 's1', seq: 1, duration: 4, scene: '教室', characters: ['神崎玄一郎'], framing: '中景', camera: '固定', action: '玄一郎开口', line: '别动我同桌！', speaker: '神崎玄一郎', image_prompt: '教室中景' }]
+    }
+  }, agent);
+  await uc.approveVersion({ projectId, type: 'content', versionId: sbRev.revision?.id ?? sbRev.id, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-sb-1' }, agent);
+  const vid = await uc.attachMedia({ projectId, episode: 1, shot: 1, use: 'video', path: clip, operationId: 'v-1' }, agent);
+  await uc.approveVersion({ projectId, type: 'media', versionId: vid.media.id, expectedCurrent: null, userConfirmation: 'ok', operationId: 'ap-v-1' }, agent);
+
+  const extracted = await uc.attachMedia({
+    projectId, asset: '神崎玄一郎', use: 'voice_sample',
+    extractAudio: { mediaId: vid.media.id, start: 0.5, end: 2.5 },
+    operationId: 'ext-voice-1'
+  }, agent);
+  assert.equal(extracted.media.kind, 'audio');
+  assert.equal(extracted.media.slot, 'asset/神崎玄一郎/voice_sample');
+  assert.ok(extracted.duration >= 1.8 && extracted.duration <= 2.3, `抽取音频时长应约 2 秒，实得 ${extracted.duration}`);
+  assert.ok(fs.existsSync(extracted.path));
+
+  const composed = await uc.composeEpisode({
+    projectId, episode: 1, mode: 'final', wait: 120,
+    cutPlan: {
+      episode: 1,
+      shots: [{ seq: 1, cues: [{ start: 2.3, end: 3.6, text: '别动我同桌！' }] }]
+    }
+  }, agent);
+  assert.equal(composed.render.state, 'done');
+  const srtFile = path.join(dir, 'p2', composed.media.file.replace(/\.mp4$/, '.srt'));
+  assert.ok(fs.existsSync(srtFile), '成片应生成对应 .srt 文件');
+  assert.match(fs.readFileSync(srtFile, 'utf8'), /00:00:02,300 --> 00:00:03,600\n别动我同桌！/, 'cutPlan 精校字幕时间应准确写入成片 SRT');
+});

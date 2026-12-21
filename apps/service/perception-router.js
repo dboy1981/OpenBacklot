@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import {
   applyPerceptualGuardrails,
   buildIsolatedPerceptionPrompt,
+  perceptualBudgetKey,
   readPerceptualBudgetState,
   recordPerceptualBudgetUsage
 } from '../../packages/media/perceptual-packet.js';
@@ -383,8 +384,9 @@ export function perceptionQueue(db) {
         .map(r => JSON.parse(r.job));
       const existing = active.find(j => j.packet?.cacheKey === packet.cacheKey);
       if (existing) return existing;
-      const {limits,used} = readPerceptualBudgetState(project);
-      for (const item of [...active,{packet}]) {
+      const scopeKey = perceptualBudgetKey({ slot: packet.slot });
+      const {limits,used} = readPerceptualBudgetState(project, { slot: packet.slot });
+      for (const item of [...active.filter(a => perceptualBudgetKey({ slot: a.slot ?? a.packet?.slot }) === scopeKey), { packet }]) {
         const cost = observationCost(item.packet);
         for (const key of ['calls','frames','audioSeconds']) used[key] += cost[key];
       }
@@ -427,7 +429,7 @@ export function perceptionQueue(db) {
         j.phase = 'watch';
       } else if (j.phase === 'watch' && input.status === 'completed') {
         if(j.packet.operation==='edit-vision'){
-          recordPerceptualBudgetUsage(project,observationCost(j.packet));
+          recordPerceptualBudgetUsage(project,{...observationCost(j.packet),slot:j.packet.slot});
           try{
             const saved=storeVisual(project,j.packet,input.output,'isolated');
             j.result={count:saved.observations.length};
@@ -459,7 +461,7 @@ export function perceptionQueue(db) {
             evidence: guarded.evidence,
             summary: guarded.summary
           });
-          recordPerceptualBudgetUsage(project, observationCost(j.packet));
+          recordPerceptualBudgetUsage(project, { ...observationCost(j.packet), slot: j.packet.slot });
           j.findingId = saved.id;
           j.result = guarded;
         }

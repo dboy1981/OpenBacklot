@@ -21,6 +21,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildZip, readZip } from '../../packages/media/zip.js';
+import { probe as probeMediaFile, run as runMediaCmd } from '../../packages/media/tools.js';
 import { ProjectError, shotSlot, assetSlot, parseSlot, shotFolder, activeSlotCandidates } from '../../packages/project/index.js';
 import { ratioStringOf } from '../../packages/project/policies.js';
 import { detectMedia } from '../../packages/production/media-format.js';
@@ -2016,6 +2017,61 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
           localRepair: input.localRepair,
           operationId: input.operationId
         }, caller);
+      }
+      if (input.extractAudio && typeof input.extractAudio === 'object') {
+        const srcId = String(input.extractAudio.mediaId ?? input.repairFromMediaId ?? '').trim();
+        need(srcId, 'extractAudio 须提供来源素材 mediaId');
+        const srcMedia = project.media.getMedia(srcId);
+        need(['video', 'audio'].includes(srcMedia.kind), '只能从视频或音频素材中抽取音色/人声片段');
+        const srcPath = project.media.mediaPath(srcMedia.id);
+        need(fs.existsSync(srcPath), '来源素材文件不存在');
+        const t = slotOf(project, input);
+        need(['voice_sample', 'voice'].includes(t.use), 'extractAudio 仅用于挂载 voice_sample 或 voice 音频槽位');
+        const info = await probeMediaFile(srcPath, { step: 'extract_audio' });
+        need(info.audio, '来源素材没有音轨，无法抽取音频参考');
+        const totalDur = Number(info.audio.duration ?? info.duration) || 0;
+        const startSec = input.extractAudio.start != null ? Math.max(0, Number(input.extractAudio.start)) : 0;
+        const endSec = input.extractAudio.end != null ? Number(input.extractAudio.end) : null;
+        need(Number.isFinite(startSec) && (endSec == null || (Number.isFinite(endSec) && endSec > startSec + 0.1)), 'extractAudio 的 start/end 秒数无效');
+        const durSec = endSec != null ? Math.min(endSec - startSec, Math.max(0.1, totalDur - startSec)) : null;
+        const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-extract-audio-'));
+        try {
+          const outFile = path.join(staging, 'voice-ref.m4a');
+          const ffArgs = [
+            '-y', '-v', 'error',
+            ...(startSec > 0 ? ['-ss', startSec.toFixed(3)] : []),
+            '-i', srcPath,
+            ...(durSec != null && durSec > 0 ? ['-t', durSec.toFixed(3)] : []),
+            '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'aac', '-b:a', '128k',
+            outFile
+          ];
+          await runMediaCmd('ffmpeg', ffArgs, { step: 'extract_audio', timeoutMs: 30_000 });
+          const bytes = fs.readFileSync(outFile);
+          const outInfo = await probeMediaFile(outFile, { step: 'extract_audio' });
+          const inputs = {
+            ...(t.shot ? { use: t.use, storyboardRevision: t.board.revision, shotId: t.shot.id, seq: t.shot.seq } : { use: t.use, asset: t.asset.name }),
+            extractedFrom: srcMedia.id,
+            ...(startSec > 0 ? { start: Number(startSec.toFixed(3)) } : {}),
+            ...(endSec != null ? { end: Number(endSec.toFixed(3)) } : {}),
+            duration: Number((outInfo.audio?.duration ?? outInfo.duration ?? 0).toFixed(3))
+          };
+          const out = project.media.addMedia(t.slot, bytes, {
+            kind: 'audio', ext: 'm4a', mime: 'audio/mp4',
+            source: 'extract-audio', actor: caller?.actor ?? null,
+            inputs, origin: `extract:${srcMedia.id}`, operationId: input.operationId
+          });
+          const mediaObj = project.media.getMedia(out.id);
+          return {
+            projectId: project.manifest.projectId,
+            media: mediaObj,
+            path: project.media.mediaPath(mediaObj.id),
+            duration: inputs.duration,
+            duplicate: out.duplicate,
+            next: out.duplicate ? '这段音频参考已抽取过' : `已从素材 ${srcMedia.id} 抽取 ${inputs.duration} 秒音频并存入 ${t.slot}`
+          };
+        } finally {
+          fs.rmSync(staging, { recursive: true, force: true });
+        }
       }
       let target;
       if (input.generationId) {

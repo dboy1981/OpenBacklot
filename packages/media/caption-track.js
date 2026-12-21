@@ -17,14 +17,70 @@ export function captionTimeline(cues){
   return frames;
 }
 
+// CJK kinsoku-aware line wrapper: never start a wrapped line with closing/trailing punctuation
+// (，。！？、；：…) and never strand an opening quote/bracket at the end of a line.
+export function wrapCaptionLines(text, measure, max) {
+  const words = new Intl.Segmenter(undefined, { granularity: 'word' });
+  const glyphs = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+  const noLineStart = /^[，。！？、；：,.!?;:）】》」』”’%％…—~～]+$/u;
+  const noLineEnd = /^[（【《「『“‘]+$/u;
+  const lines = [];
+  for (const paragraph of String(text ?? '').split('\n')) {
+    let segs = [], used = 0;
+    const flush = () => {
+      lines.push(segs.join('').trimEnd());
+      segs = [];
+      used = 0;
+    };
+    const append = part => {
+      const w = measure(part);
+      if (used + w > max && segs.length) {
+        if (noLineStart.test(part)) {
+          if (used + w <= max * 1.15) {
+            segs.push(part);
+            flush();
+            return;
+          }
+          if (segs.length > 1) {
+            const carry = segs.pop();
+            flush();
+            segs.push(carry, part);
+            used = measure(carry) + w;
+            return;
+          }
+        }
+        if (segs.length > 1 && noLineEnd.test(segs[segs.length - 1])) {
+          const carry = segs.pop();
+          flush();
+          segs.push(carry, part);
+          used = measure(carry) + w;
+          return;
+        }
+        flush();
+      }
+      if (!segs.length && !part.trim()) return;
+      segs.push(part);
+      used += w;
+    };
+    for (const { segment } of words.segment(paragraph)) {
+      if (measure(segment) > max) for (const g of glyphs.segment(segment)) append(g.segment);
+      else append(segment);
+    }
+    lines.push(segs.join('').trimEnd());
+  }
+  return lines;
+}
+
 // Runs inside an empty page. Form lines using the actual installed fonts,
-// retaining Unicode graphemes, explicit line breaks and long unspaced words.
+// retaining Unicode graphemes, explicit line breaks, CJK kinsoku rules and long unspaced words.
 function captionPainter(width,height,style){
   const canvas=document.createElement('canvas');
   canvas.width=width;canvas.height=height;
   const ctx=canvas.getContext('2d');
   const words=new Intl.Segmenter(undefined,{granularity:'word'});
   const glyphs=new Intl.Segmenter(undefined,{granularity:'grapheme'});
+  const noLineStart=/^[，。！？、；：,.!?;:）】》」』”’%％…—~～]+$/u;
+  const noLineEnd=/^[（【《「『“‘]+$/u;
   const available=style?width-style.marginL-style.marginR:width;
   const max=style?Math.max(1,available-1.2*style.fontSize):width*.82;
   return text=>{
@@ -36,18 +92,28 @@ function captionPainter(width,height,style){
       const measure=t=>ctx.measureText(t).width;
       const lines=[];
       for(const paragraph of text.split('\n')){
-        let line='',used=0;
+        let segs=[],used=0;
+        const flush=()=>{lines.push(segs.join('').trimEnd());segs=[];used=0};
         const append=part=>{
           const w=measure(part);
-          if(used+w>max&&line){lines.push(line.trimEnd());line='';used=0}
-          if(!line&&!part.trim())return;
-          line+=part;used+=w;
+          if(used+w>max&&segs.length){
+            if(noLineStart.test(part)){
+              if(used+w<=max*1.15){segs.push(part);flush();return}
+              if(segs.length>1){const carry=segs.pop();flush();segs.push(carry,part);used=measure(carry)+w;return}
+            }
+            if(segs.length>1&&noLineEnd.test(segs[segs.length-1])){
+              const carry=segs.pop();flush();segs.push(carry,part);used=measure(carry)+w;return;
+            }
+            flush();
+          }
+          if(!segs.length&&!part.trim())return;
+          segs.push(part);used+=w;
         };
         for(const {segment} of words.segment(paragraph)){
           if(measure(segment)>max)for(const g of glyphs.segment(segment))append(g.segment);
           else append(segment);
         }
-        lines.push(line.trimEnd());
+        lines.push(segs.join('').trimEnd());
       }
       const row=size*1.38,pad=size*.35,h=lines.length*row+2*pad;
       const w=Math.min(width,lines.reduce((w,line)=>Math.max(w,measure(line)),0)+1.2*size);

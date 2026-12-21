@@ -240,19 +240,30 @@ export function computeFindingCacheKey({
 /**
  * 审片三维预算核算（观察调用数 / 采样总帧数 / 音频秒数），持久化于项目 measurements 聚合键。
  */
-export function readPerceptualBudgetState(project) {
+export function perceptualBudgetKey({ episode = null, slot = null } = {}) {
+  const epNum = Number(episode);
+  if (Number.isSafeInteger(epNum) && epNum > 0) return 'episode-perceptual-budget:E' + String(epNum).padStart(3, '0');
+  const m = /^(?:shot|episode)\/E(\d+)\//.exec(String(slot ?? ''));
+  if (m) return 'episode-perceptual-budget:E' + m[1].padStart(3, '0');
+  if (/^asset\//.test(String(slot ?? ''))) return 'episode-perceptual-budget:assets';
+  return 'project-perceptual-budget';
+}
+
+export function readPerceptualBudgetState(project, scope = {}) {
   const policy = project?.media?.measurement?.('project-perceptual-budget', 'limits-v1') ?? {};
   const limits = {
     maxObservationCalls: Number(policy.maxObservationCalls) > 0 ? Number(policy.maxObservationCalls) : DEFAULT_PERCEPTUAL_BUDGET.maxObservationCalls,
     maxSampledFrames: Number(policy.maxSampledFrames) > 0 ? Number(policy.maxSampledFrames) : DEFAULT_PERCEPTUAL_BUDGET.maxSampledFrames,
     maxAudioSeconds: Number(policy.maxAudioSeconds) > 0 ? Number(policy.maxAudioSeconds) : DEFAULT_PERCEPTUAL_BUDGET.maxAudioSeconds
   };
-  const used = project.media?.measurement?.('project-perceptual-budget', 'usage-v1') ?? {
+  const key = perceptualBudgetKey(scope);
+  const used = project.media?.measurement?.(key, 'usage-v1') ?? {
     calls: 0,
     frames: 0,
     audioSeconds: 0
   };
   return {
+    scope: key,
     limits,
     used: {
       calls: Number(used.calls) || 0,
@@ -265,18 +276,20 @@ export function readPerceptualBudgetState(project) {
   };
 }
 
-export function recordPerceptualBudgetUsage(project, { calls = 1, frames = 0, audioSeconds = 0 } = {}) {
-  if (!project?.media?.saveMeasurement) return readPerceptualBudgetState(project);
-  const cur = readPerceptualBudgetState(project).used;
+export function recordPerceptualBudgetUsage(project, { calls = 1, frames = 0, audioSeconds = 0, episode = null, slot = null } = {}) {
+  const scope = { episode, slot };
+  if (!project?.media?.saveMeasurement) return readPerceptualBudgetState(project, scope);
+  const key = perceptualBudgetKey(scope);
+  const cur = readPerceptualBudgetState(project, scope).used;
   const next = {
     calls: cur.calls + Math.max(0, Number(calls) || 0),
     frames: cur.frames + Math.max(0, Math.round(Number(frames) || 0)),
     audioSeconds: round3(cur.audioSeconds + Math.max(0, Number(audioSeconds) || 0))
   };
   try {
-    project.media.saveMeasurement('project-perceptual-budget', 'usage-v1', next);
+    project.media.saveMeasurement(key, 'usage-v1', next);
   } catch {}
-  return readPerceptualBudgetState(project);
+  return readPerceptualBudgetState(project, scope);
 }
 
 /**

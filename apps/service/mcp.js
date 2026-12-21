@@ -420,6 +420,7 @@ export const tools = [
         base64: str('Base64-encoded media payload (use with filename).'),
         filename: str('Suggested filename with extension when attaching via base64 or url.'),
         repairFromMediaId: str('Source media ID for localRepair or derivative generation.'),
+        extractAudio: { type: 'object', description: 'Extract voice_sample/voice clip natively from an existing mediaId: {mediaId,start?,end?}.' },
         localRepair: { type: 'object', description: '{autoTrim?,headCut?,tailCut?,cutRanges?,speed?,zoomEnd?,colorAnchor?,spliceTakes?,spliceProposal?,static25d?,sliceGrid?}' },
         static25d: obj('2.5D Ken Burns / camera motion specification applied to a still image.'),
         sliceGrid: obj('Grid slicing parameters to split a multi-panel contact sheet into individual frames.'),

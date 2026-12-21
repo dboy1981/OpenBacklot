@@ -140,6 +140,17 @@ export function validateCutPlan(raw, { episode = null } = {}) {
           }))
       : [];
 
+    const rawCues = Array.isArray(s.cues) ? s.cues : (Array.isArray(s.subtitleCues) ? s.subtitleCues : null);
+    const cues = rawCues
+      ? rawCues.slice(0, 40).map((c, ci) => {
+          const text = String(c?.text ?? '').trim().slice(0, 300);
+          const start = Math.max(0, num(c?.start, -1));
+          const end = num(c?.end, -1);
+          if (!text || !(end > start + 0.05)) throw new Error(`第 ${seq} 镜字幕第 ${ci + 1} 条时间或文案无效`);
+          return { start: Number(start.toFixed(3)), end: Number(end.toFixed(3)), text };
+        })
+      : [];
+
     return {
       seq,
       ...(s.shotId ? { shotId: String(s.shotId) } : {}),
@@ -151,6 +162,7 @@ export function validateCutPlan(raw, { episode = null } = {}) {
       ...(audioTail != null && (timeline || audioTail > 0) ? { audioTail: Number(audioTail.toFixed(3)) } : {}),
       ...(transitionIn ? { transitionIn } : {}),
       ...(sfxCues.length ? { sfxCues } : {}),
+      ...(cues.length ? { cues } : {}),
       ...(s.colorMatch !== undefined ? { colorMatch: Boolean(s.colorMatch) } : {}),
       ...(s.colorGradePreset && Object.hasOwn(COLOR_GRADES, s.colorGradePreset) && s.colorGradePreset !== 'none' ? { colorGradePreset: s.colorGradePreset } : {}),
       ...(s.voiceFilter && Object.hasOwn(ACOUSMETRE_FILTERS, s.voiceFilter) && s.voiceFilter !== 'none' ? { voiceFilter: s.voiceFilter } : {}),

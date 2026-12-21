@@ -518,7 +518,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             emotion: shot.emotion ?? ''
           }
         } : {}),
-        ...(subCues ? { plannedDuration: subCues.plannedDuration, cues: subCues.cues } : {}),
+        ...(cs?.cues?.length ? { alignedCues: cs.cues } : (subCues ? { plannedDuration: subCues.plannedDuration, cues: subCues.cues } : {})),
         ...(voiceOffset > 0 ? { voiceOffset } : {}),
         ...(voiceFilter && voiceFilter !== 'none' ? { voiceFilter } : {}),
         ...(Math.abs(audioPan) >= 0.04 ? { audioPan } : {}),
@@ -694,7 +694,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const subtitleMode = manifest.subtitleMode ?? 'soft_srt';
       const preferHardware = manifest.mode !== 'final' && manifest.hardwareAccel !== false;
       const hasTransitions = manifest.shots.some((s, i) => i > 0 && s.transitionIn && s.transitionIn.type && s.transitionIn.type !== 'none');
-      const willBurnIn = subtitleMode === 'burn_in' && manifest.shots.some(s => s.line || s.cues?.length);
+      const willBurnIn = subtitleMode === 'burn_in' && manifest.shots.some(s => s.line || s.cues?.length || s.alignedCues?.length);
       const hasPerShotColorScript = manifest.shots.some(s => s.colorGradePreset && s.colorGradePreset !== 'none');
       // Single-pass optimization: when neither transitions nor burn-in need full-video re-encode,
       // OR when per-stage Pixar Color Script grading varies by shot, apply grade directly inside renderShot!
@@ -742,7 +742,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         for (let i = 0; i < effectiveRows.length; i++) {
           const row = effectiveRows[i];
           let speechRanges = null;
-          if (manifest.alignSubtitles && row.line?.trim() && !row.cues?.length) {
+          if (manifest.alignSubtitles && row.line?.trim() && !row.cues?.length && !row.alignedCues?.length) {
             const audioFile = row.voice ? project.media.mediaPath(row.voice.mediaId)
               : (row.source.kind === 'video' ? project.media.mediaPath(row.source.mediaId) : null);
             if (audioFile) {
@@ -1914,7 +1914,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
               }
             } : {}),
             ...(packet.decomposed ? { decomposed: packet.decomposed } : {}),
-            budget: readPerceptualBudgetState(project),
+            budget: readPerceptualBudgetState(project, { slot: m.slot }),
             ...(packet.continuityAnchor && {previousMediaId:packet.continuityAnchor.mediaId}),
             ...(dispatchedJob ? { jobKey: dispatchedJob.key, jobPhase: dispatchedJob.phase } : {})
           };
@@ -2209,7 +2209,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             evidence: guarded.evidence,
             summary: guarded.summary
           });
-          recordPerceptualBudgetUsage(project, { calls: 1, frames: m.kind === 'image' ? 1 : 6, audioSeconds: report?.audio ? (duration || 0) : 0 });
+          recordPerceptualBudgetUsage(project, { calls: 1, frames: m.kind === 'image' ? 1 : 6, audioSeconds: report?.audio ? (duration || 0) : 0, slot: m.slot });
         } catch {}
       }
       const slot = parseSlot(m.slot);
