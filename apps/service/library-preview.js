@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
-import { BUILTIN_ASSET_PACKS, getAssetPack, globalPacksDir, resolveHomeDir } from '../../packages/project/asset-library.js';
+import { BUILTIN_ASSET_PACKS, withMotionParams, getAssetPack, globalPacksDir, resolveHomeDir } from '../../packages/project/asset-library.js';
 import { generateCubeLut, sampleCubeLut } from '../../packages/media/lut-cube.js';
 import { stickerMotion } from './edit-lottie.js';
 import { LOTTIE_VERSION } from '../../packages/project/lottie-runtime.js';
@@ -89,12 +89,6 @@ function motionDuration(pack) {
   return Math.max(1, Math.min(6, Number(pack.defaults?.duration) || native || 2.5));
 }
 
-function withParams(html, params) {
-  if (!params || typeof params !== 'object' || !Object.keys(params).length) return html;
-  const script = `<script>window.__obParams=${JSON.stringify(params).replace(/</g, '\\u003c')};</script>`;
-  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + script) : script + html;
-}
-
 // One headless render at a time. A page full of stickers asks for all of them at once.
 let renderQueue = Promise.resolve();
 const rendering = new Map();
@@ -149,7 +143,7 @@ export async function libraryPresetPreviewFile({ home, category, id, signal } = 
     if (!file) throw new ProjectError('NOT_FOUND', '动效资源包缺少 HTML 入口');
     html = fs.readFileSync(file, 'utf8');
   }
-  if (!sticker) html = withParams(html, pack.params);
+  if (!sticker) html = withMotionParams(html, pack.params);
   const duration = motionDuration(pack);
   const dir = path.join(resolveHomeDir(home), 'library', '.preview-cache');
   const content = sticker ? digest(LOTTIE_VERSION, pack.sha256, html) : html;

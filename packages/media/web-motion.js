@@ -606,7 +606,8 @@ async function renderMotion({
   if (spec.resolution != null && !['720p', '1080p'].includes(spec.resolution)) {
     throw new MediaError('INPUT_INVALID', '动效分辨率须为 720p 或 1080p', { step });
   }
-  const duration = Math.min(30, Math.max(1, Number(spec.duration) || 3));
+  // Library overlays can be half-second accents. Their clock must match the timeline span.
+  const duration = Math.min(30, Math.max(spec.libraryPackId ? 0.5 : 1, Number(spec.duration) || 3));
   const mode = spec.mode === 'preview' ? 'preview' : 'final';
   const aspectRatio = spec.aspectRatio || 'portrait';
   // Reuse the delivery dimensions only. Both renderers draw these pixels natively.

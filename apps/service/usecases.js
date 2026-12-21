@@ -14,6 +14,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { openProject, ProjectError, parseSlot, shotSlot, assetSlot, contentTarget, createGlobalLibrary } from '../../packages/project/index.js';
 import { listLibraryPresets, removeLibraryPreset } from './library-catalog.js';
 import { libraryPresetPreviewFile } from './library-preview.js';
+import { builtinMotionPack } from '../../packages/project/asset-library.js';
 import { createAssetPackStore } from '../../packages/project/asset-pack.js';
 import { exportProjectPack as buildProjectPack, exportTemplatePack as buildTemplatePack, importProjectPack as unpackProjectPack } from '../../packages/project/project-pack.js';
 import { detectMedia } from '../../packages/production/media-format.js';
@@ -258,12 +259,19 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
             ...(it.stinger ? { sfxKind: it.stinger, volume: it.volume } : {})
           }))
         ],
-        presets: presets.map(x => ({ id: x.id, name: x.name, category: x.category, scope: x.scope })),
+        presets: presets.map(x => {
+          const summary = { id: x.id, name: x.name, category: x.category, scope: x.scope };
+          // Keep a full-library listing compact. Only targeted searches need example values.
+          const pack = (query || input.includeDetails === true) && x.scope === 'builtin' && builtinMotionPack(x.id);
+          return pack ? { ...summary, template: 'pack:' + x.id, duration: pack.defaults.duration,
+            params: pack.params, description: pack.description } : summary;
+        }),
         use: {
           bgm: 'compose_episode bgm=<item id>',
           sfx: 'cutPlan shots[].sfxCues[].sfx=<item id>; plan_cut 会按分镜 sfx_cues 自动匹配音效名称与标签，先匹配用户自有音效',
           builtin: 'source=builtin 为本机合成的内置条目，随时可用；音效的 volume 是建议音量，写进 sfxCues[].volume；纯剪辑项目把 sfxKind 写入 settings.sfxCues[].kind',
           presets: 'lut/sticker/overlay_fx/fx_preset 用 cutPlan op=library action=apply；blueprint 用 op=blueprint action=apply',
+          motion: '用 query 搜花字、指标、清单、弹幕、通知或转场遮罩，查看内置动效参数。纯剪用 op=motion action=frame 传 template、params 和 at 预览，op=library action=apply 传 id、params 和 start 应用',
           write: '收藏、上传、挂载和导入到作品槽位由用户在工作台完成'
         }
       }

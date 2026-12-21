@@ -6,6 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { validateMotionSpec, planMotionBatchUpdate } from '../apps/service/edit-motion.js';
+import { resolveLibraryMotionTemplate } from '../packages/project/asset-pack.js';
 import { run } from '../packages/media/tools.js';
 import { findChrome } from '../packages/media/headless-page.js';
 import { renderWebMotionFrame } from '../packages/media/web-motion.js';
@@ -64,6 +66,29 @@ test('内置资源包：id 唯一、分类齐全，并通过与用户资源包�
   assert.ok(listAssetPacks({ home, query: '回忆' }).some(p => p.id === 'builtin-memory-sepia-lut'));
 });
 
+test('资源库动效可按编号解析、局部改参并保留旧图层，文案无法结束参数脚本', t => {
+  const homeDir = tmp('ob-builtins-');
+  t.after(() => fs.rmSync(homeDir, { recursive: true, force: true }));
+  for (const pack of BUILTIN_ASSET_PACKS.filter(p => p.format === 'web_motion')) {
+    const template = 'pack:' + pack.id;
+    const result = resolveLibraryMotionTemplate(homeDir, template);
+    assert.ok(result.transparent && result.builtin);
+    assert.deepEqual(result.params, pack.params);
+    assert.equal(validateMotionSpec({ template }, { homeDir }).duration, pack.defaults.duration);
+  }
+  const title = '</script><script>throw Error("unsafe")</script>';
+  const legacy = { libraryPackId: 'builtin-step-list', kind: 'sticker', params: { title, items: ['第一步'] } };
+  const resolved = validateMotionSpec(legacy, { homeDir });
+  assert.ok(!resolved.html.includes(title));
+  assert.equal(resolved.params.title, title);
+  const old = { id: 'overlay', spec: legacy, start: 1, end: 4 };
+  const tasks = planMotionBatchUpdate({ plan: { motionOverlays: [old] } }, { patch: { params: { title: '新标题' } } }, { homeDir });
+  assert.deepEqual(tasks[0].spec.params, { title: '新标题', items: ['第一步'] });
+  assert.throws(() => validateMotionSpec({ template: 'pack:builtin-danmaku', params: { messages: [] } }, { homeDir }), /messages/);
+  assert.throws(() => validateMotionSpec({ template: 'pack:builtin-growth-card', params: { to: '百分之十' } }, { homeDir }), /数字/);
+  assert.throws(() => validateMotionSpec({ template: 'pack:builtin-cut-wipe', params: { direction: 'diagonal' } }, { homeDir }), /方向/);
+});
+
 test('内置动效包：只依赖时间、不联网、不用计时器', () => {
   const motion = BUILTIN_ASSET_PACKS.filter(p => p.format === 'web_motion');
   assert.ok(motion.length >= 20);
@@ -81,11 +106,11 @@ test('内置动效包：每个都能在本机渲染出非空画面，且同一�
   const dir = tmp('ob-builtin-motion-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const frame = async (pack, name, aspectRatio = 'portrait') => {
+  const frame = async (pack, name, aspectRatio = 'portrait', progress = 0.5) => {
     const output = path.join(dir, name + '.png');
     const duration = Math.max(1, Number(pack.defaults?.duration) || 2.5);
     const res = await renderWebMotionFrame({
-      at: duration * 0.5,
+      at: duration * progress,
       spec: { template: 'custom_html', html: withParams(pack.html, pack.params), duration, aspectRatio, mode: 'preview', transparent: true },
       output, step: 'builtin_pack_test'
     });
@@ -94,7 +119,7 @@ test('内置动效包：每个都能在本机渲染出非空画面，且同一�
   };
   // Alpha of the layer on a coarse grid, 0–255: the strongest cell and the average.
   const coverage = async file => {
-    const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'alphaextract,scale=36:64:flags=area,format=gray', '-f', 'rawvideo', '-']);
+    const { stdout } = await run('ffmpeg', ['-v', 'error', '-i', file, '-vf', 'format=rgba,alphaextract,scale=36:64:flags=area,format=gray', '-f', 'rawvideo', '-']);
     return { peak: Math.max(...stdout), mean: stdout.reduce((sum, v) => sum + v, 0) / stdout.length };
   };
 
@@ -104,7 +129,16 @@ test('内置动效包：每个都能在本机渲染出非空画面，且同一�
     assert.ok(first.length > 200, pack.id);
     const { peak, mean } = await coverage(path.join(dir, pack.id + '.png'));
     assert.ok(peak >= 12, `${pack.id} draws something at mid-life (peak alpha ${peak})`);
-    assert.ok(mean < 200, `${pack.id} leaves the picture visible (mean alpha ${mean.toFixed(1)})`);
+    if (pack.id === 'builtin-cut-wipe') {
+      // Chrome can omit the PNG alpha channel on the fully opaque frame.
+      assert.equal(mean, 255, 'the cut must be fully hidden at the midpoint');
+      for (const part of [0, 0.98]) {
+        await frame(pack, 'wipe-edge', 'portrait', part);
+        assert.equal((await coverage(path.join(dir, 'wipe-edge.png'))).peak, 0);
+      }
+    } else {
+      assert.ok(mean < 200, `${pack.id} leaves the picture visible (mean alpha ${mean.toFixed(1)})`);
+    }
   }
 
   // Frames are rendered on several pages at once, so the same instant must always give the same picture.
@@ -177,6 +211,27 @@ test('内置花字套用到时间线后导出仍能看到原片，滤镜按默�
   await run('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xC8403A:s=360x640:r=30:d=3', '-f', 'lavfi', '-i', 'sine=f=330:r=48000:d=3',
     '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', clip]);
 
+  const pid = (await callTool('manage_project', { action: 'create', mode: 'edit', path: path.join(dir, 'overlay'), title: '清单' })).projectId;
+  const apply = (cutPlan, revision) => callTool('compose_episode', { projectId: pid, episode: 1, action: 'edit', revision, cutPlan });
+  const base = await apply({ op: 'import', sources: [clip] }, 0);
+  const params = { title: '流程', items: ['剪辑', '导出'] };
+  const draft = { op: 'motion', template: 'pack:builtin-step-list', params, mode: 'preview', duration: 2 };
+  const preview = await apply({ ...draft, action: 'frame', at: 1 }, base.revision);
+  assert.equal(preview.motion.placement, 'overlay');
+  assert.ok(preview.motion.frame.transparent);
+  const added = await apply({ op: 'library', action: 'apply', id: 'builtin-step-list', params, start: 0.2, duration: 2, mode: 'preview' }, base.revision);
+  const id = added.library.applied.overlayId;
+  const updated = await apply({ op: 'motion', action: 'update', id, placement: 'overlay', params: { title: '剪辑流程' }, checkSheet: false }, added.revision);
+  assert.equal(updated.motion.overlay.id, id);
+  assert.equal(updated.plan.motionOverlays.length, 1);
+  const entry = updated.plan.motionOverlays[0];
+  assert.equal(entry.start, 0.2);
+  assert.equal(entry.spec.params.title, '剪辑流程');
+  assert.deepEqual(entry.spec.params.items, params.items);
+  assert.ok(!entry.spec.html);
+  const after = await apply({ op: 'motion', action: 'frame', placement: 'overlay', id, at: 1 }, updated.revision);
+  assert.notDeepEqual(fs.readFileSync(after.motion.frame.path), fs.readFileSync(preview.motion.frame.path));
+
   const exportMean = async (title, ops) => {
     const { projectId } = await callTool('manage_project', { action: 'create', mode: 'edit', path: path.join(dir, title), title });
     const edit = (cutPlan, revision) => callTool('compose_episode', { projectId, episode: 1, action: 'edit', revision, cutPlan, mode: 'preview' });
@@ -198,6 +253,10 @@ test('内置花字套用到时间线后导出仍能看到原片，滤镜按默�
   ]);
   assert.ok(r > 150 && r - b > 80, `the film shows through the sticker layer (mean ${[r, g, b]})`);
 
+  const [wr, wg, wb] = await exportMean('转场试片', [
+    { op: 'library', action: 'apply', id: 'builtin-cut-wipe', start: 1.2, duration: 0.6, params: { accentColor: '#0033cc' } }
+  ]);
+  assert.ok(wb > 170 && wr < 30, 'the wipe hides the red film at the cut ' + [wr, wg, wb]);
   const [mr, mg, mb] = await exportMean('滤镜试片', [{ op: 'library', action: 'apply', id: 'builtin-memory-sepia-lut' }]);
   assert.ok(mr - mb < 70 && mr - mb > 8, `the faded warm look is applied at its default strength (mean ${[mr, mg, mb]})`);
 });

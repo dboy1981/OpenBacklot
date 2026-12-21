@@ -1,3 +1,4 @@
+import { builtinMotionDialog } from './edit-asset-library.js';
 import { msg } from './i18n.js';
 // Pure-edit Packaging, Web Motion & Blueprint visual studio panel.
 // Zero inline style attributes (strict CSP compliant) and reuses shared caption-motion.js painter for 1:1 live preview.
@@ -200,6 +201,19 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
     const imgAssets = assets.filter(a => a.kind === 'image');
     const isUpdate = Boolean(existing);
     const spec = existing?.spec ?? {};
+    if (existing && spec.libraryPackId?.startsWith('builtin-')) {
+      return perform(async () => {
+        const { library } = await send('library', { action: 'list', query: spec.libraryPackId });
+        const pack = library.packs.find(p => p.id === spec.libraryPackId && p.scope === 'builtin' && p.format === 'web_motion');
+        if (!pack) throw new Error(msg('未找到资源包'));
+        const config = await builtinMotionDialog(pack, existing.placement === 'overlay' ? existing :
+          { ...existing, start: 0, end: spec.duration ?? pack.defaults.duration });
+        if (!config) return;
+        const target = existing.placement === 'overlay' ? { id: existing.id } : { clip: existing.clip };
+        await send('motion', { action: 'update', placement: existing.placement, ...target, ...config });
+        await reload();
+      });
+    }
     const packData = await api('/library/packs').catch(() => ({ motionTemplates: [] }));
     const packOptions = (packData.motionTemplates ?? []).map(t => [t.ref, msg`资源包：${t.name}（${t.ref}）`]);
     const library = await send('library', { action: 'list', kind: 'sticker' }).catch(() => null);

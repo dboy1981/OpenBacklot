@@ -310,6 +310,111 @@ const FLARE_SWEEP = canvas(
   + 'o.addColorStop(0,"rgba("+A+",0)");o.addColorStop(.75,"rgba("+A+","+(.16*a).toFixed(3)+")");o.addColorStop(1,"rgba("+A+",0)");g.fillStyle=o;g.beginPath();g.arc(gx,gy,gr,0,7);g.fill()}};'
 );
 
+// Reusable transparent overlays. Each draw is a pure seek, including after a backwards jump.
+const card = (css, body, script) => dom(`
+  *{box-sizing:border-box}
+  .panel{position:absolute;color:white;background:#101820f5;border:1px solid #ffffff29;
+    border-radius:4vmin;box-shadow:0 1.5vmin 4vmin #06101f40;font-variant-numeric:tabular-nums}
+  .line{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  ${css}`, body, 'window.__obPure=true;' + script);
+
+const GROWTH_CARD = card(`
+  .panel{left:9%;top:18%;width:64vmin;padding:4.4vmin}
+  #label{font-size:3.8vmin;font-weight:600;color:#c4d0dc}
+  #amount{font-size:9vmin;line-height:1.28;font-weight:800;letter-spacing:-.3vmin;margin:1.1vmin 0 3vmin}
+  .rail{height:1.25vmin;border-radius:1vmin;overflow:hidden;background:#ffffff24}
+  #fill{height:100%;background:var(--a);transform-origin:left;border-radius:inherit}
+  #unit{color:var(--a);font-size:5vmin;margin-left:1vmin}`,
+  '<div class="panel" id="card"><div class="line" id="label"></div><div class="line" id="amount"><span id="value"></span><span id="unit"></span></div><div class="rail"><div id="fill"></div></div></div>', `
+  accent('#56e0bf');
+  txt('label',P.label,'完成进度');
+  $('unit').textContent=str(P.unit ?? '%','',8);
+  const from=num(P.from,0,-1e9,1e9), to=num(P.to,86,-1e9,1e9), digits=Math.round(num(P.decimals,0,0,3));
+  const format=v=>v.toFixed(digits);
+  const u=Math.min(innerWidth,innerHeight)/100;
+  const longest=[from,to].map(format).sort((a,b)=>b.length-a.length)[0];
+  const space=54*u-window.ob.measureText($('unit').textContent,'800 '+5*u+'px '+getComputedStyle(document.body).fontFamily).width;
+  $('value').style.fontSize=window.ob.fitText(longest,{maxWidth:space,maxFontSize:9*u,minFontSize:2.5*u,fontWeight:800})+'px';
+  window.__obRender=(t,m)=>{
+    const p=out3((t/m.duration-.06)/.64);
+    $('value').textContent=format(from+(to-from)*p);
+    $('fill').style.transform='scaleX('+p+')';
+    $('card').style.opacity=life(t,m);
+    $('card').style.transform='translateY('+((1-out3(t/.38))*5)+'vmin)';
+  };`);
+
+const STEP_LIST = card(`
+  .panel{left:9%;top:18%;width:73vmin;padding:3.5vmin}
+  #heading{font-size:3.6vmin;color:var(--a);font-weight:700;margin:0 2vmin 2vmin}
+  .row{display:flex;align-items:center;gap:2.5vmin;padding:1.4vmin 2vmin;border-radius:2vmin;font-size:4vmin;font-weight:600;color:#9baab9}
+  b{flex:none;border-radius:50%;width:6.5vmin;text-align:center;line-height:6.5vmin;font-size:3.5vmin;background:#ffffff16}
+  .active{background:var(--a);color:#101820}.active b{background:#101820;color:white}.done b{color:var(--a)}`,
+  '<div class="panel" id="card"><div id="heading" class="line"></div><div id="steps"></div></div>', `
+  accent('#91ecc4');txt('heading',P.title,'操作步骤');
+  const items=Array.isArray(P.items)&&P.items.length?P.items.slice(0,5):['选择素材','调整节奏','检查成片'];
+  const rows=items.map(item=>{
+    const row=document.createElement('div'),n=document.createElement('b'),label=document.createElement('span');
+    label.className='line';label.textContent=str(item,'',42);
+    row.append(n,label);$('steps').append(row);return row;
+  });
+  window.__obRender=(t,m)=>{
+    const progress=c01((t/m.duration-.08)/.84);
+    const active=Math.min(rows.length-1,Math.floor(progress*rows.length));
+    $('card').style.opacity=life(t,m);
+    rows.forEach((row,i)=>{
+      row.className='row '+(i===active?'active':i<active?'done':'');
+      row.firstChild.textContent=i<active?'✓':String(i+1);
+      row.style.transform='translateX('+(-4*(1-out3(t/.28-i*.12)))+'vmin)';
+    });
+  };`);
+
+const NOTICE = card(`
+  .panel{top:16%;left:50%;display:flex;gap:3vmin;align-items:center;width:76vmin;padding:3.5vmin;
+    background:#f9fafdf7;color:#152034}
+  .icon{flex:none;display:grid;place-items:center;width:10vmin;height:10vmin;background:var(--a);border-radius:3vmin}
+  .copy{flex:1;min-width:0}.head{display:flex;justify-content:space-between;gap:2vmin;align-items:center}
+  #sender{font-size:3.6vmin;font-weight:750}#when{font-size:3vmin;color:#586579;max-width:40%}
+  #body{font-size:4vmin;line-height:1.45;margin-top:.7vmin;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}`,
+  '<div id="card" class="panel"><div class="icon"><svg width="68%" viewBox="0 0 24 24"><path fill="white" d="M3 4h18v13H10l-5 4v-4H3Z"/><path stroke="var(--a)" stroke-width="2" d="M7 9h10m-10 4h6"/></svg></div><div class="copy"><div class="head"><span class="line" id="sender"></span><span class="line" id="when"></span></div><div id="body"></div></div></div>', `
+  accent('#3566df');txt('sender',P.sender,'新消息');txt('when',P.time,'刚刚',14);txt('body',P.text,'我到楼下了。',80);
+  window.__obRender=(t,m)=>{
+    const p=window.ob.spring({t,config:{stiffness:200,damping:22}});
+    const exit=1-c01((m.duration-t)/.26);
+    $('card').style.opacity=life(t,m,.16,.26);
+    $('card').style.transform='translate(-50%,'+(-48*(1-p)-8*exit)+'vmin)';
+  };`);
+
+const COMMENTS = card(`
+  .comment{position:absolute;left:0;font-weight:700;font-size:4.4vmin;line-height:1.4;white-space:nowrap;
+    padding:1vmin 3vmin;border-radius:8vmin;color:white;background:#111928d9;text-shadow:0 .2vmin .6vmin #0008}
+  .comment:first-child{color:var(--a);border:1px solid var(--a)}`,
+  '<div id="stream"></div>', `
+  accent('#ffe079');
+  const messages=Array.isArray(P.messages)&&P.messages.length?P.messages.slice(0,6):['注意左边！','等一下','原来是这样'];
+  const lines=messages.map((text,i)=>{
+    const node=document.createElement('div');node.className='comment';node.textContent=str(text,'',24);
+    node.style.top=(16+i*9)+'%';$('stream').append(node);return node;
+  });
+  window.__obRender=(t,m)=>{
+    lines.forEach((node,i)=>{
+      const u=t/m.duration;
+      const p=c01((u-.24*i/lines.length)/.76);
+      node.style.transform='translateX('+(innerWidth-(innerWidth+node.offsetWidth)*p)+'px)';
+      node.style.opacity=Math.min(1,p*14,(1-p)*14);
+    });
+  };`);
+
+const CUT_WIPE = card(`
+  #bar{position:absolute;inset:0 -28%;background:var(--a);transform:skewX(-7deg)}
+  #bar:after{content:"";position:absolute;top:0;bottom:0;right:0;width:5vmin;background:var(--edge)}`,
+  '<div id="bar"></div>', `
+  accent('#142d52');document.documentElement.style.setProperty('--edge',hex(P.edgeColor,'#59dfc8'));
+  window.__obRender=(t,m)=>{
+    const p=t/m.duration;
+    const x=window.ob.interpolate(p,[0,.46,.54,1],[-110,0,0,110]);
+    $('bar').style.transform='translateX('+(P.direction==='left'?-x:x)+'%) skewX(-7deg)';
+  };`);
+
 // ───────────────────────── Catalogue ─────────────────────────
 
 const lut = (id, name, description, tags, intensity, lutRecipe) => ({
@@ -366,6 +471,21 @@ export const MORE_BUILTIN_PACKS = [
     ['黑白', '纪实', '人物', 'cinematic', 'mv'], 1,
     { title: 'OB Mono Film', contrast: 1.2, saturation: 0, gamma: 0.98, fadeBlack: 0.03 }),
 
+  motion('sticker', 'builtin-growth-card', '指标增长卡', '数字从起点滚动到终值，色条表示动画进度。可设单位和小数位。',
+    ['指标', '增长', '数据', '数字', '进度', '口播'], { duration: 3, opacity: 1 },
+    { label: '完成进度', from: 0, to: 86, unit: '%', decimals: 0, accentColor: '#56e0bf' }, GROWTH_CARD),
+  motion('sticker', 'builtin-step-list', '分步高亮清单', '一至五项按时长均分，当前项高亮，已讲完的步骤打勾。',
+    ['清单', '教程', '步骤', '高亮', '知识', '口播'], { duration: 6, opacity: 1 },
+    { title: '操作步骤', items: ['选择素材', '调整节奏', '检查成片'], accentColor: '#91ecc4' }, STEP_LIST),
+  motion('sticker', 'builtin-notification', '消息通知条', '顶部弹入一条消息，显示发送人、时间和两行正文。',
+    ['社交', '聊天', '通知', '消息', '短剧'], { duration: 3, opacity: 1 },
+    { sender: '新消息', time: '刚刚', text: '我到楼下了。', accentColor: '#3566df' }, NOTICE),
+  motion('sticker', 'builtin-danmaku', '分行滚动弹幕', '一至六条短评论分行错峰飘过，第一条重点着色。',
+    ['社交', '弹幕', '评论', '直播', '综艺'], { duration: 5, opacity: 1 },
+    { messages: ['注意左边！', '等一下', '原来是这样'], accentColor: '#ffe079' }, COMMENTS),
+  motion('overlay_fx', 'builtin-cut-wipe', '斜切转场遮罩', '双色斜边横扫，中点完全遮住画面。把动效中点对齐剪辑切点。',
+    ['转场', '遮罩', '转场遮罩', '擦除', '切点'], { duration: 1, blend: 'normal', opacity: 1 },
+    { accentColor: '#142d52', edgeColor: '#59dfc8', direction: 'right' }, CUT_WIPE),
   motion('sticker', 'builtin-name-lower-third', '人物介绍条', '角色首次出场时的姓名与身份条，色条先起、文字滑入，可放左侧或右侧',
     ['短剧', '人物', '介绍', '姓名条', '口播'], { duration: 3.5, opacity: 1 },
     { name: '陆沉', title: '陆氏集团 · 总裁', accentColor: '#f5c451', side: 'left' }, NAME_LOWER_THIRD),

@@ -1771,7 +1771,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           let packTemplate=null;
           let resolvedHtml=spec.html;
           if(rawTemplate.startsWith('pack:')){
-            packTemplate=resolveLibraryMotionTemplate(home,rawTemplate);
+            packTemplate=resolveLibraryMotionTemplate(home,rawTemplate,{params:spec.params});
             need(packTemplate,`找不到已安装的资源包动效模板：${rawTemplate}`,'NOT_FOUND');
             template='custom_html';
             resolvedHtml=packTemplate.html;

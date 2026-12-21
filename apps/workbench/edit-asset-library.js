@@ -15,6 +15,39 @@ const KIND_TABS = [
 const KIND_LABELS = Object.fromEntries(KIND_TABS.filter(([k]) => k));
 const SCOPE_LABELS = { builtin: msg('内置'), global: msg('全局库'), project: msg('本作品') };
 
+// Use the catalogue defaults as the field schema, including on layers saved before pack: references.
+export async function builtinMotionDialog(pack, existing = null) {
+  const params = { ...pack.params, ...existing?.spec?.params };
+  const labels = {
+    label: msg('标签'), title: msg('标题'), text: msg('正文'), name: msg('名称'), accentColor: msg('强调色'),
+    textColor: msg('文字颜色'), unit: msg('单位'), sender: msg('发送人'), time: msg('时间'),
+    from: typeof pack.params.from === 'number' ? msg('起始数值') : msg('方向'), to: msg('目标数值'),
+    decimals: msg('小数位数'), items: msg('步骤（每行一项，最多 5 项）'), messages: msg('弹幕（每行一条，最多 6 条）'),
+    direction: msg('方向'), edgeColor: msg('边缘颜色'), side: msg('位置'), strength: msg('强度'), density: msg('密度')
+  };
+  const keys = Object.keys(pack.params);
+  const fields = keys.map(key => {
+    const value = params[key], array = Array.isArray(pack.params[key]);
+    const direction = ['left','right'].includes(pack.params[key]);
+    return { name: key, label: labels[key] || key, value: array && Array.isArray(value) ? value.join('\n') : value,
+      ...(array ? { type: 'textarea' } : direction ? { type: 'select', options: [['left', msg('左')], ['right', msg('右')]] }
+        : key.endsWith('Color') ? { type: 'color' } : {}) };
+  });
+  const answer = await formDialog(pack.name, [
+    { type: 'static', text: pack.description }, ...fields,
+    ...(existing?.placement === 'clip' ? [] : [{ name: 'start', label: msg('叠层开始秒数（仅透明叠层生效）'), value: existing?.start ?? 0, required: true }]),
+    { name: 'duration', label: msg('时长（秒）'), value: existing ? +(existing.end-existing.start).toFixed(3) : pack.defaults.duration, required: true }
+  ], existing ? msg('重渲替换') : msg('应用到时间线'));
+  if (!answer) return null;
+  const values = {};
+  for (const key of keys) {
+    const raw = answer[key];
+    values[key] = Array.isArray(pack.params[key]) ? raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean)
+      : typeof pack.params[key] === 'number' ? Number(raw) : raw;
+  }
+  return { params: values, ...(answer.start != null && { start: Number(answer.start) }), duration: Number(answer.duration) };
+}
+
 export function assetLibraryPanel({ state, activeClip, send, perform, button, choose, wrap, running, ui, onState }) {
   ui.kind ??= '';
   ui.packs ??= null;
@@ -70,6 +103,12 @@ export function assetLibraryPanel({ state, activeClip, send, perform, button, ch
             onState(next);
             toast(msg('已应用资源包：') + pack.name);
           }), running || !state.plan.clips.length, 'small primary'),
+          pack.scope === 'builtin' && pack.format === 'web_motion' ? button(msg('调整参数'), async () => {
+            const config = await builtinMotionDialog(pack);
+            if (config) await perform(async () => onState(await send('library', {
+              action: 'apply', id: pack.id, kind: pack.kind, ...config
+            })));
+          }, running || !state.plan.clips.length, 'small') : null,
           pack.scope !== 'builtin' ? button(msg('删除'), () => perform(async () => {
             if (!await confirmDialog(msg('删除该资源包？'), pack.name, msg('确认删除'))) return;
             await send('library', { action: 'remove', id: pack.id, kind: pack.kind, scope: pack.scope });

@@ -13,6 +13,7 @@ import { buildZip, readZip } from '../media/zip.js';
 import { WEB_MOTION_THEMES } from '../media/web-motion-templates.js';
 import { normalizeCaptionStyle } from '../media/caption-motion.js';
 import { parseBlueprintMarkdown } from '../production/blueprint.js';
+import { builtinMotionPack, withMotionParams } from './asset-library.js';
 import { LIBRARY_CATEGORIES } from './library.js';
 
 export const ASSET_PACK_FORMAT = 'openbacklot-asset-pack/v1';
@@ -112,7 +113,7 @@ function loadRegistry(registryFile) {
  * Resolve an installed Asset Pack HTML motion template by `pack:<id>` (or bare `<id>`).
  * Returns null if not found. Safe for use inside motion renderers.
  */
-export function resolveLibraryMotionTemplate(homeDir, templateRef) {
+export function resolveLibraryMotionTemplate(homeDir, templateRef, { params, builtinOnly = false } = {}) {
   if (typeof templateRef !== 'string') return null;
   const trimmed = templateRef.trim();
   const id = trimmed.startsWith('pack:') ? trimmed.slice(5) : trimmed;
@@ -120,7 +121,16 @@ export function resolveLibraryMotionTemplate(homeDir, templateRef) {
   const paths = packsMetaPaths(homeDir);
   const file = path.join(paths.motionDir, `${id}.html`);
   const st = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!st?.isFile() || st.size <= 0 || st.size > MAX_TEXT_ASSET_BYTES) return null;
+  if (builtinOnly || !st?.isFile() || st.size <= 0 || st.size > MAX_TEXT_ASSET_BYTES) {
+    const pack = builtinMotionPack(id);
+    if (!pack) return null;
+    const values = { ...pack.params, ...params };
+    return {
+      id, ref: 'pack:' + id, name: pack.name, kind: pack.kind, builtin: true, params: values,
+      defaultDuration: pack.defaults.duration, transparent: true, tags: pack.tags, theme: 'midnight',
+      html: withMotionParams(pack.html, values)
+    };
+  }
   const reg = loadRegistry(paths.registryFile);
   let meta = null;
   for (const pack of reg.packs) {

@@ -190,6 +190,16 @@ test('Agent 用 get_media scope=library 只读查看资源库：拿到可用于 
   assert.ok(all.library.presets.some(p => p.id === 'builtin-cyber-teal-lut'));
   assert.match(all.library.use.bgm, /bgm=/);
 
+  for (const [query, id, key] of [['花字', 'shock-word', 'text'], ['指标', 'growth-card', 'to'],
+    ['清单', 'step-list', 'items'], ['弹幕', 'danmaku', 'messages'], ['通知', 'notification', 'sender'],
+    ['转场遮罩', 'cut-wipe', 'direction']]) {
+    const match = await agent('get_media', { projectId, scope: 'library', query });
+    const preset = match.library.presets.find(p => p.id === 'builtin-' + id);
+    assert.equal(preset.template, 'pack:builtin-' + id);
+    assert.ok(preset.duration > 0 && Object.hasOwn(preset.params, key));
+    assert.ok(!('html' in preset) && !('entryPath' in preset));
+  }
+  assert.ok(all.library.presets.every(p => !('params' in p)));
   const onlySfx = await agent('get_media', { projectId, scope: 'library', query: 'sfx' });
   assert.deepEqual(onlySfx.library.items.filter(it => it.source !== 'builtin').map(it => it.name), ['door-slam.wav']);
   assert.ok(onlySfx.library.items.every(it => it.category === 'sfx'));

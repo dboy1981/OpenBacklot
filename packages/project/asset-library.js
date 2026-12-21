@@ -394,6 +394,18 @@ export const BUILTIN_ASSET_PACKS = Object.freeze([
   ...MORE_BUILTIN_PACKS.map(pack => ({ schema: ASSET_PACK_SCHEMA, ...pack, source: { origin: 'builtin', license: 'MIT' } }))
 ]);
 
+// Read directly from the catalogue. Discovery and stills never need a materialized HTML file.
+export function builtinMotionPack(id) {
+  return BUILTIN_ASSET_PACKS.find(pack => pack.id === id && pack.format === 'web_motion');
+}
+
+export function withMotionParams(html, params) {
+  if (!params || !Object.keys(params).length) return html;
+  const json = JSON.stringify(params).replace(/</g, '\\u003c');
+  const script = '<script>window.__obParams=' + json + ';</script>';
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + script) : script + html;
+}
+
 // Materialize built-in .cube / .html files lazily into a cache directory under home when needed for FFmpeg rendering
 function materializeBuiltinEntry(pack, home) {
   const cacheDir = path.join(resolveHomeDir(home), 'library', '.builtin-cache', pack.kind, pack.id);

@@ -47,6 +47,14 @@ Every motion document receives a frozen, zero-dependency `window.ob` SDK:
 - `ob.measureText(text, font)` / `ob.fitText(text, { maxWidth, maxFontSize, minFontSize, fontFamily, fontWeight })`
 - `ob.audioLevel(t)` / `ob.audioPeak(t)` / `ob.isBeat(t, windowSec)` (when `audioAssetId` is supplied)
 
+### Use global library overlays on existing footage
+
+Search `get_media(projectId, scope="library", query="清单")` for compact matches with parameter examples. The unfiltered list omits the examples. In Video Studio, pass the following cut plans through `compose_episode(action="edit", projectId, episode=1, revision, cutPlan)`.
+- For a read-only sample use `{op:"motion",action:"frame",template:"pack:builtin-step-list",params:{items:["选片","调色","导出"]},at:2.5}`. Use `action:"preflight"` for a sampled review.
+- Apply via `{op:"library",action:"apply",id:"builtin-step-list",start:2,duration:6,params:{items:["选片","调色","导出"]}}`. Save `library.applied.overlayId`. With the new revision, `{op:"motion",action:"update",placement:"overlay",id:overlayId,params:{title:"后期流程"}}` preserves the items and position.
+- Choose `builtin-shock-word` for emphasis, `builtin-growth-card` for a supplied numeric range, `builtin-step-list` for up to five steps, `builtin-notification` for one message and `builtin-danmaku` for up to six short comments. Replace sample figures and messages with the user's content. The bar shows animation progress.
+- Center `builtin-cut-wipe` at the cut by setting start to the cut time minus half the duration. This overlay does not change clip timing.
+
 ### Offline Lottie stickers
 
 Use the optional `runtime-lottie-light.obpack.zip` from the OB repository’s resources directory. If missing, point the user to Import asset pack in the workbench library. Keep the player offline and never load a CDN.

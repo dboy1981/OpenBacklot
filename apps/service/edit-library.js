@@ -9,6 +9,7 @@ import { ProjectError } from '../../packages/project/index.js';
 import {
   PACK_KINDS,
   PACK_KIND_NAMES,
+  withMotionParams,
   listAssetPacks,
   getAssetPack,
   createAssetPack,
@@ -21,13 +22,6 @@ import { ratioToAspect, runEditMotion } from './edit-motion.js';
 
 const need = (ok, msg, code = 'INVALID') => { if (!ok) throw new ProjectError(code, msg); };
 const round3 = v => Math.round(v * 1000) / 1000;
-
-function injectParamsIntoHtml(html, params) {
-  if (!params || typeof params !== 'object' || !Object.keys(params).length) return html;
-  const script = `<script>window.__obParams=${JSON.stringify(params).replace(/</g, '\\u003c')};</script>`;
-  if (/<head[^>]*>/i.test(html)) return html.replace(/<head[^>]*>/i, m => m + script);
-  return script + html;
-}
 
 export async function runLibraryOperation({
   p,
@@ -195,11 +189,15 @@ export async function runLibraryOperation({
       return { action: 'apply', applied: { kind: 'fx_preset', id: pack.id, clips: clipIndexes.map(i => i + 1) } };
     }
 
-    if (pack.format === 'lottie') {
+    if (pack.format === 'lottie' || (pack.scope === 'builtin' && pack.format === 'web_motion')) {
+      const builtin = pack.format === 'web_motion';
+      const duration = builtin ? round3(Math.max(0.5, Math.min(15, Number(spec.duration ?? pack.defaults.duration)))) : spec.duration;
+      const layerStart = builtin ? round3(Math.max(0, Number(spec.start ?? 0))) : spec.start;
       const motion = await runEditMotion({
         p, s, folder, commit, seconds, signal, homeDir: home,
         spec: { action: 'add', placement: 'overlay', template: 'pack:' + pack.id,
-          start: spec.start, duration: spec.duration, end: spec.end, lottie: spec.lottie ?? {},
+          start: layerStart, duration, end: builtin ? undefined : spec.end, engine: spec.engine,
+          ...(builtin ? { libraryPackId: pack.id, params: spec.params } : { lottie: spec.lottie ?? {} }),
           mode: spec.mode, checkSheet: false }
       });
       const { id: overlayId, start, end } = motion.overlay;
@@ -210,7 +208,7 @@ export async function runLibraryOperation({
       const rawHtml = pack.entryPath && fs.existsSync(pack.entryPath) ? fs.readFileSync(pack.entryPath, 'utf8') : pack.html;
       need(rawHtml, '动效资源包缺少 HTML 入口');
       const mergedParams = { ...(pack.params || {}), ...(spec.params || {}) };
-      const html = injectParamsIntoHtml(rawHtml, mergedParams);
+      const html = withMotionParams(rawHtml, mergedParams);
       const start = round3(Math.max(0, Number(spec.start ?? 0)));
       const dur = round3(Math.max(0.5, Math.min(15, Number(spec.duration ?? pack.defaults?.duration ?? 2.5))));
       const end = round3(Math.min(Math.max(totalDur, start + dur), start + dur));

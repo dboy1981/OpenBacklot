@@ -28,13 +28,13 @@
 
 ## web-motion · draft-then-confirm
 
-制作代码动效或检查小屏排版 / 导入、预览和叠加 Lottie 矢量贴纸
+制作代码动效或检查小屏排版 / 从全局资源库选花字、指标卡、清单、弹幕、通知条或转场遮罩 / 导入、预览和叠加 Lottie 矢量贴纸
 
 本机预检不改时间线，添加和更新会写入剪辑
 
 跳过情形为仅修改对白
 
-可用工具 compose_episode
+可用工具 get_media, compose_episode
 
 检查标题在手机上的可读性，保留原稿。
 

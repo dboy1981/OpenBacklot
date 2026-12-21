@@ -45,6 +45,7 @@
     "costHint": "本机预检不改时间线，添加和更新会写入剪辑",
     "whenToUse": [
       "制作代码动效或检查小屏排版",
+      "从全局资源库选花字、指标卡、清单、弹幕、通知条或转场遮罩",
       "导入、预览和叠加 Lottie 矢量贴纸"
     ],
     "skipWhen": [
@@ -52,6 +53,7 @@
     ],
     "starterPrompt": "检查标题在手机上的可读性，保留原稿。",
     "tools": [
+      "get_media",
       "compose_episode"
     ],
     "operations": {

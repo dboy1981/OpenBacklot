@@ -2285,7 +2285,7 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
       let template = rawTemplate;
       let packTemplate = null;
       if (typeof rawTemplate === 'string' && rawTemplate.startsWith('pack:')) {
-        packTemplate = resolveLibraryMotionTemplate(homeDir, rawTemplate);
+        packTemplate = resolveLibraryMotionTemplate(homeDir, rawTemplate, { params: merged.params });
         if (!packTemplate) throw new ProjectError('NOT_FOUND', `找不到已安装的资源包动效模板：${rawTemplate}`);
         template = 'custom_html';
         merged.html = packTemplate.html;

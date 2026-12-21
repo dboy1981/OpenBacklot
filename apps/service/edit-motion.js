@@ -5,6 +5,7 @@ import { resolveLottieAssets, stickerMotion } from './edit-lottie.js';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
+import { builtinMotionPack } from '../../packages/project/asset-library.js';
 import { resolveLibraryMotionTemplate } from '../../packages/project/asset-pack.js';
 import { DELIVERY_PROFILES } from '../../packages/production/delivery-profiles.js';
 import { preflightWebMotion, renderWebMotion, renderWebMotionFrame, WEB_MOTION_TEMPLATES, WEB_MOTION_THEMES } from '../../packages/media/web-motion.js';
@@ -97,7 +98,7 @@ export function validateMotionSpec(spec, { homeDir = null, projectRoot = null } 
   }
   need(spec.deliveryProfile == null || (typeof spec.deliveryProfile === 'string' &&
     Object.hasOwn(DELIVERY_PROFILES, spec.deliveryProfile)), '未知的 deliveryProfile');
-  const rawTemplate = spec.template || 'kinetic_title';
+  const rawTemplate = spec.template || (builtinMotionPack(spec.libraryPackId) ? 'pack:' + spec.libraryPackId : 'kinetic_title');
   let template = rawTemplate;
   let packTemplate = null;
   let sticker = null;
@@ -105,7 +106,10 @@ export function validateMotionSpec(spec, { homeDir = null, projectRoot = null } 
   let resolvedHtml = spec.html;
   if (typeof rawTemplate === 'string' && rawTemplate.startsWith('pack:')) {
     // Existing HTML packs retain precedence unless a caller explicitly selects a sticker.
-    packTemplate = spec.lottie == null ? resolveLibraryMotionTemplate(homeDir, rawTemplate) : null;
+    need(spec.params == null || (typeof spec.params === 'object' && !Array.isArray(spec.params)), '动效 params 须为对象');
+    packTemplate = spec.lottie == null ? resolveLibraryMotionTemplate(homeDir, rawTemplate, {
+      params: spec.params, builtinOnly: spec.libraryPackId === rawTemplate.slice(5)
+    }) : null;
     if (!packTemplate) sticker = stickerMotion(spec, { homeDir, projectRoot });
     template = 'custom_html';
     resolvedHtml = (packTemplate ?? sticker).html;
@@ -118,13 +122,27 @@ export function validateMotionSpec(spec, { homeDir = null, projectRoot = null } 
     need(typeof resolvedHtml === 'string' && resolvedHtml.trim().length > 0 && resolvedHtml.length <= 200_000, 'custom_html 须提供 1–200000 字的 HTML 内容');
     if (spec.startSeconds != null) need(Number.isFinite(spec.startSeconds) && spec.startSeconds >= 0 && spec.startSeconds <= 86400, 'custom_html 的 startSeconds 须为 0–86400 秒');
   }
+  if (packTemplate?.builtin) {
+    const { id, params } = packTemplate;
+    if (id === 'builtin-step-list' || id === 'builtin-danmaku') {
+      const [key, max] = id === 'builtin-step-list' ? ['items', 5] : ['messages', 6];
+      need(Array.isArray(params[key]) && params[key].length >= 1 && params[key].length <= max &&
+        params[key].every(line => typeof line === 'string' && line.trim()), key + ' 须为 1–' + max + ' 行非空文字');
+    }
+    if (id === 'builtin-growth-card') {
+      need([params.from, params.to].every(n => Number.isFinite(n) && Math.abs(n) <= 1e9), '指标起止值须为 ±10 亿以内的数字');
+      need(Number.isInteger(params.decimals) && params.decimals >= 0 && params.decimals <= 3, '小数位须为 0–3 的整数');
+    }
+    if (id === 'builtin-cut-wipe') need(['left','right'].includes(params.direction), '转场方向须为 left 或 right');
+  }
   const resolution = spec.resolution ?? '1080p';
   need(['720p', '1080p'].includes(resolution), '动效分辨率须为 720p 或 1080p');
   if (spec.fps != null) need(Number.isInteger(spec.fps) && spec.fps >= 12 && spec.fps <= 30, '动效帧率须为 12–30 的整数');
   const theme = spec.theme || packTemplate?.theme || 'midnight';
   need(Object.hasOwn(WEB_MOTION_THEMES, theme), '视觉主题须为 ' + Object.keys(WEB_MOTION_THEMES).join(' / '));
   const duration = Number(spec.duration ?? packTemplate?.defaultDuration ?? sticker?.defaultDuration ?? 3);
-  need(Number.isFinite(duration) && duration >= 1 && duration <= 30, '动效时长须为 1–30 秒');
+  const minDuration = packTemplate?.builtin ? 0.5 : 1;
+  need(Number.isFinite(duration) && duration >= minDuration && duration <= 30, '动效时长须为 ' + minDuration + '–30 秒');
   if (lottie) need(spec.engine == null || ['auto', 'chrome'].includes(spec.engine), 'Lottie 动效需要 Chrome');
   const engine = lottie ? 'chrome' : spec.engine || 'auto';
   need(['auto', 'builtin', 'chrome'].includes(engine), 'engine 须为 auto、builtin 或 chrome');
@@ -164,6 +182,7 @@ export function validateMotionSpec(spec, { homeDir = null, projectRoot = null } 
     ...(spec.deliveryProfile && { deliveryProfile: spec.deliveryProfile }),
     ...(spec.respectSafeArea != null && { respectSafeArea: spec.respectSafeArea }),
     ...(packTemplate && { packTemplate: packTemplate.ref }),
+    ...(packTemplate?.builtin && { libraryPackId: packTemplate.id, kind: packTemplate.kind, params: packTemplate.params }),
     ...(lottie && { lottieAssets: lottie.lottieAssets, [LOTTIE_BUNDLE]: lottie[LOTTIE_BUNDLE] }),
     ...(sticker && { lottie: sticker.lottie, fps: sticker.fps }),
     theme,
@@ -332,6 +351,7 @@ export function listMotionOverlays(s, { id, includeHtml = false, duration = 0 } 
       resolution: sp.resolution ?? '1080p',
       aspectRatio: sp.aspectRatio ?? 'portrait',
       ...(sp.assets && { assets: sp.assets }),
+      ...(sp.libraryPackId && { libraryPackId: sp.libraryPackId, params: sp.params }),
       ...(sp.lottie && { lottie: sp.lottie }),
       ...(sp.lottieAssets && { lottieAssets: sp.lottieAssets }),
       ...(html != null && { htmlLength: html.length }),
@@ -502,11 +522,18 @@ function trimSourceRangesToDuration(ranges, targetDuration) {
 
 function mergeMotionSource(previous, patch) {
   const next = { ...previous, ...patch };
-  if (patch.template != null && patch.template !== previous.template) {
+  const priorTemplate = previous.template ?? (previous.libraryPackId && 'pack:' + previous.libraryPackId);
+  if (patch.template != null && patch.template !== priorTemplate) {
+    delete next.libraryPackId;
+    if (!Object.hasOwn(patch, 'params')) delete next.params;
     if (!Object.hasOwn(patch, 'lottie')) delete next.lottie;
     if (!Object.hasOwn(patch, 'lottieAssets')) delete next.lottieAssets;
   } else if (previous.lottie && patch.lottie && typeof patch.lottie === 'object' && !Array.isArray(patch.lottie)) {
     next.lottie = { ...previous.lottie, ...patch.lottie };
+  }
+  if (previous.params && patch.params && typeof patch.params === 'object' && !Array.isArray(patch.params) &&
+      (patch.template == null || patch.template === priorTemplate)) {
+    next.params = { ...previous.params, ...patch.params };
   }
   return next;
 }
@@ -514,9 +541,9 @@ function mergeMotionSource(previous, patch) {
 export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, commit, seconds, signal, homeDir = null }) {
   const action = spec.action || 'add';
   need(['add', 'update', 'remove', 'frame', 'preflight'].includes(action), 'motion.action 须为 add、update、remove、frame 或 preflight');
-  const directSticker = !spec.placement && typeof spec.template === 'string' && spec.template.startsWith('pack:') &&
-    (spec.lottie != null || !resolveLibraryMotionTemplate(homeDir, spec.template));
-  const placement = spec.placement || (directSticker ? 'overlay' : 'clip');
+  const directPack = !spec.placement && typeof spec.template === 'string' && spec.template.startsWith('pack:');
+  const installed = directPack && spec.lottie == null && resolveLibraryMotionTemplate(homeDir, spec.template);
+  const placement = spec.placement || (directPack && (!installed || installed.builtin) ? 'overlay' : 'clip');
   need(['clip', 'overlay'].includes(placement), 'motion.placement 须为 clip 或 overlay');
 
   if (action === 'remove') {
@@ -634,7 +661,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     } else if (mergedSpec.end != null) {
       const span = mergedSpec.end - (mergedSpec.start ?? 0);
       need(Number.isFinite(span) && span > 0, '透明动效层须指定有效的 start 与 end');
-      normalized.duration = round(Math.min(30, Math.max(1, span)));
+      normalized.duration = round(Math.min(30, Math.max(normalized.libraryPackId ? 0.5 : 1, span)));
     }
   }
   if (normalized.template === 'knowledge_stage' && normalized.stage?.layout === 'host_compare') {
@@ -729,8 +756,8 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
   }
   const stored = { ...normalized, aspectRatio };
   delete stored[LOTTIE_BUNDLE];
-  if (normalized.lottie) {
-    stored.template = mergedSpec.template;
+  if (normalized.lottie || normalized.libraryPackId) {
+    stored.template = normalized.packTemplate ?? mergedSpec.template;
     delete stored.html;
     delete stored.lottieAssets;
   }
@@ -748,7 +775,7 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
     // Re-render style or copy changes on the original clock. Only an explicit
     // change of the layer's span replaces the retained-frame selection.
     const keepRanges = trimmedLayer && round(end-start) === round(trimmedLayer.end-trimmedLayer.start);
-    const dur = keepRanges ? trimmedLayer.spec.duration : round(Math.min(30, Math.max(1, end - start)));
+    const dur = keepRanges ? trimmedLayer.spec.duration : round(Math.min(30, Math.max(normalized.libraryPackId ? 0.5 : 1, end - start)));
     const layerDir = folder('动效层');
     const outFile = path.join(layerDir, id + '.mov');
     const rendered = await renderWebMotion({
@@ -774,7 +801,8 @@ export async function runEditMotion({ p, s, spec, folder, fileOf, ingestFile, co
       need(typeof spec.id === 'string' && spec.id, '更新动效层请提供 id');
       const idx = existing.findIndex(o => o.id === spec.id);
       need(idx >= 0, '未找到待更新的动效层', 'NOT_FOUND');
-      existing[idx] = { ...entry, id: existing[idx].id };
+      entry.id = existing[idx].id;
+      existing[idx] = entry;
     } else {
       existing.push(entry);
     }
