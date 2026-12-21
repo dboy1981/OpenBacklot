@@ -1,5 +1,6 @@
 import { libraryCategories } from './service-labels.js';
 import { presetPreviewCard } from './library-preview.js';
+import { libraryGrid } from './library-grid.js';
 import { msg } from './i18n.js';
 // OpenBacklot 工作台。与 MCP 共用同一套用例（同源 HTTP）。
 // 无框架；全部节点由 h() 生成，事件用 addEventListener，不写行内脚本与行内样式（CSP）。
@@ -2183,6 +2184,8 @@ async function runCommand(cmd) {
 async function libraryView(r) {
   let activeCat = S.libCat ?? '';
   let query = S.libQuery ?? '';
+  // How far the reader has loaded under the current filter, kept when the page repaints after an upload or removal.
+  let shownFor = null, shownCount = 0;
   const root = h('div', { class: 'library-view' });
   let generation = 0;
   const paint = async () => {
@@ -2324,7 +2327,7 @@ async function libraryView(r) {
           await paint();
         } })))) : null;
 
-    const itemCards = (data.items ?? []).map(it => {
+    const itemCards = (data.items ?? []).map(it => () => {
       const fileUrl = `/api/library/items/${encodeURIComponent(it.id)}/file`;
       const preview = it.kind === 'image' ? h('img', { src: fileUrl, alt: it.name, loading: 'lazy', class: 'result-media' })
         : it.kind === 'video' ? h('video', { src: fileUrl, controls: true, preload: 'metadata', class: 'result-media' })
@@ -2347,7 +2350,7 @@ async function libraryView(r) {
           } })) : null);
     });
     // Presets (LUTs, stickers, overlays, effect packs, pacing blueprints) sit in the same grid. Built-ins are read-only.
-    const presetCards = (data.presets ?? []).map(p => {
+    const presetCards = (data.presets ?? []).map(p => () => {
       const isBlueprint = p.category === 'blueprint';
       const detail = isBlueprint ? msg`${p.shots} 镜 · 约 ${p.targetDuration} 秒` : p.description;
       return h('article', { class: 'library-item' },
@@ -2372,7 +2375,9 @@ async function libraryView(r) {
     });
     const cards = [...itemCards, ...presetCards];
     const noOwnMedia = !itemCards.length && !activeCat && !query;
-    const itemsGrid = cards.length ? h('div', { class: 'library-grid' }, cards)
+    const filterKey = activeCat + '\n' + query.trim();
+    if (shownFor !== filterKey) { shownFor = filterKey; shownCount = 0; }
+    const itemsGrid = cards.length ? libraryGrid(cards, shownCount, n => { shownCount = n; })
       : h('div', { class: 'library-empty' }, icon('layers'),
         h('h2', { text: activeCat || query ? msg('没有匹配的素材') : msg('还没有共享素材') }),
         activeCat || query ? h('button', { class: 'link', text: msg('清除筛选'), onclick: () => {

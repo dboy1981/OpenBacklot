@@ -36,6 +36,7 @@ const staticFiles = {
   '/edit-asset-library.js': ['edit-asset-library.js', 'text/javascript; charset=utf-8'],
   '/library-suggest.js': ['library-suggest.js', 'text/javascript; charset=utf-8'],
   '/library-preview.js': ['library-preview.js', 'text/javascript; charset=utf-8'],
+  '/library-grid.js': ['library-grid.js', 'text/javascript; charset=utf-8'],
   '/engine-setup.js': ['engine-setup.js', 'text/javascript; charset=utf-8'],
   '/edit-script.js': ['edit-script.js', 'text/javascript; charset=utf-8'],
   '/edit-picture.js': ['edit-picture.js', 'text/javascript; charset=utf-8'],

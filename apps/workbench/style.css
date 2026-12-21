@@ -2559,6 +2559,10 @@ dialog.et-direction[open] {
 .library-mounts .row { padding: 10px 0; border-bottom: 1px solid var(--line); }
 .library-grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(min(100%,260px),1fr)); gap: 24px 20px; }
 .library-item { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.library-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 24px; }
+.library-more { position: relative; display: flex; justify-content: center; align-items: center; gap: 12px; min-height: 32px; }
+/* Reaches up over the last rows so the next batch is added before the reader gets to the end. */
+.library-more-sentinel { position: absolute; inset: auto 0 0 0; height: 900px; pointer-events: none; visibility: hidden; }
 .library-item b { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .library-preview { background: var(--soft); border-radius: var(--radius-lg); aspect-ratio: 16/9; overflow: hidden; display: grid; place-items: center; min-width: 0; }
 .library-preview .result-media { width: 100%; height: 100%; max-height: none; object-fit: contain; min-height: 0; }
