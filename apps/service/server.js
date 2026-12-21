@@ -35,6 +35,7 @@ const staticFiles = {
   '/edit-mv-ad.js': ['edit-mv-ad.js', 'text/javascript; charset=utf-8'],
   '/edit-asset-library.js': ['edit-asset-library.js', 'text/javascript; charset=utf-8'],
   '/library-suggest.js': ['library-suggest.js', 'text/javascript; charset=utf-8'],
+  '/library-preview.js': ['library-preview.js', 'text/javascript; charset=utf-8'],
   '/engine-setup.js': ['engine-setup.js', 'text/javascript; charset=utf-8'],
   '/edit-script.js': ['edit-script.js', 'text/javascript; charset=utf-8'],
   '/edit-picture.js': ['edit-picture.js', 'text/javascript; charset=utf-8'],
@@ -865,6 +866,11 @@ export async function startService({
     }
     if (req.method === 'GET' && parts[0] === 'library' && parts[1] === 'items' && parts[3] === 'file' && parts.length === 4) {
       return sendFile(req, res, useCases.libraryItemFile({ itemId: parts[2] }));
+    }
+    if (req.method === 'GET' && parts[0] === 'library' && parts[1] === 'presets' && parts[4] === 'preview' && parts.length === 5) {
+      // Pack files are third-party content. The sandbox keeps one opened directly from running in this origin.
+      return sendFile(req, res, await useCases.libraryPresetPreviewFile({ category: parts[2], id: parts[3] }),
+        { 'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" });
     }
     if (req.method === 'GET' && parts[0] === 'library' && parts.length === 1) {
       return send(res, 200, useCases.listLibrary({ category: url.searchParams.get('category') || null, q: url.searchParams.get('q') || '' }));

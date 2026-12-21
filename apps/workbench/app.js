@@ -1,4 +1,5 @@
 import { libraryCategories } from './service-labels.js';
+import { presetPreviewCard } from './library-preview.js';
 import { msg } from './i18n.js';
 // OpenBacklot 工作台。与 MCP 共用同一套用例（同源 HTTP）。
 // 无框架；全部节点由 h() 生成，事件用 addEventListener，不写行内脚本与行内样式（CSP）。
@@ -2179,8 +2180,6 @@ async function runCommand(cmd) {
   } catch (error) { ack({ ok: false, message: error.message }); }
 }
 
-const PRESET_ICON = { lut: 'sliders', sticker: 'spark', overlay_fx: 'layers', fx_preset: 'studio', blueprint: 'board' };
-
 async function libraryView(r) {
   let activeCat = S.libCat ?? '';
   let query = S.libQuery ?? '';
@@ -2351,7 +2350,7 @@ async function libraryView(r) {
       const isBlueprint = p.category === 'blueprint';
       const detail = isBlueprint ? msg`${p.shots} 镜 · 约 ${p.targetDuration} 秒` : p.description;
       return h('article', { class: 'library-item' },
-        h('div', { class: 'library-preview library-preset' }, icon(PRESET_ICON[p.category] ?? 'layers')),
+        presetPreviewCard(p, cats[p.category] ?? p.category),
         h('div', { class: 'row between' },
           h('b', { text: p.name, title: p.name }),
           h('span', { class: 'badge', text: cats[p.category] ?? p.category })),
