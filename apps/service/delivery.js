@@ -1,3 +1,5 @@
+import { buildEditContactSheet } from './edit-inspect.js';
+import { reviewAdvice } from './craft-evidence.js';
 import { comicSheets } from '../../packages/media/comic-preview.js';
 import { comicSources } from './motion-comic.js';
 import { speechTiming, comicChecks } from '../../packages/production/motion-comic.js';
@@ -16,7 +18,7 @@ import { ProjectError, shotSlot, assetSlot, episodeSlot, parseSlot, contentTarge
 import { directorTreatmentBrief } from '../../packages/production/guides.js';
 import { EDGE_TTS_VOICES, measure, measureImage, measureAestheticTelemetry, detectTemporalArtifacts, measureRgbSeam, compareFramePair, frameAt, lastVideoFrame, probe, sayToFile, sayVoices, synthesizeLocalVoice, versions, freeBytes as diskFree, locate, run as runMediaTool, MediaError } from '../../packages/media/tools.js';
 import { KOKORO_DEFAULT_VOICE } from '../../packages/media/kokoro.js';
-import { FORMATS, COLOR_GRADES, ROOM_TONE_PRESETS, SCENE_TRANSITIONS, formatFor, renderShot, joinShots, composeEpisodeMaster, remuxSubtitles, postProcessEpisode, buildSrt, buildJlCutPlan, inferAutoFoleyPsychoCues, shotLimit, usableSpan, usableSegments, encoderName } from '../../packages/media/compose.js';
+import { subtitleCraft, FORMATS, COLOR_GRADES, ROOM_TONE_PRESETS, SCENE_TRANSITIONS, formatFor, renderShot, joinShots, composeEpisodeMaster, remuxSubtitles, postProcessEpisode, buildSrt, buildJlCutPlan, inferAutoFoleyPsychoCues, shotLimit, usableSpan, usableSegments, encoderName } from '../../packages/media/compose.js';
 import { resolveProjectSampleDir } from '../../packages/media/sound-bank.js';
 import { VOICE_AUDITION_PRESETS, compileVoiceDirection, applyVoiceAdjustments, voiceAudioFilters, evaluatePostLipSyncNeed } from '../../packages/production/voice.js';
 import { renderSlateCardImage, synthesizeScratchVoice } from '../../packages/media/animatic.js';
@@ -573,6 +575,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       ...(cut ? { planId: cut.id } : {}),
       ...(voiceMix !== 'replace' ? { voiceMix } : {}),
       ...(subtitleMode !== 'soft_srt' ? { subtitleMode } : {}),
+      ...(subtitleMode === 'burn_in' && { subtitleLayoutVersion: 2 }),
       ...(!subtitleModeExplicit && subtitleMode === 'burn_in' ? { burnFallbackToSoft: true } : {}),
       ...(aspectFit !== 'pad' ? { aspectFit } : {}),
       ...(effectiveLoudnorm ? { loudnorm: true } : {}),
@@ -977,7 +980,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         });
         if (flatCues.length) {
           assFile = path.join(staging, 'subs.ass');
-          fs.writeFileSync(assFile, buildDynamicAss(flatCues, { width: format.width, height: format.height }));
+          fs.writeFileSync(assFile, buildDynamicAss(flatCues, { width: format.width, height: format.height, layout: subtitleCraft(flatCues,format,manifest.channelProfile) }));
         }
       }
 
@@ -1021,6 +1024,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         srt: subtitleMode === 'soft_srt' && srt.trim() ? srtFile : null,
         burnSrt: subtitleMode === 'burn_in' && srt.trim() ? srtFile : null,
         burnAss: assFile,
+        deliveryProfile: manifest.channelProfile,
         burnFallbackToSoft: Boolean(manifest.burnFallbackToSoft),
         // Identical pixels may represent a draft or an adopted take. Keep their
         // provenance distinct when the media store deduplicates by file hash.
@@ -1102,6 +1106,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           } : {}),
           ...(manifest.bgm ? { bgm: { name: manifest.bgm.name, digest: manifest.bgm.digest, volume: manifest.bgm.volume } } : {}),
           ...(masterStats.bgmTrackCount > 1 ? { bgmTrackCount: masterStats.bgmTrackCount } : {}),
+          ...(masterStats.subtitleCraft && { subtitleCraft: masterStats.subtitleCraft }),
           ...(masterStats.burnedSubtitles ? { burnedSubtitles: masterStats.burnedSubtitles } : {}),
           ...(masterStats.jlCutApplied ? { jlCutCount: masterStats.jlCutCount } : {}),
           ...(masterStats.transitionsApplied ? { transitionsApplied: masterStats.transitionsApplied } : {}),
@@ -1919,6 +1924,15 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         }
       }
       const blind = input.evidence === 'blind';
+      let craftAdvice = null;
+      if (!blind && m.inputs?.timeline?.length && m.inputs.storyboardRevision && project.policy?.('planDefaults')?.craftAdvice !== false) {
+        const slot = parseSlot(m.slot);
+        const revision = m.inputs.storyboardRevision;
+        if (slot?.scope === 'episode' && project.view(contentTarget('storyboard',slot.episode)).revisions.some(r=>r.id===revision)) {
+          const board = content.getRevisionContent(project, revision, null, { includeChecks: false });
+          craftAdvice = reviewAdvice(project, m, board.value?.shots ?? [], report.audio ? audioSeams : [], soundOnly);
+        }
+      }
       const detailed = input.includeRubric ?? blind;
       const rules = checklist(soundOnly ? 'audio' : context.kind);
       if (detailed && rules.image) Object.assign(rules.image, IMAGE_RULES);
@@ -1930,6 +1944,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         ...((blind || followup) && { reviewTemplate: reviewTemplate(project.manifest.projectId, m.id, keys, followup && previous.id) }),
         kit: REVIEW_KIT_VERSION, context, report: { duration: report.duration, video: report.video, audio: report.audio }, findings, frames,
         ...(contactSheet ? { contactSheet } : {}),
+        ...(craftAdvice && { craftAdvice }),
         ...(perception ? { perception } : {}),
         ...(shortCircuit ? { shortCircuit: true, blockingFindings: visualBlockers, shortCircuitReason: 'L1 检出严重画面阻断硬伤（黑场/高频闪烁撕裂），已零抽帧短路拦截以节省视觉审片 Token；如需强制查看抽帧请传 forceFrames=true' } : {}),
         ...(crop ? { crop } : {}),
@@ -2671,6 +2686,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           loudnormMode: inp.loudnormMode ?? (inp.loudnorm ? 'on' : 'off'),
           roomTone: inp.roomTone ?? 'none',
           subtitleMode: inp.subtitleMode ?? (inp.subtitles ? 'soft_srt' : 'none'),
+          ...(inp.subtitleCraft && { subtitleCraft: inp.subtitleCraft }),
           burnedSubtitles: inp.burnedSubtitles ?? 0,
           alignedSubtitleShots: inp.alignedSubtitleShots ?? 0,
           shots: Array.isArray(inp.timeline) ? inp.timeline.length : null
@@ -2778,7 +2794,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       if (input.mediaId) {
         media = project.media.getMedia(input.mediaId);
         const parsed = parseSlot(media.slot);
-        mode = mode ?? parsed?.use ?? 'final';
+        need(parsed?.scope === 'episode' && parsed.episode === episode && (!mode || parsed.use === mode), '请指定本集对应模式的成片版本');
+        mode = parsed.use;
       } else {
         const order = mode ? [mode] : ['final', 'trial', 'preview'];
         for (const m of order) {
@@ -2793,6 +2810,22 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const defaultFinalProfile = (pdVerify.aspectRatio ?? 'portrait') !== 'portrait' ? 'broadcast-ebu-r128' : 'cn-microdrama-vertical';
       const defaultProfile = media.inputs?.channelProfile ?? (mode === 'final' ? defaultFinalProfile : 'preview-internal');
       const spec = resolveDeliveryProfile(input.channelProfile ?? defaultProfile, input.profileOverrides ?? null);
+      const mobilePreview = async () => {
+        try {
+          const {contactSheet} = await buildEditContactSheet({ project, item:media, file:videoFile,
+            plan:{motionOverlays:media.inputs?.timeline ?? [], subtitle:media.inputs?.subtitles},
+            spec:{mode:'mobile_readability'}, safeAreaOverride:spec.safeArea });
+          return {mobilePreview:contactSheet};
+        } catch (error) {
+          return {mobilePreview:{id:media.id,unavailable:true,reason:error.message}};
+        }
+      };
+      const craft = media.inputs?.subtitleCraft;
+      const review = async () => ({
+        ...await mobilePreview(),
+        ...(craft && {subtitleCraft:craft}),
+        ...(media.inputs?.motionComic?.timing && {speechTiming:media.inputs.motionComic.timing})
+      });
       const srtCandidate = media.inputs?.subtitles ? videoFile.replace(/\.mp4$/, '.srt') : null;
       const srtFile = input.srtFile ?? (srtCandidate && fs.existsSync(srtCandidate) ? srtCandidate : null);
       const persistedWaivers = [];
@@ -2805,7 +2838,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           profileVersion: spec.version,
           ruleVersion: MASTER_QC_RULE_VERSION
         });
-        if (cached) {
+        if (cached?.targetId === media.id && cached.episode === episode && fs.existsSync(videoFile)) {
           return {
             projectId: project.manifest.projectId,
             episode,
@@ -2813,6 +2846,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             mediaId: media.id,
             cached: true,
             receiptId: cached.id,
+            ...await review(),
             receipt: cached.report
           };
         }
@@ -2847,6 +2881,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         mediaId: media.id,
         cached: false,
         receiptId: saved?.id ?? null,
+        ...await review(),
         receipt
       };
     },

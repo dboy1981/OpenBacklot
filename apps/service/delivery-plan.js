@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { comicSources, comicReport, currentComicPreview } from './motion-comic.js';
 import { pilotRepair } from './director-pilot.js';
 import { reviewHandoffInstruction } from './review-handoff.js';
@@ -21,7 +22,7 @@ function reviewWork(media, history, label, details = {}) {
     instruction: '按 next.route 核验' + label + '，读取本版素材，复用已交接的本版初检；缺失时调用 inspect_review_media，待补证用 evidence=followup，按时间点核验所缺画面或声音，再用 record_review 记录实际证据（独立盲审，不带创作记忆先入为主，并填写 observedAction、heardLine、tailState）。' + missingReasons + 'host-evidence 仅使用会话已有的本机读片能力。无法看到或听到的项标为 unverified，不能凭机器读数推断。' };
 }
 
-export function deliveryState(project, plan, rows, { board, used, gate, cutManifest, prepare, reviewRoute, readOnly = false }) {
+export function deliveryState(project, plan, rows, { board, selected, used, gate, cutManifest, prepare, reviewRoute, readOnly = false }) {
   const episode = plan.spec.episode;
   const view = { plan, used: { ...used, maxInitial: plan.spec.maxInitial, maxRetakes: plan.spec.maxRetakes }, steps: [], next: null, blockers: [] };
   const blocked = (reason, message) => ({ kind: 'blocked', reason, message });
@@ -120,6 +121,7 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
     const shotHash = fingerprint(shotInputs(shot)).slice(0, 8);
     let video = cutSlot(project, episode, shot, 'video', plan);
     const voice = cutSlot(project, episode, shot, 'voice');
+    selected?.set(row.id,{video:video.selected,voice:voice.selected});
     const needsFirstFrame = shotNeedsFirstFrame(project, shot);
     const needsLastFrame = shotNeedsTailFrame(project, shot);
     const firstFrame = !video.selected && needsFirstFrame ? cutSlot(project, episode, shot, 'first_frame', plan) : { selected: true };
@@ -219,6 +221,7 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
           if (best) {
             const degraded = recordDegradedShot(shot, best, limit.reason, limit.message);
             step.video = best.media.id;
+            selected?.set(row.id,{video:best.media,voice:voice.selected});
             step.videoBasis = 'accepted';
             step.degraded = degraded;
             if (!needsVoice) {
@@ -334,6 +337,17 @@ export function deliveryState(project, plan, rows, { board, used, gate, cutManif
         instruction: hint + (plan.spec.directorPilot ? '沿用已保存的剪辑方案；没有方案时自动粗剪和混音，不额外传 cutPlan。' : '') + '调用 compose_episode，带 planId、episode、mode=final，等待完成或用 get_delivery 查询原渲染。' };
     } else {
       const history = project.media.reviewsFor([final.id]);
+      const qc = project.lineage?.latestQcReceipt?.({ targetType:'delivery',targetId:final.id,profileId:final.inputs?.channelProfile });
+      const matched = qc && qc.fileDigest === final.digest && qc.episode === episode;
+      const available = fs.statSync(project.media.mediaPath(final.id), {throwIfNoEntry:false})?.isFile() === true;
+      view.deliveryEvidence = { mediaId:final.id, renderId:final.inputs?.render, manifestDigest:digest,
+        available, review:available ? history.at(-1)?.outcome ?? 'unverified' : 'unverified',
+        qc:available && matched ? {receiptId:qc.id,verdict:qc.verdict,profile:qc.profileId} : 'unverified' };
+      if (!available) {
+        view.blockers.push(blocked('missing_media','本版成片文件缺失，请先核对原渲染记录。'));
+        view.status = view.blockers.at(-1);
+        return view;
+      }
       if (history.at(-1)?.outcome === 'pass' && final.state !== 'rejected') {
         const audienceGate = evaluateAudienceGate(project, final, { plan });
         if (!audienceGate.ready) {

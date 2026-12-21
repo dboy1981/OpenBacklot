@@ -48,7 +48,10 @@ function createPipeSession({ chrome, args, signal, onEvent, userDataDir }) {
   };
   let resolveExit;
   const exit = new Promise(resolve => { resolveExit = resolve; });
-  child.once('close', () => { fail(Error('本机画布已关闭')); resolveExit(); });
+  child.once('close', (exitCode, exitSignal) => {
+    fail(Object.assign(Error('本机画布已关闭'), { code:'OB_CANVAS_CLOSED', exitCode, exitSignal }));
+    resolveExit();
+  });
   child.on('error', err => { fail(err); if (!child.pid) resolveExit(); });
   child.stdio[3].on('error', fail);
   child.stdio[4].on('error', fail).setEncoding('utf8').on('data', chunk => {

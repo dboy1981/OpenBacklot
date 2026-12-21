@@ -241,8 +241,8 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
     const start = Math.max(0, index - 1);
     const adjacent = enrichGateShots(project, episode, shots.slice(start, index + 1));
     shots.splice(start, adjacent.length, ...adjacent);
-    const report = inspectGate({ episode: { no: episode, blocking }, seq, shots, assets, blocking, reviews });
-    if (warnings) warnings.push(...report.findings.filter(f => f.level === 'warn' && (f.id === 'G16' || f.id === 'G17')));
+    const report = inspectGate({ ...content.gateContext(project), episode: { no: episode, blocking }, seq, shots, assets, blocking, reviews });
+    if (warnings) warnings.push(...report.findings.filter(f => f.level === 'warn' && /^G(?:1[6-9]|2[01])$/.test(f.id)));
     const [current] = report.facts.perShot;
     if (!current.gates?.text?.required || current.ready) return null;
     return {

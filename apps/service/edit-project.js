@@ -1,3 +1,4 @@
+import { editAdvice } from './craft-evidence.js';
 // Independent, local edits. The source bin, timeline snapshots and exports move
 // together with the project. No storyboard, generation slot or model is involved.
 import fs from 'node:fs';
@@ -1166,10 +1167,16 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         need(!(spec.ids!=null&&spec.id!=null),'请选择单个编号或一组编号');
         const ids=spec.ids??[spec.id];
         const result=await localQC(p,ids,resolve,{offset:spec.offset,count:spec.count});
+        let visualIndex;
         for(const item of result.qc.items){
           const output=s.outputs.find(o=>o.id===item.id);
           if(!output||item.error)continue;
           item.outputRevision=output.revision;
+          const actual=outputPlan(s,output.id,true);
+          if(actual && p.policy?.('planDefaults')?.craftAdvice!==false){
+            const advice=editAdvice(p,output,actual.plan,item,visualIndex??=observations(p,s),instruction);
+            if(advice)item.craftAdvice=advice;
+          }
           for(const interval of item.intervals){
             const trace=traceRange(s,{id:item.id,start:interval.from,end:interval.to,count:3},true);
             if(trace?.parts.length){
