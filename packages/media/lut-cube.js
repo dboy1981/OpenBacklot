@@ -85,6 +85,45 @@ export function parseCubeLut(text) {
 }
 
 /**
+ * Resample a .cube 3D LUT onto a small grid so a page can show what it does to a picture.
+ * Returns grid³ RGB byte triplets in .cube order (red changes fastest).
+ */
+export function sampleCubeLut(text, grid = 9) {
+  const { size, domainMin, domainMax } = parseCubeLut(text);
+  const table = new Float32Array(size * size * size * 3);
+  let n = 0;
+  for (const line of text.split(/\r?\n/)) {
+    const raw = line.trim();
+    if (!raw || raw.startsWith('#') || /^[A-Za-z_]/.test(raw)) continue;
+    const parts = raw.split(/\s+/);
+    table[n++] = Number(parts[0]);
+    table[n++] = Number(parts[1]);
+    table[n++] = Number(parts[2]);
+  }
+  const axis = channel => {
+    const span = domainMax[channel] - domainMin[channel];
+    return Array.from({ length: grid }, (_, i) => {
+      const pos = span > 0 ? clamp((i / (grid - 1) - domainMin[channel]) / span, 0, 1) * (size - 1) : 0;
+      const lo = Math.min(size - 2, Math.floor(pos));
+      return [lo, pos - lo];
+    });
+  };
+  const [rs, gs, bs] = [axis(0), axis(1), axis(2)];
+  const out = Buffer.alloc(grid * grid * grid * 3);
+  let o = 0;
+  for (const [b0, bf] of bs) for (const [g0, gf] of gs) for (const [r0, rf] of rs) {
+    for (let c = 0; c < 3; c++) {
+      const at = (r, g, b) => table[((b * size + g) * size + r) * 3 + c];
+      const mix = (a, b, f) => a + (b - a) * f;
+      const near = mix(mix(at(r0, g0, b0), at(r0 + 1, g0, b0), rf), mix(at(r0, g0 + 1, b0), at(r0 + 1, g0 + 1, b0), rf), gf);
+      const far = mix(mix(at(r0, g0, b0 + 1), at(r0 + 1, g0, b0 + 1), rf), mix(at(r0, g0 + 1, b0 + 1), at(r0 + 1, g0 + 1, b0 + 1), rf), gf);
+      out[o++] = Math.round(clamp(mix(near, far, bf), 0, 1) * 255);
+    }
+  }
+  return out;
+}
+
+/**
  * Normalize a procedural LUT color recipe so Agents and users can author standard .cube files safely.
  */
 export function normalizeLutRecipe(raw) {

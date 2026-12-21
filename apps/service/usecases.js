@@ -12,6 +12,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { openProject, ProjectError, parseSlot, shotSlot, assetSlot, contentTarget, createGlobalLibrary } from '../../packages/project/index.js';
 import { listLibraryPresets, removeLibraryPreset } from './library-catalog.js';
+import { libraryPresetPreviewFile } from './library-preview.js';
 import { createAssetPackStore } from '../../packages/project/asset-pack.js';
 import { exportProjectPack as buildProjectPack, exportTemplatePack as buildTemplatePack, importProjectPack as unpackProjectPack } from '../../packages/project/project-pack.js';
 import { detectMedia } from '../../packages/production/media-format.js';
@@ -2949,7 +2950,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     listLibrary(input = {}) {
       const q = input.q || '';
       const all = library.list({ category: null, q });
-      const allPresets = listLibraryPresets({ home: workspace.home, category: null, q });
+      const allPresets = listLibraryPresets({ home: workspace.home, category: null, q, previews: true });
       const counts = Object.fromEntries(Object.keys(all.categories).map(k => [k, 0]));
       for (const it of [...all.items, ...allPresets]) if (Object.hasOwn(counts, it.category)) counts[it.category] += 1;
       const category = Object.hasOwn(all.categories, input.category ?? '') ? input.category : null;
@@ -2960,6 +2961,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       userOnly(caller, '移除全局资源库预设');
       return removeLibraryPreset({ home: workspace.home, category: input.category, id: input.id });
     },
+    libraryPresetPreviewFile: input => libraryPresetPreviewFile({ home: workspace.home, category: input.category, id: input.id }),
     libraryItemFile(input) {
       const item = library.resolveItem(input.itemId);
       return { path: item.path, mime: item.mime || 'application/octet-stream', size: item.size };

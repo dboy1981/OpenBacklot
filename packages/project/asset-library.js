@@ -400,7 +400,7 @@ function readDiskPacks(rootDir, scope) {
 /**
  * List all available asset packs (project overrides global overrides builtin).
  */
-export function listAssetPacks({ home, projectRoot = null, kind = null, tag = null, query = null } = {}) {
+export function listAssetPacks({ home, projectRoot = null, kind = null, tag = null, query = null, includePaths = false } = {}) {
   if (kind && !PACK_KIND_NAMES.includes(kind)) {
     throw new Error('未知资源包分类，可选 ' + PACK_KIND_NAMES.join(' / '));
   }
@@ -409,14 +409,15 @@ export function listAssetPacks({ home, projectRoot = null, kind = null, tag = nu
     const { html: _h, lutRecipe: _r, ...meta } = b;
     byId.set(`${b.kind}:${b.id}`, { ...meta, scope: 'builtin' });
   }
+  // Local paths stay inside the service unless a caller that never forwards them asks for them.
   for (const g of readDiskPacks(globalPacksDir(home), 'global')) {
     const { packDir: _d, entryPath: _e, ...meta } = g;
-    byId.set(`${g.kind}:${g.id}`, meta);
+    byId.set(`${g.kind}:${g.id}`, includePaths ? g : meta);
   }
   if (projectRoot) {
     for (const p of readDiskPacks(projectPacksDir(projectRoot), 'project')) {
       const { packDir: _d, entryPath: _e, ...meta } = p;
-      byId.set(`${p.kind}:${p.id}`, meta);
+      byId.set(`${p.kind}:${p.id}`, includePaths ? p : meta);
     }
   }
 
