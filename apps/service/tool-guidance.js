@@ -152,15 +152,21 @@ export function planDecision({ plan, status }, projectId) {
 }
 
 // Point to safe read/prepare calls only. Reservations still need a separate operation ID.
-export function nextPlanCall({ plan, next, status, runner }, projectId) {
+export function nextPlanCall({ plan, next, parallelNext, status, runner }, projectId) {
   if (!projectId || plan.state !== 'running' || !next || runner?.enabled || status?.requiresDecision ||
       ['blocked', 'waiting_author', 'waiting_host'].includes(status?.kind)) return null;
   const episode = next.episode ?? plan.spec?.episode;
   const isShotExec = ['generate', 'repair'].includes(next.action) || (!next.action && Boolean(next.shot) && ['video', 'first_frame', 'last_frame'].includes(next.use));
+  const parallelReady = Array.isArray(parallelNext) && parallelNext.length > 1
+    ? parallelNext.filter(p => ['generate', 'review', 'reconcile', 'local_motion', 'web_motion', 'voice'].includes(p.action))
+    : [];
+  const parallelSeqs = parallelReady.map(p => p.seq != null ? `第 ${p.seq} 镜` : p.shot).filter(Boolean).join('、');
   const stay = runner?.mode === 'chat'
-    ? (isShotExec
-      ? ' 逐镜隔离执行：受制作单游标顺序约束，优先按 3–4 镜一组委派给单个独立短上下文子 Agent 串行完成下单、wait_result 等待、交片与审片（勿为后序镜提前并行预留以免撞 PLAN_CURSOR；每批仅回 ≤300 字 JSON 回执，主会话勿 Read 抽帧图或原地轮询），批完再刷新制作单继续下一步，直至需要用户决定。'
-      : ' 在当前对话完成后刷新制作单，继续下一步，直至需要用户决定。')
+    ? (parallelReady.length > 1
+      ? ` 独立镜头并发窗口已开放（当前可并行 ${parallelReady.length} 镜：${parallelSeqs}）：可同时为这些不依赖上一镜尾帧的镜头并发派发短上下文子 Agent（每镜各自完成 prepare_generation、record_generation(reserve)、下单、wait_result、attach_media 与审片，仅回 ≤250 字 JSON，主会话勿 Read 抽帧图或原地轮询），依赖上一镜尾帧的镜头仍按序等待；批完刷新制作单继续。`
+      : isShotExec
+        ? ' 逐镜隔离执行：受制作单游标顺序约束，优先按 3–4 镜一组委派给单个独立短上下文子 Agent 串行完成下单、wait_result 等待、交片与审片（勿为后序镜提前并行预留以免撞 PLAN_CURSOR；每批仅回 ≤300 字 JSON 回执，主会话勿 Read 抽帧图或原地轮询），批完再刷新制作单继续下一步，直至需要用户决定。'
+        : ' 在当前对话完成后刷新制作单，继续下一步，直至需要用户决定。')
     : '';
   if (plan.spec?.directorPilot && next.action === 'repair' && next.tool === 'attach_media' && next.args?.localRepair?.autoTrim)
     return call(next.instruction + stay, 'attach_media', { ...next.args, projectId, planId: plan.id });

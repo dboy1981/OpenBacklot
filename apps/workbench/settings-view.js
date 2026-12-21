@@ -330,6 +330,13 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
         ['force_single', msg('逐镜单独生成（最高可控性）')],
         ['prefer_batch', msg('优先同场景并发生成')]
       ], p.planDefaults?.batchPolicy ?? 'auto', v => ({ planDefaults: { batchPolicy: v } })),
+      policySelect(msg('独立镜头并发数'), [
+        ['1', msg('1 镜（严格串行）')],
+        ['2', msg('2 镜并行')],
+        ['3', msg('3 镜并行（默认，不依赖上一镜尾帧的镜头同时出片）')],
+        ['4', msg('4 镜并行')],
+        ['6', msg('6 镜并行（高吞吐）')]
+      ], String(p.planDefaults?.parallelShots ?? 3), v => ({ planDefaults: { parallelShots: Number(v) } })),
       policySelect(msg('多模型智能路由矩阵'), [
         ['false', msg('关闭（统一使用所选默认出片模型）')],
         ['true', msg('开启（按打斗/对白/连场风险自动推荐最优视频模型）')]

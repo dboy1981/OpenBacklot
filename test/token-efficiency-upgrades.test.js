@@ -565,7 +565,7 @@ test('kickoff 剥离 Base64 预览、分集审片预算隔离、字幕避头尾�
   const noisyWav = path.join(dir, 'noisy-lead.wav');
   await run('ffmpeg', [
     '-y', '-v', 'error',
-    '-f', 'lavfi', '-i', 'anoisesrc=color=pink:amplitude=0.05:r=16000:d=1.8',
+    '-f', 'lavfi', '-i', 'anoisesrc=color=pink:amplitude=0.05:r=16000:d=1.8:seed=42',
     '-f', 'lavfi', '-i', 'sine=frequency=500:sample_rate=16000:duration=1.2',
     '-filter_complex', '[0:a][1:a]concat=n=2:v=0:a=1[out]',
     '-map', '[out]', noisyWav

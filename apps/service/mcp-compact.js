@@ -194,13 +194,17 @@ function slimRouting(routing, includeCatalogs = false) {
 // Keep retry IDs, decisions and resume data intact. Only passive downstream waits
 // are counted instead of listed. The complete graph is available with includeSteps.
 function planBrief(body, args = {}) {
-  const { steps, next, blockers = [], pending = [], recentPlans, ...rest } = body;
+  const { steps, next, parallelNext, blockers = [], pending = [], recentPlans, ...rest } = body;
   const out = { ...pruneEmpty(rest), brief: true, expand: 'includeSteps=true' };
   if (next) {
     const { guidance, href, message, missingAssets, ...focus } = next;
     out.next = pruneEmpty(focus);
     if (!body.guidance) out.next.message = message;
     if (!out.missingAssets && missingAssets?.length) out.missingAssets = missingAssets;
+  }
+  if (parallelNext?.length > 1) {
+    out.parallelNext = parallelNext.map(({ action, shot, seq, use, mediaId, generationId, jobId, asset, needsPreviz, key }) =>
+      pruneEmpty({ action, shot, seq, use, mediaId, generationId, jobId, asset, needsPreviz, key }));
   }
   if (pending.length) out.pending = pending.map(({ kind, episode, review, label }) =>
     pruneEmpty({ kind, episode, versionId: review?.id, label }));
@@ -711,11 +715,16 @@ export function compactMcpBody(toolName, args = {}, body) {
       }
       out.motionComic = mc;
     }
+    if (Array.isArray(out.parallelNext) && out.parallelNext.length > 1) {
+      out.parallelNext = out.parallelNext.map(({ action, shot, seq, use, mediaId, generationId, jobId, asset, needsPreviz, key }) =>
+        pruneEmpty({ action, shot, seq, use, mediaId, generationId, jobId, asset, needsPreviz, key }));
+    }
     if (out.runner && typeof out.runner === 'object') {
       out.runner = pruneEmpty({
         mode: out.runner.mode,
         available: out.runner.available,
         ...(out.runner.enabled ? { enabled: true, taskId: out.runner.taskId } : {}),
+        ...(out.runner.activeWorkers ? { activeWorkers: out.runner.activeWorkers } : {}),
         ...(out.runner.error ? { error: out.runner.error, errorCode: out.runner.errorCode } : {})
       });
     }

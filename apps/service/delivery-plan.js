@@ -107,6 +107,10 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
   const holdVideoForAnimatic = plan.state === 'running' && animaticGate === 'before_video' && (!animaticAccepted || overruns.length > 0);
   let hasPendingVideoShot = false;
   const pd = project.policy?.('planDefaults') ?? {};
+  const configuredParallel = Math.max(1, Math.min(6, Math.round(Number(plan.spec.parallelShots ?? pd.parallelShots ?? 3) || 1)));
+  const maxParallel = (plan.spec.runnerMode === 'manual' || awaitingSample || pd.batchPolicy === 'force_single')
+    ? 1
+    : configuredParallel;
   const visualLockPending = Boolean(
     plan.state === 'running'
     && plan.template === 'delivery'
@@ -115,6 +119,7 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
   );
   let hasVisualLockVideoShot = false;
   let next = null;
+  const readyItems = [];
   for (const row of rows) {
     const shot = board.find(s => s.id === row.id);
     const route = routes.get(shot.id);
@@ -261,7 +266,11 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
       }
     }
     if (work.blocked) view.blockers.push({ ...work.blocked, shot: row.id, seq: row.seq });
-    else if (!next) next = { ...work, shot: row.id, seq: row.seq };
+    else {
+      const item = { ...work, shot: row.id, seq: row.seq };
+      if (!next) next = item;
+      readyItems.push(item);
+    }
   }
   if (plan.spec.directorPilot) {
     view.pilot = {
@@ -415,18 +424,81 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
     }
   }
   const manualBlock = view.blockers.find(b => b.reason === 'manual_step_confirm');
-  if (next && !globalBlock && !manualBlock) {
-    next = reviewHandoffInstruction(project, next);
-    const manualPrefix = (plan.spec.runnerMode === 'manual' && ['generate', 'review', 'voice'].includes(next.action))
+  let parallelItems = [];
+  if (maxParallel > 1 && readyItems.length > 0 && !globalBlock && !manualBlock) {
+    const inFlight = rows.reduce((n, r) =>
+      n + Number(Boolean(r.running)) + Number(Boolean(r.firstFrameRunning)) + Number(Boolean(r.lastFrameRunning)), 0);
+    let remGenSlots = Math.max(0, maxParallel - inFlight);
+    let remInitial = Math.max(0, (plan.spec.maxInitial ?? Infinity) - used.initial);
+    let remRetakes = Math.max(0, (plan.spec.maxRetakes ?? Infinity) - used.retakes);
+    let remEp = used.episodeMaxCalls != null ? Math.max(0, used.episodeMaxCalls - used.episodeCalls) : Infinity;
+    let remTotal = used.totalMaxCalls != null ? Math.max(0, used.totalMaxCalls - used.totalCalls) : Infinity;
+    const seenShots = new Set();
+    const seenAssets = new Set();
+    const seenGenIds = new Set();
+    const rowById = new Map(rows.map(r => [r.id, r]));
+    for (const item of readyItems) {
+      if (parallelItems.length >= maxParallel) break;
+      if (item.shot && seenShots.has(item.shot)) continue;
+      if (item.action === 'prepare_reference') {
+        const aKey = item.asset || item.preparation?.stepKey || item.key;
+        if (seenAssets.has(aKey)) continue;
+        seenAssets.add(aKey);
+        parallelItems.push(item);
+        if (item.shot) seenShots.add(item.shot);
+        continue;
+      }
+      if (item.action === 'reconcile') {
+        const gKey = item.generationId || item.key;
+        if (seenGenIds.has(gKey)) continue;
+        seenGenIds.add(gKey);
+        parallelItems.push(item);
+        if (item.shot) seenShots.add(item.shot);
+        continue;
+      }
+      if (item.action === 'generate') {
+        if (remGenSlots <= 0 || remEp <= 0 || remTotal <= 0) continue;
+        const use = item.use ?? 'video';
+        if (use === 'video') {
+          const row = rowById.get(item.shot);
+          const isRetake = (row?.planOrders ?? 0) > 0;
+          if (isRetake ? remRetakes <= 0 : remInitial <= 0) continue;
+          if (isRetake) remRetakes--;
+          else remInitial--;
+        }
+        remGenSlots--;
+        remEp--;
+        remTotal--;
+        parallelItems.push(item);
+        if (item.shot) seenShots.add(item.shot);
+        continue;
+      }
+      parallelItems.push(item);
+      if (item.shot) seenShots.add(item.shot);
+    }
+    if (parallelItems.length > 0 && readyItems.includes(next)) {
+      next = parallelItems[0];
+    }
+  }
+  const formatNext = item => {
+    const handed = reviewHandoffInstruction(project, item);
+    const manualPrefix = (plan.spec.runnerMode === 'manual' && ['generate', 'review', 'voice'].includes(handed.action))
       ? '【手动逐镜模式】仅推进当前这一镜，审片通过后即停下等待用户确认采纳，严禁未经确认擅自拍下一镜。'
       : '';
-    view.next = {
-      ...next,
-      ...(manualPrefix ? { manualMode: true, instruction: manualPrefix + next.instruction } : {}),
+    return {
+      ...handed,
+      ...(manualPrefix ? { manualMode: true, instruction: manualPrefix + handed.instruction } : {}),
       episode,
       planId: plan.id,
-      ...(next.action === 'review' ? { route: reviewRoute } : {})
+      ...(handed.action === 'review' ? { route: reviewRoute } : {})
     };
+  };
+  if (next && !globalBlock && !manualBlock) {
+    view.next = formatNext(next);
+    if (parallelItems.length > 1 && readyItems.includes(next)) {
+      view.parallelNext = parallelItems.map(formatNext);
+      view.maxParallel = maxParallel;
+    }
     view.cursor = next.shot ? { id: next.shot, seq: next.seq } : null;
     view.status = { kind: 'waiting_claim', ...(next.timings && { reason: 'comic_timing', revisionId: boardRev }), message: (next.seq ? '第 ' + next.seq + ' 镜 · ' : '') + view.next.instruction };
   } else {

@@ -5173,5 +5173,11 @@
   "开工后用时 {0}": "Time since start {0}",
   "另有停顿 {0}，未计入用时": "Idle time {0}, not included",
   "用时按下单、交片和审片记录计算，超过 30 分钟没有动作算停顿。Token 含缓存，按请求时间归到随后的操作；没有依据的不分摊。": "Time comes from order, delivery and review records; gaps over 30 minutes count as idle. Tokens include cache and go to the operation that followed each request; the rest is not split.",
-  "衔接": "Continuity"
+  "衔接": "Continuity",
+  "独立镜头并发数": "Parallel independent shots",
+  "1 镜（严格串行）": "1 shot (strictly sequential)",
+  "2 镜并行": "2 shots in parallel",
+  "3 镜并行（默认，不依赖上一镜尾帧的镜头同时出片）": "3 shots in parallel (default; shots independent of previous tail run concurrently)",
+  "4 镜并行": "4 shots in parallel",
+  "6 镜并行（高吞吐）": "6 shots in parallel (high throughput)"
 }

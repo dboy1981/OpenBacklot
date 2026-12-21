@@ -1090,8 +1090,9 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       if (plan.state !== 'running') throw new ProjectError('PLAN_NOT_RUNNING', `计划“${plan.title}”${{ draft: '还是草稿，等用户确认', paused: '已暂停', completed: '已完成', cancelled: '已取消' }[plan.state] ?? '未在进行'}`);
       if (plan.template === 'delivery') {
         const view = tickDelivery(project, plan, undefined, false, {slot, enabled: usePrevizVideo});
-        const expectedUse = view.next?.use ?? 'video';
-        if (view.next?.action !== 'generate' || shotSlot(plan.spec.episode, view.next.shot, expectedUse) !== slot)
+        const candidates = view.parallelNext?.length ? view.parallelNext : (view.next ? [view.next] : []);
+        const matched = candidates.find(item => item.action === 'generate' && shotSlot(plan.spec.episode, item.shot, item.use ?? 'video') === slot);
+        if (!matched)
           throw new ProjectError('PLAN_CURSOR', view.status.message, { reason: view.status.reason });
         return;
       }

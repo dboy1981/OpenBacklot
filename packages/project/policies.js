@@ -106,6 +106,7 @@ export const DEFAULT_POLICIES = {
     bgmLibraryId: null, // optional global library bgm itemId
     bgmVolume: 0.16, // 0.02..1.0 background music level before ducking
     batchPolicy: 'auto', // 'auto' | 'force_single' | 'prefer_batch'
+    parallelShots: 3, // 1..6 bounded concurrent execution for independent shots (tail-dependent shots stay sequential)
     dialoguePolicy: 'auto', // 'auto' | 'native_audio' | 'tts_dub'
     sceneViewTemplate: 'auto', // 'auto' | 'master_only' | 'shot_reverse' | 'full_coverage'
     mediaStylePreset: { medium: '', tone: '', era: '', pacingArchetype: '', costumeLock: '' },
@@ -156,7 +157,7 @@ export const KICKOFF_PRESETS = {
         aspectFit: 'crop', loudnorm: true,
         colorGradePreset: 'natural_film', grainStrength: 4, vignette: true, animaticMotion: true, animaticGate: 'before_video', animaticScratchVoice: true,
         autoTrim: true, audioCrossfadeMs: 20, colorMatch: true, roomTonePreset: 'auto', sceneTransition: 'fadeblack', alignSubtitles: true,
-        batchPolicy: 'force_single', sceneViewTemplate: 'shot_reverse',
+        batchPolicy: 'force_single', parallelShots: 1, sceneViewTemplate: 'shot_reverse',
         aestheticGate: true, murchPriority: 'emotion_first',
         aspectRatio: 'portrait', reviewMode: 'milestones', allowHostEvidenceReview: true,
         autoChainEpisodes: false, oneClickAuto: false
@@ -502,6 +503,7 @@ export function validatePolicyPatch(key, patch, current, invalid) {
         next.bgmVolume = Math.round(bv * 100) / 100;
       }
       if (patch.batchPolicy !== undefined) next.batchPolicy = pickEnum(patch.batchPolicy, ['auto', 'force_single', 'prefer_batch'], '连场合并出片策略', invalid);
+      if (patch.parallelShots !== undefined) next.parallelShots = intIn(patch.parallelShots, 1, 6, '独立镜头并发数', invalid);
       if (patch.dialoguePolicy !== undefined) next.dialoguePolicy = pickEnum(patch.dialoguePolicy, ['auto', 'native_audio', 'tts_dub'], '对白声轨生成偏好', invalid);
       if (patch.sceneViewTemplate !== undefined) next.sceneViewTemplate = pickEnum(patch.sceneViewTemplate, ['auto', 'master_only', 'shot_reverse', 'full_coverage'], '场景分机位规划策略', invalid);
       if (patch.mediaStylePreset !== undefined) next.mediaStylePreset = cleanStylePreset({ ...(current.mediaStylePreset ?? {}), ...patch.mediaStylePreset }, invalid);

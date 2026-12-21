@@ -9,14 +9,24 @@ const MAX_STEPS_PER_SESSION = 3;
 const TRANSIENT_CODES = new Set(['TRANSIENT', 'TIMEOUT', 'NETWORK', 'RATE_LIMITED', 'SERVICE_UNAVAILABLE', 'ECONNRESET', 'ETIMEDOUT']);
 const isDispatchPolicyError = (code, msg) => code === 'DISPATCH_POLICY_EXCEEDED' || /exceeds plugin dispatch policy/i.test(String(msg || ''));
 
+function formatDeliveryWork(n) {
+  const target = [n.seq != null && `seq=${n.seq}`, n.shot && `shot=${n.shot}`, n.use && `use=${n.use}`, n.mediaId && `mediaId=${n.mediaId}`, n.asset && `asset=${n.asset}`].filter(Boolean).join(' ');
+  const scope = n.shot ? 'shot:' + n.shot : n.asset ? 'asset:' + n.asset : 'stage:' + (n.action || n.key);
+  return {
+    key: n.key,
+    scope,
+    shot: n.shot ?? null,
+    seq: n.seq ?? null,
+    action: n.action ?? null,
+    instruction: `目标[${n.action}${target ? ' ' + target : ''}]：${n.instruction} 完成本目标并登记回执后立即结束，不要继续推进其他镜头；整集通过用 compose_episode(action="status") 给成片与字幕路径。`
+  };
+}
+
 function nextWork(view, project) {
   if (view.next?.requiresDecision || view.plan.state !== 'running' || view.steps.some(s => s.state === 'review')) return null;
   if (view.plan.template === 'delivery') {
     if (!view.next) return null;
-    const n = view.next;
-    const target = [n.seq != null && `seq=${n.seq}`, n.shot && `shot=${n.shot}`, n.use && `use=${n.use}`, n.mediaId && `mediaId=${n.mediaId}`, n.asset && `asset=${n.asset}`].filter(Boolean).join(' ');
-    const scope = n.shot ? 'shot:' + n.shot : n.asset ? 'asset:' + n.asset : 'stage:' + (n.action || n.key);
-    return { key: n.key, scope, instruction: `目标[${n.action}${target ? ' ' + target : ''}]：${n.instruction} 完成本目标并登记回执后立即结束，不要继续推进其他镜头；整集通过用 compose_episode(action="status") 给成片与字幕路径。` };
+    return formatDeliveryWork(view.next);
   }
   if (view.plan.template === 'shots') {
     if (!view.next?.shot) return null;
@@ -24,11 +34,11 @@ function nextWork(view, project) {
     const scope = 'shot:' + n.shot;
     if (n.action === 'prepare_reference' || n.action === 'review') {
       const target = [n.seq != null && `seq=${n.seq}`, `shot=${n.shot}`, n.mediaId && `mediaId=${n.mediaId}`, n.asset && `asset=${n.asset}`].filter(Boolean).join(' ');
-      return { key: n.key, scope, instruction: `目标[${n.action} ${target}]：${n.instruction} 完成本目标后立即结束，不要继续推进下一镜。` };
+      return { key: n.key, scope, shot: n.shot, seq: n.seq ?? null, instruction: `目标[${n.action} ${target}]：${n.instruction} 完成本目标后立即结束，不要继续推进下一镜。` };
     }
     const shot = view.steps.find(s => s.seq === n.seq);
     const use = n.use ?? 'video';
-    return { key: 'shot:' + n.shot + ':' + use + ':' + (use === 'video' ? shot.orders : (n.orders ?? 0)), scope,
+    return { key: 'shot:' + n.shot + ':' + use + ':' + (use === 'video' ? shot.orders : (n.orders ?? 0)), scope, shot: n.shot, seq: n.seq ?? null,
       instruction: `目标[第 ${shot.seq} 镜 shot=${n.shot} use=${use}]：读该镜素材与退回意见，按路由生成（reserve 带 planId），登记、交回后立即结束；有在途/未知订单只查不重提，不要继续推进下一镜。` };
   }
   for (const step of view.steps) {
@@ -39,6 +49,15 @@ function nextWork(view, project) {
     return { key: task.id, scope: 'task:' + task.id, instruction: `只领 taskId=${task.id}，按 claim_task 上下文、退回意见与指南写稿，complete_task 交回后结束。` };
   }
   return null;
+}
+
+function nextWorkItems(view, project) {
+  if (view.next?.requiresDecision || view.plan.state !== 'running' || view.steps.some(s => s.state === 'review')) return [];
+  if (view.plan.template === 'delivery' && Array.isArray(view.parallelNext) && view.parallelNext.length > 1) {
+    return view.parallelNext.map(formatDeliveryWork);
+  }
+  const single = nextWork(view, project);
+  return single ? [single] : [];
 }
 
 export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
@@ -64,7 +83,8 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
   function save(r) {
     workspace.saveRunner(r);
     handle(r.projectId).plans.runnerChanged(r.planId);
-    const actionable = Boolean(r.enabled && !r.error && (!r.retryAt || now() >= r.retryAt) && r.phase !== 'watch' && r.phase !== 'done');
+    const hasWorkerAction = Array.isArray(r.workers) && r.workers.some(w => !w.error && (!w.retryAt || now() >= w.retryAt) && w.phase !== 'watch');
+    const actionable = Boolean(r.enabled && !r.error && (hasWorkerAction || ((!r.retryAt || now() >= r.retryAt) && r.phase !== 'watch' && r.phase !== 'done')));
     wake(actionable);
   }
   function describe(view, projectId) {
@@ -72,18 +92,23 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
     const online = isOnline();
     const sleeping = isSandboxSleeping();
     const available = allowed(handle(projectId)) && online;
-    const retrying = Boolean(r?.enabled && !r.error && r.retryAt && now() < r.retryAt);
+    const workers = Array.isArray(r?.workers) ? r.workers : [];
+    const activeWorkers = workers.filter(w => !w.error && w.phase !== 'done');
+    const watchingWorkers = activeWorkers.filter(w => w.phase === 'watch');
+    const retrying = Boolean(r?.enabled && !r.error && ((r.retryAt && now() < r.retryAt) || activeWorkers.some(w => w.retryAt && now() < w.retryAt)));
     const chat = Boolean(r?.chat && !r.enabled);
     view.runner = {
       mode: r?.enabled ? 'background' : chat ? 'chat' : 'manual',
       ...(chat && { chat: { bound: true, reminders: false, stalled: false, message: '在当前对话里连续制作' } }),
-      available, sandboxSleeping: sleeping, enabled: Boolean(r?.enabled), taskId: r?.taskId ?? null,
+      available, sandboxSleeping: sleeping, enabled: Boolean(r?.enabled), taskId: r?.taskId ?? activeWorkers[0]?.taskId ?? null,
+      ...(workers.length ? { activeWorkers: activeWorkers.length, workerTaskIds: activeWorkers.map(w => w.taskId).filter(Boolean) } : {}),
       error: r?.error ?? null, errorCode: r?.errorCode ?? null, retries: r?.retries ?? 0, retrying,
       // A blocked runner does not stop the plan: whichever session is at hand takes the current step over.
       takeover: Boolean(r?.enabled && r.error),
       message: r?.enabled ? (r.error || (!available ? (sleeping ? 'Cindy 插件沙箱已休眠，请在 Cindy 对话唤醒 OpenBacklot 后自动续跑' : '等待 Cindy 插件上线或恢复创作 Agent 配置') :
         retrying ? `自动重试中（第 ${r.retries}/${MAX_AUTO_RETRIES} 次）` :
-        r.phase === 'watch' ? (r.reconciling ? 'Cindy 正在核对上一轮结果，请在原任务查看进度' : 'Cindy 正在处理本轮') : 'Cindy 自动接单')) : null
+        watchingWorkers.length > 1 ? `Cindy 正在并发处理本轮（${watchingWorkers.length} 镜并行）` :
+        (r.phase === 'watch' || watchingWorkers.length === 1) ? ((r.reconciling || watchingWorkers[0]?.reconciling) ? 'Cindy 正在核对上一轮结果，请在原任务查看进度' : 'Cindy 正在处理本轮') : 'Cindy 自动接单')) : null
     };
     if (r?.enabled && ['waiting_claim','waiting_host'].includes(view.status.kind)) {
       view.status = {
@@ -107,6 +132,20 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
       if (plan.state !== 'running') throw new ProjectError('CONFLICT', '只有运行中的计划可以重试当前步');
       const r = read(input.projectId, input.planId);
       if (!r?.enabled) throw new ProjectError('CONFLICT', '本计划未启用 Cindy 自动续跑');
+      if (Array.isArray(r.workers) && r.workers.length) {
+        r.workers = r.workers.filter(w => !w.error || w.phase !== 'done');
+        for (const w of r.workers) {
+          if (!w.error) continue;
+          if (isDispatchPolicyError(w.errorCode, w.error)) {
+            w.phase = 'create'; w.taskId = null; w.revision = null; w.runId = null;
+            w.sessionSeq = (r.sessionSeq = (r.sessionSeq ?? 0) + 1); w.policyRecoveries = 0; w.key = randomUUID();
+          } else if (w.phase === 'send' && w.errorCode === 'STALE_REVISION') {
+            w.phase = 'get';
+          }
+          w.error = null; w.errorCode = null; w.retries = 0; w.staleRetries = 0; w.retryAt = null;
+        }
+        if (!r.workers.length) delete r.workers;
+      }
       if (isDispatchPolicyError(r.errorCode, r.error)) {
         r.phase = 'create'; r.taskId = null; r.revision = null; r.runId = null;
         r.sessionSeq = (r.sessionSeq ?? 0) + 1; r.policyRecoveries = 0; r.key = randomUUID();
@@ -129,6 +168,11 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
       const r = read(input.projectId, input.planId);
       if (r) {
         r.enabled = false; r.error = null; r.errorCode = null; r.retryAt = null; r.reconciling = false;
+        if (Array.isArray(r.workers)) {
+          for (const w of r.workers) { w.error = null; w.errorCode = null; w.retryAt = null; w.reconciling = false; }
+          r.workers = r.workers.filter(w => w.phase !== 'done');
+          if (!r.workers.length) delete r.workers;
+        }
         save(r);
       }
     }
@@ -208,6 +252,125 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
     save(r);
     return true;
   }
+  function buildWorkerText(r, view, work, project, isolatedMedia) {
+    const oneClick = Boolean(project.policy?.('planDefaults')?.oneClickAuto);
+    const suffix = isolatedMedia
+      ? (oneClick
+          ? ' 本项目已授权「一键成片」；本任务为单目标隔离短上下文工作线程，仅完成上方目标并登记回执后立即结束（系统会为下一目标自动开新零历史线程），严禁拉取整集素材或继续拍下一镜。'
+          : ' 本任务为单目标隔离短上下文工作线程，仅完成上方目标后立即结束，遇到待审核、额度不足、暂停或目标已变化即停。')
+      : (oneClick
+          ? ' 本项目已授权「一键成片」全自主模式：规则或审片通过后将自动采纳与续接后续镜头/分集；若遇单镜或预算上限，系统将自动择优兜底。仅在系统返回明确阻塞或计划全部完成时结束。'
+          : ' 遇到待审核、额度不足、暂停或目标已经变化时结束。不得自行采纳或转做其他任务。');
+    const lead = isolatedMedia
+      ? `在 OpenBacklot 处理作品 ${r.projectId} 的计划 ${r.planId}（第 ${view.plan.spec?.episode ?? 1} 集）。`
+      : `在 OpenBacklot 处理作品 ${r.projectId} 的计划 ${r.planId}。先调用 production_plan(action="status") 核对计划仍在运行、目标仍可执行。`;
+    return lead + work.instruction + suffix;
+  }
+  function workerCommand(r, episode, w) {
+    return {
+      projectId: r.projectId,
+      planId: r.planId,
+      episode,
+      ...(w.shot ? { shot: w.shot } : {}),
+      key: w.key,
+      phase: w.phase,
+      taskId: w.taskId,
+      runId: w.runId,
+      revision: w.revision,
+      requestKey: 'ob-plan-' + r.planId + '-r' + (w.sessionSeq || 1),
+      ...(w.retireTaskId && w.phase === 'create' ? { retireTaskId: w.retireTaskId } : {}),
+      title: ('开放片场 · ' + r.title + (w.seq != null ? ` · 第 ${w.seq} 镜` : w.workScope?.startsWith('shot:') ? ' · 隔离单镜' : '')).slice(0, 96),
+      text: w.text
+    };
+  }
+  function parallelCommands(r, project, view, works) {
+    let mutated = false;
+    if (!Array.isArray(r.workers)) {
+      r.workers = [];
+      if (r.phase && !['idle', 'done'].includes(r.phase) && r.work) {
+        r.workers.push({
+          work: r.work, workScope: r.workScope ?? null, shot: r.shot ?? null, seq: r.seq ?? null,
+          key: r.key, phase: r.phase, taskId: r.taskId ?? null, revision: r.revision ?? null, runId: r.runId ?? null,
+          retireTaskId: r.retireTaskId ?? null, sessionSeq: r.sessionSeq || 1,
+          retries: r.retries ?? 0, staleRetries: r.staleRetries ?? 0, policyRecoveries: r.policyRecoveries ?? 0,
+          retryAt: r.retryAt ?? null, error: r.error ?? null, errorCode: r.errorCode ?? null,
+          reconciling: Boolean(r.reconciling), text: r.text
+        });
+        Object.assign(r, { phase: 'idle', key: null, work: null, workScope: null, shot: null, seq: null, taskId: null, revision: null, runId: null, retireTaskId: null, reconciling: false });
+      }
+      mutated = true;
+    }
+    if (!Array.isArray(r.pendingRetireTaskIds)) r.pendingRetireTaskIds = [];
+    const workKeys = new Set(works.map(x => x.key));
+    const kept = [];
+    for (const w of r.workers) {
+      if (w.error) {
+        if (!isDispatchPolicyError(w.errorCode, w.error) && !workKeys.has(w.work)) {
+          if (w.taskId) r.pendingRetireTaskIds.push(w.taskId);
+          mutated = true;
+          continue;
+        }
+        kept.push(w);
+        continue;
+      }
+      if (w.retryAt && now() < w.retryAt) { kept.push(w); continue; }
+      if (w.retryAt) { w.retryAt = null; mutated = true; }
+      if (w.phase === 'done') {
+        if (workKeys.has(w.work)) {
+          w.error = '本轮已结束，仍缺少交付。请在 Cindy 查看任务，处理后重试当前步或暂停并继续计划。';
+          kept.push(w);
+          mutated = true;
+        } else {
+          if (w.taskId) r.pendingRetireTaskIds.push(w.taskId);
+          mutated = true;
+        }
+        continue;
+      }
+      kept.push(w);
+    }
+    r.workers = kept;
+    const maxParallel = Math.max(1, view.maxParallel ?? works.length);
+    const ownedScopes = new Set(r.workers.filter(w => !w.error && w.phase !== 'done').map(w => w.workScope).filter(Boolean));
+    const erroredWorkKeys = new Set(r.workers.filter(w => w.error).map(w => w.work));
+    let activeCount = r.workers.filter(w => !w.error && w.phase !== 'done').length;
+    for (const work of works) {
+      if (activeCount >= maxParallel) break;
+      if ((work.scope && ownedScopes.has(work.scope)) || erroredWorkKeys.has(work.key)) continue;
+      r.sessionSeq = (r.sessionSeq ?? 0) + 1;
+      const retireTaskId = r.pendingRetireTaskIds.length ? r.pendingRetireTaskIds.shift() : null;
+      r.workers.push({
+        work: work.key, workScope: work.scope ?? null, shot: work.shot ?? null, seq: work.seq ?? null,
+        key: randomUUID(), phase: 'create', taskId: null, revision: null, runId: null,
+        retireTaskId, sessionSeq: r.sessionSeq,
+        retries: 0, staleRetries: 0, policyRecoveries: 0, retryAt: null, error: null, errorCode: null, reconciling: false,
+        text: buildWorkerText(r, view, work, project, true)
+      });
+      if (work.scope) ownedScopes.add(work.scope);
+      activeCount++;
+      mutated = true;
+    }
+    if (!r.workers.length) {
+      delete r.workers;
+      if (!r.pendingRetireTaskIds.length) delete r.pendingRetireTaskIds;
+      if (r.error || r.errorCode) { r.error = null; r.errorCode = null; }
+      mutated = true;
+    } else if (r.workers.every(w => Boolean(w.error))) {
+      if (r.error !== r.workers[0].error || r.errorCode !== r.workers[0].errorCode) {
+        r.error = r.workers[0].error;
+        r.errorCode = r.workers[0].errorCode ?? null;
+        mutated = true;
+      }
+    } else if (r.error || r.errorCode) {
+      r.error = null; r.errorCode = null;
+      mutated = true;
+    }
+    if (mutated) save(r);
+    if (!r.workers?.length) return [];
+    const episode = view.plan.spec?.episode;
+    return r.workers
+      .filter(w => !w.error && w.phase !== 'done' && (!w.retryAt || now() >= w.retryAt))
+      .map(w => workerCommand(r, episode, w));
+  }
   function command(r) {
     if (r.error && !recovered(r)) return null;
     if (!r.enabled || r.error) return null;
@@ -244,28 +407,42 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
           r.sessionSeq = (r.sessionSeq ?? 0) + 1;
           r.taskId = null; r.revision = null; r.runId = null; r.sessionSteps = 0;
         }
+        if (!r.taskId && !r.retireTaskId && r.pendingRetireTaskIds?.length) {
+          r.retireTaskId = r.pendingRetireTaskIds.shift();
+          if (!r.pendingRetireTaskIds.length) delete r.pendingRetireTaskIds;
+        }
         r.workScope = work.scope ?? null;
+        r.shot = work.shot ?? null;
+        r.seq = work.seq ?? null;
         r.sessionSteps = (r.sessionSteps ?? 0) + 1;
-        const oneClick = Boolean(project.policy?.('planDefaults')?.oneClickAuto);
-        const suffix = isolatedMedia
-          ? (oneClick
-              ? ' 本项目已授权「一键成片」；本任务为单目标隔离短上下文工作线程，仅完成上方目标并登记回执后立即结束（系统会为下一目标自动开新零历史线程），严禁拉取整集素材或继续拍下一镜。'
-              : ' 本任务为单目标隔离短上下文工作线程，仅完成上方目标后立即结束，遇到待审核、额度不足、暂停或目标已变化即停。')
-          : (oneClick
-              ? ' 本项目已授权「一键成片」全自主模式：规则或审片通过后将自动采纳与续接后续镜头/分集；若遇单镜或预算上限，系统将自动择优兜底。仅在系统返回明确阻塞或计划全部完成时结束。'
-              : ' 遇到待审核、额度不足、暂停或目标已经变化时结束。不得自行采纳或转做其他任务。');
-        const lead = isolatedMedia
-          ? `在 OpenBacklot 处理作品 ${r.projectId} 的计划 ${r.planId}（第 ${view.plan.spec?.episode ?? 1} 集）。`
-          : `在 OpenBacklot 处理作品 ${r.projectId} 的计划 ${r.planId}。先调用 production_plan(action="status") 核对计划仍在运行、目标仍可执行。`;
         Object.assign(r, { work: work.key, key: randomUUID(), phase: r.taskId ? 'get' : 'create', runId: null, reconciling: false,
-          text: lead + work.instruction + suffix });
+          text: buildWorkerText(r, view, work, project, isolatedMedia) });
         save(r);
       }
     }
-    return { projectId: r.projectId, planId: r.planId, episode: view.plan.spec?.episode, key: r.key, phase: r.phase, taskId: r.taskId, runId: r.runId, revision: r.revision,
+    return { projectId: r.projectId, planId: r.planId, episode: view.plan.spec?.episode, ...(r.shot ? { shot: r.shot } : {}), key: r.key, phase: r.phase, taskId: r.taskId, runId: r.runId, revision: r.revision,
       ...(r.sessionSeq ? { requestKey: 'ob-plan-' + r.planId + '-r' + r.sessionSeq } : {}),
       ...(r.retireTaskId && r.phase === 'create' ? { retireTaskId: r.retireTaskId } : {}),
       title: ('开放片场 · ' + r.title + (r.workScope?.startsWith('shot:') ? ' · 隔离单镜' : '')).slice(0, 96), text: r.text };
+  }
+  function commandsFor(r) {
+    if (!r.enabled) return [];
+    if (r.planId.startsWith('task:') || r.planId.startsWith('media:')) {
+      const c = command(r);
+      return c ? [c] : [];
+    }
+    const project = handle(r.projectId);
+    const plan = project.plans.plan(r.planId);
+    if (plan.state !== 'running' || !allowed(project)) return [];
+    if (plan.template === 'delivery') {
+      const view = plans.planStatus({ projectId: r.projectId, planId: r.planId });
+      const works = nextWorkItems(view, project);
+      if (Array.isArray(r.workers) || works.length > 1) {
+        return parallelCommands(r, project, view, works);
+      }
+    }
+    const c = command(r);
+    return c ? [c] : [];
   }
   function inheritRunner(projectId, fromPlanId, nextPlan) {
     const project = handle(projectId);
@@ -430,14 +607,83 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
       }
       const commands = [];
       for (const r of workspace.runners()) {
-        try { const c = command(r); if (c) commands.push(c); }
+        try { commands.push(...commandsFor(r)); }
         catch (e) { if (!['PROJECT_MISSING','NOT_FOUND','CONFLICT'].includes(e.code)) throw e; }
       }
       return { commands };
     },
     ack(input) {
       const r = read(input.projectId, input.planId);
-      if (!r || r.key !== input.key || r.phase !== input.phase || r.error) return null;
+      if (!r) return null;
+      if (Array.isArray(r.workers) && r.workers.length) {
+        const w = r.workers.find(x => x.key === input.key && x.phase === input.phase && !x.error);
+        if (w) {
+          if (input.error) {
+            if (isDispatchPolicyError(input.code, input.error)) {
+              if (w.taskId && (w.policyRecoveries ?? 0) < 1) {
+                w.policyRecoveries = (w.policyRecoveries ?? 0) + 1;
+                w.sessionSeq = (r.sessionSeq = (r.sessionSeq ?? 0) + 1);
+                w.taskId = null; w.revision = null; w.runId = null;
+                w.phase = 'create'; w.key = randomUUID();
+                w.error = null; w.errorCode = null; w.retryAt = now() + 500;
+                save(r); return null;
+              }
+              w.errorCode = 'DISPATCH_POLICY_EXCEEDED';
+              w.error = 'Cindy 插件任务派发权限受限（' + String(input.error).slice(0, 120) + '）：请在「Cindy 插件 → OpenBacklot → 任务设置」调高派发权限上限后点击“重试当前步”，或直接在当前对话让 Agent 领取待办接手';
+              if (r.workers.every(x => Boolean(x.error))) { r.error = w.error; r.errorCode = w.errorCode; }
+              save(r); return null;
+            }
+            if (w.phase === 'send' && input.code === 'STALE_REVISION' && (w.staleRetries ?? 0) < MAX_AUTO_RETRIES) {
+              w.phase = 'get'; w.staleRetries = (w.staleRetries ?? 0) + 1; w.retryAt = null; w.error = null; w.errorCode = null;
+              save(r);
+              const ep = handle(r.projectId).plans.plan(r.planId).spec?.episode;
+              return { next: workerCommand(r, ep, w) };
+            }
+            if (TRANSIENT_CODES.has(input.code) && (w.retries ?? 0) < MAX_AUTO_RETRIES) {
+              w.retries = (w.retries ?? 0) + 1; w.retryAt = now() + 5000 * w.retries; w.error = null; w.errorCode = input.code;
+              save(r); return null;
+            }
+            w.errorCode = input.code;
+            w.error = String(input.error).slice(0, 400) + '。可直接在当前对话让 Agent 接手，或在工作台点击“重试当前步”。';
+            if (r.workers.every(x => Boolean(x.error))) { r.error = w.error; r.errorCode = w.errorCode; }
+          } else if (w.phase === 'create' && input.taskId) {
+            w.taskId = input.taskId; w.retireTaskId = null; w.phase = 'get';
+          } else if (w.phase === 'get' && input.revision != null) {
+            w.revision = input.revision; w.phase = 'send';
+          } else if (w.phase === 'send' && input.runId) {
+            w.runId = input.runId; w.phase = 'watch';
+          } else if (w.phase === 'watch' && ['completed','failed','cancelled','interrupted'].includes(input.status)) {
+            if (input.status === 'interrupted' && (w.retries ?? 0) < MAX_AUTO_RETRIES) {
+              w.retries = (w.retries ?? 0) + 1;
+              w.sessionSeq = (r.sessionSeq = (r.sessionSeq ?? 0) + 1);
+              if (w.taskId) { (r.pendingRetireTaskIds ??= []).push(w.taskId); }
+              w.taskId = null; w.revision = null; w.runId = null;
+              w.phase = 'create'; w.key = randomUUID(); w.retryAt = now() + 5000 * w.retries;
+              w.error = null; w.errorCode = 'INTERRUPTED';
+            } else {
+              w.phase = 'done';
+              if (input.status === 'completed') { w.retries = 0; w.staleRetries = 0; w.policyRecoveries = 0; w.retryAt = null; w.errorCode = null; }
+              else {
+                w.error = 'Cindy 本轮结束（' + input.status + '），请核对交付后重试当前步。';
+                if (r.workers.every(x => Boolean(x.error))) { r.error = w.error; r.errorCode = w.errorCode ?? null; }
+              }
+            }
+          } else if (w.phase === 'watch' && input.status === 'reconciling') {
+            if (w.reconciling) return null;
+            w.reconciling = true;
+          } else return null;
+          save(r);
+          if (!r.enabled || w.error || !['create', 'get', 'send'].includes(w.phase) || (w.retryAt && now() < w.retryAt)) return null;
+          try {
+            const ep = handle(r.projectId).plans.plan(r.planId).spec?.episode;
+            return { next: workerCommand(r, ep, w) };
+          } catch (e) {
+            if (!['PROJECT_MISSING','NOT_FOUND','CONFLICT'].includes(e.code)) throw e;
+            return null;
+          }
+        }
+      }
+      if (r.key !== input.key || r.phase !== input.phase || r.error) return null;
       if (input.error) {
         if (isDispatchPolicyError(input.code, input.error)) {
           if (r.taskId && (r.policyRecoveries ?? 0) < 1) {
