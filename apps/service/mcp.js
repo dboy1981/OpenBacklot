@@ -520,7 +520,7 @@ export const tools = [
       action: { type: 'string', enum: ['compose', 'verify', 'status', 'voice', 'plan_cut', 'save_cut_plan', 'score', 'oral_cut', 'avatar', 'viewer_cut', 'edit', 'publish'], description: 'Episode finishing action: compose (default), verify, status, voice, plan_cut, save_cut_plan, score, oral_cut, avatar, viewer_cut, edit, or publish.' },
       includeDetails: bool('Include full render, timeline, or pack metadata in the response.'),
       publish: { type: 'object', description: 'Publishing payload for action="publish". mode: platforms|status|matrix|prepare|regenerate_cover|delete_pack|stage_upload|unstage_upload|extension_handoff|reserve|record. See openbacklot://skills/publish.' },
-      audience: { type: 'object', description: 'mode=plan(viewId,watched,story,emotion,issues),read,preview(planKey),compare(viewId,watched,prefer,evidence). See workflow/references/finishing.md.' },
+      audience: { type: 'object', description: 'mode=plan(viewId,watched,story,emotion,issues),read,preview(planKey),compare(viewId,watched,prefer,evidence),craft_report (episode screening counts only, no mediaId). See workflow/references/finishing.md.' },
       avatar: { type: 'object', description: 'Local presenter payload for action="avatar". mode: check|list|register|remove|plan|render|status|cancel.' },
       oral: { type: 'object', description: 'Talking-head cut payload for action="oral_cut". mode: analyze(sources,images?)|status|read|sample|revise|render|cancel; reuse sessionId and revision.' },
       score: {

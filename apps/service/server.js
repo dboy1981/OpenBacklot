@@ -76,6 +76,7 @@ const staticFiles = {
   '/lineage-graph.js': ['lineage-graph.js', 'text/javascript; charset=utf-8'],
   '/mention-picker.js': ['mention-picker.js', 'text/javascript; charset=utf-8'],
   '/guide-mode.js': ['guide-mode.js', 'text/javascript; charset=utf-8'],
+  '/craft-trials.js': ['craft-trials.js', 'text/javascript; charset=utf-8'],
   '/delivery-view.js': ['delivery-view.js', 'text/javascript; charset=utf-8'],
   '/publish-panel.js': ['publish-panel.js', 'text/javascript; charset=utf-8'],
   '/publish-bridge': ['publish-bridge.html', 'text/html; charset=utf-8'],
@@ -735,6 +736,18 @@ export async function startService({
     }
     if (req.method === 'POST' && parts[0] === 'projects' && parts[2] === 'stage' && parts[3] === 'blockout' && parts.length === 4) {
       return send(res, 200, useCases.buildStageBlockout({ ...(await readJson(req)), projectId: parts[1] }));
+    }
+    if (parts[0]==='projects' && parts[2]==='craft-trials') {
+      const base={projectId:parts[1],episode:Number(parts[3])};
+      if (req.method==='GET' && parts.length===6) {
+        const file=await useCases.craftTrial({...base,action:'file',input:{id:parts[4]},file:parts[5]},who);
+        return sendFile(req,res,file,{'cache-control':'private, no-store'});
+      }
+      if (req.method==='GET' && parts.length===4)
+        return send(res,200,await useCases.craftTrial({...base,action:'list'},who));
+      if (req.method==='POST' && parts.length===5 && ['start','submit','cancel','assess','remove'].includes(parts[4]))
+        return send(res,200,await useCases.craftTrial({...base,action:parts[4],input:await readJson(req)},who));
+      throw new HttpError('NOT_FOUND','没有这个试片接口');
     }
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'cost' && parts.length === 3) {
       const ep = url.searchParams.get('episode');

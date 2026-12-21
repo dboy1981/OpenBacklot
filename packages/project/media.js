@@ -724,6 +724,36 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
   // ── Measurements, reviews, renders ──
   const measurement = (digest, kit) => { const r = db.prepare('SELECT report FROM measurements WHERE digest=? AND kit=?').get(digest, kit); return r ? JSON.parse(r.report) : null; };
   const saveMeasurement = (digest, kit, report) => db.prepare('INSERT OR REPLACE INTO measurements VALUES (?,?,?,?)').run(digest, kit, JSON.stringify(report), stamp());
+  // One immutable ballot per anonymous screening. Author assessment is separate
+  // from the viewer's choice and uses compare-and-swap across open workbenches.
+  const craftTrials = {
+    list(episode) {
+      return db.prepare('SELECT record FROM craft_trials WHERE episode=? ORDER BY rowid DESC')
+        .all(episode).map(row => JSON.parse(row.record));
+    },
+    get(episode,id) {
+      const row = db.prepare('SELECT record FROM craft_trials WHERE episode=? AND id=?').get(episode,id);
+      return row && JSON.parse(row.record);
+    },
+    insert(record) {
+      const {changes} = db.prepare('INSERT OR IGNORE INTO craft_trials VALUES (?,?,?)')
+        .run(record.id,record.episode,JSON.stringify(record));
+      if (!changes) throw conflict('本轮已提交，请刷新试片记录');
+    },
+    update(episode,id,revision,assessment) {
+      return transaction(db,()=>{
+        const old = craftTrials.get(episode,id);
+        if (!old || old.revision!==revision) throw conflict('试片记录已变更，请刷新后核对');
+        if (assessment===null) {
+          db.prepare('DELETE FROM craft_trials WHERE episode=? AND id=?').run(episode,id);
+          return {removed:true};
+        }
+        const next = {...old,assessment,revision:revision+1};
+        db.prepare('UPDATE craft_trials SET record=? WHERE episode=? AND id=?').run(JSON.stringify(next),episode,id);
+        return next;
+      });
+    }
+  };
   const reviewShape = r => {
     const rawChecks = JSON.parse(r.checks);
     const { _aesthetic, _highlights, _footage, _tailState, _observedAction, _provenance, ...cleanChecks } = rawChecks && typeof rawChecks === 'object' ? rawChecks : {};
@@ -883,7 +913,7 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
       return { slot,mediaId:id };
     }));
   }
-  return { decisionLog, referenceFilms, referenceFilm, referenceOwner, saveReferenceFilm, releaseReferenceFilm, getPreviz, bindPreviz, submitReview, hasOperation: id => Boolean(db.prepare('SELECT 1 FROM media_ops WHERE id=?').get(id)), measurement, saveMeasurement, addReview, reviewsFor, recentReviews, agreementLog, calibrationLog, createRender, updateRender, getRender, listRenders, interruptStale, findByInput,
+  return { craftTrials, decisionLog, referenceFilms, referenceFilm, referenceOwner, saveReferenceFilm, releaseReferenceFilm, getPreviz, bindPreviz, submitReview, hasOperation: id => Boolean(db.prepare('SELECT 1 FROM media_ops WHERE id=?').get(id)), measurement, saveMeasurement, addReview, reviewsFor, recentReviews, agreementLog, calibrationLog, createRender, updateRender, getRender, listRenders, interruptStale, findByInput,
     addMedia, addMediaFile, getMedia, listSlot, listSlots, mediaPath, decide, reserve, updateGeneration, videoTrace, logSubmission, reportTokenReceipt, reportReviewUsage, replayReviewReceipt, recordTurnUsage, projectTokenUsage, episodeUsage, generation: id => genShape(generation(id)),
     reportGenerations: () => db.prepare(`SELECT capability,state,job_id AS jobId,
       json_extract(inputs,'$.planId') AS planId, COALESCE(json_extract(route,'$.provider'),json_extract(route,'$.host')) AS provider

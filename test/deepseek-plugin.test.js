@@ -81,7 +81,8 @@ test('DeepSeek 安装包独立注册 stdio，未安装技能也能创建与续�
   assert.equal(JSON.parse(knowledge.results[0].contents[0].text).length,27);
   assert.match(knowledge.results[1].contents[0].text,/K25 · 字幕抢先揭示/);
   const resume = tool('get_plan',{projectId,resume:true});
-  const second = await run([resume]);
+  const second = await run([resume,tool('compose_episode',{projectId,episode:1,action:'viewer_cut',audience:{mode:'craft_report'}})]);
+  assert.deepEqual(second.results[1].structuredContent.craftReport,{episode:1,rehearsals:0,groups:[],unit:'self_reported_screenings'});
   assert.equal(second.results[0].structuredContent.projectId,projectId);
   svc.workspace.revokeHost('deepseek-harness');
   const denied = await run([resume]);

@@ -1,3 +1,4 @@
+import { createCraftTrials, trialReport } from './craft-trials.js';
 import { compareReplacement } from '../../packages/media/reuse-seams.js';
 import { guardSource } from './take-rescue.js';
 import { createEditStudio } from './edit-project.js';
@@ -180,6 +181,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     return project;
   }
 
+  const craftTrials = createCraftTrials(handle,now);
   const content = createContent({
     // An older adapter cannot return evidence. Never strand its active plans on a new protocol.
     warningReviewEnabled: project => {
@@ -1103,6 +1105,11 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     getProjectTokenUsage({ projectId }, caller) {
       userOnly(caller);
       return handle(projectId).media.projectTokenUsage();
+    },
+    craftTrial(input,caller) {
+      if (caller?.kind!=='user' || !caller.canApprove || caller.reviewOnly)
+        throw new ProjectError('FORBIDDEN','请在作品工作台中管理试片');
+      return craftTrials.request(input);
     },
     getProductionReport({ projectId }, caller) {
       userOnly(caller);
@@ -2402,6 +2409,8 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       }
       if(input.projectId && handle(input.projectId).manifest.mode==='edit')
         throw new ProjectError('INVALID','纯剪辑项目请使用 compose_episode(action=edit)');
+      if (input?.action==='viewer_cut' && input.audience?.mode==='craft_report')
+        return {projectId:input.projectId,craftReport:trialReport(handle(input.projectId),input.episode)};
       if (input?.action === 'viewer_cut') return delivery.viewerCut(input, job => media.repairLocal(job,caller));
       if (input?.audience != null) throw new ProjectError('INVALID','盲看剪辑请指定 action=viewer_cut');
       if (input?.action === 'avatar') return avatars.run(input, caller);
@@ -3236,6 +3245,6 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       });
     },
     abortRunnerWaiters() { runner.close(); },
-    close() { engines.close(); edits.close(); avatars.close(); oralEditor.close(); runner.close(); for (const project of handles.values()) project.close(); handles.clear(); routing.close(); }
+    close() { craftTrials.close(); engines.close(); edits.close(); avatars.close(); oralEditor.close(); runner.close(); for (const project of handles.values()) project.close(); handles.clear(); routing.close(); }
   };
 }

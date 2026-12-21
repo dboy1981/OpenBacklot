@@ -1,3 +1,4 @@
+import { openCraftTrials } from './craft-trials.js';
 import { msg } from './i18n.js';
 // Delivery composition view (focused on preview, review, QC, delivery, and 1-click Video Studio handoff)
 // and single-version result card view.
@@ -323,7 +324,12 @@ export async function finalTab(r) {
     return h('section', { class: 'screening-room' },
       h('div', { class: 'screening-bar' }, h('h2', {}, icon('play'), msg('播放版本')),
         h('span', { class: 'small muted', text: msg`共 ${selections.size} 版` }), picker),
-      player);
+      player,
+      S.me?.canApprove ? h('div',{class:'row'},h('button',{class:'small',text:msg('创作试片'),onclick:e=>act(e.currentTarget,async()=>{
+        player.querySelector('video')?.pause();
+        const versions=[...selections.values()].filter(({v})=>!v.inputs?.animatic).map(({v,mode})=>({mode,id:v.id,number:v.number}));
+        await openCraftTrials(pid,r.episode,versions,picker.value);
+      })})) : null);
   };
 
   const headBar = h('header', { class: 'page-heading' },

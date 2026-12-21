@@ -97,6 +97,7 @@ flowchart LR
 - **创作建议只在用得上时出现**　例如设定“最后才看清日期”而第 1 镜提前露出时，OB 在分镜指南里附带具体建议与权衡，可跳过也可在项目设置里关闭。
 - **按变化巡检**　制作计划的 `preShootChecks.audit` 列出变化镜头、相邻接缝和待核实证据。用 `inspect_stage(kind="gate", includeWarnings=true)` 查看运镜、画幅和锁词提醒。剧本、分镜、非盲审片和剪辑质检按证据给一条主建议，可用 `craftAdvice=false` 关闭或用 `craftPaused` 暂停指定编号。 27 条建议仍待试片。跨集检查只读相邻的已采纳剧本。字幕提前揭示须有与原文一致的识别词时码，返修对比须有同镜连续两版的相同失败记录。建议不会改稿或触发重拍。
 - **查阅创作依据**　用 MCP 读取 `openbacklot://craft/catalog` 查看目录，按建议的 `sourcesUri`（如 `openbacklot://craft/K09`）查看两种做法、代价和出处。改编视频时可在 `adapt_analyze` 和 `adapt_draft` 的 `options.beats` 中标注 `sourceStart` 与 `sourceEnd`（秒）。只有明确标注且与计划镜长匹配时才比较对白估读时长。
+- **创作试片**　在「成片 → 创作试片」选同集两版和一条建议，写明唯一改动，可附新增成本。OB 随机排列 A/B。看完两版后确认独立观众反馈，未确认只记演练。作者可单独复核误报、删除记录。用 `compose_episode(action="viewer_cut", projectId, episode, audience={mode:"craft_report"})` 读取汇总。结果不影响采纳或知识条目状态。
 - **手机复查交付版**　`compose_episode(action="verify", projectId, episode, mediaId)` 附带 360 像素安全区联看图。新烧录字幕按渠道留边，过快的句子只提示、不改时码。实际字形是否被遮挡仍需看成片。
 - **漫剧原画与台词预演**　对 Agent 说「用漫剧方式做第 1 集，先看整集原画和对白节奏，空镜尽量用本机运镜」，或传 `production_plan(action="propose", template="delivery", episode=1, motionComic=true)`：先用原画联看图与配音试听核对台词时长，适合的空镜与反应镜走本机运镜，不消耗视频生成额度。
 

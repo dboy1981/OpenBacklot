@@ -1331,3 +1331,48 @@ test('全局资源库分批显示卡片：先出第一批，滚到接近末尾�
     await page.close();
   }
 });
+
+test('320px 试片弹窗隐藏片名和变更信息，未完整播放只能作为演练',async t=>{
+  if (!findChrome()) return t.skip('需要本机 Chrome 或 Chromium');
+  const dir=mkdtempSync(join(tmpdir(),'ob-screening-'));
+  t.after(()=>removeDirWithRetry(dir));
+  const page=await pageSession(dir,{width:320,height:760});
+  try {
+    await page.setHtml('<!doctype html>'+importMapTag('craft-trials.js')+'<style>'+source('style.css')+source('production-ui.css')+'</style>');
+    const result=await page.evaluate(`(async()=>{
+      try {
+        const {openCraftTrials}=await import('ob/craft-trials.js');
+        const versions=[{mode:'preview',number:20,id:'orig'},{mode:'final',number:61,id:'variant'}];
+        let ballot;
+        const item={id:'K11',rev:1,title:'交接动作',question:'谁接过票？'};
+        window.fetch=async(url,opts)=>{
+          if (url.endsWith('/start')) return Response.json({id:'random',question:item.question,items:[{label:'A'},{label:'B'}]});
+          if (url.endsWith('/submit')) {
+            ballot=JSON.parse(opts.body);
+            return Response.json({...ballot,created:new Date().toISOString(),versions,variant:'B',outcome:'tie',craftId:item.id,rev:1,title:item.title});
+          }
+          return Response.json({catalog:[item],records:[],report:{groups:[]}});
+        };
+        await openCraftTrials('project',1,versions,'orig');
+        const d=document.querySelector('dialog.craft-trial');
+        const setupWidth=d.scrollWidth-d.clientWidth;
+        d.querySelector('input').value='仅延长交接';
+        d.querySelector('form').requestSubmit();
+        await new Promise(resolve=>setTimeout(resolve,30));
+        const hidden=!/V20|V61|延长交接|交接动作|orig|variant|K11/.test(d.innerHTML);
+        const blindWidth=d.scrollWidth-d.clientWidth;
+        const disabled=d.querySelector('input[type=checkbox]').disabled;
+        const videos=d.querySelectorAll('video').length;
+        d.querySelector('select').value='tie';
+        d.querySelector('textarea').value='看不出区别';
+        d.querySelector('form').requestSubmit();
+        await new Promise(resolve=>setTimeout(resolve,30));
+        const shown=d.textContent.includes('V20')&&d.textContent.includes('V61');
+        d.close();
+        return {setupWidth,blindWidth,hidden,disabled,videos,shown,ballot};
+      } catch(e) {return {error:e.message};}
+    })()`,{awaitPromise:true});
+    assert.deepEqual(result,{setupWidth:0,blindWidth:0,hidden:true,disabled:true,videos:2,shown:true,
+      ballot:{id:'random',sample:'rehearsal',choice:'tie',quote:'看不出区别',full:false}});
+  } finally { await page.close(); }
+});

@@ -236,3 +236,18 @@ a.progress-capsule:hover .progress-capsule-actions { color: var(--text); }
 .production-page .detail-ref-pane .asset-thumb { width: 100%; aspect-ratio: auto; grid-column: 1/-1; min-height: 180px; }
 .production-page .detail-ref-pane .asset-thumb img { max-height: 45vh; object-fit: contain; }
 .production-page .detail-ref-pane .asset-sheet { width: 100%; }
+
+/* Keep the version picker, filenames and project title out of the blind pass. */
+dialog.craft-trial { width: min(640px, 94vw); }
+dialog.craft-trial.blind { width: min(980px, 96vw); }
+dialog.craft-trial.blind::backdrop { background: #101114; }
+.craft-trial .trial-field { display: grid; min-width: 0; gap: 5px; }
+.craft-trial .trial-field > :is(input,textarea,select) { width: 100%; min-width: 0; }
+.craft-trial .trial-versions, .craft-trial .trial-players { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.craft-trial video { display: block; width: 100%; max-height: 44dvh; background: #101114; border-radius: 8px; margin-top: 6px; }
+.craft-trial .trial-record { padding-block: 10px; border-top: 1px solid var(--line); }
+.craft-trial .trial-record summary { cursor: pointer; }
+.craft-trial .trial-note { padding-block: 8px; overflow-wrap: anywhere; }
+@media (max-width: 580px) {
+  .craft-trial .trial-players, .craft-trial .trial-versions { grid-template-columns: minmax(0,1fr); }
+}
