@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "OpenBacklot Publish Companion",
   "short_name": "OB Publish",
-  "version": "0.40.87",
+  "version": "0.40.88",
   "description": "Local one-click video, cover, and form filler for OpenBacklot release packs. Connects only to localhost and always stops before final publish.",
   "icons": {
     "16": "icons/icon-16.png",

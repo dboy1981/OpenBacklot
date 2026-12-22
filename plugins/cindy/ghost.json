@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.87",
-  "releaseNotes": "Cuts token use in episode production. Independent shots can run in parallel, first frames and reviews are handled in batches, and routine steps use lighter models when available. Black or flickering takes are rejected locally. Each shot shows its time and token use, and retakes pause at adjustable token limits. Blender video previz is now off by default and can be enabled in project settings. Also adds voice sample extraction from existing footage and better Chinese caption line breaks.",
+  "version": "0.40.88",
+  "releaseNotes": "Further cuts token use and speeds up editing. Reviews now use reduced still copies, one contact sheet per take, single 720px detail frames, and keep the tail frame. Long edits and shot runs hand off to a separate Cindy task instead of growing the main chat. Video Studio adds local declarative edit pipelines (up to 12 deterministic steps in one call), compact edit receipts by default, and up to 120s inline waitMs on async jobs. Also fixes an FFmpeg 9.1 16kHz AAC audio-excerpt hang and adds SIGKILL timeout escalation.",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {
