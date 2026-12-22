@@ -249,6 +249,7 @@ const internal = {
   _runner_poll: () => { noteBridge(); return runnerApi({ action: 'poll' }); },
   _runner_ack: args => { noteBridge(); return runnerApi({ ...args, action: 'ack' }); },
   _turn_usage: args => runnerApi({ ...args, action: 'turn_usage' }),
+  _delegate_gate: args => runnerApi({ projectId: args.projectId, action: 'delegate_gate' }),
   _runner_session: args => runnerApi({ projectId: args.projectId, sessionId: args.sessionId, action: 'session' }),
   async _settings_load(args) {
     const query = args.projectId ? '?projectId=' + encodeURIComponent(args.projectId) : '';

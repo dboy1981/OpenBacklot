@@ -337,6 +337,10 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
         ['4', msg('4 镜并行')],
         ['6', msg('6 镜并行（高吞吐）')]
       ], String(p.planDefaults?.parallelShots ?? 3), v => ({ planDefaults: { parallelShots: Number(v) } })),
+      policySelect(msg('长对话处理方式'), [
+        ['delegate', msg('转给独立任务（默认，减少重复读取上下文）')],
+        ['warn', msg('只提醒，允许在当前对话继续')]
+      ], p.planDefaults?.mainChatGuard ?? 'delegate', v => ({ planDefaults: { mainChatGuard: v } })),
       policySelect(msg('多模型智能路由矩阵'), [
         ['false', msg('关闭（统一使用所选默认出片模型）')],
         ['true', msg('开启（按打斗/对白/连场风险自动推荐最优视频模型）')]

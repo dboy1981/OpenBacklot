@@ -86,13 +86,51 @@ function getSessionHealth(id) {
   let h = sessionHealth.get(id);
   if (!h) {
     if (sessionHealth.size >= 128) sessionHealth.delete(sessionHealth.keys().next().value);
-    h = { lastCacheRead: 0, shotCalls: 0, lastAlertAtCall: null };
+    h = { lastCacheRead: 0, shotCalls: 0, lastAlertAtCall: null, contextTokens: 0, turnEdits: 0, turnShots: 0 };
     sessionHealth.set(id, h);
   }
   return h;
 }
 function isWorkerSessionContext(sessionContext) {
   return Boolean(sessionContext?.is_subagent || ['orca_worker', 'plugin_task', 'subagent'].includes(sessionContext?.task_kind));
+}
+// Reading state, collecting a result and stopping work always stay possible in the main conversation.
+const LIGHT_EDIT_OPS = new Set(['read', 'delegate', 'cancel', 'learning', 'undo', 'redo', 'compare', 'adopt', 'discard', 'batch_status', 'visionStatus']);
+const LONG_CONTEXT = 120000;
+async function delegateRequired(tool, sessionContext, args) {
+  const id = sessionContext?.session_id;
+  if (!id || !args.projectId || isWorkerSessionContext(sessionContext) || ['worker', 'reviewer'].includes(usageTurns.get(id)?.role)) return null;
+  const isEdit = tool === 'compose_episode' && args.action === 'edit' && !LIGHT_EDIT_OPS.has(args.cutPlan?.op ?? 'read');
+  // Only new shots are held back. Delivering, checking or reviewing a paid result is never blocked.
+  const isShot = tool === 'prepare_generation';
+  if (!isEdit && !isShot) return null;
+  const h = getSessionHealth(id);
+  const long = h.contextTokens >= LONG_CONTEXT;
+  const used = isEdit ? h.turnEdits : h.turnShots;
+  const limit = isEdit ? (long ? 4 : 10) : (long ? 3 : 6);
+  if (used >= limit) {
+    // An older service or a lost connection must not stop the work.
+    const gate = await runnerRequest('_delegate_gate', { projectId: args.projectId }).catch(() => null);
+    if (gate?.enforce && gate.available) return {
+      used,
+      message: '这段对话已经较长，继续在这里' + (isEdit ? '剪辑' : '逐镜制作') + '会反复读取整段上下文。' + (gate.active
+        ? '本作品已有独立任务在进行，用 compose_episode(action="edit", projectId, episode, cutPlan={op:"delegate", id:"' + gate.active + '", waitMs:45000}) 取回结果。'
+        : '请改用 compose_episode(action="edit", projectId, episode, cutPlan={op:"delegate", brief:"剩余目标、用户的具体要求、素材或镜头编号"}) 交给独立任务，已保存的进度会接着用。') +
+        '用户想留在当前对话时，可在工作台的作品设置把「长对话处理方式」改为只提醒。'
+    };
+  }
+  if (isEdit) h.turnEdits++; else h.turnShots++;
+  return null;
+}
+// The largest single request of the main conversation is its real context size. The turn total adds up every re-read.
+function largestRequest(usage) {
+  let max = 0;
+  for (const row of Array.isArray(usage?.requests) ? usage.requests : []) {
+    if (row?.agentRole === 'subagent' || row?.includedInTurnTotal === false) continue;
+    const size = ['inputTokens', 'cacheReadTokens', 'cacheCreationTokens'].reduce((n, k) => n + (Number.isSafeInteger(row?.[k]) && row[k] > 0 ? row[k] : 0), 0);
+    if (size > max) max = size;
+  }
+  return max;
 }
 function checkContextBudgetAlert(tool, sessionContext, args = {}) {
   const id = sessionContext?.session_id;
@@ -113,7 +151,7 @@ function checkContextBudgetAlert(tool, sessionContext, args = {}) {
     shotToolCalls: h.shotCalls,
     ...(h.lastCacheRead > 0 ? { lastCacheReadTokens: h.lastCacheRead } : {}),
     action: critical
-      ? '主会话上下文已严重膨胀（继续逐镜执行会呈平方级浪费 cache_read Token）。立即停止在主会话内执行逐镜出图/出片、Read 抽帧图或原地轮询：改为按 1–3 镜委派全新短上下文子 Agent（仅回 ≤200 字 JSON，不回传原图或完整响应），或在工作台将连续制作方式设为后台 runner="cindy"（现已按镜头自动轮换零历史隔离线程）。'
+      ? '主会话上下文已严重膨胀（继续逐镜执行会呈平方级浪费 cache_read Token）。立即停止在主会话内执行逐镜出图/出片、Read 抽帧图或原地轮询：改为按 1–3 镜委派全新短上下文子 Agent（仅回 ≤200 字 JSON，不回传原图或完整响应），剪辑和剩余镜头也可用 compose_episode(action="edit", cutPlan={op:"delegate", brief}) 交给独立任务，或在工作台将连续制作方式设为后台 runner="cindy"（现已按镜头自动轮换零历史隔离线程）。'
       : '当前主会话已累计多次逐镜操作或上下文已膨胀，严禁继续在主会话 Read 抽帧图或原地轮询出片。请将后续单镜生成、wait_result 阻塞等待与审片委派给独立短上下文子 Agent（仅回 ≤200 字 JSON 回执），或切后台 runner="cindy"（按镜头自动轮换零历史线程）。'
   };
 }
@@ -250,6 +288,8 @@ async function handleUsageEvent(msg) {
   if (!id) return;
   if (msg.name === 'did-turn-start') {
     usageTurns.delete(id);
+    const health = sessionHealth.get(id);
+    if (health) health.turnEdits = health.turnShots = 0;
     const dispatch = takeDispatch(id);
     if (dispatch) rememberUsage(usageTurns, id, dispatch);
     saveUsageTurns();
@@ -261,6 +301,8 @@ async function handleUsageEvent(msg) {
     const h = getSessionHealth(id);
     if (h) h.lastCacheRead = measured.cacheReadTokens;
   }
+  const context = largestRequest(data.usage);
+  if (context) getSessionHealth(id).contextTokens = context;
   const turn = usageTurns.get(id) || takeDispatch(id);
   usageTurns.delete(id);
   if (turn) saveUsageTurns();
@@ -298,6 +340,11 @@ async function runHostToolCall(msg) {
       [undefined, 'compose', 'status', 'viewer_cut'].includes(toolArgs.action))
     toolArgs.includeDetails = false;
   await noteSession(toolArgs.projectId, sessionContext && sessionContext.session_id);
+  const handover = await delegateRequired(msg.tool, sessionContext, toolArgs);
+  if (handover) {
+    await cindy.send({ type: 'tool-result', callId: msg.callId, ok: false, errorCode: 'DELEGATE_REQUIRED', message: handover.message });
+    return;
+  }
   // Cindy 插件随包内置了 manual/guide-* 静态写作手册；未显式要求全量时默认以 delta 模式调用，省去 80%+ 静态规则重复回传。
   const effectiveArgs = (msg.tool === 'get_writing_guide' &&
     toolArgs.includeStatic === undefined &&
@@ -416,7 +463,8 @@ async function runCommand(cmd) {
   const tasks = cindy.tasks;
   if (!tasks) throw Error('当前 Cindy 没有普通任务接口');
   const caps = cachedTaskCaps || (cachedTaskCaps = await tasks.capabilities());
-  const readBack = ['feedback', 'perception', 'director'].includes(cmd.kind);
+  const delegated = cmd.kind === 'delegate';
+  const readBack = delegated || ['feedback', 'perception', 'director'].includes(cmd.kind);
   switch (cmd.phase) {
     case 'create': {
       if (!['create', 'get', 'send', 'getRun'].every(op => caps.operations?.includes(op))) throw Error('当前 Cindy 缺少续跑所需的任务接口');
@@ -425,7 +473,7 @@ async function runCommand(cmd) {
         ? {
             requestKey: cmd.requestKey || ('ob-' + cmd.kind + '-' + cmd.key),
             title: cmd.title,
-            isolatedWorkspace: true,
+            ...(!delegated && { isolatedWorkspace: true }),
             ...(cmd.route && { route: cmd.route })
           }
         : {
@@ -481,7 +529,9 @@ async function runCommand(cmd) {
       if (['completed', 'failed', 'cancelled', 'interrupted'].includes(run.status) &&
           pendingUsage.get(cmd.taskId)?.key === 'dispatch-' + cmd.key) pendingUsage.delete(cmd.taskId);
       if (readBack && run.status === 'completed') {
-        const output = await feedbackOutput(tasks, cmd.taskId, run.outputMessageId);
+        // Delegated work is already saved in the project. A missing summary does not undo it.
+        const output = delegated ? await feedbackOutput(tasks, cmd.taskId, run.outputMessageId).catch(() => '')
+          : await feedbackOutput(tasks, cmd.taskId, run.outputMessageId);
         if (cmd.archiveOnDone && caps.operations?.includes('archive')) {
           await tasks.archive({ taskId: cmd.taskId }).catch(() => {});
         }

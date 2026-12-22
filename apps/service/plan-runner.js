@@ -8,6 +8,9 @@ const MAX_AUTO_RETRIES = 2;
 // multi-shot runs never accumulate O(N^2) repeated context across shots.
 const MAX_STEPS_PER_SESSION = 3;
 const TRANSIENT_CODES = new Set(['TRANSIENT', 'TIMEOUT', 'NETWORK', 'RATE_LIMITED', 'SERVICE_UNAVAILABLE', 'ECONNRESET', 'ETIMEDOUT']);
+// One-off dispatches have no plan behind them: a media order from the workbench, or work handed over by a chat.
+const isOneOff = id => id.startsWith('media:') || id.startsWith('delegate:');
+const MAX_DELEGATE_WAIT = 45000; // stays below the 60 s tool limit of the Cindy bridge
 const isDispatchPolicyError = (code, msg) => code === 'DISPATCH_POLICY_EXCEEDED' || /exceeds plugin dispatch policy/i.test(String(msg || ''));
 
 function formatDeliveryWork(n) {
@@ -321,7 +324,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
   // The step the runner failed on was finished by someone else (a chat session took it over): the error is
   // history, and the runner picks up the next step by itself. A dispatch-policy error needs the user's setting first.
   function recovered(r) {
-    if (!r.enabled || !r.error || r.planId.startsWith('task:') || r.planId.startsWith('media:')) return false;
+    if (!r.enabled || !r.error || r.planId.startsWith('task:') || isOneOff(r.planId)) return false;
     if (isDispatchPolicyError(r.errorCode, r.error) || !r.work) return false;
     const project = handle(r.projectId);
     if (project.plans.plan(r.planId).state !== 'running' || !allowed(project)) return false;
@@ -527,8 +530,9 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
     if (r.retryAt) { r.retryAt = null; save(r); }
     const project = handle(r.projectId);
     if (r.planId.startsWith('task:')) return singleCommand(r);
-    if (r.planId.startsWith('media:')) return r.phase === 'done' ? null : {
-      projectId: r.projectId, planId: r.planId, kind: 'media', key: r.key,
+    if (isOneOff(r.planId)) return r.phase === 'done' ? null : {
+      projectId: r.projectId, planId: r.planId, key: r.key,
+      ...(r.planId.startsWith('delegate:') ? { kind: 'delegate', episode: r.episode, archiveOnDone: true } : { kind: 'media' }),
       phase: r.phase, taskId: r.taskId, runId: r.runId, revision: r.revision,
       ...(r.sessionSeq ? { requestKey: 'ob-plan-' + r.planId + '-r' + r.sessionSeq } : {}),
       title: ('开放片场 · ' + r.title).slice(0, 96), text: r.text
@@ -586,7 +590,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
   }
   function commandsFor(r) {
     if (!r.enabled) return [];
-    if (r.planId.startsWith('task:') || r.planId.startsWith('media:')) {
+    if (r.planId.startsWith('task:') || isOneOff(r.planId)) {
       const c = command(r);
       return c ? [c] : [];
     }
@@ -628,6 +632,65 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
     const sandboxSleeping = !online && workerOnline;
     return { online, workerOnline, sandboxSleeping, allowed: allowedHost, available: allowedHost && online, host: route.route?.host ?? null };
   }
+  // Long work leaves the main conversation: a fresh task does it and only a short summary comes back.
+  const delegateActive = r => Boolean(r.enabled && !r.error && r.phase !== 'done');
+  const activeDelegate = projectId => workspace.runners()
+    .find(r => r.projectId === projectId && r.planId.startsWith('delegate:') && delegateActive(r));
+  function delegateView(r) {
+    const state = r.error ? 'failed' : r.cancelled ? 'cancelled' : r.phase === 'done' ? 'done' : r.phase === 'watch' ? 'running' : 'queued';
+    return { projectId: r.projectId, delegate: { id: r.planId, state, brief: r.brief.slice(0, 120),
+      ...(state === 'done' && { summary: r.result || null }), ...(r.error && { error: r.error }),
+      ...(['queued', 'running'].includes(state) && !isOnline() && { waitingHost: true }) } };
+  }
+  function delegateGate(projectId) {
+    const project = handle(projectId);
+    const enforce = (project.policy?.('planDefaults')?.mainChatGuard ?? 'delegate') === 'delegate';
+    return { enforce, available: allowed(project) && isOnline(), active: activeDelegate(projectId)?.planId ?? null };
+  }
+  function delegateWork({ projectId, episode = 1, brief }) {
+    const project = handle(projectId);
+    const goal = typeof brief === 'string' ? brief.trim() : '';
+    if (goal.length < 6 || goal.length > 4000) throw new ProjectError('INVALID', '请在 brief 写清这次要完成的目标、用户要求和素材编号（6–4000 字）');
+    const running = activeDelegate(projectId);
+    if (running) throw new ProjectError('CONFLICT', '本作品已有独立任务在进行（' + running.planId + '），先用 cutPlan={op:"delegate",id,waitMs:45000} 取回结果');
+    if (!allowed(project) || !isOnline()) throw new ProjectError('UNAVAILABLE', '当前不能派发独立任务，可在本对话继续处理');
+    const editing = project.manifest.mode === 'edit';
+    const r = {
+      projectId, planId: 'delegate:' + randomUUID().slice(0, 8), enabled: true, phase: 'create', key: randomUUID(), brief: goal, episode,
+      title: project.manifest.title + ' · ' + (editing ? '剪辑' : '第 ' + episode + ' 集'),
+      text: `使用 OpenBacklot 开放片场插件处理作品 ${projectId}${editing ? '' : '（第 ' + episode + ' 集）'}。你在独立任务里，没有之前的对话记录，要求以下面为准。\n目标：${goal}\n` +
+        (editing
+          ? '先用 compose_episode(projectId,episode=1,action="edit",cutPlan={op:"read",brief:true}) 取当前版本，操作方法见手册 workflow/references/edit.md。多处修改合并成一次 patch，导出等待用 waitMs，画面核对优先用一张 contact_sheet。'
+          : '先用 production_plan(action="status") 看当前步，只做目标里指定的镜头或环节。有在途或结果未知的订单时核对原单，不重复下单。等待出片用单次 wait_result(autoDownload=true)。') +
+        '\n不要扩大范围，不要再派发独立任务。额度不足、缺少授权或需要用户取舍时停下来说明，不要代为决定。完成后用 200 字以内回复：改了什么、当前版本号、输出文件路径、没完成或没核对的部分。'
+    };
+    save(r);
+    return delegateView(r);
+  }
+  async function delegateStatus({ projectId, id, waitMs = 0, cancel = false }) {
+    handle(projectId);
+    const current = () => {
+      const r = String(id).startsWith('delegate:') ? read(projectId, id) : null;
+      if (!r) throw new ProjectError('NOT_FOUND', '未找到这个独立任务');
+      return r;
+    };
+    let r = current();
+    if (cancel) {
+      if (delegateActive(r)) {
+        Object.assign(r, { enabled: false, cancelled: true, phase: 'done', retryAt: null, reconciling: false });
+        save(r);
+      }
+      return delegateView(r);
+    }
+    if (!Number.isInteger(waitMs) || waitMs < 0 || waitMs > MAX_DELEGATE_WAIT) throw new ProjectError('INVALID', 'waitMs 须为 0–' + MAX_DELEGATE_WAIT);
+    // Real time, because the wait is about the caller and not about the plan clock.
+    const deadline = Date.now() + waitMs;
+    while (delegateActive(r) && !closed && Date.now() < deadline) {
+      await waitForChange(deadline - Date.now());
+      r = current();
+    }
+    return delegateView(r);
+  }
   function dispatchMedia({ projectId, title, text }) {
     const project = handle(projectId);
     if (!allowed(project)) {
@@ -654,7 +717,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
     const avail = isAvailable(project);
     const items = [];
     for (const r of workspace.runners()) {
-      if (r.projectId !== projectId || !r.planId.startsWith('media:')) continue;
+      if (r.projectId !== projectId || !isOneOff(r.planId)) continue;
       if (!r.enabled && !r.error) continue;
       const retrying = Boolean(r.enabled && !r.error && r.retryAt && now() < r.retryAt);
       const label = r.error ? '派发受阻'
@@ -725,7 +788,8 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
     r.errorCode = null;
     r.retryAt = null;
     r.reconciling = false;
-    if (r.planId.startsWith('media:') || r.planId.startsWith('task:')) r.phase = 'done';
+    if (isOneOff(r.planId) || r.planId.startsWith('task:')) r.phase = 'done';
+    if (r.planId.startsWith('delegate:')) r.cancelled = true;
     save(r);
     return { projectId: project.manifest.projectId, cancelled: true, id };
   }
@@ -751,7 +815,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
     });
   }
   return {
-    describe, control, dispatchTask, dispatchMedia, isAvailable, taskWaiting, inheritRunner, activeRuns, cancelRun, noteSession, touch,
+    describe, control, dispatchTask, dispatchMedia, delegateGate, delegateWork, delegateStatus, isAvailable, taskWaiting, inheritRunner, activeRuns, cancelRun, noteSession, touch,
     epoch: () => epoch,
     wake,
     waitForChange,
@@ -866,7 +930,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
           save(r); return null;
         }
         r.errorCode = input.code;
-        r.error = String(input.error).slice(0, 400) + ((r.planId.startsWith('task:') || r.planId.startsWith('media:')) ? '' : '。可直接在当前对话让 Agent 接手，或在工作台点击“重试当前步”。');
+        r.error = String(input.error).slice(0, 400) + ((r.planId.startsWith('task:') || isOneOff(r.planId)) ? '' : '。可直接在当前对话让 Agent 接手，或在工作台点击“重试当前步”。');
       } else if (r.phase === 'create' && input.taskId) {
         r.taskId = input.taskId; r.retireTaskId = null; r.phase = 'get';
       } else if (r.phase === 'get' && input.revision != null) {
@@ -874,15 +938,16 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, agentMode
       } else if (r.phase === 'send' && input.runId) {
         r.runId = input.runId; r.phase = 'watch';
       } else if (r.phase === 'watch' && ['completed','failed','cancelled','interrupted'].includes(input.status)) {
-        if (input.status === 'interrupted' && !r.planId.startsWith('task:') && !r.planId.startsWith('media:') && (r.retries ?? 0) < MAX_AUTO_RETRIES) {
+        if (input.status === 'interrupted' && !r.planId.startsWith('task:') && !isOneOff(r.planId) && (r.retries ?? 0) < MAX_AUTO_RETRIES) {
           r.phase = 'idle'; r.retries = (r.retries ?? 0) + 1; r.retryAt = now() + 5000 * r.retries; r.error = null; r.errorCode = 'INTERRUPTED';
         } else {
           r.phase = 'done';
-          if (r.planId.startsWith('media:')) r.enabled = false;
+          if (isOneOff(r.planId)) r.enabled = false;
+          if (r.planId.startsWith('delegate:') && input.status === 'completed') r.result = String(input.output ?? '').trim().slice(0, 1500);
           if (input.status === 'completed') { r.retries = 0; r.staleRetries = 0; r.policyRecoveries = 0; r.retryAt = null; r.errorCode = null; }
           if (r.planId.startsWith('task:')) r.error = 'Cindy 本轮已结束（' + input.status + '），工作台仍未收到领取回执';
-          else if (r.planId.startsWith('media:') && input.status !== 'completed') r.error = 'Cindy 本轮已结束（' + input.status + '）';
-          else if (!r.planId.startsWith('task:') && !r.planId.startsWith('media:') && input.status !== 'completed') r.error = 'Cindy 本轮结束（' + input.status + '），请核对交付后重试当前步。';
+          else if (isOneOff(r.planId) && input.status !== 'completed') r.error = 'Cindy 本轮已结束（' + input.status + '）';
+          else if (!r.planId.startsWith('task:') && !isOneOff(r.planId) && input.status !== 'completed') r.error = 'Cindy 本轮结束（' + input.status + '），请核对交付后重试当前步。';
         }
       } else if (r.phase === 'watch' && input.status === 'reconciling') {
         if (r.reconciling) return null;

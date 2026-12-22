@@ -409,6 +409,14 @@ function publishGuidance(args, r) {
 
 function nextFor(name, args, r, cindyHost) {
   if (name === 'compose_episode' && args?.action === 'publish') return publishGuidance(args, r);
+  if(r?.delegate){
+    const d=r.delegate;
+    if(['queued','running'].includes(d.state))return call('独立任务正在处理。用这个调用等结果，连续等 3 次仍未完成就告诉用户已在后台进行并结束本轮，期间不要在本对话重复同一项工作。','compose_episode',
+      {projectId:r.projectId,episode:args.episode??1,action:'edit',cutPlan:{op:'delegate',id:d.id,waitMs:45000}});
+    if(d.state==='failed')return agent('独立任务没有完成。先核对作品当前版本和在途订单，再决定是否重新派发。');
+    if(d.state==='cancelled')return finished('已停止跟踪这个独立任务。它若仍在运行，请在 Cindy 任务列表里停止。');
+    return finished(d.summary?'独立任务已完成。把 summary 的结果和未核对的部分转告用户。':'独立任务已结束，但没有读到总结。先核对作品当前版本再汇报。');
+  }
   if(r?.job?.state==='failed'&&r.job.errorCode==='ASR_UNAVAILABLE')return errorGuidance('ASR_UNAVAILABLE');
   if(r?.reference){
     const ref=r.reference;

@@ -702,6 +702,7 @@ export async function startService({
       if (body.action === 'ack') return send(res, 200, useCases.ackRunner(body));
       if (body.action === 'poll') return send(res, 200, await useCases.pollRunner(body));
       if (body.action === 'turn_usage') return send(res, 200, useCases.recordTurnUsage(body));
+      if (body.action === 'delegate_gate') return send(res, 200, useCases.delegateGate(body));
       if (body.action === 'session') return send(res, 200, useCases.noteRunnerSession(body));
       throw new HttpError('INVALID', '未知的续跑操作');
     }

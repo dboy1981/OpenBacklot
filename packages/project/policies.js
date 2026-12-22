@@ -113,6 +113,7 @@ export const DEFAULT_POLICIES = {
     workerModelRouting: 'tiered', // 'tiered' (fast/balanced/arbitrator by step complexity) | 'inherit'
     reviewMaxFollowups: 1, // 0..3 hard cap on followup frame zooms per shot review
     machineAutoFail: true, // zero-token L1 deterministic fail on black/flicker shortCircuit without spawning LLM reviewer
+    mainChatGuard: 'delegate', // 'delegate' (long chats must hand heavy steps to a fresh task) | 'warn'
     maxTokensPerShot: 3000000, // 0..100000000 per-shot LLM token circuit-breaker on retakes (0 = unlimited)
     maxTokensPerEpisode: 25000000, // 0..500000000 per-episode LLM token guardrail (0 = unlimited)
     dialoguePolicy: 'auto', // 'auto' | 'native_audio' | 'tts_dub'
@@ -518,6 +519,7 @@ export function validatePolicyPatch(key, patch, current, invalid) {
       if (patch.workerModelRouting !== undefined) next.workerModelRouting = pickEnum(patch.workerModelRouting, ['tiered', 'inherit'], '后台工作线程模型分流策略', invalid);
       if (patch.reviewMaxFollowups !== undefined) next.reviewMaxFollowups = intIn(patch.reviewMaxFollowups, 0, 3, '单镜审片最大补证次数', invalid);
       if (patch.machineAutoFail !== undefined) next.machineAutoFail = Boolean(patch.machineAutoFail);
+      if (patch.mainChatGuard !== undefined) next.mainChatGuard = pickEnum(patch.mainChatGuard, ['delegate', 'warn'], '长对话处理方式', invalid);
       if (patch.maxTokensPerShot !== undefined) next.maxTokensPerShot = intIn(patch.maxTokensPerShot, 0, 100000000, '单镜 Token 熔断阈值', invalid);
       if (patch.maxTokensPerEpisode !== undefined) next.maxTokensPerEpisode = intIn(patch.maxTokensPerEpisode, 0, 500000000, '单集 Token 预算上限', invalid);
       if (patch.dialoguePolicy !== undefined) next.dialoguePolicy = pickEnum(patch.dialoguePolicy, ['auto', 'native_audio', 'tts_dub'], '对白声轨生成偏好', invalid);

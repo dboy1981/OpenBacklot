@@ -2430,6 +2430,12 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     async composeEpisode(input, caller) {
       if (input?.action === 'publish') return publisher.run(input, caller);
       if (input?.publish != null) throw new ProjectError('INVALID', '多平台发布请指定 action=publish');
+      if(input.action==='edit'&&input.cutPlan?.op==='delegate'){
+        if(caller?.reviewOnly)throw new ProjectError('FORBIDDEN','审片会话不能派发剪辑任务');
+        const {brief,id,waitMs,cancel}=input.cutPlan;
+        return id==null?runner.delegateWork({projectId:input.projectId,episode:episodeOf(input),brief})
+          :runner.delegateStatus({projectId:input.projectId,id,waitMs,cancel:cancel===true});
+      }
       if(input.action==='edit'){
         const result=await edits.edit(input,caller);
         if(input.instruction && !caller?.reviewOnly && !input.cutPlan?.planOnly &&
@@ -2720,6 +2726,10 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     noteRunnerSession(input = {}) {
       if (workspace.projects().some(p => p.id === input.projectId)) runner.noteSession(input.projectId, input.sessionId);
       return { ok: true };
+    },
+    delegateGate(input = {}) {
+      if (!workspace.projects().some(p => p.id === input.projectId)) return { enforce: false, available: false, active: null };
+      return runner.delegateGate(input.projectId);
     },
     noteActivity(projectId) { if (typeof projectId === 'string') runner.touch(projectId); },
     ackRunner(input) {
