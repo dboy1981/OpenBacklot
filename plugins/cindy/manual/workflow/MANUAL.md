@@ -17,7 +17,7 @@
 
 ## 审片和交付
 
-- 初检结果在 inspection（含 JPEG 接触表 `contactSheet.path`、内建 `transcript` 与 `audioSummary`，优先单次读取接触表）。单版盲审用 `inspect_review_media(evidence="blind")`，隐藏历史结论。主会话委派独立审片时勿再读帧图。文件路径属于运行 OB 的电脑。隔离观察须具备相应宿主能力和授权。整片匿名看片用 audience（已预打包匿名接触表与音频摘要）。
+- 初检结果在 inspection（视频只读 `contactSheet.path`，图片只读 `reviewImage.path`，另有转写和音频摘要）。细节不清时，视频用 `frames=[秒数]` 补一帧，图片用 `crop`。单版盲审用 `inspect_review_media(evidence="blind")`，隐藏历史结论。主会话委派独立审片时勿再读帧图。文件路径属于运行 OB 的电脑。隔离观察须具备相应宿主能力和授权。整片匿名看片用 audience。
 - `record_review` 按 checklist 登记实见、实听的证据。仅抽帧无法核验声音，另行听音时可填 checks.sound.method="listening"。未核验项保留 unverified，补证用 followup 与 baseReviewId。机器阻断项的例外依据按编号写入 machineOverrides。视频可登记实际镜尾和可用片段 highlights。
 - 预览或成片用 `compose_episode`，进度和版本见 `action="status"`。质检、对照和接点联看用 qc、pair、seam。交互剪辑与批注用 `open_workbench`。纯剪辑见 `workflow/references/edit.md`。
 

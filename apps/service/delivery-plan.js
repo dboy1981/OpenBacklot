@@ -21,7 +21,7 @@ function reviewWork(media, history, label, details = {}, maxFollowups = 1) {
   }
   const missingReasons = latest?.outcome === 'pending' && latest.reasons?.length ? `（上次待补充：${latest.reasons.join('；')}）` : '';
   return { action: 'review', key: 'review:' + media.id + ':' + history.length, mediaId: media.id, auditorIsolation: true, ...details,
-    instruction: '按 next.route 核验' + label + '：仅读交接初检（优先联看图 contactSheet + 机器报告 + 台词转写，严禁用 Bash/ffmpeg 自抽逐帧），缺项最多补证 ' + Math.max(0, pendingCap - 1) + ' 次（evidence=followup）。若机器报尾段定格 >=1.5s，标明建议裁剪点供零成本 localRepair。每项 evidence <=80 字，独立盲审填 observedAction、heardLine、tailState，record_review 后即止。' + missingReasons + 'host-evidence 仅使用会话已有的本机读片能力，不可见/听项标 unverified，勿凭机器读数推断。' };
+    instruction: '按 next.route 核验' + label + '：仅读交接初检（视频看联看图 contactSheet，图片看 reviewImage，加机器报告和台词转写，严禁用 Bash/ffmpeg 自抽逐帧），缺项最多补证 ' + Math.max(0, pendingCap - 1) + ' 次（evidence=followup，看不清脸或手时传 frames=[秒数] 取一张 720 宽单帧）。若机器报尾段定格 >=1.5s，标明建议裁剪点供零成本 localRepair。每项 evidence <=80 字，独立盲审填 observedAction、heardLine、tailState，record_review 后即止。' + missingReasons + 'host-evidence 仅使用会话已有的本机读片能力，不可见/听项标 unverified，勿凭机器读数推断。' };
 }
 
 export function deliveryState(project, plan, rows, { board, selected, used, gate, cutManifest, prepare, reviewRoute, readOnly = false }) {

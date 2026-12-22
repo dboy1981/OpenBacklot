@@ -16,7 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ProjectError, shotSlot, assetSlot, episodeSlot, parseSlot, contentTarget } from '../../packages/project/index.js';
 import { directorTreatmentBrief } from '../../packages/production/guides.js';
-import { EDGE_TTS_VOICES, measure, measureImage, measureAestheticTelemetry, detectTemporalArtifacts, measureRgbSeam, compareFramePair, frameAt, lastVideoFrame, probe, sayToFile, sayVoices, synthesizeLocalVoice, versions, freeBytes as diskFree, locate, run as runMediaTool, MediaError } from '../../packages/media/tools.js';
+import { EDGE_TTS_VOICES, measure, measureImage, measureAestheticTelemetry, detectTemporalArtifacts, measureRgbSeam, compareFramePair, frameAt, reviewStill, reviewStillEdge, lastVideoFrame, probe, sayToFile, sayVoices, synthesizeLocalVoice, versions, freeBytes as diskFree, locate, run as runMediaTool, MediaError } from '../../packages/media/tools.js';
 import { KOKORO_DEFAULT_VOICE } from '../../packages/media/kokoro.js';
 import { subtitleCraft, FORMATS, COLOR_GRADES, ROOM_TONE_PRESETS, SCENE_TRANSITIONS, formatFor, renderShot, joinShots, composeEpisodeMaster, remuxSubtitles, postProcessEpisode, buildSrt, buildJlCutPlan, inferAutoFoleyPsychoCues, shotLimit, usableSpan, usableSegments, encoderName } from '../../packages/media/compose.js';
 import { resolveProjectSampleDir } from '../../packages/media/sound-bank.js';
@@ -1583,7 +1583,17 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           }
         }
       }
+      // 点名看某一秒时给 720 宽的单帧，用来核对脸、表情和握点。多帧仍用小图拼接。
+      const detail = m.kind === 'video' && !crop && !dense && input.evidence !== 'reuse' && Array.isArray(input.frames) && times?.length === 1;
+      const frameSuffix = detail ? '_w720' : cropSuffix;
       const frames = [];
+      let reviewImage = null;
+      if (m.kind === 'image' && !crop && !soundOnly) {
+        const edge = reviewStillEdge(parseSlot(m.slot)?.use);
+        try {
+          reviewImage = await reviewStill(abs(project, m), path.join(project.root, `.openbacklot/cache/frames/${m.digest.slice(0, 24)}/review-${edge}`), { maxEdge: edge });
+        } catch { /* 缩小失败时直接看原图 */ }
+      }
       let denseCoverage;
       if (m.kind === 'image' && crop) {
         const rel = `.openbacklot/cache/frames/${m.digest.slice(0, 24)}/still${cropSuffix}.png`;
@@ -1597,7 +1607,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         const saved = dense && !crop ? project.media.measurement(m.digest, denseKey)?.samples ?? {} : {};
         const samples = {};
         for (const t of times ?? []) {
-          const rel = `.openbacklot/cache/frames/${m.digest.slice(0, 24)}/${frameTimeKey(t)}${cropSuffix}.png`;
+          const rel = `.openbacklot/cache/frames/${m.digest.slice(0, 24)}/${frameTimeKey(t)}${frameSuffix}.png`;
           const file = path.join(project.root, rel);
           try {
             if (input.evidence === 'reuse') {
@@ -1610,13 +1620,13 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             }
             let actual = saved[t * rate];
             if (dense && (actual == null || !fs.existsSync(file))) actual = await frameAt(abs(project, m), t, file, { timestamp: true, crop });
-            else if (!fs.existsSync(file)) await frameAt(abs(project, m), t, file, { crop });
+            else if (!fs.existsSync(file)) await frameAt(abs(project, m), t, file, { crop, ...(detail && { width: 720 }) });
             if (dense) {
               if (!(Number.isFinite(actual) && actual + 0.00001 >= t && actual < Math.min(duration, t + 1 / rate) - 0.00001))
                 throw new Error('该取样区间没有独立的原片画面');
               if (!crop) samples[t * rate] = actual;
             }
-            frames.push({ time: t, ...(crop ? { crop } : {}), path: file, ...(!crop ? { url: `/api/projects/${project.manifest.projectId}/media/${m.id}/frames/${frameTimeKey(t)}` } : {}) });
+            frames.push({ time: t, ...(crop ? { crop } : {}), path: file, ...(detail ? { width: 720 } : {}), ...(!crop ? { url: `/api/projects/${project.manifest.projectId}/media/${m.id}/frames/${frameTimeKey(t)}` } : {}) });
           } catch (error) { frames.push({ time: t, ...(crop ? { crop } : {}), error: asProject(error, 'frames').message }); }
         }
         if (dense && !crop) {
@@ -1948,6 +1958,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         ...((blind || followup) && { reviewTemplate: reviewTemplate(project.manifest.projectId, m.id, keys, followup && previous.id) }),
         kit: REVIEW_KIT_VERSION, context, report: { duration: report.duration, video: report.video, audio: report.audio }, findings, frames,
         ...(contactSheet ? { contactSheet } : {}),
+        ...(reviewImage ? { reviewImage } : {}),
         ...(craftAdvice && { craftAdvice }),
         ...(perception ? { perception } : {}),
         ...(shortCircuit ? { shortCircuit: true, blockingFindings: visualBlockers, shortCircuitReason: 'L1 检出严重画面阻断硬伤（黑场/高频闪烁撕裂），已零抽帧短路拦截以节省视觉审片 Token；如需强制查看抽帧请传 forceFrames=true' } : {}),
@@ -1968,9 +1979,9 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         ...(audioWarnings.length ? { audioWarnings } : {}),
         checklist: rules, machineRules: MACHINE_RULES.filter(r => r.applies.includes(context.kind)).map(({ id, level, title }) => ({ id, level, title })),
         thresholds: THRESHOLDS, ...(input.evidence !== 'blind' && { reviews }),
-        next: context.kind === 'asset' ? '看图后用 record_review 提交 checks.image={conclusion,evidence}，按画面写证据，有阻断项须核对。'
+        next: context.kind === 'asset' ? (reviewImage ? '看 reviewImage.path（原图的缩小副本，勿再读原图），细节不清时用 crop=[x,y,宽,高] 按原图像素放大一处，' : '看图后') + '用 record_review 提交 checks.image={conclusion,evidence}，按画面写证据，有阻断项须核对。'
           : context.kind === 'audio' || soundOnly ? '结合内置 transcript/audioSummary 核对音轨后用 record_review 提交 checks.sound={conclusion,evidence}，证据含实际秒数。'
-          : '优先单次读取 contactSheet.path（异常处再按需读 frames[].path）并结合内置 transcript/audioSummary 核对，用 record_review 填检查项结论和证据。pass/fail 需本版秒数，未核验填 unverified。机器阻断例外在 machineOverrides 按编号说明至少十字。' };
+          : '优先单次读取 contactSheet.path（脸、表情或握点看不清时，用 frames=[秒数] 补一张 720 宽单帧）并结合内置 transcript/audioSummary 核对，用 record_review 填检查项结论和证据。pass/fail 需本版秒数，未核验填 unverified。机器阻断例外在 machineOverrides 按编号说明至少十字。' };
     },
     async frameFile(input) {
       const project = handle(input.projectId);

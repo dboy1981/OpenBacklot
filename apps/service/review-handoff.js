@@ -5,7 +5,7 @@ import { compactMcpBody } from './mcp-compact.js';
 import { REVIEW_KIT_VERSION } from '../../packages/production/review-kit.js';
 
 // The receipt belongs to one media version and one project state. A stale or missing cache is disposable.
-const kit = 'review-handoff-v2:' + REVIEW_KIT_VERSION;
+const kit = 'review-handoff-v3:' + REVIEW_KIT_VERSION;
 const fileFor = (project, id) => path.join(project.root, '.openbacklot', 'cache', 'reviews', id + '.json');
 
 export function reviewTemplate(projectId, mediaId, keys, baseReviewId) {
@@ -26,7 +26,7 @@ export function saveReviewHandoff(project, inspection, seq) {
   try {
     fs.writeFileSync(tmp, JSON.stringify(packet));
     fs.renameSync(tmp, file);
-    project.media.saveMeasurement(id, kit, { seq, root: project.root, paths: [inspection.media.path, ...inspection.frames.map(f => f.path)] });
+    project.media.saveMeasurement(id, kit, { seq, root: project.root, paths: [inspection.media.path, ...(inspection.reviewImage ? [inspection.reviewImage.path] : []), ...inspection.frames.map(f => f.path)] });
     return file;
   } finally { fs.rmSync(tmp, { force: true }); }
 }

@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import { shotObservation } from './visual-observation.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { frameAt, locate, probe, run } from './tools.js';
+import { frameAt, locate, probe, reviewStill, reviewStillEdge, run } from './tools.js';
+import { buildFramesContactSheet } from './post-repair.js';
 
 const sha256Hex = bufOrStr => createHash('sha256').update(bufOrStr).digest('hex');
 const round3 = n => Math.round((Number(n) || 0) * 1000) / 1000;
@@ -312,6 +313,20 @@ export async function cutPerceptualExcerpt({
   fs.mkdirSync(cacheDir, { recursive: true });
 
   if (kind === 'image') {
+    if (!crop && locate().ffmpeg) {
+      try {
+        const still = await reviewStill(sourcePath, path.join(cacheDir, `still_${sourceDigest.slice(0, 24)}_${maxLongEdge}`), { maxEdge: maxLongEdge });
+        const bytes = fs.readFileSync(still.path);
+        return {
+          path: still.path,
+          mime: still.mime,
+          name: 'still_excerpt' + path.extname(still.path).toLowerCase(),
+          bytes: bytes.length,
+          sha256: sha256Hex(bytes),
+          plan: { start: 0, end: 0, span: 0, fps: 0, estimatedFrames: 1, audioSeconds: 0 }
+        };
+      } catch { /* 缩小失败时沿用原图 */ }
+    }
     const key = sha256Hex(JSON.stringify({ sourceDigest, kind, crop, maxLongEdge })).slice(0, 24);
     const outPath = path.join(cacheDir, `img_${key}.png`);
     if (!fs.existsSync(outPath)) {
@@ -465,13 +480,23 @@ export async function decomposeExcerptForVisionOnly({
     fs.mkdirSync(dir, { recursive: true });
     for (let i = 0; i < count; i++) {
       const relT = count === 1 ? 0 : (plan.span * i) / (count - 1);
-      const srcT = round3(plan.start + Math.min(Math.max(0, plan.span - 0.03), relT));
+      const srcT = round3(plan.start + Math.min(Math.max(0, plan.span - 0.05), relT)); // 24fps 的末帧早于片尾约 0.042 秒
       const fPath = path.join(dir, `t_${String(Math.round(srcT * 1000)).padStart(6, '0')}${crop ? '_' + crop.join('_') : ''}.png`);
       try {
         if (!fs.existsSync(fPath)) await frameAt(sourcePath, srcT, fPath, { crop });
-        frames.push({ time: srcT, excerptTime: round3(relT), path: fPath });
+        frames.push({ time: srcT, excerptTime: round3(srcT - plan.start), path: fPath });
       } catch {}
     }
+  }
+  // 整镜画面拼成一张图发送。局部放大的取证保留逐帧，避免细节被缩小。
+  let contactSheet = null;
+  if (!crop && frames.length >= 2) {
+    const sheetKey = sha256Hex(JSON.stringify(frames.map(f => f.time))).slice(0, 12);
+    const output = path.join(path.dirname(frames[0].path), `sheet_${sheetKey}.jpg`);
+    try {
+      const built = await buildFramesContactSheet({ frames, output, columns: 4, tileWidth: 360 });
+      if (built) contactSheet = { path: built.path, columns: built.columns, rows: built.rows, times: built.times };
+    } catch { /* 拼图失败时逐帧发送 */ }
   }
   const audioEnvelopeSummary = {
     hasAudio: Boolean(audioReport),
@@ -481,7 +506,7 @@ export async function decomposeExcerptForVisionOnly({
     expectedLine: transcript?.expected ?? null,
     transcriptAgreement: transcript?.agreement ?? null
   };
-  return { decomposedForVisionOnly: true, frames, audioEnvelopeSummary };
+  return { decomposedForVisionOnly: true, frames, ...(contactSheet ? { contactSheet } : {}), audioEnvelopeSummary };
 }
 
 /**
@@ -542,6 +567,10 @@ export async function buildPerceptualPacket({
     maxLongEdge,
     modality
   });
+  // 单张图片按审图尺寸缩小，视频切片的 720 档对人脸偏小。
+  if (media.kind === 'image' && !effectiveCrop && !(Number(maxLongEdge) >= 240)) {
+    adaptive.maxLongEdge = reviewStillEdge(String(media.slot ?? '').split('/').at(-1));
+  }
 
   const currentExcerpt = await cutPerceptualExcerpt({
     projectRoot: project.root,
@@ -660,6 +689,8 @@ export function buildIsolatedPerceptionPrompt({ packet, context = {} }) {
     shot.line ? `目标台词${shot.speaker ? `（${shot.speaker}）` : ''}：「${shot.line}」` : '',
     `切片时钟范围：0.00s – ${packet.currentExcerpt.plan.span.toFixed(2)}s（对应原片 ${packet.clocks.sourceRange[0]}s – ${packet.clocks.sourceRange[1]}s）。`,
     packet.decomposed ? `（当前模型为图文模式，已拆解为连拍帧 + 音轨包络：${JSON.stringify(packet.decomposed.audioEnvelopeSummary)}）` : '',
+    packet.decomposed?.contactSheet
+      ? `附件 contact_sheet.jpg 是一张拼图，每行 ${packet.decomposed.contactSheet.columns} 格，从左到右、从上到下的切片秒数依次为 ${packet.decomposed.frames.map(f => f.excerptTime.toFixed(2)).join('、')}。空白黑格不是画面。box 按单格画面归一化，不按整张拼图。` : '',
     packet.shotVideo && !packet.coverage?.crop && !packet.coverage?.window
       ? '额外输出 openingState、tailState，写清起幅和落幅的角色、衣着、左右手持物、姿势和位置，看不清留空。' : '',
     packet.continuityAnchor

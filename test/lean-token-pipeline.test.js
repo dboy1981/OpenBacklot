@@ -411,7 +411,7 @@ test('批量盲审 (review_batch) + handoffOnly 极简交片回执 + prepare_gen
     });
     const attCompact = JSON.parse(attRaw.result.content[0].text);
     assert.equal(attCompact.inspection?.handoffOnly, true);
-    assert.ok(attCompact.inspection?.handoffFile && fs.existsSync(attCompact.inspection.handoffFile), 'handoffOnly 仍应落盘 review-handoff-v2 交接包');
+    assert.ok(attCompact.inspection?.handoffFile && fs.existsSync(attCompact.inspection.handoffFile), 'handoffOnly 仍应落盘 审片交接包');
     assert.equal(attCompact.inspection?.checklist, undefined, 'handoffOnly 绝不向即将退出的出片 Worker 灌入冗长 checklist');
     assert.equal(attCompact.inspection?.context, undefined);
     attachedIds.push(attCompact.media.id);

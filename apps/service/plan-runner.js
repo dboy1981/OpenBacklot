@@ -66,7 +66,7 @@ function formatReviewBatchWork(b) {
     complexShot: b.use === 'video',
     feedback: false,
     auditorIsolation: true,
-    instruction: `批量独立盲审[review_batch use=${b.use} seqs=${b.seqs.join(',')}]：本会话零创作记忆，一次完成以下 ${b.items.length} 镜${useLabel}的独立盲审并顺带核对跨镜一致（脸型/服装/光色）：${manifest}。规则：①每镜优先读交接文件（缺失才调 inspect_review_media(evidence="blind", compactFrames=true)），只看单张 contactSheet + 机器报告 + 内置转写，严禁用 Bash/ffmpeg 自抽逐帧；②缺项最多补证 1 次（evidence=followup）；若机器报尾段定格 >=1.5s，标明建议裁剪点供零成本 localRepair；③逐镜调 record_review（独立盲审填 observedAction、heardLine、tailState，每项 evidence <=80 字，不可见/听项标 unverified）；全部登记完毕后给 <=150 字精简回执即止。`
+    instruction: `批量独立盲审[review_batch use=${b.use} seqs=${b.seqs.join(',')}]：本会话零创作记忆，一次完成以下 ${b.items.length} 镜${useLabel}的独立盲审并顺带核对跨镜一致（脸型/服装/光色）：${manifest}。规则：①每镜优先读交接文件（缺失才调 inspect_review_media(evidence="blind", compactFrames=true)），视频只看单张 contactSheet，图片只看 reviewImage，加机器报告 + 内置转写，严禁用 Bash/ffmpeg 自抽逐帧；②缺项最多补证 1 次（evidence=followup，看不清脸或手时传 frames=[秒数] 取一张 720 宽单帧）；若机器报尾段定格 >=1.5s，标明建议裁剪点供零成本 localRepair；③逐镜调 record_review（独立盲审填 observedAction、heardLine、tailState，每项 evidence <=80 字，不可见/听项标 unverified）；全部登记完毕后给 <=150 字精简回执即止。`
   };
 }
 

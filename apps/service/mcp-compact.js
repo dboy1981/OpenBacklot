@@ -676,6 +676,7 @@ export function compactMcpBody(toolName, args = {}, body) {
         handoffOnly: true,
         ...(body.reviewHandoffFile ? { handoffFile: body.reviewHandoffFile } : {}),
         ...(ins.contactSheet?.path ? { contactSheet: ins.contactSheet.path } : {}),
+        ...(ins.reviewImage?.path ? { reviewImage: ins.reviewImage.path } : {}),
         ...(ins.shortCircuit ? { shortCircuit: true, blockingFindings: ins.blockingFindings } : {}),
         ...(Array.isArray(ins.findings) && ins.findings.length ? { findings: ins.findings } : {}),
         ...(ins.suggestedLocalRepair ? { suggestedLocalRepair: ins.suggestedLocalRepair } : {})

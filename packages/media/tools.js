@@ -500,6 +500,39 @@ export async function frameAt(file, seconds, output, { width = 360, crop = null,
   } finally { fs.rmSync(tmp, { force: true }); }
 }
 
+// ── 审图用缩小副本：Token 按像素计，首帧和定妆照无需整张原图。原文件不动，带透明通道的图保留 PNG ──
+export const reviewStillEdge = use => (use === 'sheet' ? 1536 : 1024);
+const STILL_MIME = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif' };
+export async function reviewStill(file, outputBase, { maxEdge = 1024, signal, step = 'review_still' } = {}) {
+  const info = await probe(file, { signal, step });
+  const srcW = info.video?.width || 0;
+  const srcH = info.video?.height || 0;
+  if (!(srcW > 0 && srcH > 0)) throw new MediaError('TOOL_FAILED', '无法读取图片尺寸', { step });
+  const edge = Math.max(240, Math.round(Number(maxEdge) || 1024));
+  const source = { sourceWidth: srcW, sourceHeight: srcH };
+  const mime = STILL_MIME[path.extname(file).toLowerCase()];
+  if (Math.max(srcW, srcH) <= edge && mime) {
+    return { path: file, mime, width: srcW, height: srcH, size: fs.statSync(file).size, resized: false, ...source };
+  }
+  const alpha = /rgba|bgra|argb|abgr|yuva|gbrap|^ya\d|pal8/i.test(info.video.pixFmt ?? '');
+  const ext = alpha ? '.png' : '.jpg';
+  const output = outputBase + ext;
+  if (!fs.existsSync(output)) {
+    fs.mkdirSync(path.dirname(output), { recursive: true });
+    const tmp = output + '.' + randomUUID() + ext;
+    try {
+      await run('ffmpeg', ['-hide_banner', '-v', 'error', '-y', '-i', file, '-frames:v', '1',
+        '-vf', `scale='min(${edge}\\,iw)':'min(${edge}\\,ih)':force_original_aspect_ratio=decrease:flags=lanczos`,
+        ...(alpha ? [] : ['-q:v', '3']), tmp], { step, signal, timeoutMs: 30_000 });
+      if (!fs.existsSync(tmp)) throw new MediaError('TOOL_FAILED', '无法生成审图副本', { step });
+      fs.renameSync(tmp, output);
+    } finally { fs.rmSync(tmp, { force: true }); }
+  }
+  const made = await probe(output, { signal, step });
+  return { path: output, mime: STILL_MIME[ext], width: made.video?.width ?? null, height: made.video?.height ?? null,
+    size: fs.statSync(output).size, resized: true, ...source };
+}
+
 // ── 图片细节检视：局部裁切放大 + 坐标网格叠加（零外部依赖，纯 FFmpeg） ──
 export async function sampleImageRegion(file, output, { crop = null, grid = false, width = 720, signal, step = 'inspect_image' } = {}) {
   const info = await probe(file, { signal, step });

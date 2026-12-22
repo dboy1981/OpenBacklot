@@ -454,7 +454,7 @@ export const tools = [
       shot: SHOT,
       use: USE,
       mode: MODE,
-      frames: arr({ type: 'number' }, 'Specific timestamps in seconds to extract frames.'),
+      frames: arr({ type: 'number' }, 'Specific timestamps in seconds to extract frames. A single timestamp returns one 720px-wide frame for checking faces and hands.'),
       frameCount: int('Number of frames to sample across the clip.'),
       denseFrames: bool('Extract dense frame intervals around motion or cuts.'),
       compactFrames: bool('Return compact contact-sheet layout to minimize image count.'),

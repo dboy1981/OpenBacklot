@@ -368,6 +368,12 @@ export function selectWorkerModelRoute({
 
 const MAX_ATTACHMENT_BYTES = 28 * 1024 * 1024; // Cindy 单附件 30 MiB 上限以内留安全余量
 
+// 旧任务没有拼图，拼图也可能已被清理，此时逐帧发送。
+function sheetPath(packet) {
+  const file = packet.operation === 'edit-vision' ? null : packet.decomposed?.contactSheet?.path;
+  return file && fs.existsSync(file) ? file : null;
+}
+
 function buildTaskAttachmentsFromPacket(packet) {
   const attachments = [];
   let totalBytes = 0;
@@ -382,7 +388,10 @@ function buildTaskAttachmentsFromPacket(packet) {
     totalBytes += stat.size;
   };
 
-  if (packet.decomposed) {
+  const sheet = sheetPath(packet);
+  if (sheet) {
+    pushFile(sheet, 'contact_sheet.jpg');
+  } else if (packet.decomposed) {
     packet.decomposed.frames.slice(0, 8).forEach((f, idx) => {
       if(packet.operation==='edit-vision'){
         const stat=fs.lstatSync(f.path,{throwIfNoEntry:false});
@@ -454,7 +463,7 @@ export function perceptionQueue(db) {
         ...base,
         text: j.prompt,
         attachments: buildTaskAttachmentsFromPacket(j.packet),
-        requiredAttachments: (j.packet.decomposed ? Math.max(1,j.packet.decomposed.frames.length)
+        requiredAttachments: (sheetPath(j.packet) ? 1 : j.packet.decomposed ? Math.max(1,j.packet.decomposed.frames.length)
           : 1 + Number(Boolean(j.packet.beforeExcerpt))) + Number(Boolean(j.packet.continuityAnchor)),
         context: {
           source: 'openbacklot-perception',
