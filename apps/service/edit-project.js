@@ -32,6 +32,7 @@ import {seamOptions} from './edit-seams.js';
 import {prioritize,compactFrames} from './edit-priority.js';
 import {lyricOperation,trackList} from './edit-lyrics.js';
 import {autoEdit} from './edit-auto.js';
+import {runEditPipeline} from './edit-pipeline.js';
 import {removePictureFiles,pictureOperation,pictureInfo,pictureReceipt,pictureSearch,pictureHits,runningPicture} from './edit-picture-preview.js';
 import {normalizeOverrides,windowPlan} from './edit-picture.js';
 import {recutPlan} from './edit-recut.js';
@@ -769,13 +770,24 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
     const job=jobs.get(s.projectId);
     return editBrief(s,job?.revision===s.revision?job:null);
   };
+  const MAX_WAIT_MS=120000;
+  function parseWaitMs(value){
+    if(value===undefined)return 0;
+    need(Number.isInteger(value)&&value>=0&&value<=MAX_WAIT_MS,`等待时间应为 0–${MAX_WAIT_MS} 毫秒`);
+    return value;
+  }
   async function waitForJob(projectId,job,waitMs){
-    need(Number.isInteger(waitMs)&&waitMs>=0&&waitMs<=10000,'等待时间应为 0–10000 毫秒');
+    parseWaitMs(waitMs);
     if(!waitMs||job?.state!=='running'||!job.completion)return;
     let timer;
     try{await Promise.race([job.completion,new Promise(resolve=>{timer=setTimeout(resolve,waitMs)})])}
     finally{clearTimeout(timer)}
     need(jobs.get(projectId)===job,'任务已变化，请读取当前进度','CONFLICT');
+  }
+  async function finishAsyncJob(p,s,job,waitMs){
+    if(!waitMs)return view(s);
+    await waitForJob(p.manifest.projectId,job,waitMs);
+    return view(load(p));
   }
   const view=(s)=>{
     const latest=jobs.get(s.projectId);
@@ -950,6 +962,17 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         if(spec.brief&&!spec.planOnly&&!spec.jobId)learning.capture(p,spec.brief,'request',s.revision);
         return context(p,caller,result);
       }
+      if(op==='pipeline'){
+        need(!caller?.reviewOnly&&!upload,'仅可在可编辑项目中批量执行','FORBIDDEN');
+        need(!busy.has(projectId),'剪辑项目正在处理任务，请稍后再试','CONFLICT');
+        need(revision===s.revision,'剪辑已变化，请重新读取当前版本','CONFLICT');
+        const result=await runEditPipeline({
+          projectId,s,spec,mode,reload:()=>load(p),
+          invoke:(cutPlan,rev,stepMode)=>edit({projectId,revision:rev,mode:stepMode,cutPlan},caller),
+          brief:state=>currentBrief(state)
+        });
+        return context(p,caller,result);
+      }
       if(op==='read'&&spec.scope==='assets'){
         need(Object.keys(spec).every(k=>['op','scope','query','kind','offset','count'].includes(k)),'请将素材检索与进度、时间点查询分开');
         return assetPage(s,spec);
@@ -961,8 +984,8 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
       if(op==='read'&&(spec.brief===true||spec.jobId!==undefined||spec.waitMs!==undefined)){
         const job=jobs.get(projectId);
         const {jobId,waitMs=0}=spec;
-        need(spec.at===undefined&&Number.isInteger(waitMs)&&waitMs>=0&&waitMs<=10000&&(!waitMs||jobId),
-          '精简进度只接受任务编号和 0–10000 毫秒等待时间');
+        need(spec.at===undefined&&Number.isInteger(waitMs)&&waitMs>=0&&waitMs<=MAX_WAIT_MS&&(!waitMs||jobId),
+          `精简进度只接受任务编号和 0–${MAX_WAIT_MS} 毫秒等待时间`);
         if(jobId!==undefined)need(typeof jobId==='string'&&job?.id===jobId&&job.revision===s.revision,'任务已变化，请读取当前进度','CONFLICT');
         if(!jobId)return context(p,caller,currentBrief(s));
         await waitForJob(projectId,job,waitMs);
@@ -1398,6 +1421,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             save({...plan,music:audio.id,volume:spec.volume??.35});
             job.results=[audio.id];
           };
+          const startWaitMs=parseWaitMs(spec.waitMs);
           jobs.set(projectId,job);pending=true;
           job.completion=work().then(()=>{
             job.revision=s.revision;job.state='done';job.step=promo?'宣传片已编排，试播或导出即可查看':sequence?'连续动效已入库':batchUpdate?'已批量更新 '+batchTasks.length+' 个动效层':narration?'旁白与字幕已入库':'配乐已入库';
@@ -1408,10 +1432,11 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             busy.delete(projectId);
             fs.rmSync(tmp,{recursive:true,force:true,maxRetries:3});
           });
-          return view(s);
+          return await finishAsyncJob(p,s,job,startWaitMs);
         }
         if(op==='lyrics'){
-          return lyricOperation({s,spec,media:p.media,file:id=>mediaFile(p,s,id).path,dest:folder(p,'导出'),save:()=>persist(p,s),
+          const startWaitMs=parseWaitMs(spec.waitMs);
+          return await lyricOperation({s,spec,media:p.media,file:id=>mediaFile(p,s,id).path,dest:folder(p,'导出'),save:()=>persist(p,s),
             start:(kind,work)=>{
               const tmp=fs.mkdtempSync(path.join(folder(p),'lyrics-'));
               const job={id:randomUUID(),kind,state:'running',step:'准备歌词',controller:new AbortController()};
@@ -1422,10 +1447,11 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
               },e=>{
                 job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
               }).finally(()=>{busy.delete(projectId);try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:80})}catch{const retry=setTimeout(()=>{try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:4,retryDelay:120})}catch{}},300);retry.unref?.();}});
-              return view(s);
+              return finishAsyncJob(p,s,job,startWaitMs);
             }});
         }
         if(op==='batch_qc'){
+          const startWaitMs=parseWaitMs(spec.waitMs);
           const batch=startBatch(s,spec);
           const job={id:batch.id,kind:op,state:'running',step:'准备本机检查',controller:new AbortController()};
           job.revision=revision; jobs.set(projectId,job);
@@ -1437,6 +1463,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           },e=>{
             job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
           }).finally(()=>busy.delete(projectId));
+          if(startWaitMs)return await finishAsyncJob(p,s,job,startWaitMs);
         }else if(op==='scenes'){
           const a=s.assets.find(a=>a.id===spec.id&&a.kind==='video');
           need(a,'请选择素材库中的视频');
@@ -2159,6 +2186,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             need(typeof language==='string'&&/^(?:[a-z]{2,3}|auto)$/i.test(language),'转写语言代码无效');
             need(s.plan.clips.some(c=>c.volume&&s.assets.some(a=>a.id===c.id&&a.hasAudio)),'请先添加有原声的视频');
           }
+          const startWaitMs=parseWaitMs(spec.waitMs);
           need(['preview','final'].includes(mode)&&(s.plan.clips.length||op==='assemble'||op==='direct'||op==='mv'||op==='ad'),'请添加视频或图片，并选择预览或正式导出');
           const existing=op==='render'&&s.outputs.findLast(o=>!o.variant&&o.revision===revision&&o.mode===mode);
           if(existing&&fs.existsSync(path.join(p.root,existing.file)))return {...view(s),output:existing};
@@ -2176,6 +2204,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           },e=>{
             job.state=job.controller.signal.aborted?'cancelled':'failed';job.error=e.message;job.errorCode=e.code;
           }).finally(()=>busy.delete(projectId));
+          if(startWaitMs)return await finishAsyncJob(p,s,job,startWaitMs);
         }else throw new ProjectError('INVALID','未知剪辑操作');
         return view(s);
       } finally {

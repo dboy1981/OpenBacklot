@@ -361,14 +361,32 @@ async function runHostToolCall(msg) {
     if (effectiveArgs[slot.arg] == null && readDigests.has(slot.key))
       effectiveArgs[slot.arg] = readDigests.get(slot.key);
   }
+  const nodeTimeout = (() => {
+    if (msg.tool === 'manage_project' && toolArgs.action === 'repair_tools' &&
+      (toolArgs.repairAction ?? toolArgs.options?.repairAction) === 'install') {
+      return { timeoutMs: 120000, maxTotalMs: 900000 };
+    }
+    if (msg.tool === 'compose_episode') {
+      if (toolArgs.action === 'edit') {
+        const editWait = Number(toolArgs.cutPlan?.waitMs);
+        if (toolArgs.cutPlan?.op === 'pipeline') {
+          const total = Number.isFinite(editWait) && editWait > 0 ? editWait : 120000;
+          return { timeoutMs: Math.min(300000, Math.max(60000, total + 60000)) };
+        }
+        if (Number.isFinite(editWait) && editWait > 0) {
+          return { timeoutMs: Math.min(240000, Math.max(60000, editWait + 45000)) };
+        }
+      } else if (Number.isFinite(Number(toolArgs.wait)) && Number(toolArgs.wait) > 0) {
+        return { timeoutMs: Math.min(660000, Math.max(60000, Number(toolArgs.wait) * 1000 + 60000)) };
+      }
+    }
+    return { timeoutMs: 60000 };
+  })();
   const response = await cindy.node.request({
     method: 'tools/call',
     callId: msg.callId,
     params: { name: msg.tool, arguments: effectiveArgs },
-    ...(msg.tool === 'manage_project' && toolArgs.action === 'repair_tools' &&
-      (toolArgs.repairAction ?? toolArgs.options?.repairAction) === 'install'
-      ? { timeoutMs: 120000, maxTotalMs: 900000 }
-      : { timeoutMs: 60000 })
+    ...nodeTimeout
   });
   if (!response.ok) {
     await cindy.send({

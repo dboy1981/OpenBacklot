@@ -2219,7 +2219,7 @@ test('精简剪辑进度按任务隔离，等待完成只返回本次结果并�
   assert.equal(r.job.state,'done',JSON.stringify(r).slice(0,300));
   assert.equal(r.outputs[0].id,job.job.id);
   assert.equal((await edit('read',null,{jobId:'old'})).error.code,'CONFLICT');
-  assert.equal((await edit('read',null,{jobId:job.job.id,waitMs:10001})).error.code,'INVALID');
+  assert.equal((await edit('read',null,{jobId:job.job.id,waitMs:120001})).error.code,'INVALID');
   const clips=Array.from({length:200},()=>state.plan.clips[0]);
   await edit('save',1,{plan:{clips}});
   assert.equal((await edit('read',null,{jobId:job.job.id})).error.code,'CONFLICT');

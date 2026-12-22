@@ -9,14 +9,14 @@
 3. 导入用 `{op:"import",sources:["本机绝对路径", ...]}`。聊天受管素材先用 resolve_local_path 取本机路径。支持常见音视频、图片及 UTF-8 SRT（≤120 条）。按内容去重，默认音画顺排，首份音乐/字幕自动启用；备选素材或旁白 SRT 用 libraryOnly:true 仅入库；图片默认 3 秒；听不到的声音不猜。
 4. 未指定剪法用 `{op:"auto",brief:"推荐剪法"}`，按 auto.state 和 guidance 续接。只换画面保留原声用 recut 的 change.kind="picture"。
 5. **导出前按需精修**：先读 `{op:"effects_catalog"}` 查转场/运镜/变速/特效/调色，再一次 `{op:"patch",changes:[...]}` 批量配 `transitionIn`、`cameraMotion`/`keyframes`、`speedCurve`、`vfx`、`fit`、`fadeIn`/`fadeOut`、`picture` 与 `settings.grade`。有音乐可用 `{op:"beats"}`/`{op:"beat_sync"}` 卡点，混剪/买量可用 `{op:"direct"}`。详参 `edit-timeline.md`。
-6. `{op:"render"}` 的外层 mode 用 preview 试播或 final 导出。按输出 file 在本作品中核对成片。复用同版结果，未完成时查原任务。基本剪辑、取帧、搜相似、测原声均在本机完成。
+6. `{op:"render",waitMs:60000}` 的外层 mode 用 preview/final 导出并直接等完（省轮询）；连续确定性步骤合并为 `{op:"pipeline",steps:[...]}` 一次执行。按输出 file 核对成片，复用同版结果。
 
 ## 只取需要的数据
 
-- 查进度用 `{op:"read",brief:true}`。已知任务用 `{op:"read",jobId:job.id,waitMs:5000}`，换画试播改传 previewId。waitMs 最多 10000。auto 的任务沿用 `{op:"auto",jobId}`。取消用 `{op:"cancel",id:job.id}`。
-- 找编号用 `{op:"read",scope:"assets",kind:"video",query:"机位"}`（count 1–30，offset 翻页）。查动效层轻量清单及空档审计用 `{op:"read",scope:"overlays"}`（单层源码传 `id`+`includeHtml:true`）。定位剪辑用 `{op:"read",at:2.5,count:3}`。完整时间线用 `{op:"read"}`。
-- 已知删除区间用 `{op:"patch",changes:[{op:"cut",start:2,end:4}]}`。可用 undo 或 redo。
-- 步骤多或收到 DELEGATE_REQUIRED 时，用 `{op:"delegate",brief:"目标与要求"}` 转独立任务，再传 id、waitMs:45000 取结果。
+- 查进度用 `{op:"read",brief:true}`。查任务传 `{op:"read",jobId:job.id,waitMs:30000}`（最多 120000），换画改传 previewId。auto 用 `{op:"auto",jobId}`，取消用 `{op:"cancel",id:job.id}`。
+- 找编号用 `{op:"read",scope:"assets",kind:"video",query:"机位"}`（count 1–30，offset 翻页）。查动效层用 `{op:"read",scope:"overlays"}`（单层源码加 `id`+`includeHtml:true`）。定位用 `{op:"read",at:2.5,count:3}`。完整时间线用 `{op:"read"}`。
+- 已知删段用 `{op:"patch",changes:[{op:"cut",start:2,end:4}]}`，支持 undo/redo。
+- 步骤多或收到 DELEGATE_REQUIRED 时，用 `{op:"delegate",brief:"目标与要求"}` 转独立任务，传 id、waitMs:45000 取结果。
 
 ## 按当前任务选一章
 

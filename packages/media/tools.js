@@ -134,18 +134,42 @@ function need(tool, step) {
 export function run(tool, args, { step = tool, signal, timeoutMs = 30 * 60_000, input } = {}) {
   const bin = need(tool, step);
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'], signal, timeout: timeoutMs });
+    if (signal?.aborted) return reject(new MediaError('INTERRUPTED', '已中断', { step }));
+    const child = spawn(bin, args, { stdio: [input == null ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
     const out = [], err = [];
-    let errSize = 0;
+    let errSize = 0, timedOut = false, aborted = false, killTimer = null, timeoutTimer = null;
+    const terminate = () => {
+      try { child.kill('SIGTERM'); } catch {}
+      if (!killTimer) {
+        killTimer = setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 3000);
+        killTimer.unref?.();
+      }
+    };
+    const onAbort = () => { aborted = true; terminate(); };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+      timeoutTimer = setTimeout(() => { timedOut = true; terminate(); }, timeoutMs);
+      timeoutTimer.unref?.();
+    }
+    const cleanup = () => {
+      if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; }
+      if (killTimer) { clearTimeout(killTimer); killTimer = null; }
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
     child.stdout.on('data', d => out.push(d));
     child.stderr.on('data', d => { errSize += d.length; err.push(d); while (errSize > 4 * 1024 * 1024 && err.length > 1) errSize -= err.shift().length; });
     if (input != null) child.stdin.end(input);
-    child.on('error', error => reject(error.name === 'AbortError'
-      ? new MediaError('INTERRUPTED', '已中断', { step })
-      : new MediaError('TOOL_FAILED', `${tool} 无法启动：${error.message}`, { step })));
+    child.on('error', error => {
+      cleanup();
+      reject(error.name === 'AbortError' || aborted
+        ? new MediaError('INTERRUPTED', '已中断', { step })
+        : new MediaError('TOOL_FAILED', `${tool} 无法启动：${error.message}`, { step }));
+    });
     child.on('close', (code, sig) => {
+      cleanup();
       const stderr = Buffer.concat(err).toString('utf8');
-      if (signal?.aborted || sig === 'SIGTERM' && signal) return reject(new MediaError('INTERRUPTED', '已中断', { step }));
+      if (aborted || signal?.aborted || sig === 'SIGTERM' && signal) return reject(new MediaError('INTERRUPTED', '已中断', { step }));
+      if (timedOut) return reject(new MediaError('TIMEOUT', `${tool} 超时（${Math.max(1, Math.round(timeoutMs / 1000))} 秒）`, { step, timeoutMs }));
       if (code === 0) return resolve({ stdout: Buffer.concat(out), stderr });
       const tail = stderr.trim().split('\n').slice(-3).join(' ').slice(0, 600);
       const full = /No space left on device|ENOSPC/i.test(stderr);

@@ -299,27 +299,131 @@ function nextShotBrief(out) {
   return brief;
 }
 
+function slimEditOutput(output) {
+  if (!output || typeof output !== 'object') return output;
+  const { captionLayout, lyrics, check, ...rest } = output;
+  const out = { ...rest };
+  if (Array.isArray(captionLayout)) out.captionLayoutCount = captionLayout.length;
+  if (lyrics && typeof lyrics === 'object') {
+    const { anchors, ...lyricsRest } = lyrics;
+    out.lyrics = Array.isArray(anchors) ? { ...lyricsRest, anchorCount: anchors.length } : lyrics;
+  }
+  if (check && typeof check === 'object') {
+    const { intervals, ...checkRest } = check;
+    out.check = Array.isArray(intervals) ? { ...checkRest, intervalCount: intervals.length } : check;
+  }
+  return out;
+}
+
+function slimEditOverlay(overlay) {
+  if (!overlay || typeof overlay !== 'object') return { overlay, omitted: false };
+  let omitted = false;
+  const out = { ...overlay };
+  for (const field of ['html', 'code', 'source']) {
+    if (typeof out[field] === 'string' && out[field].length > 256) {
+      out[`${field}Bytes`] = out[field].length;
+      delete out[field];
+      omitted = true;
+    }
+  }
+  if (out.spec && typeof out.spec === 'object') {
+    const spec = { ...out.spec };
+    for (const field of ['html', 'code', 'source']) {
+      if (typeof spec[field] === 'string' && spec[field].length > 256) {
+        spec[`${field}Bytes`] = spec[field].length;
+        delete spec[field];
+        omitted = true;
+      }
+    }
+    if (omitted) spec.htmlOmitted = true;
+    out.spec = spec;
+  }
+  return { overlay: out, omitted };
+}
+
+function slimEditView(body, args = {}) {
+  const out = { ...body };
+  let overlayHtmlOmitted = false;
+  if (out.plan && typeof out.plan === 'object' && Array.isArray(out.plan.motionOverlays) && out.plan.motionOverlays.length) {
+    const motionOverlays = out.plan.motionOverlays.map(ov => {
+      const r = slimEditOverlay(ov);
+      if (r.omitted) overlayHtmlOmitted = true;
+      return r.overlay;
+    });
+    out.plan = { ...out.plan, motionOverlays };
+  }
+  if (Array.isArray(out.outputs) && out.outputs.length) {
+    out.outputs = out.outputs.map(slimEditOutput);
+  }
+  if (out.output && typeof out.output === 'object') {
+    out.output = slimEditOutput(out.output);
+  }
+  const op = args.cutPlan?.op;
+  if (Array.isArray(out.trashedOutputs) && !['trash_outputs', 'restore_outputs'].includes(op)) {
+    out.trashedOutputCount = out.trashedOutputs.length;
+    delete out.trashedOutputs;
+  }
+  if (Array.isArray(out.history) && out.history.length > 10) {
+    out.historyCount = out.history.length;
+    out.history = out.history.slice(-5);
+  }
+  if (overlayHtmlOmitted) {
+    out.overlayHtmlOmitted = true;
+    out.expandOverlays = 'compose_episode(action="edit", cutPlan={op:"read", scope:"overlays", id, includeHtml:true})';
+  }
+  return out;
+}
+
+const LEAN_EDIT_OPS = new Set([
+  'rough', 'repair', 'patch', 'undo', 'redo', 'pauses', 'cutLines', 'editLine',
+  'transcribe', 'variants', 'adopt', 'highlight', 'assemble', 'polish', 'intent',
+  'story', 'recut', 'relink', 'cancel', 'beat_sync', 'loudness', 'lyrics', 'note',
+  'promo', 'narration', 'score'
+]);
+
 export function compactMcpBody(toolName, args = {}, body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return body;
 
-  if(body.mode==='edit'&&toolName==='compose_episode'&&!args.includeDetails&&args.cutPlan?.op==='render'&&body.plan){
-    const {projectId,mode,revision,duration,job,output,guidance}=body;
-    return {projectId,mode,revision,duration,clipCount:body.plan.clips.length,...(output?{output}:{job}),guidance};
+  if (body.mode === 'edit' && toolName === 'compose_episode' && args.includeDetails !== true && args.cutPlan?.op === 'render' && body.plan) {
+    const { projectId, mode, revision, duration, job, output, guidance } = body;
+    const finalOutput = output ?? (job?.state === 'done' && Array.isArray(body.outputs)
+      ? (body.outputs.find(o => o.id === job.id) ?? body.outputs.at(-1))
+      : undefined);
+    return {
+      projectId, mode, revision, duration, clipCount: body.plan.clips.length,
+      ...(finalOutput ? { output: slimEditOutput(finalOutput) } : {}),
+      ...(job ? { job } : {}),
+      guidance
+    };
   }
-  if(body.mode==='edit'&&body.qcBatch&&args.cutPlan?.op==='batch_qc'&&!args.includeDetails){
-    const {projectId,mode,revision,qcBatch,job,guidance}=body;
-    return {projectId,mode,revision,qcBatch,job,guidance};
+  if (body.mode === 'edit' && body.qcBatch && args.cutPlan?.op === 'batch_qc' && args.includeDetails !== true) {
+    const { projectId, mode, revision, qcBatch, job, guidance } = body;
+    return { projectId, mode, revision, qcBatch, job, guidance };
   }
-  if(body.mode==='edit' && body.plan && toolName==='compose_episode' && args.includeDetails!==true &&
-     ['rough','repair','patch','undo','redo','pauses','cutLines','editLine','transcribe','variants','adopt','highlight','assemble','polish','intent','story','recut','relink'].includes(args.cutPlan?.op)){
-    const {projectId,mode,revision,duration,canUndo,canRedo,guidance}=body;
-    return {projectId,mode,revision,duration,canUndo,canRedo,clipCount:body.plan.clips.length,
-      ...(body.learning && {learning:body.learning}),
-      ...(body.plan.subtitle && {subtitleMode:body.plan.subtitleMode??'fixed'}),
-      ...(body.reused&&{reused:true,output:body.output,recutResults:body.recutResults}),...(body.comparison&&{batch:body.batch,comparison:body.comparison}),...(body.pauses&&{pauses:body.pauses}),...(body.relink&&{relink:body.relink}),...(body.lineEdit&&{lineEdit:body.lineEdit}),
-      ...((body.job?.state==='running'||args.cutPlan.op==='repair')&&{job:body.job}),guidance};
+  if (body.mode === 'edit' && body.plan && toolName === 'compose_episode' && args.includeDetails !== true &&
+      LEAN_EDIT_OPS.has(args.cutPlan?.op)) {
+    const { projectId, mode, revision, duration, canUndo, canRedo, guidance } = body;
+    return {
+      projectId, mode, revision, duration, canUndo, canRedo, clipCount: body.plan.clips.length,
+      ...(body.learning && { learning: body.learning }),
+      ...(body.plan.subtitle && { subtitleMode: body.plan.subtitleMode ?? 'fixed' }),
+      ...(body.reused && { reused: true, output: slimEditOutput(body.output), recutResults: body.recutResults }),
+      ...(body.comparison && { batch: body.batch, comparison: body.comparison }),
+      ...(body.pauses && { pauses: body.pauses }),
+      ...(body.relink && { relink: body.relink }),
+      ...(body.lineEdit && { lineEdit: body.lineEdit }),
+      ...(body.beatSync && { beatSync: body.beatSync }),
+      ...(body.loudness && { loudness: body.loudness }),
+      ...(body.note && { note: body.note }),
+      ...(body.motion && { motion: body.motion }),
+      ...(body.mv && { mv: body.mv }),
+      ...(body.ad && { ad: body.ad }),
+      ...(body.directed && { directed: body.directed }),
+      ...((body.job && (body.job.state === 'running' || body.job.state === 'done' || body.job.state === 'failed' || args.cutPlan.op === 'repair')) && { job: body.job }),
+      guidance
+    };
   }
-  if (body.mode==='edit') return body;
+  if (body.mode === 'edit') return args.includeDetails === true ? body : slimEditView(body, args);
   if (toolName === 'get_plan' && args.includeSteps === false) return planBrief(body, args);
 
   if (WRITE_TOOLS.has(toolName)) {
@@ -454,10 +558,10 @@ export function compactMcpBody(toolName, args = {}, body) {
 
   if (args.includeDetails === true && ['get_media', 'attach_media', 'record_generation', 'record_review', 'inspect_review_media', 'production_plan'].includes(toolName)) return body;
 
-  if (toolName === 'compose_episode' && args.action === 'status' && args.includeDetails === false && body.slots)
+  if (toolName === 'compose_episode' && args.action === 'status' && args.includeDetails !== true && body.slots)
     return deliveryBrief(body);
 
-  if (toolName === 'compose_episode' && args.includeDetails === false &&
+  if (toolName === 'compose_episode' && args.includeDetails !== true &&
       [undefined,'compose','viewer_cut'].includes(args.action) && (body.render || body.media)) {
     const {render,media,srt,...out} = body;
     if (render) {

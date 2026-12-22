@@ -58,9 +58,9 @@ test('成片状态简报保留每个版本、渲染错误、进行中的进度�
     delivered:v,qcReceipts:[qc],nleExport:{savedPath:'edit.xml'},shotTrafficLight:{yellowShots:[{seq:2}]},
     guidance:{owner:'user',message:'核对交付'}};
   const call = args=>compactMcpBody('compose_episode',{action:'status',...args},status);
-  assert.equal(call({}),status);
   assert.equal(call({includeDetails:true}),status);
-  const slim = call({includeDetails:false});
+  const slim = call({});
+  assert.deepEqual(call({includeDetails:false}),slim);
   assert.deepEqual(slim.guidance,status.guidance);
   assert.deepEqual(slim.shotTrafficLight,status.shotTrafficLight);
   assert.equal(slim.delivered.upToDate,false);

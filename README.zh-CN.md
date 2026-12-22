@@ -97,6 +97,7 @@ flowchart LR
 - **创作建议只在用得上时出现**　例如设定“最后才看清日期”而第 1 镜提前露出时，OB 在分镜指南里附带具体建议与权衡，可跳过也可在项目设置里关闭。
 - **按变化巡检**　制作计划的 `preShootChecks.audit` 列出变化镜头、相邻接缝和待核实证据。用 `inspect_stage(kind="gate", includeWarnings=true)` 查看运镜、画幅和锁词提醒。剧本、分镜、非盲审片和剪辑质检按证据给一条主建议，可用 `craftAdvice=false` 关闭或用 `craftPaused` 暂停指定编号。 27 条建议仍待试片。跨集检查只读相邻的已采纳剧本。字幕提前揭示须有与原文一致的识别词时码，返修对比须有同镜连续两版的相同失败记录。建议不会改稿或触发重拍。
 - **长对话自动转交**　在 Cindy 里，一轮内剪辑或逐镜准备次数较多时，OpenBacklot 会要求 Agent 用 `cutPlan={op:"delegate",brief}` 把剩余工作交给独立任务。新任务不带旧对话，进度存进同一作品，只交回简短总结。读取、审片和交片不受限制。想留在当前对话，可在作品设置把「长对话处理方式」改为只提醒。
+- **本机剪辑流水线与精简回执**　视频 Studio 的 MCP 回执默认省略内联代码动效源码和逐行字幕布局（需查看时传 `includeDetails=true` 或 `read(scope="overlays", includeHtml=true)`）；导出等异步操作支持启动即传 `waitMs`（最长 120 秒）减少空转轮询；`cutPlan={op:"pipeline", steps:[...]}` 可在一次调用内按序在本机执行最多 12 个确定性步骤（如 `patch → loudness → render → mix_audit`）并自动串联版本号。
 - **审片少传图**　每版视频看一张拼图，每张图片看缩小副本（`reviewImage`，长边 1024，多视图 1536），原图不变。要核对脸或手时，`inspect_review_media(frames=[秒数])` 只补一张 720 宽单帧，图片可用 `crop` 放大一处。
 - **查看每步用时和 Token**　制作计划的每一镜列出等素材、审片用时和 Token，合计里另列合成、衔接与停顿。Cindy 用量按请求时间归到镜头，没有依据的部分单独列出，不分摊。已记录用量达到单镜 300 万或单集 2500 万 Token 时暂停重拍，可在作品策略里调整 `maxTokensPerShot` 与 `maxTokensPerEpisode`（0 为不限）。Blender 视频白模默认关闭，可在项目设置里开启。
 - **查阅创作依据**　用 MCP 读取 `openbacklot://craft/catalog` 查看目录，按建议的 `sourcesUri`（如 `openbacklot://craft/K09`）查看两种做法、代价和出处。改编视频时可在 `adapt_analyze` 和 `adapt_draft` 的 `options.beats` 中标注 `sourceStart` 与 `sourceEnd`（秒）。只有明确标注且与计划镜长匹配时才比较对白估读时长。

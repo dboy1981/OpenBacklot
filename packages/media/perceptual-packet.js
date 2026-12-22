@@ -4,7 +4,7 @@
 // 2. 支持 Crop-Before-Scale 原清微距放大、1fps → 8fps 由粗到细异常时间窗定位、以及返修前后 Dual-Clock 双片数据包组装；
 // 3. 对仅支持图文的大模型提供优雅模态拆解（8fps 局部连拍帧 + 响度/静音包络 + 台词转写）；
 // 4. 统一维护「切片时钟 / 原片时钟 / 成片时间轴」三时钟映射、两级 SHA-256 缓存键、三维审片预算与代码级后验模态/同哈希护栏。
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { shotObservation } from './visual-observation.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -396,16 +396,21 @@ export async function cutPerceptualExcerpt({
   if (effectiveModality === 'audio') {
     const outPath = path.join(cacheDir, `aud_${key}.m4a`);
     if (!fs.existsSync(outPath)) {
-      const tmp = `${outPath}.part.m4a`;
-      await run('ffmpeg', [
-        '-v', 'error', '-y',
-        '-ss', String(plan.start),
-        '-t', String(plan.span),
-        '-i', sourcePath,
-        '-vn', '-ac', '1', '-ar', '16000', '-c:a', 'aac', '-b:a', '64k',
-        tmp
-      ], { step: 'perceptual_audio_excerpt', timeoutMs: 45_000 });
-      fs.renameSync(tmp, outPath);
+      const tmp = `${outPath}.${process.pid}.${randomUUID().slice(0, 8)}.part.m4a`;
+      try {
+        await run('ffmpeg', [
+          '-nostdin', '-v', 'error', '-y',
+          '-ss', String(plan.start),
+          '-t', String(plan.span),
+          '-i', sourcePath,
+          '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'aac', '-b:a', '64k',
+          tmp
+        ], { step: 'perceptual_audio_excerpt', timeoutMs: 45_000 });
+        fs.renameSync(tmp, outPath);
+      } catch (error) {
+        fs.rmSync(tmp, { force: true });
+        throw error;
+      }
     }
     const bytes = fs.readFileSync(outPath);
     return {
@@ -423,7 +428,7 @@ export async function cutPerceptualExcerpt({
   // Crop-Before-Scale CFR 轻量音画同轨 MP4 微切片
   const outPath = path.join(cacheDir, `clip_${key}.mp4`);
   if (!fs.existsSync(outPath)) {
-    const tmp = `${outPath}.part.mp4`;
+    const tmp = `${outPath}.${process.pid}.${randomUUID().slice(0, 8)}.part.mp4`;
     const vfParts = [];
     if (Array.isArray(crop) && crop.length === 4) {
       const [cx, cy, cw, ch] = crop;
@@ -434,18 +439,23 @@ export async function cutPerceptualExcerpt({
     const audioArgs = effectiveModality === 'audiovisual' && hasAudioStream
       ? ['-c:a', 'aac', '-ac', '1', '-ar', '24000', '-b:a', '64k']
       : ['-an'];
-    await run('ffmpeg', [
-      '-v', 'error', '-y',
-      '-ss', String(plan.start),
-      '-t', String(plan.span),
-      '-i', sourcePath,
-      '-vf', vfParts.join(','),
-      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
-      '-movflags', '+faststart',
-      ...audioArgs,
-      tmp
-    ], { step: 'perceptual_video_excerpt', timeoutMs: 60_000 });
-    fs.renameSync(tmp, outPath);
+    try {
+      await run('ffmpeg', [
+        '-nostdin', '-v', 'error', '-y',
+        '-ss', String(plan.start),
+        '-t', String(plan.span),
+        '-i', sourcePath,
+        '-vf', vfParts.join(','),
+        '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '28', '-pix_fmt', 'yuv420p',
+        '-movflags', '+faststart',
+        ...audioArgs,
+        tmp
+      ], { step: 'perceptual_video_excerpt', timeoutMs: 60_000 });
+      fs.renameSync(tmp, outPath);
+    } catch (error) {
+      fs.rmSync(tmp, { force: true });
+      throw error;
+    }
   }
   const bytes = fs.readFileSync(outPath);
   return {
