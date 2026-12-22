@@ -62,8 +62,9 @@ export const DEFAULT_POLICIES = {
     autoAdvanceAfterPass: false
   },
   previzPolicy: {
-    videoMode: 'on_failure', // 'disabled' | 'on_failure' | 'complex_shots' | 'always'
-    spatialFailThreshold: 2 // 1..5
+    videoMode: 'disabled', // 'disabled' | 'on_failure' | 'complex_shots' | 'always'
+    spatialFailThreshold: 2, // 1..5
+    maxPrevizPerShot: 1 // 1..3 hard cap per shot to prevent multi-pass Blender token loops
   },
   assetPrepPolicy: {
     sheetMode: 'off', // 'off' | 'lead_only' | 'all'
@@ -107,6 +108,13 @@ export const DEFAULT_POLICIES = {
     bgmVolume: 0.16, // 0.02..1.0 background music level before ducking
     batchPolicy: 'auto', // 'auto' | 'force_single' | 'prefer_batch'
     parallelShots: 3, // 1..6 bounded concurrent execution for independent shots (tail-dependent shots stay sequential)
+    firstFrameBatchSize: 4, // 1..6 pack independent first-frame/last-frame shots into a single batch worker
+    reviewBatchSize: 3, // 1..6 pack multiple pending blind reviews of the same use into one isolated review worker
+    workerModelRouting: 'tiered', // 'tiered' (fast/balanced/arbitrator by step complexity) | 'inherit'
+    reviewMaxFollowups: 1, // 0..3 hard cap on followup frame zooms per shot review
+    machineAutoFail: true, // zero-token L1 deterministic fail on black/flicker shortCircuit without spawning LLM reviewer
+    maxTokensPerShot: 3000000, // 0..100000000 per-shot LLM token circuit-breaker on retakes (0 = unlimited)
+    maxTokensPerEpisode: 25000000, // 0..500000000 per-episode LLM token guardrail (0 = unlimited)
     dialoguePolicy: 'auto', // 'auto' | 'native_audio' | 'tts_dub'
     sceneViewTemplate: 'auto', // 'auto' | 'master_only' | 'shot_reverse' | 'full_coverage'
     mediaStylePreset: { medium: '', tone: '', era: '', pacingArchetype: '', costumeLock: '' },
@@ -146,7 +154,7 @@ export const KICKOFF_PRESETS = {
       localAssetPolicy: { mode: 'prefer_local', conflict: 'latest', autoClaimSupplied: true },
       retryPolicy: { shotChances: 4, exemptTransientCount: 2, faceRejectFallback: 'ask', fallbackToBestOnExhaust: false },
       firstFramePolicy: { mode: 'on', stillMode: 'disabled', tailFrameMode: 'complex_shots', frameOrder: 'tail_first', autoAdvanceAfterPass: true },
-      previzPolicy: { videoMode: 'on_failure', spatialFailThreshold: 2 },
+      previzPolicy: { videoMode: 'disabled', spatialFailThreshold: 2, maxPrevizPerShot: 1 },
       assetPrepPolicy: { sheetMode: 'lead_only', sceneViewMode: 'by_shot', missingRefMode: 'block', ownAssets: 'ask', castReview: 'user' },
       planDefaults: {
         maxInitialMode: 'match_board', maxInitialCustom: 8,
@@ -174,7 +182,7 @@ export const KICKOFF_PRESETS = {
       localAssetPolicy: { mode: 'prefer_local', conflict: 'latest', autoClaimSupplied: true },
       retryPolicy: { shotChances: 5, exemptTransientCount: 2, faceRejectFallback: 'retry_no_face', fallbackToBestOnExhaust: true },
       firstFramePolicy: { mode: 'off', stillMode: 'disabled', autoAdvanceAfterPass: true },
-      previzPolicy: { videoMode: 'on_failure', spatialFailThreshold: 2 },
+      previzPolicy: { videoMode: 'disabled', spatialFailThreshold: 2, maxPrevizPerShot: 1 },
       assetPrepPolicy: { sheetMode: 'off', sceneViewMode: 'by_shot', missingRefMode: 'block', ownAssets: 'ai', castReview: 'auto' },
       planDefaults: {
         maxInitialMode: 'match_board', maxInitialCustom: 8,
@@ -198,7 +206,7 @@ export const KICKOFF_PRESETS = {
       localAssetPolicy: { mode: 'prefer_local', conflict: 'latest', autoClaimSupplied: true },
       retryPolicy: { shotChances: 3, exemptTransientCount: 2, faceRejectFallback: 'retry_no_face', fallbackToBestOnExhaust: false },
       firstFramePolicy: { mode: 'off', stillMode: 'disabled', autoAdvanceAfterPass: true },
-      previzPolicy: { videoMode: 'on_failure', spatialFailThreshold: 2 },
+      previzPolicy: { videoMode: 'disabled', spatialFailThreshold: 2, maxPrevizPerShot: 1 },
       assetPrepPolicy: { sheetMode: 'off', sceneViewMode: 'by_shot', missingRefMode: 'block' },
       planDefaults: {
         maxInitialMode: 'match_board', maxInitialCustom: 8,
@@ -265,7 +273,7 @@ export const KICKOFF_PRESETS = {
       localAssetPolicy: { mode: 'prefer_local', conflict: 'latest', autoClaimSupplied: true },
       retryPolicy: { shotChances: 3, exemptTransientCount: 2, faceRejectFallback: 'retry_no_face', fallbackToBestOnExhaust: true },
       firstFramePolicy: { mode: 'off', stillMode: 'disabled', autoAdvanceAfterPass: true },
-      previzPolicy: { videoMode: 'on_failure', spatialFailThreshold: 2 },
+      previzPolicy: { videoMode: 'disabled', spatialFailThreshold: 2, maxPrevizPerShot: 1 },
       assetPrepPolicy: { sheetMode: 'off', sceneViewMode: 'main_only', missingRefMode: 'text_fallback' },
       planDefaults: {
         maxInitialMode: 'match_board', maxInitialCustom: 8,
@@ -288,7 +296,7 @@ export const KICKOFF_PRESETS = {
       localAssetPolicy: { mode: 'strict_local_only', conflict: 'ask', autoClaimSupplied: true },
       retryPolicy: { shotChances: 3, exemptTransientCount: 2, faceRejectFallback: 'ask' },
       firstFramePolicy: { mode: 'off', stillMode: 'disabled', autoAdvanceAfterPass: false },
-      previzPolicy: { videoMode: 'on_failure', spatialFailThreshold: 2 },
+      previzPolicy: { videoMode: 'disabled', spatialFailThreshold: 2, maxPrevizPerShot: 1 },
       assetPrepPolicy: { sheetMode: 'off', sceneViewMode: 'by_shot', missingRefMode: 'block' },
       planDefaults: {
         maxInitialMode: 'match_board', maxInitialCustom: 8,
@@ -447,6 +455,7 @@ export function validatePolicyPatch(key, patch, current, invalid) {
     case 'previzPolicy':
       if (patch.videoMode !== undefined) next.videoMode = pickEnum(patch.videoMode, ['disabled', 'on_failure', 'complex_shots', 'always'], '白模视频触发条件', invalid);
       if (patch.spatialFailThreshold !== undefined) next.spatialFailThreshold = intIn(patch.spatialFailThreshold, 1, 5, '空间失败触发白模阈值', invalid);
+      if (patch.maxPrevizPerShot !== undefined) next.maxPrevizPerShot = intIn(patch.maxPrevizPerShot, 1, 3, '单镜白模预演上限', invalid);
       return next;
     case 'assetPrepPolicy':
       if (patch.sheetMode !== undefined) next.sheetMode = pickEnum(patch.sheetMode, ['off', 'lead_only', 'all'], '角色多视图策略', invalid);
@@ -504,6 +513,13 @@ export function validatePolicyPatch(key, patch, current, invalid) {
       }
       if (patch.batchPolicy !== undefined) next.batchPolicy = pickEnum(patch.batchPolicy, ['auto', 'force_single', 'prefer_batch'], '连场合并出片策略', invalid);
       if (patch.parallelShots !== undefined) next.parallelShots = intIn(patch.parallelShots, 1, 6, '独立镜头并发数', invalid);
+      if (patch.firstFrameBatchSize !== undefined) next.firstFrameBatchSize = intIn(patch.firstFrameBatchSize, 1, 6, '首帧合批数', invalid);
+      if (patch.reviewBatchSize !== undefined) next.reviewBatchSize = intIn(patch.reviewBatchSize, 1, 6, '盲审合批数', invalid);
+      if (patch.workerModelRouting !== undefined) next.workerModelRouting = pickEnum(patch.workerModelRouting, ['tiered', 'inherit'], '后台工作线程模型分流策略', invalid);
+      if (patch.reviewMaxFollowups !== undefined) next.reviewMaxFollowups = intIn(patch.reviewMaxFollowups, 0, 3, '单镜审片最大补证次数', invalid);
+      if (patch.machineAutoFail !== undefined) next.machineAutoFail = Boolean(patch.machineAutoFail);
+      if (patch.maxTokensPerShot !== undefined) next.maxTokensPerShot = intIn(patch.maxTokensPerShot, 0, 100000000, '单镜 Token 熔断阈值', invalid);
+      if (patch.maxTokensPerEpisode !== undefined) next.maxTokensPerEpisode = intIn(patch.maxTokensPerEpisode, 0, 500000000, '单集 Token 预算上限', invalid);
       if (patch.dialoguePolicy !== undefined) next.dialoguePolicy = pickEnum(patch.dialoguePolicy, ['auto', 'native_audio', 'tts_dub'], '对白声轨生成偏好', invalid);
       if (patch.sceneViewTemplate !== undefined) next.sceneViewTemplate = pickEnum(patch.sceneViewTemplate, ['auto', 'master_only', 'shot_reverse', 'full_coverage'], '场景分机位规划策略', invalid);
       if (patch.mediaStylePreset !== undefined) next.mediaStylePreset = cleanStylePreset({ ...(current.mediaStylePreset ?? {}), ...patch.mediaStylePreset }, invalid);

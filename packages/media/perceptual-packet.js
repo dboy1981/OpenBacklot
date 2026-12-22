@@ -15,9 +15,9 @@ const round3 = n => Math.round((Number(n) || 0) * 1000) / 1000;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export const DEFAULT_PERCEPTUAL_BUDGET = Object.freeze({
-  maxObservationCalls: 64,
-  maxSampledFrames: 4096,
-  maxAudioSeconds: 900
+  maxObservationCalls: 32,
+  maxSampledFrames: 1024,
+  maxAudioSeconds: 600
 });
 
 /**
@@ -76,7 +76,7 @@ export function resolveAdaptiveExcerptProfile({
 }
 
 /**
- * 计算 CFR 微切片采样计划：严格锁死单次采样总帧数 <= maxFrames（默认 256 帧）。
+ * 计算 CFR 微切片采样计划：严格锁死单次采样总帧数 <= maxFrames（默认 64 帧，降低视觉 Token 消耗）。
  */
 export function planPerceptualExcerpt({
   duration = 4,
@@ -84,7 +84,7 @@ export function planPerceptualExcerpt({
   requestedFps = 4,
   sourceFps = 24,
   modality = 'audiovisual',
-  maxFrames = 256
+  maxFrames = 64
 } = {}) {
   const safeDur = Math.max(0.2, Number(duration) || 4);
   const start = window && Number.isFinite(Number(window[0])) ? clamp(Number(window[0]), 0, Math.max(0, safeDur - 0.1)) : 0;
@@ -141,7 +141,7 @@ export function planCoarseToFineWindows({
   coarseFps = 1,
   refineFps = 8,
   maxWindows = 2,
-  maxFramesPerWindow = 256
+  maxFramesPerWindow = 48
 } = {}) {
   const safeDur = Math.max(0.2, Number(duration) || 5);
   const pad = Math.max(0.35, 1 / Math.max(0.5, Number(coarseFps) || 1));

@@ -11,7 +11,7 @@ export function shotStateOf(r) {
   const orders = openOrders(r);
   const needsFrame = r.firstFrameRequired ?? (Boolean(r.shotOptions?.firstFrame) &&
     !(r.firstFramePolicy?.mode === 'independent_only' && r.shot?.first_frame_source === 'previous_tail'));
-  const policy = r.previzPolicy ?? { videoMode:'on_failure', spatialFailThreshold:2 };
+  const policy = r.previzPolicy ?? { videoMode:'disabled', spatialFailThreshold:2, maxPrevizPerShot:1 };
   const reference = r.preparation && !currentVideo(r) && r.missingReferences?.some(ref => ref.label === '定妆照');
   if (reference) return {kind:'reference',orders};
   if (orders.length) return {kind:'order',orders};

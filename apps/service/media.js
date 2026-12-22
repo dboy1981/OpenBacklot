@@ -1431,11 +1431,14 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
         .map(g => ({generationId:g.id, state:g.state, ...(g.jobId && {jobId:g.jobId}), ...(g.stale && {stale:true}),
           ...(g.inputs?.requestKey && {sameRequest:g.inputs.requestKey === requestKey})}));
       if (request.repair && st.waiting?.reason === 'waiting_author') st.waiting = null;
-      const previzPolicy = project.policy?.('previzPolicy') ?? { videoMode: 'on_failure', spatialFailThreshold: 2 };
+      const previzPolicy = project.policy?.('previzPolicy') ?? { videoMode: 'disabled', spatialFailThreshold: 2, maxPrevizPerShot: 1 };
       const slotVersions = target.use === 'video' && target.shot ? st.versions : [];
       const slotReviews = slotVersions.length ? project.media.reviewsFor(slotVersions.map(v => v.id)) : [];
+      const previzCount = target.use === 'video' && target.shot
+        ? project.media.listSlot(shotSlot(target.episode, target.shot.id, 'previz_video')).versions.length
+        : 0;
       const failed = previzTrigger({ versions: slotVersions, reviews: slotReviews,
-        complex: Boolean(target.shot && isComplexShot(target.shot)), policy: previzPolicy });
+        complex: Boolean(target.shot && isComplexShot(target.shot)), policy: previzPolicy, previzCount });
       const actingFallback = input.includeDetails === true && target.use === 'video' && target.shot
         ? actingFailTrigger({
             versions: slotVersions,
@@ -1477,6 +1480,7 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
             outcomeStats,
             workspaceOutcomeStats,
             policy: previzPolicy,
+            previzCount,
             hasUsablePartial: slotVersions.some(v => Array.isArray(v.usableRanges) && v.usableRanges.length > 0)
           })
         : null;
@@ -1485,18 +1489,19 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
         const kind = Object.entries(failureStrategy.counts).sort((a, b) => b[1] - a[1]).find(([, n]) => n > 0)?.[0];
         try { const precedent = kind && precedentFor(repairCases(project, boardOf), kind); if (precedent) failureStrategy = { ...failureStrategy, precedent }; } catch {}
       }
-      const policyPreviz = previzPolicy.videoMode === 'always' ||
-        (previzPolicy.videoMode === 'complex_shots' && target.shot && isComplexShot(target.shot));
+      const maxPreviz = Math.max(1, Number(previzPolicy.maxPrevizPerShot ?? 1) || 1);
+      const policyPreviz = previzCount < maxPreviz && (previzPolicy.videoMode === 'always' ||
+        (previzPolicy.videoMode === 'complex_shots' && target.shot && isComplexShot(target.shot)));
       const previzDecisionMode = previzPolicy.videoMode === 'disabled' ? 'disabled'
         : policyPreviz || failed.triggered ? 'recommended'
-        : 'on_demand';
+        : 'disabled';
       const previzInstruction = previzDecisionMode === 'disabled'
-        ? '本项目已关闭白模视频预演，请直接按分镜出片。'
+        ? (failed.capped
+          ? '本镜白模预演已达上限（不重复渲染 Blender），请直接基于已有参考优化提示词出片。'
+          : '当前镜头无需白模视频预演，请直接按分镜出片。')
         : failed.triggered && !request.referenceVideo
-          ? `本镜有 ${failed.count} 版未通过，含退回记录。可对照失败证据判断是否需要白模，选用时可读 get_media(scope="shot", includePrevizKit=true)。预留沿用本次 usePrevizVideo。`
-        : previzDecisionMode === 'recommended' && !request.referenceVideo
-          ? '按本项目白模触发策略，当前镜头符合前置预演条件：建议先读 get_shot_media(includePrevizKit=true)，用 Blender 渲染等长 MP4、核对后挂载再重新准备。'
-          : '按分镜动作、运镜和历史审片自行判断是否需要本地预演。普通镜头直接出片；走位、遮挡或动作时序难以交代时，可读 get_shot_media(includePrevizKit=true)，渲染等长 MP4、核对后挂载并重新准备。预留时沿用准备时的 usePrevizVideo。';
+          ? `本镜有 ${failed.count} 版未通过且触发白模阈值。可对照失败证据决定是否做 1 次白模预演（get_media(scope="shot", includePrevizKit=true)），否则直接修订出片。`
+          : '按本项目白模触发策略，当前镜头符合前置预演条件：可调 get_media(scope="shot", includePrevizKit=true) 做 1 次等长白模预演并挂载后再出片。';
       const pd = project.policy?.('planDefaults') ?? {};
       const activeRedlines = Array.isArray(pd.redlines) ? pd.redlines.filter(Boolean) : [];
       const warnRatio = Number(pd.budgetWarnRatio ?? 0.8);

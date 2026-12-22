@@ -6,14 +6,14 @@
 - `get_plan(resume=true)` 提供待决定项、在途订单与当前版本，`includeSteps=true` 展开步骤。已有制作单可查 `production_plan(action="status")`。guidance 参数可复用，Agent 自选创作路线。
 - `manage_tasks` 查、领、续租、释放网页任务。用当次 leaseToken 和 taskId 交稿。租约过期时核对任务与迟到候选，凭据撤销后需重新连接。
 - `get_content(mode="digest"|"slice")` 优先读摘要/片段（续集用上集 `story_state` 与 `assets` 摘要，勿全量拉前集分镜或多份 `guide-*` 手册进主会话）；`get_writing_guide` 取增量规范，旧摘要用 `knownGuideDigest` 复用。创作取舍按本次要求、作品偏好、全局偏好顺序，长期保存用 `manage_project(action="remember_preference")`。
-- `save_content` 和 `edit_storyboard` 保存候选，expectedBase 指向读取的基准。CONFLICT 时核对当前版本。重放同一写入沿用 operationId。技术错误见 checks.errors，creativeAdvice 与 advisoryOnly 只供参考。警告核验可用 `inspect_stage` 的 warningResolutions 记录本版依据。
+- `save_content` 和 `edit_storyboard` 保存候选，expectedBase 指向读取的基准。写 `episode` 可附 `narrative_state` 同步保存 `story_state`。CONFLICT 时核对当前版本。重放同一写入沿用 operationId。技术错误见 checks.errors，creativeAdvice 与 advisoryOnly 只供参考。警告核验可用 `inspect_stage` 的 warningResolutions 记录本版依据。
 - 中间稿只保存。正式送审用 `complete_task(action="submit_for_review",items=[{type,versionId}])`，在对话中给 1–3 句摘要并附控制台链接（`workbench.url`），由用户回复确认或去控制台审阅。人工采纳绑定版本和用户确认。全自动、托管和逐步确认沿用作品授权及制作单审核策略。
 
 ## 生成和订单
 
 - `prepare_generation(use="next",episode,shot)` 汇总原单、候选、参考图、镜尾和额度。镜头详情见 `get_media(packet=true)`。模型目录见 `manage_project(action="routing",includeCatalogs=true)`。偏好、模型选择与外发授权相互独立。
-- 已授权可用 autoReserve。仅 reserved=true 可提交一次。分步预留用 `record_generation(action="reserve")`，偏好更新时重新准备。handoffPreflight 列出执行端交接文件。
-- 异步订单用 `record_generation(action="submitted",generationId,jobId)` 登记。视频/长任务用短上下文子 Agent 调 `mivo-local` 的 `wait_result(...,autoDownload=true)`，多张设定图按 3–4 张合批交子 Agent，避免主会话轮询。文件用 `attach_media` 按 generationId 交回，同步结果可附 jobId。ORDER_IN_PROGRESS 或 RESULT_UNKNOWN 时核对原单；未下单可 release，确认失败可记 failed；额度不足用 show_choices。
+- 已授权用 autoReserve 一步预留，仅 reserved=true 可提交一次。分步预留用 `record_generation(action="reserve")`，偏好更新时重新准备。handoffPreflight 列出执行端交接文件。
+- 异步订单先 `record_generation(action="submitted",generationId,jobId)`，子 Agent 单次调用 `wait_result(...,autoDownload=true)`（勿循环 `poll_result`），用 `attach_media(inspect=true,handoffOnly=true)` 交片；同步图片交回时附 jobId。图片 3–4 张、待审 2–3 镜合批。ORDER_IN_PROGRESS 或 RESULT_UNKNOWN 时核对原单；未下单可 release，确认失败可记 failed；额度不足用 show_choices。
 
 ## 审片和交付
 

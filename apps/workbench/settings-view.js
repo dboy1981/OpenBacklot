@@ -260,7 +260,7 @@ function shotOptionsCard(projectId, shotOptions, automationOptions, autonomy, po
         ['on_failure', msg('空间审片失败达阈值触发')],
         ['complex_shots', msg('复杂多人/运镜镜头前置预演')],
         ['always', msg('每镜均先出白模视频')]
-      ], p.previzPolicy?.videoMode ?? 'on_failure', v => ({ previzPolicy: { videoMode: v } })),
+      ], p.previzPolicy?.videoMode ?? 'disabled', v => ({ previzPolicy: { videoMode: v } })),
       policySelect(msg('空间失败触发白模阈值'), [
         ['1', msg('1 次')], ['2', msg('2 次（默认）')], ['3', msg('3 次')]
       ], p.previzPolicy?.spatialFailThreshold ?? 2, v => ({ previzPolicy: { spatialFailThreshold: Number(v) } }))

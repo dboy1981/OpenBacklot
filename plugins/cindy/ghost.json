@@ -1178,6 +1178,9 @@
           "inspect": {
             "type": "boolean"
           },
+          "handoffOnly": {
+            "type": "boolean"
+          },
           "dispatchPerception": {
             "type": "boolean"
           },

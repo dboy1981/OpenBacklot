@@ -27,11 +27,13 @@ export function failedTakes(versions = [], reviews = []) {
 }
 
 // 多人同框或有运镜的镜头，文字最难把空间关系说清：不看失败理由，够次数就建议换办法。单人镜头仍要理由里提到空间问题。
-export function previzTrigger({ versions = [], reviews = [], complex = false, policy = {} } = {}) {
+export function previzTrigger({ versions = [], reviews = [], complex = false, policy = {}, previzCount = 0 } = {}) {
   const threshold = policy.spatialFailThreshold ?? 2;
+  const maxPreviz = Math.max(1, Number(policy.maxPrevizPerShot ?? 1) || 1);
   const failures = failedTakes(versions, reviews);
   const count = complex ? failures.length : failures.filter(f => f.spatial).length;
-  return { count, total: failures.length, threshold, triggered: policy.videoMode !== 'disabled' && count >= threshold };
+  const capped = Number(previzCount) >= maxPreviz;
+  return { count, total: failures.length, threshold, maxPreviz, previzCount: Number(previzCount) || 0, capped, triggered: policy.videoMode !== 'disabled' && !capped && count >= threshold };
 }
 
 // 同一镜头连续因演技僵硬、口型崩坏或构图平庸失败 >=2 次时，熔断原地改词盲抽，给出导演降维切法方案。
@@ -65,10 +67,12 @@ export function recommendFailureStrategy({
   outcomeStats = [],
   workspaceOutcomeStats = [],
   policy = {},
-  hasUsablePartial = false
+  hasUsablePartial = false,
+  previzCount = 0
 } = {}) {
   const failures = failedTakes(versions, reviews);
   const threshold = policy.spatialFailThreshold ?? 2;
+  const maxPreviz = Math.max(1, Number(policy.maxPrevizPerShot ?? 1) || 1);
   const spatialCount = failures.filter(f => f.spatial).length;
   const appearanceCount = failures.filter(f => f.appearance).length;
   const actingCount = failures.filter(f => f.acting).length;
@@ -94,7 +98,7 @@ export function recommendFailureStrategy({
   let primaryAction = 'keep_tuning';
   let reason = '尚在常规调优范围内';
   if (failures.length >= threshold) {
-    if (spatialCount >= threshold && policy.videoMode !== 'disabled') {
+    if (spatialCount >= threshold && policy.videoMode !== 'disabled' && Number(previzCount) < maxPreviz) {
       primaryAction = 'previz';
       reason = `连续 ${spatialCount} 版出现站位/遮挡/空间问题，优先用本机 Blender 白模预演锁定空间关系`;
     } else if (appearanceCount >= threshold) {

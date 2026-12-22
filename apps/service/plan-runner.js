@@ -1,6 +1,7 @@
 // Delivery receipts belong to this workspace. Importing a work never authorizes a Cindy task.
 import { randomUUID } from 'node:crypto';
 import { ProjectError } from '../../packages/project/index.js';
+import { selectWorkerModelRoute } from './perception-router.js';
 
 const MAX_AUTO_RETRIES = 2;
 // Rotate background worker tasks on shot/stage boundaries (and at most 3 steps per worker) so
@@ -18,7 +19,54 @@ function formatDeliveryWork(n) {
     shot: n.shot ?? null,
     seq: n.seq ?? null,
     action: n.action ?? null,
-    instruction: `目标[${n.action}${target ? ' ' + target : ''}]：${n.instruction} 完成本目标并登记回执后立即结束，不要继续推进其他镜头；整集通过用 compose_episode(action="status") 给成片与字幕路径。`
+    use: n.use ?? null,
+    retries: Number(n.retries) || 0,
+    complexShot: Boolean(n.complexShot),
+    feedback: Boolean(n.feedback),
+    auditorIsolation: Boolean(n.auditorIsolation),
+    instruction: `目标[${n.action}${target ? ' ' + target : ''}]：${n.instruction} 完成本目标并登记回执后立即结束（回复 <=150 字），不要继续推进其他镜头；整集通过用 compose_episode(action="status") 给成片与字幕路径。`
+  };
+}
+
+function formatBatchWork(b) {
+  const frameLabel = b.use === 'last_frame' ? '尾帧定格图' : '首帧图';
+  return {
+    key: b.key,
+    scope: b.scope,
+    shot: b.shot ?? b.shots[0] ?? null,
+    seq: b.seq ?? b.seqs[0] ?? null,
+    shots: b.shots,
+    seqs: b.seqs,
+    action: 'generate_batch',
+    use: b.use,
+    retries: 0,
+    complexShot: false,
+    feedback: false,
+    auditorIsolation: false,
+    instruction: `批处理目标[generate_batch use=${b.use} seqs=${b.seqs.join(',')} shots=${b.shots.join(',')}]：一次并发完成第 ${b.seqs.join('、')} 镜${frameLabel}：①对这 ${b.shots.length} 镜并发调用 prepare_generation(autoReserve=true, episode=${b.episode}, use="${b.use}", planId="${b.planId}")；②按返回的 route.call 并发生成全部图片并等待完成；③同步结果直接带 jobId 并发调用 attach_media(use="${b.use}", inspect=true, compactFrames=true)（省去单独 submitted 轮次）；④核对生成图与设定一致后并发 record_review 登记。严禁拉取整集素材或开始视频出片，全部登记完毕后给 <=150 字精简回执即止。`
+  };
+}
+
+function formatReviewBatchWork(b) {
+  const useLabel = b.use === 'last_frame' ? '尾帧' : b.use === 'first_frame' ? '首帧' : '视频';
+  const manifest = b.items.map(it =>
+    `第${it.seq}镜(${it.shot} mediaId=${it.mediaId}${it.handoffFile ? ` handoff=${it.handoffFile}` : ''})`
+  ).join('；');
+  return {
+    key: b.key,
+    scope: b.scope,
+    shot: b.shot ?? b.shots[0] ?? null,
+    seq: b.seq ?? b.seqs[0] ?? null,
+    shots: b.shots,
+    seqs: b.seqs,
+    mediaIds: b.mediaIds,
+    action: 'review_batch',
+    use: b.use,
+    retries: 0,
+    complexShot: b.use === 'video',
+    feedback: false,
+    auditorIsolation: true,
+    instruction: `批量独立盲审[review_batch use=${b.use} seqs=${b.seqs.join(',')}]：本会话零创作记忆，一次完成以下 ${b.items.length} 镜${useLabel}的独立盲审并顺带核对跨镜一致（脸型/服装/光色）：${manifest}。规则：①每镜优先读交接文件（缺失才调 inspect_review_media(evidence="blind", compactFrames=true)），只看单张 contactSheet + 机器报告 + 内置转写，严禁用 Bash/ffmpeg 自抽逐帧；②缺项最多补证 1 次（evidence=followup）；若机器报尾段定格 >=1.5s，标明建议裁剪点供零成本 localRepair；③逐镜调 record_review（独立盲审填 observedAction、heardLine、tailState，每项 evidence <=80 字，不可见/听项标 unverified）；全部登记完毕后给 <=150 字精简回执即止。`
   };
 }
 
@@ -53,6 +101,37 @@ function nextWork(view, project) {
 
 function nextWorkItems(view, project) {
   if (view.next?.requiresDecision || view.plan.state !== 'running' || view.steps.some(s => s.state === 'review')) return [];
+  const hasFrameBatches = view.plan.template === 'delivery' && Array.isArray(view.frameBatches) && view.frameBatches.length > 0;
+  const hasReviewBatches = view.plan.template === 'delivery' && Array.isArray(view.reviewBatches) && view.reviewBatches.length > 0;
+  if (hasFrameBatches || hasReviewBatches) {
+    const batchedShots = new Set([
+      ...(hasFrameBatches ? view.frameBatches.flatMap(b => b.shots) : []),
+      ...(hasReviewBatches ? view.reviewBatches.flatMap(b => b.shots) : [])
+    ]);
+    const maxP = Math.max(1, view.maxParallel ?? ((view.frameBatches?.length ?? 0) + (view.reviewBatches?.length ?? 0)));
+    const items = [];
+    // Prioritize clearing finished pending reviews first to unlock downstream shots, then frame batches, then remaining individual works.
+    if (hasReviewBatches) {
+      for (const rb of view.reviewBatches) {
+        if (items.length >= maxP) break;
+        items.push(formatReviewBatchWork(rb));
+      }
+    }
+    if (hasFrameBatches) {
+      for (const fb of view.frameBatches) {
+        if (items.length >= maxP) break;
+        items.push(formatBatchWork(fb));
+      }
+    }
+    const extras = (Array.isArray(view.parallelNext) ? view.parallelNext : (view.next ? [view.next] : []))
+      .filter(n => !n.shot || !batchedShots.has(n.shot))
+      .map(formatDeliveryWork);
+    for (const ex of extras) {
+      if (items.length >= maxP) break;
+      items.push(ex);
+    }
+    return items;
+  }
   if (view.plan.template === 'delivery' && Array.isArray(view.parallelNext) && view.parallelNext.length > 1) {
     return view.parallelNext.map(formatDeliveryWork);
   }
@@ -60,7 +139,7 @@ function nextWorkItems(view, project) {
   return single ? [single] : [];
 }
 
-export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
+export function createPlanRunner({ workspace, plans, handle, routeFor, agentModelsFor = null, now }) {
   let lastPoll = -Infinity;
   let lastWorkerPoll = -Infinity;
   let epoch = 0;
@@ -252,26 +331,55 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
     save(r);
     return true;
   }
+  function resolveRoute(project, work) {
+    const routingMode = project.policy?.('planDefaults')?.workerModelRouting ?? 'tiered';
+    if (routingMode !== 'tiered' || typeof agentModelsFor !== 'function') return null;
+    try {
+      const models = agentModelsFor();
+      if (!Array.isArray(models) || !models.length) return null;
+      return selectWorkerModelRoute({
+        action: work?.action || 'generate',
+        use: work?.use || 'video',
+        isRetake: Boolean(work?.feedback || (work?.retries ?? 0) > 0),
+        retries: Number(work?.retries) || 0,
+        complexShot: Boolean(work?.complexShot),
+        catalogModels: models,
+        routingMode
+      });
+    } catch {
+      return null;
+    }
+  }
   function buildWorkerText(r, view, work, project, isolatedMedia) {
     const oneClick = Boolean(project.policy?.('planDefaults')?.oneClickAuto);
+    const leanGuard = ' 省流铁律：禁止调用 production_plan(status) 或 get_media(scope="episode") 探查全局；禁止用 Bash/ffmpeg 自行抽逐帧图；禁止 poll_result 轮询（用单次 wait_result(autoDownload=true)）；完成后回复 <=150 字精简回执即止。';
     const suffix = isolatedMedia
       ? (oneClick
-          ? ' 本项目已授权「一键成片」；本任务为单目标隔离短上下文工作线程，仅完成上方目标并登记回执后立即结束（系统会为下一目标自动开新零历史线程），严禁拉取整集素材或继续拍下一镜。'
-          : ' 本任务为单目标隔离短上下文工作线程，仅完成上方目标后立即结束，遇到待审核、额度不足、暂停或目标已变化即停。')
+          ? ' 本项目已授权「一键成片」；仅完成上方目标并登记回执即止，严禁拉取整集素材或拍其他镜头。' + leanGuard
+          : ' 仅完成上方目标后立即结束，遇到待审核、额度不足、暂停或目标已变化即停。' + leanGuard)
       : (oneClick
           ? ' 本项目已授权「一键成片」全自主模式：规则或审片通过后将自动采纳与续接后续镜头/分集；若遇单镜或预算上限，系统将自动择优兜底。仅在系统返回明确阻塞或计划全部完成时结束。'
           : ' 遇到待审核、额度不足、暂停或目标已经变化时结束。不得自行采纳或转做其他任务。');
     const lead = isolatedMedia
-      ? `在 OpenBacklot 处理作品 ${r.projectId} 的计划 ${r.planId}（第 ${view.plan.spec?.episode ?? 1} 集）。`
+      ? `在 OpenBacklot 处理作品 ${r.projectId} 计划 ${r.planId}（第 ${view.plan.spec?.episode ?? 1} 集）。`
       : `在 OpenBacklot 处理作品 ${r.projectId} 的计划 ${r.planId}。先调用 production_plan(action="status") 核对计划仍在运行、目标仍可执行。`;
     return lead + work.instruction + suffix;
   }
   function workerCommand(r, episode, w) {
+    const batchLabel = w.action === 'review_batch' ? '批量盲审第 ' : '批量第 ';
+    const suffix = Array.isArray(w.seqs) && w.seqs.length > 1
+      ? ` · ${batchLabel}${w.seqs.join('/')} 镜`
+      : w.seq != null ? ` · 第 ${w.seq} 镜`
+      : w.workScope?.startsWith('shot:') ? ' · 隔离单镜'
+      : '';
     return {
       projectId: r.projectId,
       planId: r.planId,
       episode,
+      ...(w.action ? { action: w.action } : {}),
       ...(w.shot ? { shot: w.shot } : {}),
+      ...(Array.isArray(w.shots) && w.shots.length > 1 ? { shots: w.shots } : {}),
+      ...(Array.isArray(w.mediaIds) && w.mediaIds.length > 1 ? { mediaIds: w.mediaIds } : {}),
       key: w.key,
       phase: w.phase,
       taskId: w.taskId,
@@ -279,7 +387,9 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
       revision: w.revision,
       requestKey: 'ob-plan-' + r.planId + '-r' + (w.sessionSeq || 1),
       ...(w.retireTaskId && w.phase === 'create' ? { retireTaskId: w.retireTaskId } : {}),
-      title: ('开放片场 · ' + r.title + (w.seq != null ? ` · 第 ${w.seq} 镜` : w.workScope?.startsWith('shot:') ? ' · 隔离单镜' : '')).slice(0, 96),
+      ...(w.route && w.phase === 'create' ? { route: w.route } : {}),
+      ...(w.routeTier ? { routeTier: w.routeTier } : {}),
+      title: ('开放片场 · ' + r.title + suffix).slice(0, 96),
       text: w.text
     };
   }
@@ -287,21 +397,23 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
     let mutated = false;
     if (!Array.isArray(r.workers)) {
       r.workers = [];
-      if (r.phase && !['idle', 'done'].includes(r.phase) && r.work) {
+      if (r.phase && r.phase !== 'idle' && r.work && (r.phase !== 'done' || r.taskId)) {
         r.workers.push({
           work: r.work, workScope: r.workScope ?? null, shot: r.shot ?? null, seq: r.seq ?? null,
           key: r.key, phase: r.phase, taskId: r.taskId ?? null, revision: r.revision ?? null, runId: r.runId ?? null,
-          retireTaskId: r.retireTaskId ?? null, sessionSeq: r.sessionSeq || 1,
+          retireTaskId: r.retireTaskId ?? null, sessionSeq: r.sessionSeq || 1, sessionSteps: r.sessionSteps ?? 1,
+          route: r.route ?? null, routeTier: r.routeTier ?? null,
           retries: r.retries ?? 0, staleRetries: r.staleRetries ?? 0, policyRecoveries: r.policyRecoveries ?? 0,
           retryAt: r.retryAt ?? null, error: r.error ?? null, errorCode: r.errorCode ?? null,
           reconciling: Boolean(r.reconciling), text: r.text
         });
-        Object.assign(r, { phase: 'idle', key: null, work: null, workScope: null, shot: null, seq: null, taskId: null, revision: null, runId: null, retireTaskId: null, reconciling: false });
+        Object.assign(r, { phase: 'idle', key: null, work: null, workScope: null, shot: null, seq: null, taskId: null, revision: null, runId: null, retireTaskId: null, route: null, routeTier: null, reconciling: false });
       }
       mutated = true;
     }
     if (!Array.isArray(r.pendingRetireTaskIds)) r.pendingRetireTaskIds = [];
     const workKeys = new Set(works.map(x => x.key));
+    const reusedWorkKeys = new Set();
     const kept = [];
     for (const w of r.workers) {
       if (w.error) {
@@ -321,8 +433,39 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
           kept.push(w);
           mutated = true;
         } else {
-          if (w.taskId) r.pendingRetireTaskIds.push(w.taskId);
-          mutated = true;
+          // Reuse the warm worker session for the SAME shot on non-review steps (e.g. prepare_reference -> generate -> reconcile)
+          // while strictly retiring on shot switches or entering/leaving blind isolated reviews.
+          const reuseNext = (w.taskId && w.workScope && !w.auditorIsolation && (w.sessionSteps ?? 1) < MAX_STEPS_PER_SESSION)
+            ? works.find(nextW =>
+                nextW.scope === w.workScope
+                && !nextW.auditorIsolation
+                && nextW.action !== 'review'
+                && nextW.action !== 'review_batch'
+                && !reusedWorkKeys.has(nextW.key)
+              )
+            : null;
+          const nextRouteSel = reuseNext ? resolveRoute(project, reuseNext) : null;
+          const tierMatches = !w.routeTier || !nextRouteSel?.tier || w.routeTier === nextRouteSel.tier;
+          if (reuseNext && tierMatches) {
+            reusedWorkKeys.add(reuseNext.key);
+            Object.assign(w, {
+              work: reuseNext.key,
+              key: randomUUID(),
+              phase: 'get',
+              runId: null,
+              reconciling: false,
+              retries: 0,
+              staleRetries: 0,
+              retryAt: null,
+              sessionSteps: (w.sessionSteps ?? 1) + 1,
+              text: buildWorkerText(r, view, reuseNext, project, true)
+            });
+            kept.push(w);
+            mutated = true;
+          } else {
+            if (w.taskId) r.pendingRetireTaskIds.push(w.taskId);
+            mutated = true;
+          }
         }
         continue;
       }
@@ -335,13 +478,19 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
     let activeCount = r.workers.filter(w => !w.error && w.phase !== 'done').length;
     for (const work of works) {
       if (activeCount >= maxParallel) break;
-      if ((work.scope && ownedScopes.has(work.scope)) || erroredWorkKeys.has(work.key)) continue;
+      if (reusedWorkKeys.has(work.key) || (work.scope && ownedScopes.has(work.scope)) || erroredWorkKeys.has(work.key)) continue;
       r.sessionSeq = (r.sessionSeq ?? 0) + 1;
       const retireTaskId = r.pendingRetireTaskIds.length ? r.pendingRetireTaskIds.shift() : null;
+      const routeSel = resolveRoute(project, work);
       r.workers.push({
         work: work.key, workScope: work.scope ?? null, shot: work.shot ?? null, seq: work.seq ?? null,
+        action: work.action ?? null, auditorIsolation: Boolean(work.auditorIsolation),
+        ...(Array.isArray(work.shots) ? { shots: work.shots } : {}),
+        ...(Array.isArray(work.seqs) ? { seqs: work.seqs } : {}),
+        ...(Array.isArray(work.mediaIds) ? { mediaIds: work.mediaIds } : {}),
         key: randomUUID(), phase: 'create', taskId: null, revision: null, runId: null,
-        retireTaskId, sessionSeq: r.sessionSeq,
+        retireTaskId, sessionSeq: r.sessionSeq, sessionSteps: 1,
+        route: routeSel?.route ?? null, routeTier: routeSel?.tier ?? null,
         retries: 0, staleRetries: 0, policyRecoveries: 0, retryAt: null, error: null, errorCode: null, reconciling: false,
         text: buildWorkerText(r, view, work, project, true)
       });
@@ -398,9 +547,15 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
       if (r.phase === 'idle' || r.phase === 'done' || r.work !== work.key) {
         if (r.work !== work.key) { r.retries = 0; r.staleRetries = 0; r.retryAt = null; r.errorCode = null; }
         const isolatedMedia = ['shots', 'delivery'].includes(plan.template);
+        const routeSel = isolatedMedia ? resolveRoute(project, work) : null;
+        const tierChanged = Boolean(routeSel?.tier && r.routeTier && routeSel.tier !== r.routeTier);
         const shouldRotate = Boolean(
           isolatedMedia && r.taskId &&
-          ((r.workScope && work.scope && r.workScope !== work.scope) || (r.sessionSteps ?? 0) >= MAX_STEPS_PER_SESSION)
+          ((r.workScope && work.scope && r.workScope !== work.scope)
+            || work.auditorIsolation
+            || work.action === 'review'
+            || tierChanged
+            || (r.sessionSteps ?? 0) >= MAX_STEPS_PER_SESSION)
         );
         if (shouldRotate) {
           r.retireTaskId = r.taskId;
@@ -414,6 +569,8 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
         r.workScope = work.scope ?? null;
         r.shot = work.shot ?? null;
         r.seq = work.seq ?? null;
+        r.route = routeSel?.route ?? null;
+        r.routeTier = routeSel?.tier ?? null;
         r.sessionSteps = (r.sessionSteps ?? 0) + 1;
         Object.assign(r, { work: work.key, key: randomUUID(), phase: r.taskId ? 'get' : 'create', runId: null, reconciling: false,
           text: buildWorkerText(r, view, work, project, isolatedMedia) });
@@ -423,6 +580,8 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
     return { projectId: r.projectId, planId: r.planId, episode: view.plan.spec?.episode, ...(r.shot ? { shot: r.shot } : {}), key: r.key, phase: r.phase, taskId: r.taskId, runId: r.runId, revision: r.revision,
       ...(r.sessionSeq ? { requestKey: 'ob-plan-' + r.planId + '-r' + r.sessionSeq } : {}),
       ...(r.retireTaskId && r.phase === 'create' ? { retireTaskId: r.retireTaskId } : {}),
+      ...(r.route && r.phase === 'create' ? { route: r.route } : {}),
+      ...(r.routeTier ? { routeTier: r.routeTier } : {}),
       title: ('开放片场 · ' + r.title + (r.workScope?.startsWith('shot:') ? ' · 隔离单镜' : '')).slice(0, 96), text: r.text };
   }
   function commandsFor(r) {
@@ -437,7 +596,7 @@ export function createPlanRunner({ workspace, plans, handle, routeFor, now }) {
     if (plan.template === 'delivery') {
       const view = plans.planStatus({ projectId: r.projectId, planId: r.planId });
       const works = nextWorkItems(view, project);
-      if (Array.isArray(r.workers) || works.length > 1) {
+      if (Array.isArray(r.workers) || works.length > 1 || works.some(w => w.action === 'generate_batch' || w.action === 'review_batch')) {
         return parallelCommands(r, project, view, works);
       }
     }

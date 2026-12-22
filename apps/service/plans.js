@@ -318,7 +318,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
         needsLastFrame, lastFrameDone: !needsLastFrame || lf.done,
         lastFrameCandidates: lf.candidates, lastFrameLatest: lf.latest, lastFrameReview: lf.review,
         lastFrameOrders: lf.orders, lastFrameOrder: lf.order, lastFrameStale: lf.stale, lastFrameRunning: lf.running,
-        complexShot, hasPrevizVideo: Boolean(previzSlot.accepted || previzSlot.versions.length),
+        complexShot, hasPrevizVideo: Boolean(previzSlot.accepted || previzSlot.versions.length), previzCount: previzSlot.versions.length,
         budget: project.media.budget(slot, project.policy?.('retryPolicy')?.shotChances ?? SHOT_CHANCES, project.policy?.('retryPolicy')?.exemptTransientCount ?? 2) };
     });
   }
@@ -339,7 +339,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     return { ...base, episodeCalls, totalCalls, ...(episodeMaxCalls != null && { episodeMaxCalls }), ...(totalMaxCalls != null && { totalMaxCalls }), ...(budgetWarning && { budgetWarning }) };
   }
   // What the current shot needs before another paid order may go out; null when it may.
-  function shotGate(plan, rows, cur, project = null) {
+  function shotGate(plan, rows, cur, project = null, tokenUsage = null) {
     const used = usage(rows, project, plan);
     if (cur.unknown) return { reason: 'reconcile', message: `第 ${cur.seq} 镜有一次出片结果未知（任务 ${cur.unknown.jobId ?? '未登记编号'}），计划停在这里`, nextStep: '由提交它的 Agent 按任务编号查询并登记结果；查不到时在素材面板标为失败' };
     if (cur.staleReserved) return { reason: 'stale_reserved', generationId: cur.staleReserved.id, message: `第 ${cur.seq} 镜预留未提交（超时）`, nextStep: '确认外部工具未下单后在素材面板或制作单释放预留，退回本次自主额度' };
@@ -347,6 +347,27 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     if (!retake && used.initial >= plan.spec.maxInitial) return { reason: 'quota_initial', message: `首拍额度已用完（${used.initial}/${plan.spec.maxInitial}）`, nextStep: '在制作单“主管计划”里提高首拍额度' };
     if (retake && used.retakes >= plan.spec.maxRetakes) return { reason: 'quota_retake', message: `第 ${cur.seq} 镜要重拍，但重拍额度已用完（${used.retakes}/${plan.spec.maxRetakes}）`, nextStep: '在制作单“主管计划”里提高重拍额度，或为这一镜追加授权' };
     if (cur.budget.remaining <= 0) return { reason: 'needs_grant', seq: cur.seq, shot: cur.id, message: `第 ${cur.seq} 镜已自主出片 ${cur.budget.used} 次，需要你为这一镜追加授权`, nextStep: `在第 ${cur.seq} 镜的素材面板点“追加”，或在主管计划里为这一镜追加` };
+    if (retake && tokenUsage) {
+      const pd = project?.policy?.('planDefaults') ?? {};
+      const maxShotTokens = Number(plan.spec?.maxTokensPerShot ?? pd.maxTokensPerShot ?? 0);
+      const maxEpTokens = Number(plan.spec?.maxTokensPerEpisode ?? pd.maxTokensPerEpisode ?? 0);
+      const shotTokens = Number(tokenUsage.byShot?.get(cur.id) ?? 0);
+      const epTokens = Number(tokenUsage.episodeTokens ?? 0);
+      if (maxShotTokens > 0 && shotTokens >= maxShotTokens) {
+        return {
+          reason: 'token_budget_shot', seq: cur.seq, shot: cur.id, tokens: shotTokens, limit: maxShotTokens,
+          message: `第 ${cur.seq} 镜 LLM Token 消耗已达单镜熔断上限（${Math.round(shotTokens / 1000)}K/${Math.round(maxShotTokens / 1000)}K），停止继续重拍`,
+          nextStep: '采纳当前最佳候选，或在策略中调高单镜 Token 上限（maxTokensPerShot）后继续'
+        };
+      }
+      if (maxEpTokens > 0 && epTokens >= maxEpTokens) {
+        return {
+          reason: 'token_budget_episode', seq: cur.seq, shot: cur.id, tokens: epTokens, limit: maxEpTokens,
+          message: `第 ${plan.spec.episode} 集 LLM Token 消耗已达单集熔断上限（${Math.round(epTokens / 1000)}K/${Math.round(maxEpTokens / 1000)}K），停止继续重拍`,
+          nextStep: '采纳当前最佳候选，或在策略中调高单集 Token 上限（maxTokensPerEpisode）后继续'
+        };
+      }
+    }
     if (used.episodeMaxCalls != null && used.episodeCalls >= used.episodeMaxCalls) {
       return { reason: 'episode_budget', seq: cur.seq, shot: cur.id, message: `第 ${plan.spec.episode} 集调用次数已达单集预算上限（${used.episodeCalls}/${used.episodeMaxCalls}）`, nextStep: '提高单集最高调用预算后继续' };
     }
@@ -804,8 +825,21 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     }
     const wasRunning = plan.state === 'running';
     const selected = new Map();
+    let tokenUsage = null;
+    try {
+      const pc = project.productionCost?.forPlan?.(plan, rows.map(r => ({ key: 'shot:' + r.id, seq: r.seq })));
+      if (pc) {
+        const byShot = new Map();
+        for (const r of rows) {
+          const c = pc.byStep?.get('shot:' + r.id);
+          if (c?.tokens != null) byShot.set(r.id, c.tokens);
+        }
+        const episodeTokens = (pc.total?.tokens?.steps ?? 0) + (pc.total?.tokens?.episode ?? 0);
+        tokenUsage = { byShot, episodeTokens };
+      }
+    } catch {}
     const out = deliveryState(project, plan, rows, { board, selected, used: usage(rows, project, plan), readOnly,
-      gate: row => shotGate(plan, rows, row, project), cutManifest, reviewRoute: resolveFor(project, 'review', { caller }), prepare: (shot, use = 'video') => prepareGeneration({
+      gate: row => shotGate(plan, rows, row, project, tokenUsage), cutManifest, reviewRoute: resolveFor(project, 'review', { caller }), prepare: (shot, use = 'video') => prepareGeneration({
         projectId: project.manifest.projectId, episode: plan.spec.episode, shot: shot.id, use, planId: plan.id,
         ...(use === 'video' && videoChoice?.slot === shotSlot(episode, shot.id, 'video') ? { usePrevizVideo: videoChoice.enabled } : {})
       }, caller?.kind === 'host' ? caller : undefined) });

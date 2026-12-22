@@ -628,6 +628,18 @@ export function compactMcpBody(toolName, args = {}, body) {
       for (const k of ['asset', 'budget', 'waiting']) {
         if (out[k] === null) delete out[k];
       }
+      if (out.previzDecision?.mode === 'disabled' && !out.previzDecision.usingReference) {
+        delete out.previzDecision;
+      }
+      if (out.shotTier && !out.localRenderCall) {
+        delete out.shotTier;
+      }
+      if (out.guidance?.message && out.next) {
+        delete out.next;
+      }
+      for (const k of ['activeOrders', 'framingWarnings', 'activeRedlines']) {
+        if (Array.isArray(out[k]) && !out[k].length) delete out[k];
+      }
       if (out.route?.ok && out.route.route && (out.route.model || out.route.call?.steps || out.route.call?.ifMissing)) {
         const { model: _m, ...routeRest } = out.route;
         if (routeRest.call && (routeRest.call.steps || routeRest.call.ifMissing)) {
@@ -658,7 +670,17 @@ export function compactMcpBody(toolName, args = {}, body) {
       delete out.localRepairHint;
       if (body.trimPreview || body.splicePreview || body.activeOrders) delete out.repair;
     }
-    if (body.inspection?.perception?.jobKey && args.dispatchPerception === true) {
+    if (toolName === 'attach_media' && args.handoffOnly === true && args.includeDetails !== true && body.inspection) {
+      const ins = body.inspection;
+      out.inspection = pruneEmpty({
+        handoffOnly: true,
+        ...(body.reviewHandoffFile ? { handoffFile: body.reviewHandoffFile } : {}),
+        ...(ins.contactSheet?.path ? { contactSheet: ins.contactSheet.path } : {}),
+        ...(ins.shortCircuit ? { shortCircuit: true, blockingFindings: ins.blockingFindings } : {}),
+        ...(Array.isArray(ins.findings) && ins.findings.length ? { findings: ins.findings } : {}),
+        ...(ins.suggestedLocalRepair ? { suggestedLocalRepair: ins.suggestedLocalRepair } : {})
+      });
+    } else if (body.inspection?.perception?.jobKey && args.dispatchPerception === true) {
       const {jobKey,jobPhase,previousMediaId,selection} = body.inspection.perception;
       out.inspection = {perception:{jobKey,jobPhase,previousMediaId,model:selection?.route?.modelId},
         findings:body.inspection.findings, suggestedLocalRepair:body.inspection.suggestedLocalRepair};
@@ -686,9 +708,20 @@ export function compactMcpBody(toolName, args = {}, body) {
         : spec;
       out.plan = pruneEmpty({ ...planRest, ...(slimSpec ? { spec: slimSpec } : {}) });
     }
+    delete out.frameBatches;
+    delete out.reviewBatches;
     if (Array.isArray(out.steps)) {
       out.steps = out.steps.map(s => {
         const id = s.key?.startsWith('shot:') ? s.key.slice(5) : s.key;
+        if (s.state === 'done') {
+          return pruneEmpty({
+            seq: s.seq,
+            ...(id ? { id } : {}),
+            state: 'done',
+            orders: s.orders,
+            ...(s.video ? { video: s.video } : {})
+          });
+        }
         return pruneEmpty({
           seq: s.seq,
           ...(id ? { id } : {}),

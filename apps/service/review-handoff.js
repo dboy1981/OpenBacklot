@@ -14,7 +14,7 @@ export function reviewTemplate(projectId, mediaId, keys, baseReviewId) {
 }
 
 export function saveReviewHandoff(project, inspection, seq) {
-  if (project.latestEventSeq() !== seq || inspection.frames.some(f => !f.path)) return;
+  if (project.latestEventSeq() !== seq || inspection.frames.some(f => !f.path)) return null;
   const id = inspection.media.id;
   const file = fileFor(project, id);
   const tmp = file + '.' + randomUUID() + '.tmp';
@@ -27,13 +27,21 @@ export function saveReviewHandoff(project, inspection, seq) {
     fs.writeFileSync(tmp, JSON.stringify(packet));
     fs.renameSync(tmp, file);
     project.media.saveMeasurement(id, kit, { seq, root: project.root, paths: [inspection.media.path, ...inspection.frames.map(f => f.path)] });
+    return file;
   } finally { fs.rmSync(tmp, { force: true }); }
+}
+
+export function reviewHandoffFile(project, mediaId) {
+  if (!mediaId) return null;
+  const hit = project.media.measurement(mediaId, kit);
+  const file = fileFor(project, mediaId);
+  if (hit?.root !== project.root || hit.seq !== project.latestEventSeq() || !fs.existsSync(file) || !hit.paths.every(p => fs.existsSync(p))) return null;
+  return file;
 }
 
 export function reviewHandoffInstruction(project, next) {
   if (next?.action !== 'review' || !next.mediaId) return next;
-  const hit = project.media.measurement(next.mediaId, kit);
-  const file = fileFor(project, next.mediaId);
-  if (hit?.root !== project.root || hit.seq !== project.latestEventSeq() || !fs.existsSync(file) || !hit.paths.every(p => fs.existsSync(p))) return next;
+  const file = reviewHandoffFile(project, next.mediaId);
+  if (!file) return next;
   return { ...next, instruction: next.instruction + ' 本版初检交接文件：' + file + '。已有该回执可直接看片；新会话读取该文件，缺失时再初检。' };
 }

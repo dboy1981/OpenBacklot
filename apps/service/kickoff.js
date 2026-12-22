@@ -260,7 +260,7 @@ export function createKickoff({
     if (!tools.ffmpeg || !tools.ffprobe) {
       issues.push({ kind: 'tool', severity: 'blocker', message: '本机缺少 FFmpeg 或 ffprobe，审片与成片合成阶段将停下。' });
     }
-    const previzMode = policies.previzPolicy?.videoMode ?? 'on_failure';
+    const previzMode = policies.previzPolicy?.videoMode ?? 'disabled';
     const stillMode = policies.firstFramePolicy?.stillMode ?? (shotOptions.previzStill ? 'on' : 'disabled');
     if (!tools.blender && (stillMode !== 'disabled' || ['complex_shots', 'always'].includes(previzMode))) {
       issues.push({ kind: 'previz_conflict', severity: 'warning', message: '已选择首帧白模图或主动视频白模，但本机未检测到 Blender 4.2+。' });
@@ -354,7 +354,7 @@ export function createKickoff({
       addCheck('local_tools', '本机 FFmpeg / ffprobe', 'pass', 'FFmpeg 与 ffprobe 已就绪');
     }
 
-    const previzMode = policies.previzPolicy?.videoMode ?? 'on_failure';
+    const previzMode = policies.previzPolicy?.videoMode ?? 'disabled';
     const stillMode = policies.firstFramePolicy?.stillMode ?? (shotOptions?.previzStill ? 'on' : 'disabled');
     if (policies.localAssetPolicy?.mode === 'strict_local_only' && localOnly) {
       addCheck('policy_compat', '素材与白模策略兼容', 'warn', '只用本地素材：缺图时会停下等你导入，其余步骤照常自动推进');

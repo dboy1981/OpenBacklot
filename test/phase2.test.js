@@ -320,7 +320,7 @@ test('白模按镜头挂载，静帧进入图像编辑，预演片替代首帧�
   const skip = await call('prepare_generation',{...target,use:'video',usePrevizVideo:false});
   assert.equal(skip.request.referenceVideo, undefined);
   assert.equal(skip.request.previousTail.missing,true);
-  assert.equal(skip.previzDecision.mode,'on_demand');
+  assert.equal(skip.previzDecision.mode,'disabled');
   const changed = await call('save_content', { kind: 'storyboard', episode:1,value:{shots:[{...shot,seq:1},{...kit.shot,duration:12}]},expectedBase:board.id,operationId:'board-2'});
   await web('/projects/'+projectId+'/revisions/'+changed.id+'/approve',{operationId:'adopt-2'});
   assert.equal((await view()).previz.video.current,false);

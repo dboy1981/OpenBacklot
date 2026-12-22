@@ -269,6 +269,103 @@ export function selectPerceptionAgentRoute({
   };
 }
 
+/**
+ * 后台计划工作线程（plan-runner）分级模型路由器（Tiered Worker Model Routing）：
+ * - 机械执行搬运类步骤（首帧/初拍下单、批量首帧、在途查询、本机运镜、预演、合成）路由到 Fast/Light 档位（低 effort / fast mode），
+ *   大幅削减无意义的旗舰思维链输出与冷启动费用；
+ * - 常规单镜初审与首次返修路由到 Balanced 档位（中低 effort）；
+ * - 仅连续重拍 >=2 次的高难动作、整片观众盲看或分镜修订才升级到 Arbitrator 档位。
+ */
+export function selectWorkerModelRoute({
+  action = 'generate',
+  use = 'video',
+  isRetake = false,
+  retries = 0,
+  complexShot = false,
+  catalogModels = [],
+  routingMode = 'tiered'
+} = {}) {
+  if (routingMode !== 'tiered') return null;
+  const normalized = (Array.isArray(catalogModels) ? catalogModels : [])
+    .map(classifyAgentModelCapabilities)
+    .filter(m => m.modelId);
+  if (!normalized.length) return null;
+
+  let targetTier = 'fast';
+  if (['audience_review', 'audience_cut', 'audience_compare', 'storyboard'].includes(action)) {
+    targetTier = 'arbitrator';
+  } else if (action === 'generate' && isRetake && retries >= 2) {
+    targetTier = 'arbitrator';
+  } else if (action === 'review' || action === 'review_batch') {
+    targetTier = (use === 'first_frame' || use === 'last_frame' || use === 'portrait') ? 'fast' : (action === 'review_batch' || complexShot ? 'balanced' : 'fast');
+  } else if (action === 'generate' && isRetake) {
+    targetTier = 'balanced';
+  } else if (['generate', 'generate_batch', 'reconcile', 'local_motion', 'web_motion', 'animatic', 'compose', 'voice', 'prepare_reference', 'auto_trim'].includes(action)) {
+    targetTier = 'fast';
+  } else {
+    targetTier = 'balanced';
+  }
+
+  const needsVision = action === 'review' || action === 'review_batch' || action === 'generate_batch' || action === 'audience_review' || action === 'audience_compare';
+  const pool = needsVision ? normalized.filter(m => m.supportsImage || m.supportsVideo) : normalized;
+  const candidates = pool.length ? pool : normalized;
+
+  const scored = candidates.map(m => {
+    let score = 0;
+    if (targetTier === 'fast') {
+      if (m.baseTier === 'fast') score += 5.0;
+      else if (m.baseTier === 'balanced') score += 3.0;
+      else score += 1.0;
+      if (m.supportsFastMode) score += 1.5;
+    } else if (targetTier === 'balanced') {
+      if (m.baseTier === 'balanced') score += 4.5;
+      else if (m.baseTier === 'fast') score += 3.2;
+      else score += 2.2;
+      if (/\b(sonnet|gpt-4o|gpt-4\.1)\b/i.test(m.modelId)) score += 0.4;
+    } else {
+      if (m.baseTier === 'arbitrator') score += 4.5;
+      else if (m.baseTier === 'balanced') score += 3.2;
+      else score += 1.0;
+      if (/\b(opus|pro|ultra|max|astra|o3|o1)\b/i.test(m.modelId)) score += 0.4;
+    }
+    if (needsVision && m.supportsNativeAudiovisual && action === 'review' && use === 'video') score += 2.0;
+    else if (needsVision && m.supportsImage) score += 1.0;
+    return { model: m, score: round3(score) };
+  }).sort((a, b) => b.score - a.score);
+
+  const winner = scored[0].model;
+  const pickWorkerEffort = (m, tier) => {
+    const list = m.efforts || [];
+    if (!list.length) return undefined;
+    if (tier === 'fast') {
+      for (const cand of ['low', 'minimal', 'medium']) if (list.includes(cand)) return cand;
+      return list[0];
+    }
+    if (tier === 'balanced') {
+      for (const cand of ['low', 'medium']) if (list.includes(cand)) return cand;
+      return list[0];
+    }
+    for (const cand of ['medium', 'high']) if (list.includes(cand)) return cand;
+    return list[0];
+  };
+  const effort = pickWorkerEffort(winner, targetTier);
+  const fast = targetTier === 'fast' && winner.supportsFastMode ? true : undefined;
+  const route = {
+    providerId: winner.providerId,
+    modelId: winner.modelId,
+    ...(winner.agent ? { agent: winner.agent } : {}),
+    ...(effort ? { effort } : {}),
+    ...(fast !== undefined ? { fast } : {}),
+    ...(winner.agentDeviceId ? { agentDeviceId: winner.agentDeviceId } : {})
+  };
+  return {
+    tier: targetTier,
+    route,
+    label: winner.label,
+    reason: `tiered-worker 按「${targetTier}」档位路由到 ${winner.label}${effort ? `（effort=${effort}）` : ''}${fast ? '（fast）' : ''}`
+  };
+}
+
 const MAX_ATTACHMENT_BYTES = 28 * 1024 * 1024; // Cindy 单附件 30 MiB 上限以内留安全余量
 
 function buildTaskAttachmentsFromPacket(packet) {

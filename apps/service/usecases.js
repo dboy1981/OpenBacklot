@@ -508,7 +508,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     onPlanChained: (project, fromPlan, nextPlan) => runner.inheritRunner(project.manifest.projectId, fromPlan.id, nextPlan),
     now, staleReserveMs, runtimeContext
   });
-  runner = createPlanRunner({ workspace, plans, handle, routeFor: project => resolveFor(project, 'agent'), now });
+  runner = createPlanRunner({ workspace, plans, handle, routeFor: project => resolveFor(project, 'agent'), agentModelsFor: () => routing.agentModels(), now });
   const ui = createUiBridge({ handle, need, hostName, now });
 
   function recordCheckpoint(project, patch = {}, caller = null) {
@@ -2199,8 +2199,31 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
             ...(input.includeRubric != null && { includeRubric: input.includeRubric }),
             ...(input.includeGuidelines != null && { includeGuidelines: input.includeGuidelines })
           });
-          if (!out.inspection.perception?.jobKey && input.frames == null && input.frameCount == null && !input.denseFrames && !input.transcribe) {
-            try { saveReviewHandoff(project, out.inspection, seqBeforeInspect); } catch { /* Optional cache; the inline receipt remains usable. */ }
+          if (out.inspection.shortCircuit === true
+              && Array.isArray(out.inspection.blockingFindings)
+              && out.inspection.blockingFindings.length > 0
+              && m.state === 'candidate'
+              && project.policy?.('planDefaults')?.machineAutoFail !== false
+              && !project.media.reviewsFor([m.id]).length) {
+            const reasons = out.inspection.blockingFindings.map(f => `[${f.id}] ${f.message || f.title || '严重画面硬伤'}`);
+            const evidence = reasons.join('；').slice(0, 220);
+            const autoRev = project.media.addReview(m.id, {
+              reviewer: 'machine:l1-short-circuit',
+              method: 'machine-l1-short-circuit',
+              checks: { visual: { conclusion: 'fail', evidence } },
+              findings: out.inspection.blockingFindings,
+              outcome: 'fail',
+              reasons,
+              note: 'L1 机器质检检出严重画面硬伤（黑场/高频闪烁撕裂），零 Token 自动判退，跳过盲审直接进入返修。'
+            });
+            out.machineAutoFailed = true;
+            out.review = autoRev;
+            out.next = 'L1 机器质检已自动判退（' + reasons.join('；') + '），已跳过盲审轮次节省 Token，请直接按失败原因返修。';
+          } else if (!out.inspection.perception?.jobKey && input.frames == null && input.frameCount == null && !input.denseFrames && !input.transcribe) {
+            try {
+              const handoffPath = saveReviewHandoff(project, out.inspection, seqBeforeInspect);
+              if (handoffPath) out.reviewHandoffFile = handoffPath;
+            } catch { /* Optional cache; the inline receipt remains usable. */ }
           }
         } catch (error) {
           out.inspectionError = { code: error.code || 'FAILED', message: error.message };

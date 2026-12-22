@@ -1,9 +1,9 @@
 import fs from 'node:fs';
 import { comicSources, comicReport, currentComicPreview } from './motion-comic.js';
 import { pilotRepair } from './director-pilot.js';
-import { reviewHandoffInstruction } from './review-handoff.js';
+import { reviewHandoffInstruction, reviewHandoffFile } from './review-handoff.js';
 // One bounded action per runner turn. All decisions are reconstructed from the project ledger.
-import { episodeSlot } from '../../packages/project/index.js';
+import { episodeSlot, shotSlot } from '../../packages/project/index.js';
 import { locate } from '../../packages/media/tools.js';
 import { cutScopeMatches, cutSlot, selectBestDegradedCandidate } from './cut-selection.js';
 import { shotNeedsFirstFrame, shotNeedsTailFrame } from './plan-storyboard.js';
@@ -11,15 +11,17 @@ import { shotInputs } from '../../packages/production/shot-inputs.js';
 import { fingerprint } from '../../packages/production/frame-verdict.js';
 import { buildExceptionBatchSummary } from '../../packages/production/autonomy.js';
 import { evaluateAudienceGate } from './viewer-cut.js';
+import { previzTrigger } from './take-failures.js';
 
-function reviewWork(media, history, label, details = {}) {
+function reviewWork(media, history, label, details = {}, maxFollowups = 1) {
   const latest = history.at(-1);
-  if (latest?.outcome === 'fail' || (latest?.outcome === 'pending' && history.length >= 3)) {
+  const pendingCap = Math.max(1, Math.min(4, Math.round(Number(maxFollowups ?? 1)) + 1));
+  if (latest?.outcome === 'fail' || (latest?.outcome === 'pending' && history.length >= pendingCap)) {
     return { blocked: { reason: 'review', message: label + '需要返修或补充审片证据', mediaId: media.id, review: latest } };
   }
   const missingReasons = latest?.outcome === 'pending' && latest.reasons?.length ? `（上次待补充：${latest.reasons.join('；')}）` : '';
   return { action: 'review', key: 'review:' + media.id + ':' + history.length, mediaId: media.id, auditorIsolation: true, ...details,
-    instruction: '按 next.route 核验' + label + '，读取本版素材，复用已交接的本版初检；缺失时调用 inspect_review_media，待补证用 evidence=followup，按时间点核验所缺画面或声音，再用 record_review 记录实际证据（独立盲审，不带创作记忆先入为主，并填写 observedAction、heardLine、tailState）。' + missingReasons + 'host-evidence 仅使用会话已有的本机读片能力。无法看到或听到的项标为 unverified，不能凭机器读数推断。' };
+    instruction: '按 next.route 核验' + label + '：仅读交接初检（优先联看图 contactSheet + 机器报告 + 台词转写，严禁用 Bash/ffmpeg 自抽逐帧），缺项最多补证 ' + Math.max(0, pendingCap - 1) + ' 次（evidence=followup）。若机器报尾段定格 >=1.5s，标明建议裁剪点供零成本 localRepair。每项 evidence <=80 字，独立盲审填 observedAction、heardLine、tailState，record_review 后即止。' + missingReasons + 'host-evidence 仅使用会话已有的本机读片能力，不可见/听项标 unverified，勿凭机器读数推断。' };
 }
 
 export function deliveryState(project, plan, rows, { board, selected, used, gate, cutManifest, prepare, reviewRoute, readOnly = false }) {
@@ -76,8 +78,8 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
     view.plan = plan;
     return entry;
   };
-  const DEGRADABLE_LIMITS = new Set(['quota_retake', 'needs_grant', 'episode_budget', 'total_budget', 'quota_initial']);
-  const previzPolicy = project.policy?.('previzPolicy') ?? { videoMode: 'on_failure', spatialFailThreshold: 2 };
+  const DEGRADABLE_LIMITS = new Set(['quota_retake', 'needs_grant', 'episode_budget', 'total_budget', 'quota_initial', 'token_budget_shot', 'token_budget_episode']);
+  const previzPolicy = project.policy?.('previzPolicy') ?? { videoMode: 'disabled', spatialFailThreshold: 2, maxPrevizPerShot: 1 };
   const frameOrder = project.policy?.('firstFramePolicy')?.frameOrder ?? 'tail_first';
   const comic = plan.spec.motionComic === true;
   const art = comic ? comicSources(project, plan, board) : null;
@@ -107,6 +109,9 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
   const holdVideoForAnimatic = plan.state === 'running' && animaticGate === 'before_video' && (!animaticAccepted || overruns.length > 0);
   let hasPendingVideoShot = false;
   const pd = project.policy?.('planDefaults') ?? {};
+  const reviewMaxFollowups = Math.max(0, Math.min(3, Math.round(Number(pd.reviewMaxFollowups ?? 1))));
+  const firstFrameBatchSize = Math.max(1, Math.min(6, Math.round(Number(pd.firstFrameBatchSize ?? 4) || 4)));
+  const reviewBatchSize = Math.max(1, Math.min(6, Math.round(Number(pd.reviewBatchSize ?? 3) || 3)));
   const configuredParallel = Math.max(1, Math.min(6, Math.round(Number(plan.spec.parallelShots ?? pd.parallelShots ?? 3) || 1)));
   const maxParallel = (plan.spec.runnerMode === 'manual' || awaitingSample || pd.batchPolicy === 'force_single')
     ? 1
@@ -155,7 +160,7 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
     }
     if (track.pending) {
       const useLabel = trackUse === 'last_frame' ? '尾帧' : trackUse === 'first_frame' ? '首帧' : '';
-      work = reviewWork(track.pending.media, project.media.reviewsFor([track.pending.media.id]), step.label + useLabel, { use: trackUse });
+      work = reviewWork(track.pending.media, project.media.reviewsFor([track.pending.media.id]), step.label + useLabel, { use: trackUse, complexShot: Boolean(row.complexShot) }, reviewMaxFollowups);
     } else if (video.pendingApproval) {
       work = { blocked: { kind: 'waiting_author', reason: 'manual_step_confirm', mediaId: video.pendingApproval.id,
         message: `手动逐镜模式：${step.label}已通过审片，等你确认采纳后再继续下一镜` } };
@@ -184,10 +189,10 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
         } catch (e) {
           work = refOutcome(step, e, !view.blockers.some(b => b.preparation?.route || b.preparation?.options));
         }
-        work ??= { action: 'generate', key: `generate:${row.id}:${trackUse}:${orders}:${shotHash}`, use: trackUse, feedback: failed,
+        work ??= { action: 'generate', key: `generate:${row.id}:${trackUse}:${orders}:${shotHash}`, use: trackUse, retries: orders, feedback: failed,
           instruction: isLast
-            ? '按本项目首尾帧策略先生成本镜尾帧定格图（供倒推/首尾帧衔接）。prepare_generation 和 record_generation(reserve) 均传 use="last_frame" 与 planId，登记、交回并审片。'
-            : '按本项目首帧策略先生成本镜首帧图。prepare_generation 和 record_generation(reserve) 均传 use="first_frame" 与 planId，登记、交回并审片。' };
+            ? '生成本镜尾帧定格图：prepare_generation(autoReserve=true, use="last_frame", planId) → 生成 → 同步结果直接带 jobId 调 attach_media(use="last_frame", inspect=true, compactFrames=true)（省去单独 submitted 轮次）→ record_review 后即止。'
+            : '生成本镜首帧图：prepare_generation(autoReserve=true, use="first_frame", planId) → 生成 → 同步结果直接带 jobId 调 attach_media(use="first_frame", inspect=true, compactFrames=true)（省去单独 submitted 轮次）→ record_review 后即止。' };
       }
     } else if (row.staleReserved) {
       work = { action: 'reconcile', stale: true, key: 'stale:' + row.staleReserved.id, generationId: row.staleReserved.id, jobId: null,
@@ -251,13 +256,20 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
         } catch (e) {
           work = refOutcome(step, e, !view.blockers.some(b => b.preparation?.route || b.preparation?.options));
         }
-        const needsPreviz = (previzPolicy.videoMode === 'always' || (previzPolicy.videoMode === 'complex_shots' && row.complexShot)) && !row.hasPrevizVideo;
-        const videoInstruction = previzPolicy.videoMode === 'disabled'
-          ? '本项目已关闭白模视频，直接按分镜出片。按审片退回证据修订。prepare_generation 和 record_generation(reserve) 都带 planId。按指定路由提交、登记 jobId、查回并 attach_media。'
-          : needsPreviz
-            ? '按本项目白模策略，本镜需先调 get_media(scope="shot", includePrevizKit=true) 用本地 Blender 预演并挂载等长 MP4，再 prepare_generation 与 record_generation(reserve) 带 planId 出片。'
-            : '先按本镜动作与运镜判断是否需要白模视频，需要时在本地预演并挂载。按审片退回证据修订。prepare_generation 和 record_generation(reserve) 都带 planId。按指定路由提交、登记 jobId、查回并 attach_media。';
-        work ??= { action: 'generate', key: 'generate:' + row.id + ':' + row.planOrders + ':' + shotHash, use: 'video', ...(needsPreviz && { needsPreviz: true }), feedback: video.failed ?? null, sampleNote: shot.id === sample?.id ? plan.spec.sampleNote : null,
+        const maxPreviz = Math.max(1, Number(previzPolicy.maxPrevizPerShot ?? 1) || 1);
+        const underPrevizCap = !row.hasPrevizVideo && (row.previzCount ?? 0) < maxPreviz;
+        let needsPreviz = false;
+        if (underPrevizCap && (previzPolicy.videoMode === 'always' || (previzPolicy.videoMode === 'complex_shots' && row.complexShot))) {
+          needsPreviz = true;
+        } else if (underPrevizCap && previzPolicy.videoMode === 'on_failure' && video.failed) {
+          const vSlot = project.media.listSlot(shotSlot(episode, row.id, 'video'));
+          const vReviews = vSlot.versions.length ? project.media.reviewsFor(vSlot.versions.map(v => v.id)) : [];
+          needsPreviz = previzTrigger({ versions: vSlot.versions, reviews: vReviews, complex: Boolean(row.complexShot), policy: previzPolicy, previzCount: row.previzCount ?? 0 }).triggered;
+        }
+        const videoInstruction = needsPreviz
+          ? '按本项目白模策略，本镜已触发白模预演（上限 1 次）：先调 get_media(scope="shot", includePrevizKit=true) 用本机 Blender 渲染等长 MP4 挂载，再 prepare_generation(autoReserve=true, planId) → 提交 → record_generation(submitted, jobId) → wait_result(autoDownload=true) → attach_media(inspect=true, handoffOnly=true) 交回。'
+          : '直接按分镜出片（不跑 Blender 白模）。按审片退回证据修订，prepare_generation(autoReserve=true, planId) → 提交生成 → record_generation(submitted, jobId) → 单次 wait_result(autoDownload=true) 等待（勿循环 poll_result）→ attach_media(inspect=true, handoffOnly=true) 交回即止。';
+        work ??= { action: 'generate', key: 'generate:' + row.id + ':' + row.planOrders + ':' + shotHash, use: 'video', retries: row.planOrders, complexShot: Boolean(row.complexShot), ...(needsPreviz && { needsPreviz: true }), feedback: video.failed ?? null, sampleNote: shot.id === sample?.id ? plan.spec.sampleNote : null,
           instruction: (step.directorCue ? '使用 prepare_generation 返回的本镜走位和机位参考，保留分镜原意。' : '') + videoInstruction };
         if (visualLockPending && work.action === 'generate' && work.use === 'video') {
           hasVisualLockVideoShot = true;
@@ -498,6 +510,89 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
     if (parallelItems.length > 1 && readyItems.includes(next)) {
       view.parallelNext = parallelItems.map(formatNext);
       view.maxParallel = maxParallel;
+    }
+    if (firstFrameBatchSize > 1 && plan.spec.runnerMode !== 'manual' && !awaitingSample && pd.batchPolicy !== 'force_single' && readyItems.length > 1) {
+      let remEpBatch = used.episodeMaxCalls != null ? Math.max(0, used.episodeMaxCalls - used.episodeCalls) : Infinity;
+      let remTotalBatch = used.totalMaxCalls != null ? Math.max(0, used.totalMaxCalls - used.totalCalls) : Infinity;
+      const byUse = new Map();
+      for (const item of readyItems) {
+        if (item.action !== 'generate' || !['first_frame', 'last_frame'].includes(item.use) || item.feedback) continue;
+        if (remEpBatch <= 0 || remTotalBatch <= 0) break;
+        remEpBatch--;
+        remTotalBatch--;
+        if (!byUse.has(item.use)) byUse.set(item.use, []);
+        byUse.get(item.use).push(item);
+      }
+      const batches = [];
+      for (const [use, list] of byUse.entries()) {
+        if (list.length < 2) continue;
+        for (let i = 0; i < list.length && batches.length < maxParallel; i += firstFrameBatchSize) {
+          const chunk = list.slice(i, i + firstFrameBatchSize);
+          if (chunk.length < 2) break;
+          const shots = chunk.map(x => x.shot);
+          const seqs = chunk.map(x => x.seq);
+          batches.push({
+            action: 'generate_batch',
+            use,
+            episode,
+            planId: plan.id,
+            shots,
+            seqs,
+            shot: shots[0],
+            seq: seqs[0],
+            key: `batch:${use}:${shots.join(',')}:${fingerprint(chunk.map(x => x.key)).slice(0, 8)}`,
+            scope: `batch:${use}:${shots.join(',')}`
+          });
+        }
+      }
+      if (batches.length > 0) {
+        view.frameBatches = batches;
+        view.maxParallel = maxParallel;
+      }
+    }
+    if (reviewBatchSize > 1 && plan.spec.runnerMode !== 'manual' && !awaitingSample && pd.batchPolicy !== 'force_single' && readyItems.length > 1) {
+      const reviewsByUse = new Map();
+      for (const item of readyItems) {
+        if (item.action !== 'review' || !item.mediaId || !item.shot || !['first_frame', 'last_frame', 'video'].includes(item.use)) continue;
+        if (!reviewsByUse.has(item.use)) reviewsByUse.set(item.use, []);
+        reviewsByUse.get(item.use).push(item);
+      }
+      const rBatches = [];
+      for (const [use, list] of reviewsByUse.entries()) {
+        if (list.length < 2) continue;
+        for (let i = 0; i < list.length && rBatches.length < maxParallel; i += reviewBatchSize) {
+          const chunk = list.slice(i, i + reviewBatchSize);
+          if (chunk.length < 2) break;
+          const shots = chunk.map(x => x.shot);
+          const seqs = chunk.map(x => x.seq);
+          const items = chunk.map(x => ({
+            shot: x.shot,
+            seq: x.seq,
+            mediaId: x.mediaId,
+            handoffFile: reviewHandoffFile(project, x.mediaId)
+          }));
+          rBatches.push({
+            action: 'review_batch',
+            use,
+            episode,
+            planId: plan.id,
+            shots,
+            seqs,
+            mediaIds: chunk.map(x => x.mediaId),
+            items,
+            shot: shots[0],
+            seq: seqs[0],
+            auditorIsolation: true,
+            route: reviewRoute,
+            key: `review_batch:${use}:${chunk.map(x => x.mediaId).join(',')}:${fingerprint(chunk.map(x => x.key)).slice(0, 8)}`,
+            scope: `review_batch:${use}:${shots.join(',')}`
+          });
+        }
+      }
+      if (rBatches.length > 0) {
+        view.reviewBatches = rBatches;
+        view.maxParallel = maxParallel;
+      }
     }
     view.cursor = next.shot ? { id: next.shot, seq: next.seq } : null;
     view.status = { kind: 'waiting_claim', ...(next.timings && { reason: 'comic_timing', revisionId: boardRev }), message: (next.seq ? '第 ' + next.seq + ' 镜 · ' : '') + view.next.instruction };

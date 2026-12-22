@@ -426,6 +426,7 @@ export const tools = [
         sliceGrid: obj('Grid slicing parameters to split a multi-panel contact sheet into individual frames.'),
         webMotion: { type: 'object', description: '{template?,title?,subtitle?,badge?,kicker?,lines?,beats?,metrics?,highlight?,assetId?,assets?,html?,theme?,duration?,start?,engine?,mode?,previewFrames?,basedOnMediaId?}' },
         inspect: bool('Run immediate local frame/audio inspection after attaching.'),
+        handoffOnly: bool('When inspect=true for a separate blind reviewer, save the review handoff packet on disk and return only a compact summary to avoid bloating the generation worker context.'),
         dispatchPerception: bool('Request host multimodal perception alongside local inspection when authorized.'),
         compactFrames: bool('Return compact contact-sheet preview frames to save tokens.'),
         frames: arr({ type: 'number' }, 'Explicit timestamps in seconds to extract preview frames.'),

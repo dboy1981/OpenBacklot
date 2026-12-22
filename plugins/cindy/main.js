@@ -428,7 +428,11 @@ async function runCommand(cmd) {
             isolatedWorkspace: true,
             ...(cmd.route && { route: cmd.route })
           }
-        : { requestKey: cmd.requestKey || ('ob-plan-' + cmd.planId), title: cmd.title };
+        : {
+            requestKey: cmd.requestKey || ('ob-plan-' + cmd.planId),
+            title: cmd.title,
+            ...(cmd.route && { route: cmd.route })
+          };
       const task = await tasks.create(createOpts);
       if (cmd.retireTaskId && caps.operations?.includes('archive')) {
         await tasks.archive({ taskId: cmd.retireTaskId }).catch(() => {});
