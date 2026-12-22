@@ -137,6 +137,8 @@ test('一轮里剪辑过多会转交，读取、取回结果和交片不受影�
     assert.equal((await p.call('compose_episode', { action: 'edit', cutPlan: { op } })).ok, true);
   for (const tool of ['attach_media', 'record_review', 'inspect_review_media', 'record_generation'])
     assert.equal((await p.call(tool, {})).ok, true, tool);
+  const waited = await p.call('compose_episode', { action: 'edit', cutPlan: { op: 'delegate', id: 'delegate:1' } });
+  assert.doesNotMatch(waited.result.content[0].text, /contextBudgetAlert/);
   await p.event('did-turn-start', { sessionId: 'main' });
   assert.equal((await p.patch()).ok, true);
 });

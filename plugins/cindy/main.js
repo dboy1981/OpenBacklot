@@ -135,6 +135,8 @@ function largestRequest(usage) {
 function checkContextBudgetAlert(tool, sessionContext, args = {}) {
   const id = sessionContext?.session_id;
   if (!id || isWorkerSessionContext(sessionContext)) return null;
+  // Handing work over, or collecting its result, is what the alert asks for.
+  if (tool === 'compose_episode' && args.cutPlan?.op === 'delegate') return null;
   const h = getSessionHealth(id);
   const heavyMediaList = tool === 'get_media' && (args.scope === 'episode' || args.scope === 'asset' || (args.scope == null && args.shot == null));
   if (HEAVY_SHOT_TOOLS.has(tool) || heavyMediaList) h.shotCalls++;
