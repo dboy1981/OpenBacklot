@@ -1,4 +1,5 @@
 import { createCraftTrials, trialReport } from './craft-trials.js';
+import { fromWaitResult, generationWait } from './generation-handoff.js';
 import { compareReplacement } from '../../packages/media/reuse-seams.js';
 import { guardSource } from './take-rescue.js';
 import { createEditStudio } from './edit-project.js';
@@ -673,9 +674,9 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         // The slot already received a result after this order was placed: the order is most likely a duplicate.
         const slotHasResult = g.state === 'submitted' && versions.some(v => v.created && v.created > g.created);
         if (g.state === 'unknown') {
-          reconcileQueue.push({ kind: 'generation', status: 'unknown', generationId: g.id, jobId: g.jobId ?? null, ...ctx });
+          reconcileQueue.push({ kind: 'generation', status: 'unknown', generationId: g.id, jobId: g.jobId ?? null, ...generationWait(project, g), ...ctx });
         } else if (g.state === 'submitted') {
-          reconcileQueue.push({ kind: 'generation', status: 'submitted', generationId: g.id, jobId: g.jobId ?? null, route: g.route ?? null, ...ctx, ...(slotHasResult && { slotHasResult: true }) });
+          reconcileQueue.push({ kind: 'generation', status: 'submitted', generationId: g.id, jobId: g.jobId ?? null, route: g.route ?? null, ...(!slotHasResult && generationWait(project, g)), ...ctx, ...(slotHasResult && { slotHasResult: true }) });
         } else if (g.state === 'reserved' && !g.jobId) {
           const interrupted = (g.inputs?.bootId && g.inputs.bootId !== bootId)
             || (curSession && g.inputs?.sessionId && g.inputs.sessionId !== curSession);
@@ -2107,6 +2108,10 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
       if (input.action === 'submitted' && input.generationId && input.operationId == null)
         input = {...input,operationId:'submitted:' + input.generationId};
       const out = media.recordGeneration(input, caller);
+      if (out.generation?.jobId && ['submitted', 'unknown'].includes(input.action)) {
+        const project = handle(input.projectId);
+        Object.assign(out, generationWait(project, out.generation));
+      }
       if (input.action === 'usage' || input.action === 'receipt' || out.replayed) return out;
       const project = handle(input.projectId);
       const g = out.generation;
@@ -2128,6 +2133,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
     async attachMedia(input, caller) {
       const project = handle(input.projectId);
       const prior = input.generationId ? project.media.generation(input.generationId) : null;
+      if (input.waitResult !== undefined) input = fromWaitResult(project, prior, input);
       const priorMedia = prior?.media;
       let posted;
       if (input.jobId !== undefined || input.submission !== undefined || input.reportedModel !== undefined) {
@@ -2139,11 +2145,11 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           throw new ProjectError('INVALID','同步交回须提供 generationId、实际 jobId 和一份结果文件，不能混用本地处理。');
         // Persist the real provider job before reading the file. Failed imports
         // can then resume without placing a new order.
-        if (prior?.job_id && prior.job_id !== jobId)
+        if (prior?.jobId && prior.jobId !== jobId)
           throw new ProjectError('CONFLICT','任务编号与已登记的订单不符，请核对原单。');
-        if (prior?.reported_model && reportedModel && prior.reported_model !== reportedModel)
+        if (prior?.reportedModel && reportedModel && prior.reportedModel !== reportedModel)
           throw new ProjectError('CONFLICT','回报型号与原订单不符，请核对原单。');
-        if (prior?.job_id && ['unknown','succeeded'].includes(prior.state)) {
+        if (prior?.jobId && ['unknown','succeeded'].includes(prior.state)) {
           // A late file can settle an unknown job, without rewinding it to "submitted".
           posted = {generation:{jobId}};
           if (submission !== undefined) {
@@ -2325,7 +2331,9 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         }, caller);
       } catch {}
       if (!result.repair) {
-        if (input.returnNext === true && !result.askUser && !result.decisionCall) {
+        const autoNext = input.returnNext == null && caller?.actor === 'agent:cindy' &&
+          result.review?.outcome === 'pass' && result.media?.inputs?.planId;
+        if ((input.returnNext === true || autoNext) && !result.askUser && !result.decisionCall) {
           try {
             const project = handle(input.projectId);
             const m = result.media ?? null;
@@ -2334,23 +2342,25 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
             const planId = m?.inputs?.planId ?? input.planId ?? null;
             if (planId) {
               const view = plans.planStatus({ projectId: input.projectId, planId }, caller, { readOnly: true });
-              const activeStep = (view.steps ?? []).find(s => ['current', 'running', 'blocked', 'pending', 'ready'].includes(s.state || s.status)) ?? null;
+              // The step list includes parked shots. Only the live cursor may
+              // suggest a reservation, and only the chat runner owns this step.
+              const next = view.next;
+              const chatReady = view.plan?.state === 'running' && view.plan.spec?.runnerMode === 'chat' &&
+                !view.runner?.enabled && !view.status?.requiresDecision && !view.blockers?.length &&
+                !['blocked','waiting_author','waiting_host','needs_grant','waiting_config'].includes(view.status?.kind) &&
+                result.review?.outcome === 'pass' && m?.inputs?.planId === planId &&
+                !next?.manualMode && !next?.needsPreviz && !next?.sampleNote;
+              const activeStep = chatReady && next?.action === 'generate' && next.shot &&
+                ['video','first_frame','last_frame'].includes(next.use) && !next.feedback && !next.repairMediaId
+                ? { id: next.shot, seq: next.seq, shot: next.shot, use: next.use, state: 'ready' } : null;
               result.nextStep = {
                 planId,
-                episode: view.plan?.episode ?? ep,
+                episode: view.plan?.spec?.episode ?? ep,
+                ...(chatReady && next?.action === 'compose' && { compose: true }),
                 planState: view.plan?.state ?? null,
                 ...(view.status?.kind && { status: view.status.kind }),
                 ...(view.cursor && { cursor: view.cursor }),
-                ...(activeStep && {
-                  step: {
-                    id: activeStep.id,
-                    ...(activeStep.seq != null && { seq: activeStep.seq }),
-                    ...(activeStep.shot && { shot: activeStep.shot }),
-                    ...(activeStep.use && { use: activeStep.use }),
-                    ...(activeStep.asset && { asset: activeStep.asset }),
-                    state: activeStep.state ?? activeStep.status ?? null
-                  }
-                })
+                ...(activeStep && { step: activeStep })
               };
             } else if (ep != null) {
               const epMedia = media.getEpisodeMedia({ projectId: input.projectId, episode: ep });

@@ -408,6 +408,7 @@ export const tools = [
         tokenReceipt,
         episode,
         shot: SHOT,
+        waitResult: obj('Completed wait_result with jobId, downloaded.savedPath and optional tokenReceipt.'),
         use: { type: 'string', enum: [...USE.enum, 'previz_still', 'previz_video', 'motion_overlay'], description: 'Target media slot including previz_still, previz_video, and motion_overlay.' },
         legend: str('Optional short caption or slate label for the attached take.'),
         expectedPreviz: expectedBase,

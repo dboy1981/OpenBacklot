@@ -617,7 +617,16 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       format: formatFor(mode, pd.aspectRatio ?? 'portrait', deliveryResolution),
       shots: rows
     };
-    return { manifest, digest: hash(manifest), warnings, cutPlan: activeCutPlan };
+    // With no subtitle source, none/soft/burn produce the same files. Keep the
+    // requested mode in the manifest, but use the original soft-SRT cache key.
+    // The delivery runner derives this key again without the caller's overrides.
+    let renderKey = manifest;
+    if (mode === 'final' && manifest.subtitleMode &&
+        !rows.some(row => row.line || row.cues?.length || row.alignedCues?.length)) {
+      const { subtitleMode: unusedMode, burnFallbackToSoft: unusedFallback, ...withoutSubtitles } = manifest;
+      renderKey = withoutSubtitles;
+    }
+    return { manifest, digest: hash(renderKey), warnings, cutPlan: activeCutPlan };
   }
 
   // Segment cache key: the exact inputs of one normalized shot.

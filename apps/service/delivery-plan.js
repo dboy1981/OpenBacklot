@@ -272,8 +272,8 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
           needsPreviz = previzTrigger({ versions: vSlot.versions, reviews: vReviews, complex: Boolean(row.complexShot), policy: previzPolicy, previzCount: row.previzCount ?? 0 }).triggered;
         }
         const videoInstruction = needsPreviz
-          ? '按本项目白模策略，本镜已触发白模预演（上限 1 次）：先调 get_media(scope="shot", includePrevizKit=true) 用本机 Blender 渲染等长 MP4 挂载，再 prepare_generation(autoReserve=true, planId) → 提交 → record_generation(submitted, jobId) → wait_result(autoDownload=true) → attach_media(inspect=true, handoffOnly=true) 交回。'
-          : '直接按分镜出片（不跑 Blender 白模）。按审片退回证据修订，prepare_generation(autoReserve=true, planId) → 提交生成 → record_generation(submitted, jobId) → 单次 wait_result(autoDownload=true) 等待（勿循环 poll_result）→ attach_media(inspect=true, handoffOnly=true) 交回即止。';
+          ? '按本项目白模策略，本镜已触发白模预演（上限 1 次）：先调 get_media(scope="shot", includePrevizKit=true) 用本机 Blender 渲染等长 MP4 挂载，再 prepare_generation(autoReserve=true, planId) → 提交 → record_generation(submitted, jobId) → 按 waitCall 或原通道 wait_result(autoDownload=true) 查回 → attach_media(inspect=true, handoffOnly=true) 交回。'
+          : '直接按分镜出片（不跑 Blender 白模）。按审片退回证据修订，prepare_generation(autoReserve=true, planId) → 提交生成 → record_generation(submitted, jobId) → 按 waitCall 或原通道单次 wait_result(autoDownload=true) 等待（勿循环 poll_result）→ attach_media(inspect=true, handoffOnly=true) 交回即止。';
         work ??= { action: 'generate', key: 'generate:' + row.id + ':' + row.planOrders + ':' + shotHash, use: 'video', retries: row.planOrders, complexShot: Boolean(row.complexShot), ...(needsPreviz && { needsPreviz: true }), feedback: video.failed ?? null, sampleNote: shot.id === sample?.id ? plan.spec.sampleNote : null,
           instruction: (step.directorCue ? '使用 prepare_generation 返回的本镜走位和机位参考，保留分镜原意。' : '') + videoInstruction };
         if (visualLockPending && work.action === 'generate' && work.use === 'video') {

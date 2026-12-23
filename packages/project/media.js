@@ -497,29 +497,29 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
         receipts[kind].tokens = (receipts[kind].tokens ?? 0) + count;
       }
     }
-    const allTurns = turnUsage();
+    // Query the full ledger, not the 30-row UI history. SUM stays NULL when
+    // no turn reported a value. Project totals overlap the episode breakdown.
+    const stages = db.prepare(`SELECT stage, COUNT(*) AS turns,
+      COUNT(COALESCE(input,output,cache_read,cache_write)) AS reported,
+      SUM(input) AS input, SUM(output) AS output, SUM(cache_read) AS cacheRead,
+      SUM(cache_write) AS cacheWrite, MAX(cache_read) AS peak
+      FROM cindy_turn_usage GROUP BY stage`).all();
     const byStage = {};
-    for (const g of allTurns?.groups ?? []) {
-      const k = g.stage || 'general';
-      const cur = byStage[k] ?? { turns: 0, tokens: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-      cur.turns += g.turns ?? 0;
-      cur.tokens += g.tokens ?? 0;
-      cur.input += g.inputTokens ?? 0;
-      cur.output += g.outputTokens ?? 0;
-      cur.cacheRead += g.cacheReadTokens ?? 0;
-      cur.cacheWrite += g.cacheCreationTokens ?? 0;
-      byStage[k] = cur;
+    let maxSingleTurnCacheRead = null;
+    for (const { stage, peak, ...row } of stages) {
+      if (peak != null) maxSingleTurnCacheRead = Math.max(maxSingleTurnCacheRead ?? 0, peak);
+      byStage[stage] = { ...row, tokens: row.reported
+        ? (row.input ?? 0) + (row.output ?? 0) + (row.cacheRead ?? 0) + (row.cacheWrite ?? 0) : null };
     }
-    const maxSingleTurnCacheRead = (allTurns?.recent ?? []).reduce((m, r) => Math.max(m, r.cacheReadTokens ?? 0), 0);
-    const projectTurns = allTurns ? {
-      total: allTurns.total,
+    const projectTurns = stages.length ? {
+      total: turnUsage(true),
       byStage,
       maxSingleTurnCacheRead
     } : null;
     return { turns, episodeOps, receipts, ...(projectTurns ? { projectTurns } : {}) };
   }
 
-  function turnUsage() {
+  function turnUsage(totalOnly = false) {
     const aggregate = `COUNT(*) AS turns,
       COUNT(COALESCE(input,output,cache_read,cache_write)) AS reported,
       SUM(input) AS inputTokens, SUM(output) AS outputTokens,
@@ -530,6 +530,7 @@ export function createMediaStore({ db, root, transaction, emit, hash, within, Pr
       (row.cacheReadTokens ?? 0) + (row.cacheCreationTokens ?? 0) : null});
     const total = db.prepare('SELECT ' + aggregate + ' FROM cindy_turn_usage').get();
     if (!total.turns) return null;
+    if (totalOnly) return withTotal(total);
     // Pre-v29 rows have no reliable operation list. Never infer attribution from time alone.
     // When a mixed turn has verified per-request parts in cindy_turn_parts, credit each part to
     // its episode/assets bucket and keep only the unattributed remainder on the turn's own scope.

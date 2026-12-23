@@ -72,3 +72,15 @@ test('复审、补证与新版分开计，未关联原单的采纳版本不计�
   assert.equal(read().reuseRate,1);
   assert.equal(read().localVersions,1);
 });
+
+test('全作品缓存峰值可追溯到最近三十轮以前，不把跨集用量分摊至当前集', t=>{
+  const {p,read}=fixture(t);
+  p.media.recordTurnUsage({key:'peak',role:'chat',reason:'completed',targets:[{episode:1},{episode:2}],usage:{cacheReadTokens:9534140}});
+  for(let i=0;i<31;i++) p.media.recordTurnUsage({key:'short-'+i,role:'worker',reason:'completed',targets:[{episode:1}],usage:{outputTokens:1}});
+  const audit=read();
+  assert.equal(audit.projectTurns.maxSingleTurnCacheRead,9534140);
+  assert.equal(audit.projectTurns.total.tokens,9534171);
+  assert.equal(audit.turns.cacheRead,null);
+  assert.equal(audit.turns.output,31);
+  assert.equal(audit.tokenAlerts.find(x=>x.code==='HISTORICAL_SINGLE_TURN_CACHE_READ').observed,9534140);
+});

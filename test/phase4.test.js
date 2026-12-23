@@ -632,11 +632,20 @@ test('剧本开工：绑定分镜候选、重启找回、试拍退回和确认�
     const file = path.join(c.dir, tag + '.mp4');
     execFileSync(locate().ffmpeg, ['-v','error','-f','lavfi','-i','testsrc2=size=360x640:rate=24:duration=1','-f','lavfi','-i','sine=frequency=' + hz + ':duration=1','-c:v','libx264','-c:a','aac','-shortest',file]);
     const g = (await order(shot, tag)).generation;
-    await tool('record_generation', { action: 'submitted', generationId: g.id, jobId: tag });
-    const result = await tool('attach_media', { generationId: g.id, base64: fs.readFileSync(file).toString('base64') });
+    const submitted = await tool('record_generation', { action: 'submitted', generationId: g.id, jobId: tag });
+    assert.equal(submitted.waitCall.args.jobId, tag);
+    const savedPath = path.join(submitted.waitCall.args.workspaceDir,'00-收件箱',tag+'.mp4');
+    fs.mkdirSync(path.dirname(savedPath),{recursive:true});
+    fs.copyFileSync(file,savedPath);
+    const result = await tool('attach_media', { ...submitted.waitCall.attach, inspect:false,
+      waitResult:{jobId:tag,status:'completed',downloaded:{savedPath}} });
     const mediaId = result.media.id;
-    const reviewed = await tool('record_review', { mediaId, checks: Object.fromEntries(['visual','action','continuity','pacing','sound'].map(key => [key, { conclusion: 'pass', evidence: '0.3 秒测试画面与声音完整' }])) });
+    const reviewed = await tool('record_review', { mediaId, returnNext: true, checks: Object.fromEntries(['visual','action','continuity','pacing','sound'].map(key => [key, { conclusion: 'pass', evidence: '0.3 秒测试画面与声音完整' }])) });
     assert.equal(reviewed.review?.outcome, 'pass', JSON.stringify(reviewed));
+    if (tag === 'last') {
+      assert.equal(reviewed.nextStep?.compose, true, JSON.stringify([reviewed.autoAdopted,reviewed.nextStep,reviewed.guidance]));
+      assert.equal(reviewed.guidance.tool, 'compose_episode');
+    } else assert.ok(!reviewed.nextStep?.compose && !reviewed.nextStep?.step);
     return mediaId;
   };
   const first = await take(2, 'sample-a', 440);
@@ -670,7 +679,10 @@ test('剧本开工：绑定分镜候选、重启找回、试拍退回和确认�
   assert.equal(accepted.guidance.args.shot, accepted.next.shot);
   await take(1, 'last', 330);
   assert.equal((await state()).next.action, 'compose');
-  const cut = await tool('compose_episode', { planId, episode, mode: 'final', wait: 60 });
+  const cut = await tool('compose_episode', { planId, episode, mode: 'final', subtitleMode:'none', wait: 60 });
+  const again = await tool('compose_episode', { planId, episode, mode: 'final', wait: 60 });
+  assert.equal(again.reused,true,'无台词成片切回默认字幕设置时应复用同一版');
+  assert.equal(again.media.id,cut.media.id);
   assert.equal(cut.render?.state, 'done', JSON.stringify(cut.error ?? cut.render?.error));
   assert.equal(cut.media.inputs.storyboardRevision, board.id);
   assert.equal(cut.media.inputs.timeline[1].take.mediaId, second);

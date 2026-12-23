@@ -723,6 +723,9 @@ export function compactMcpBody(toolName, args = {}, body) {
     const g = body.reservation?.generation;
     if (g) out.reservation = { id: g.id, state: g.state, ...(g.jobId ? { jobId: g.jobId } : {}) };
     if (args.use === 'next' && args.includeDetails !== true) return nextShotBrief(out);
+    if (args.includeDetails !== true && args.autoReserve === true && body.reserved === true &&
+        body.use === 'video' && body.generationId && !body.replayed && !body.handoffPreflight)
+      return { ...nextShotBrief(out), reservation: out.reservation };
     if (args.includeDetails !== true) {
       for (const k of ['asset', 'budget', 'waiting']) {
         if (out[k] === null) delete out[k];
