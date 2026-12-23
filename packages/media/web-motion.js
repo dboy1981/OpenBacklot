@@ -334,7 +334,7 @@ async function renderViaChromeFrames({
     const hasKeyFn = Boolean(await primaryPage.evaluate('typeof window.__obFrameKey === "function"'));
     if (template === 'custom_html') {
       hasMotionDriver = Boolean(await primaryPage.evaluate(
-        'typeof window.__obRender === "function" || (typeof document.getAnimations === "function" && document.getAnimations({ subtree: true }).length > 0)'
+        'typeof window.__obRender === "function" || typeof window.__obSeek === "function" || typeof window.__seek === "function" || (typeof document.getAnimations === "function" && document.getAnimations({ subtree: true }).length > 0)'
       ));
     }
 
@@ -493,7 +493,11 @@ async function renderViaChromeFrames({
         if (isWebm) {
           ffArgs.push('-map', '0:v', ...blurVf, '-c:v', 'libvpx-vp9', '-pix_fmt', 'yuva420p', '-b:v', '0', '-crf', '26', '-auto-alt-ref', '0', part);
         } else if (isMov) {
-          ffArgs.push('-map', '0:v', ...blurVf, '-c:v', 'qtrle', '-pix_fmt', 'argb', part);
+          if (spec.alphaCodec === 'qtrle') {
+            ffArgs.push('-map', '0:v', ...blurVf, '-c:v', 'qtrle', '-pix_fmt', 'argb', part);
+          } else {
+            ffArgs.push('-map', '0:v', ...blurVf, '-c:v', 'prores_ks', '-profile:v', '4444', '-pix_fmt', 'yuva444p10le', part);
+          }
         } else {
           ffArgs.push('-map', '0:v', ...blurVf, '-c:v', 'png', '-pix_fmt', 'rgba', part);
         }
@@ -540,7 +544,7 @@ async function renderViaChromeFrames({
       ...(diagRaw.delayedHandles?.length ? { delayedHandles: diagRaw.delayedHandles } : {}),
       ...(blockedRequests.length ? { blockedRequests } : {}),
       ...(overflowFrames.length ? { overflowFrames } : {}),
-      ...(staticWarning ? { staticWarning: true, staticHint: 'custom_html 采样帧画面无变化，建议实现 window.__obRender(t, meta) 或使用 CSS @keyframes 驱动逐帧动画' } : {})
+      ...(staticWarning ? { staticWarning: true, staticHint: 'custom_html 采样帧画面无变化，建议实现 window.__obRender(t, meta)、window.__obSeek(t, frame, total, fps) 或使用 CSS @keyframes 驱动逐帧动画' } : {})
     };
     const checkSheet = !still && previewSheet
       ? await buildCheckSheet(samples, previewSheet, { signal, step, ext: captureFormat === 'jpeg' ? 'jpg' : 'png' })
@@ -612,7 +616,7 @@ async function renderMotion({
   const aspectRatio = spec.aspectRatio || 'portrait';
   // Reuse the delivery dimensions only. Both renderers draw these pixels natively.
   const baseFmt = formatFor(mode, aspectRatio, spec.resolution === '1080p' ? '1080p_upscale' : '720p');
-  const fps = Math.min(30, Math.max(12, Math.round(Number(spec.fps) || (mode === 'preview' ? 24 : 30))));
+  const fps = Math.min(60, Math.max(12, Math.round(Number(spec.fps) || (mode === 'preview' ? 24 : 30))));
   const format = { ...baseFmt, fps };
   const template = WEB_MOTION_TEMPLATES.includes(spec.template) ? spec.template : 'title_card';
   const transparent = Boolean(spec.transparent ?? (template === 'lower_third_callout' || template === 'knowledge_stage'));

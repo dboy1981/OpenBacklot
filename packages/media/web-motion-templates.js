@@ -328,6 +328,12 @@ export function wrapMotionDocument(html, { meta, assets = {}, audio = null, tran
       ${bundle ? 'stickerClock.seek(t);' : ''}
       return true;
     }
+    const seekFn = typeof window.__obSeek === 'function' ? window.__obSeek
+      : (typeof window.__seek === 'function' ? window.__seek : null);
+    if (seekFn) {
+      const totalFrames = Math.max(1, Math.round((window.__obMeta?.duration || 0) * fps));
+      await seekFn(t, frame, totalFrames, fps);
+    }
     ${bundle ? 'stickerClock.seek(t);' : ''}
     if (typeof document.getAnimations === 'function') {
       for (const anim of document.getAnimations({ subtree: true })) {

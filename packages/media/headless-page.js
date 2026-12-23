@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 export function findChrome() {
   const candidates = [
     process.env.OPENBACKLOT_CHROME,
+    process.env.OB_NANO_CHROME,
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
     '/Applications/Chromium.app/Contents/MacOS/Chromium',
     '/usr/bin/google-chrome',
