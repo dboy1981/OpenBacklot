@@ -2525,6 +2525,7 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
         ...(rawOps.focusY != null && { focusY: Number(rawOps.focusY) }),
         ...(rawOps.colorAnchor != null && { colorAnchor: rawOps.colorAnchor }),
         ...(rawOps.sharpen != null && { sharpen: rawOps.sharpen }),
+        ...(rawOps.audioShift != null && { audioShift: Number(rawOps.audioShift) }),
         ...(spliceSpec && { spliceTakes: spliceSpec })
       };
       const staging = path.join(project.root, '.openbacklot/staging', 'lr-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));

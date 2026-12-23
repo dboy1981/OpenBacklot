@@ -1,12 +1,22 @@
 {
   "upstream": "dboy1981/ob-nano",
-  "ref": "fb9f337e0cfea755ff97a5a03575f69b3885a08f",
+  "ref": "39340c49a972eacdaf5760f3b1806338f770a1b0",
   "syncedAt": "2026-12-23",
   "files": [
     {
       "src": "src/jianying-draft.js",
       "dest": "packages/media/nano/jianying-draft.js",
       "sha256": "257854a150a1a5c9498ca0f9232c451e697437c5ea57bbddb3c562634bc27569"
+    },
+    {
+      "src": "src/identity-core.js",
+      "dest": "packages/media/nano/identity-core.js",
+      "sha256": "6418501f483728cce2a79a0e11d5a345705b54b85299f3e26b0c2df6f425e729"
+    },
+    {
+      "src": "src/lipsync-core.js",
+      "dest": "packages/media/nano/lipsync-core.js",
+      "sha256": "fc53b7901af83b7aad090f43f645ceb08ff1ccbb238dc8699c6483a9a13c0259"
     }
   ]
 }

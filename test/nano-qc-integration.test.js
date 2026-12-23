@@ -1,0 +1,139 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { verifyNanoVendor } from '../distribution/sync-nano.mjs';
+import {
+  analyzeClipIdentity,
+  analyzeClipLipSync,
+  computeDubFit,
+  evaluateLipSyncEnvelopes,
+  planDubFitForClip
+} from '../packages/media/nano-qc.js';
+import { repairTakeLocal } from '../packages/media/post-repair.js';
+import { run } from '../packages/media/tools.js';
+
+async function makeColorVideo(file, { colorA = '0xd04040', colorB = null, duration = 2, withAudio = false, audioDelaySec = 0, movingBox = false } = {}) {
+  const half = (duration / 2).toFixed(3);
+  const args = ['-nostdin', '-v', 'error', '-y'];
+  if (colorB) {
+    args.push(
+      '-f', 'lavfi', '-i', `color=c=${colorA}:s=320x180:r=15:d=${half}`,
+      '-f', 'lavfi', '-i', `color=c=${colorB}:s=320x180:r=15:d=${half}`
+    );
+  } else {
+    args.push('-f', 'lavfi', '-i', `color=c=${colorA}:s=320x180:r=15:d=${duration}`);
+  }
+  const filterParts = [];
+  if (colorB) {
+    filterParts.push('[0:v][1:v]concat=n=2:v=1:a=0[vout]');
+  } else if (movingBox) {
+    // Active motion during [0.4, 1.4]s in the upper-center ROI
+    filterParts.push(
+      `[0:v]drawbox=x='110+20*sin(t*25)':y='45+10*cos(t*25)':w=70:h=50:color=white:t=fill:enable='between(t,0.4,1.4)'[vout]`
+    );
+  } else {
+    filterParts.push('[0:v]null[vout]');
+  }
+  const maps = ['-map', '[vout]'];
+  if (withAudio) {
+    const aIdx = colorB ? 2 : 1;
+    args.push('-f', 'lavfi', '-i', `sine=frequency=440:sample_rate=44100:duration=1.0`);
+    const delayMs = Math.max(0, Math.round(audioDelaySec * 1000));
+    filterParts.push(`[${aIdx}:a]adelay=${delayMs}:all=1,apad,atrim=0:${duration}[aout]`);
+    maps.push('-map', '[aout]', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2');
+  }
+  args.push('-filter_complex', filterParts.join(';'), ...maps, '-c:v', 'libx264', '-pix_fmt', 'yuv420p', file);
+  await run('ffmpeg', args, { step: 'test_fixture' });
+}
+
+test('LOCK.json 包含 jianying-draft、identity-core、lipsync-core 且 SHA256 全量通过', () => {
+  const res = verifyNanoVendor();
+  assert.equal(res.ok, true, res.errors.join('\n'));
+  assert.equal(res.count, 3);
+});
+
+test('OB nano-qc: 角色一致性 L1 检测能区分稳定镜头与中途变色漂移及前镜衔接突变', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-qc-id-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const stableClip = path.join(dir, 'stable.mp4');
+  const driftClip = path.join(dir, 'drift.mp4');
+  const prevClip = path.join(dir, 'prev_blue.mp4');
+  const refImg = path.join(dir, 'ref_red.png');
+
+  await Promise.all([
+    makeColorVideo(stableClip, { colorA: '0xd83030', duration: 1.6 }),
+    makeColorVideo(driftClip, { colorA: '0xd83030', colorB: '0x2040d8', duration: 1.6 }),
+    makeColorVideo(prevClip, { colorA: '0x2040d8', duration: 1.0 }),
+    run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'color=c=0xd83030:s=320x180:d=0.1', '-frames:v', '1', refImg], { step: 'test_ref' })
+  ]);
+
+  const stable = await analyzeClipIdentity(stableClip, { refPath: refImg });
+  assert.ok(stable.identity);
+  assert.ok(stable.identity.intraDrift < 0.05, `expected low intraDrift, got ${stable.identity.intraDrift}`);
+  assert.ok(stable.identity.refDrift < 0.05, `expected low refDrift, got ${stable.identity.refDrift}`);
+  assert.equal(stable.issues.length, 0);
+
+  const drifted = await analyzeClipIdentity(driftClip, { refPath: refImg, prevFile: prevClip });
+  const codes = drifted.issues.map(i => i.code);
+  assert.ok(codes.includes('IDENTITY_DRIFT'), `expected IDENTITY_DRIFT, got ${JSON.stringify(drifted)}`);
+  assert.ok(codes.includes('SEAM_MISMATCH'), `expected SEAM_MISMATCH, got ${JSON.stringify(drifted)}`);
+});
+
+test('OB nano-qc + repairTakeLocal: 口型错拍 L1 检测、dubFit 规划与 audioShift 零重拍微移拉齐', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-qc-lip-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  // 1) Pure envelope check with OB fixHint
+  const motion = [0, 0, 12, 15, 16, 14, 13, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const laggedAudio = [0, 0, 0, 0, 0, 0, 0.3, 0.36, 0.38, 0.34, 0.3, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const envCheck = evaluateLipSyncEnvelopes(laggedAudio, motion, { fixHint: 'localRepair' });
+  assert.ok(envCheck.issues.some(i => i.code === 'AV_OFFSET'));
+  assert.ok(envCheck.lipSync.suggestedAudioShift < 0);
+
+  // 2) Real FFmpeg clip: speech with still face -> LIP_STATIC
+  const staticTalk = path.join(dir, 'static_talk.mp4');
+  await makeColorVideo(staticTalk, { colorA: '0x606060', duration: 2.0, withAudio: true, audioDelaySec: 0.2, movingBox: false });
+  const staticRes = await analyzeClipLipSync(staticTalk, { hasAudio: true });
+  assert.ok(staticRes.issues.some(i => i.code === 'LIP_STATIC'), `expected LIP_STATIC, got ${JSON.stringify(staticRes)}`);
+
+  // 3) Real FFmpeg clip: lagged audio -> repairTakeLocal(audioShift) pulls audio forward & preserves duration
+  const laggedClip = path.join(dir, 'lagged.mp4');
+  const shiftedClip = path.join(dir, 'shifted.mp4');
+  const delayedClip = path.join(dir, 'delayed.mp4');
+  await makeColorVideo(laggedClip, { colorA: '0x303030', duration: 2.4, withAudio: true, audioDelaySec: 1.0, movingBox: true });
+
+  const shifted = await repairTakeLocal({
+    input: laggedClip,
+    output: shiftedClip,
+    operations: { audioShift: -0.6 }
+  });
+  assert.ok(shifted.applied.some(op => op.op === 'audio_shift' && op.audioShift === -0.6));
+  assert.ok(Math.abs(shifted.duration - 2.4) < 0.2);
+
+  const beforeLip = await analyzeClipLipSync(laggedClip, { hasAudio: true });
+  const afterLip = await analyzeClipLipSync(shiftedClip, { hasAudio: true });
+  assert.ok(beforeLip.lipSync?.speechSpan && afterLip.lipSync?.speechSpan);
+  assert.ok(afterLip.lipSync.speechSpan[0] < beforeLip.lipSync.speechSpan[0] - 0.3,
+    `expected audioShift=-0.6 to pull speech start earlier: before=${beforeLip.lipSync.speechSpan[0]}, after=${afterLip.lipSync.speechSpan[0]}`);
+
+  const delayed = await repairTakeLocal({
+    input: shiftedClip,
+    output: delayedClip,
+    operations: { audioShift: 0.4 }
+  });
+  assert.ok(delayed.applied.some(op => op.op === 'audio_shift' && op.audioShift === 0.4));
+
+  // 4) Dub-fit planning
+  const dubWav = path.join(dir, 'dub.wav');
+  await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=24000:duration=1.1', dubWav], { step: 'test_dub' });
+  const fit = await planDubFitForClip({ videoFile: laggedClip, dubFile: dubWav });
+  assert.ok(fit.tempo >= 0.88 && fit.tempo <= 1.15);
+  assert.equal(fit.overflowSec, 0);
+
+  const pureFit = computeDubFit({ videoDuration: 3, videoSpeechSpan: [0.5, 1.5], dubDuration: 1.3, dubSpeechSpan: [0.05, 1.25] });
+  assert.equal(pureFit.offsetSec, 0.5);
+  assert.ok(pureFit.tempo > 1.0 && pureFit.tempo <= 1.15);
+});

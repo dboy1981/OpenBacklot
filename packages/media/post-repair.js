@@ -85,7 +85,7 @@ function buildAtempoChain(speed) {
 
 /**
  * 对视频进行本地 FFmpeg 局部修补并输出 MP4 文件。
- * 支持：headCut / tailCut（切首尾坏帧）、cutRanges（删掉中间指定片段）、speed（播放倍速）、zoomEnd/zoomStart/focusX/focusY（数字微推）、colorAnchor（尾端色偏拉回）、sharpen（轻锐化）。
+ * 支持：headCut / tailCut（切首尾坏帧）、cutRanges（删掉中间指定片段）、speed（播放倍速）、zoomEnd/zoomStart/focusX/focusY（数字微推）、colorAnchor（尾端色偏拉回）、sharpen（轻锐化）、audioShift（音画口型微移拉齐）。
  */
 export async function repairTakeLocal({ input, output, operations = {}, signal, step = 'local_repair', allowIdentity = false }) {
   if (!input || !output) throw new MediaError('INPUT_INVALID', '缺少输入或输出路径', { step });
@@ -125,10 +125,14 @@ export async function repairTakeLocal({ input, output, operations = {}, signal, 
 
   const sharpenAmount = operations.sharpen === true ? 0.2 : clamp(num(operations.sharpen, 0), 0, 0.5);
 
+  const audioShift = operations.audioShift != null ? clamp(num(operations.audioShift, 0), -5, 5) : 0;
+  const hasAudioShift = Boolean(info.audio) && Math.abs(audioShift) > 0.005;
+
   const applied = [];
   if (edgeTrimmed) applied.push({ op: 'trim_edges', headCut: Number(headCut.toFixed(3)), tailCut: Number(tailCut.toFixed(3)), duration: Number(keptDuration.toFixed(3)) });
   if (cutRanges.length) applied.push({ op: 'cut_ranges', cutRanges, keptDuration: Number(keptDuration.toFixed(3)) });
   if (hasSpeed) applied.push({ op: 'speed', speed: Number(speed.toFixed(3)), duration: Number(outDuration.toFixed(3)) });
+  if (hasAudioShift) applied.push({ op: 'audio_shift', audioShift: Number(audioShift.toFixed(3)) });
 
   let colorDrift = null;
   let colorFilter = null;
@@ -161,7 +165,7 @@ export async function repairTakeLocal({ input, output, operations = {}, signal, 
   }
 
   const trimActive = edgeTrimmed || cutRanges.length > 0;
-  if (!allowIdentity && !trimActive && !hasSpeed && !hasZoom && !colorFilter && sharpenAmount <= 0) {
+  if (!allowIdentity && !trimActive && !hasSpeed && !hasZoom && !colorFilter && sharpenAmount <= 0 && !hasAudioShift) {
     throw new MediaError('INPUT_INVALID', '未指定有效的修补参数，或原片尾端色差在正常范围内无需修正', { step, colorDrift });
   }
 
@@ -231,6 +235,13 @@ export async function repairTakeLocal({ input, output, operations = {}, signal, 
     }
     if (hasSpeed) {
       aChain.push(buildAtempoChain(speed), 'asetpts=PTS-STARTPTS');
+    }
+    if (hasAudioShift) {
+      if (audioShift > 0.005) {
+        aChain.push(`adelay=${Math.round(audioShift * 1000)}:all=1`, 'apad', `atrim=0:${outDuration.toFixed(3)}`);
+      } else {
+        aChain.push(`atrim=start=${Math.abs(audioShift).toFixed(3)}`, 'asetpts=PTS-STARTPTS', 'apad', `atrim=0:${outDuration.toFixed(3)}`);
+      }
     }
     filterParts.push(`[${audioIn}]${aChain.length ? aChain.join(',') : 'anull'}[a]`);
     maps.push('-map', '[a]', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2');

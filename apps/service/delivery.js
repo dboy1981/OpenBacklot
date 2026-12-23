@@ -28,6 +28,7 @@ import { recognizer as localAsrRecognizer, transcribeOral } from '../../packages
 import { validateCutPlan, generateAutoCutPlan, recommendRoomTonePreset, resolveTimelineClips } from '../../packages/production/cut-plan.js';
 import { resolveStageForShot } from '../../packages/production/visual-structure.js';
 import { exportNlePackage } from '../../packages/media/nle-export.js';
+import { analyzeClipIdentity, analyzeClipLipSync } from '../../packages/media/nano-qc.js';
 import { verifyMaster, MASTER_QC_RULE_VERSION } from '../../packages/media/master-qc.js';
 import { kokoroVoiceCatalog, auditionNarrationVoice } from '../../packages/media/narration.js';
 import { listDeliveryProfiles, resolveDeliveryProfile } from '../../packages/production/delivery-profiles.js';
@@ -1232,18 +1233,44 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
   }
   async function measured(project, m) {
     const hit = project.media.measurement(m.digest, MEASURE_KIT);
-    if (hit && (m.kind !== 'image' || hit.video?.fgBgLumaDelta !== undefined) && (m.kind !== 'video' || hit.video?.temporal !== undefined)) return hit;
+    if (hit && (m.kind !== 'image' || hit.video?.fgBgLumaDelta !== undefined)
+      && (m.kind !== 'video' || (hit.video?.temporal !== undefined && hit.video?.identity !== undefined))) return hit;
     try {
       const report = hit ?? await measure(abs(project, m), { step: 'measure' });
       if (m.kind === 'image') {
         const imgStats = await measureImage(abs(project, m), { step: 'measure_image' });
         report.video = { ...(report.video ?? {}), ...imgStats };
       } else if (m.kind === 'video' && report.video) {
-        try {
-          const temporal = await detectTemporalArtifacts(abs(project, m), { step: 'temporal_qc' });
-          report.video = { ...report.video, temporal };
-        } catch {
-          report.video = { ...report.video, temporal: null };
+        const videoFile = abs(project, m);
+        if (report.video.temporal === undefined) {
+          try {
+            const temporal = await detectTemporalArtifacts(videoFile, { step: 'temporal_qc' });
+            report.video = { ...report.video, temporal };
+          } catch {
+            report.video = { ...report.video, temporal: null };
+          }
+        }
+        if (report.video.identity === undefined) {
+          try {
+            const idRes = await analyzeClipIdentity(videoFile, { duration: report.video.duration ?? report.duration ?? 0 });
+            report.video = {
+              ...report.video,
+              identity: idRes.identity ? { ...idRes.identity, ...(idRes.issues?.length ? { issues: idRes.issues } : {}) } : null
+            };
+          } catch {
+            report.video = { ...report.video, identity: null };
+          }
+        }
+        if (report.audio && report.audio.lipSync === undefined) {
+          try {
+            const lipRes = await analyzeClipLipSync(videoFile, { hasAudio: true, fixHint: 'localRepair' });
+            report.audio = {
+              ...report.audio,
+              lipSync: lipRes.lipSync ? { ...lipRes.lipSync, ...(lipRes.issues?.length ? { issues: lipRes.issues } : {}) } : null
+            };
+          } catch {
+            report.audio = { ...report.audio, lipSync: null };
+          }
         }
       }
       project.media.saveMeasurement(m.digest, MEASURE_KIT, report);
