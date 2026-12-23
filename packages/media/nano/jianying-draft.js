@@ -1,5 +1,5 @@
-// Pure, zero-dependency Jianying Pro v5.9+ multi-track draft builder.
-// @upstream dboy1981/ob-nano@3618abb src/nle-export.js (Route A incremental shared module)
+// Pure, zero-dependency Jianying Pro v5.9+ multi-track draft builder (no filesystem I/O).
+// Shared upstream module: syncable by OpenBacklot via `npm run sync:nano`.
 import crypto from "node:crypto";
 import os from "node:os";
 import path from "node:path";

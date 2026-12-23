@@ -1,0 +1,12 @@
+{
+  "upstream": "dboy1981/ob-nano",
+  "ref": "fb9f337e0cfea755ff97a5a03575f69b3885a08f",
+  "syncedAt": "2026-12-23",
+  "files": [
+    {
+      "src": "src/jianying-draft.js",
+      "dest": "packages/media/nano/jianying-draft.js",
+      "sha256": "257854a150a1a5c9498ca0f9232c451e697437c5ea57bbddb3c562634bc27569"
+    }
+  ]
+}

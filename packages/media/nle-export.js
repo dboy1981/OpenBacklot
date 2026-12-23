@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { buildJianyingDraft } from './jianying-draft.js';
+import { buildJianyingDraft } from './nano/jianying-draft.js';
 import { buildZip } from './zip.js';
 
 const escapeXml = s => String(s ?? '')
