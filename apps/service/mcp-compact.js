@@ -789,7 +789,7 @@ export function compactMcpBody(toolName, args = {}, body) {
         findings:body.inspection.findings, suggestedLocalRepair:body.inspection.suggestedLocalRepair};
       delete out.next;
     } else if (body.inspection) {
-      const { media, machineRules, projectId: _pid, fileLocation: _fl, kit: _kit, reviewTemplate: _rt, ...inspection } =
+      const { media, machineRules, projectId: _pid, fileLocation: _fl, kit: _kit, ...inspection } =
         compactMcpBody('inspect_review_media', args, body.inspection);
       if (Array.isArray(inspection.findings) && !inspection.findings.length) delete inspection.findings;
       if (Array.isArray(inspection.frames) && !inspection.frames.length) delete inspection.frames;

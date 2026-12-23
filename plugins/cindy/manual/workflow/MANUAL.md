@@ -11,18 +11,17 @@
 
 ## 生成和订单
 
-- `prepare_generation(use="next",episode,shot)` 汇总原单、候选、参考图、镜尾和额度。镜头详情见 `get_media(packet=true)`。模型目录见 `manage_project(action="routing",includeCatalogs=true)`。偏好、模型选择与外发授权相互独立。
-- 已授权用 autoReserve 一步预留，仅 reserved=true 可提交一次。分步预留用 `record_generation(action="reserve")`，偏好更新时重新准备。handoffPreflight 列出执行端交接文件。
-- 异步订单先 `record_generation(action="submitted",generationId,jobId)`。返回 `waitCall` 且原通道支持时，按 `waitCall.args` 单次调用 `wait_result(...,autoDownload=true)` 等待并下载（勿循环 `poll_result`）；超时沿用同一 jobId 续查，下载失败只重试下载；旧通道沿用查询和下载流程。
-- 仅在 completed 且下载成功后，展开 `waitCall.attach` 作为 `attach_media` 参数并传 `waitResult`（保留 jobId、status、downloaded.savedPath 和原单实际返回的 tokenReceipt，只接收本作品 00-收件箱内文件），或按原路径用 `attach_media(inspect=true,handoffOnly=true)` 交片；同步图片交回时附 jobId。图片 3–4 张、待审 2–3 镜合批。ORDER_IN_PROGRESS 或 RESULT_UNKNOWN 时核对原单；未下单可 release，确认失败可记 failed；额度不足用 show_choices。
+- `prepare_generation(use="next",episode,shot)` 汇总原单、参考图、镜尾与额度；详查用 `get_media(packet=true)`，模型目录用 `manage_project(action="routing",includeCatalogs=true)`。偏好、选模与外发授权相互独立。
+- 已授权用 `autoReserve` 一步预留（仅 `reserved=true` 可提交一次），分步用 `record_generation(action="reserve")`，`handoffPreflight` 列执行端交接文件。
+- 异步订单先 `record_generation(action="submitted",generationId,jobId)`；有 `waitCall` 时按 `waitCall.args` 单次调 `wait_result`（勿循环 `poll_result`，超时续查原单），完成后用 `waitCall.attach`+`waitResult`（仅收 `00-收件箱` 文件，留实测 `tokenReceipt`）或 `attach_media(inspect=true,handoffOnly=true)` 交片；同步图附 `jobId`。图片 3–4 张、待审 2–3 镜合批。`ORDER_IN_PROGRESS`/`RESULT_UNKNOWN` 核对原单，未下单可 `release`，确认失败记 `failed`，缺额用 `show_choices`。
 
 ## 审片和交付
 
-- 用 `attach_media(inspect=true)` 交片，初检和盲审模板在 inspection（视频只读 `contactSheet.path`，图片只读 `reviewImage.path`，另有转写和音频摘要）。细节不清时，视频用 `frames=[秒数]` 补一帧，图片用 `crop`。续作时 `next.inspectionFile` 指向本版初检文件。单版盲审用 `inspect_review_media(evidence="blind")`，隐藏历史结论。主会话委派独立审片时勿再读帧图。文件路径属于运行 OB 的电脑。隔离观察须具备相应宿主能力和授权。整片匿名看片用 audience。
-- `record_review` 按 checklist 登记实见、实听的证据。仅抽帧无法核验声音，另行听音时可填 checks.sound.method="listening"。未核验项保留 unverified。待补证时直接填回执中的 reviewTemplate，沿用 baseReviewId；换会话可用 `evidence=followup` 取回缺项。只缺评分或机器阻断依据时保留 `checks={}`。评分为 1–5 分，仅当阻断项确属创作要求时在 machineOverrides 逐项说明至少十字依据。已通过且制作单允许继续时按 guidance 准备下一镜或合成，遇到样片确认等决定先停下。视频可登记实际镜尾和可用片段 highlights。
-- 预览或成片用 `compose_episode`，进度和版本见 `action="status"`。质检、对照和接点联看用 qc、pair、seam。交互剪辑与批注用 `open_workbench`。纯剪辑见 `workflow/references/edit.md`。
+- `attach_media(inspect=true)` 交片即返初检与盲审 `reviewTemplate`（视频看 `contactSheet.path`，图看 `reviewImage.path`；细查用 `frames=[秒数]` 或 `crop`）。续作见 `next.inspectionFile`；单版盲审 `evidence="blind"`，整片匿名看片 `audience`，委派审片勿再读帧图。路径属 OB 本机，隔离观察须具能力与授权。
+- `record_review` 记实见实听证据（听音填 `checks.sound.method="listening"`），未核验标 `unverified`。待补证填 `reviewTemplate`（沿用 `baseReviewId`）或 `evidence=followup` 取缺项；仅补评分/阻断留 `checks={}`（评分 1–5，`machineOverrides` 写足十字依据）。通过且制作单允许时按 `guidance` 推进，遇确认先停。视频可记镜尾与 `highlights`。
+- 预览/成片用 `compose_episode`，状态见 `action="status"`；质检/联看用 `qc`/`pair`/`seam`；交互剪辑用 `open_workbench`；纯剪辑见 `workflow/references/edit.md`。
 
-用量回执 `tokenReceipt` 仅记实测用量（`source`、`receiptId`、`totalTokens`）；子 Agent 交片或审片如可取用量应一并传入，迟到审片回执用 `reviewId` 补录。
+`tokenReceipt` 仅记实测用量（`source`、`receiptId`、`totalTokens`），迟到审片回执用 `reviewId` 补录。
 
 ## 专题
 
