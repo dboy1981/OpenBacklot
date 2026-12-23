@@ -3129,7 +3129,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const items = [];
       const durations = [];
       for (const row of planned.manifest.shots) {
-        let sourceFile = null, sourceDuration = null, hasAudio = false;
+        let sourceFile = null, sourceDuration = null, hasAudio = false, sourceWidth = null, sourceHeight = null;
         let duration = Number(row.source.duration) || Number(row.plannedDuration) || 3;
         if (row.source.kind === 'video') {
           const m = project.media.getMedia(row.source.mediaId);
@@ -3138,6 +3138,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             try {
               const info = await probe(sourceFile, { step: 'probe' });
               sourceDuration = info.video?.duration ?? info.duration ?? duration;
+              sourceWidth = info.video?.width ?? null;
+              sourceHeight = info.video?.height ?? null;
               hasAudio = Boolean(info.audio);
               const left = sourceDuration - (row.start ?? 0);
               duration = row.limit && row.limit < left ? row.limit : left;
@@ -3162,6 +3164,34 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           }
         }
 
+        const overlays = [];
+        if (row.motionOverlay?.mediaId) {
+          const om = project.media.getMedia(row.motionOverlay.mediaId);
+          const ovFile = om ? abs(project, om) : null;
+          if (ovFile && fs.existsSync(ovFile)) {
+            let ovW = null, ovH = null, ovDur = null, ovStill = false, ovAudio = false;
+            try {
+              const oi = await probe(ovFile, { step: 'probe' });
+              ovW = oi.video?.width ?? null;
+              ovH = oi.video?.height ?? null;
+              ovDur = oi.video?.duration ?? oi.duration ?? null;
+              ovStill = oi.kind === 'image' || /\.(png|jpe?g|webp)$/i.test(ovFile);
+              ovAudio = Boolean(oi.audio);
+            } catch {}
+            const ovStart = Math.max(0, Number(row.motionOverlay.start) || 0);
+            overlays.push({
+              absSrc: ovFile,
+              still: ovStill,
+              width: ovW,
+              height: ovH,
+              duration: ovDur,
+              hasAudio: ovAudio,
+              start: ovStart,
+              end: ovDur ? Math.min(duration, ovStart + ovDur) : duration
+            });
+          }
+        }
+
         durations.push(duration);
         items.push({
           seq: row.seq,
@@ -3176,10 +3206,13 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
           sourceFile,
           sourceKind: row.source.kind,
           sourceDuration,
+          width: sourceWidth,
+          height: sourceHeight,
           hasAudio,
           voiceFile,
           voiceOffset: row.voiceOffset ?? 0,
           voiceDuration,
+          overlays,
           line: row.line ?? '',
           cues: row.cues ?? null,
           alignedCues: row.alignedCues ?? null
@@ -3211,7 +3244,8 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         srtText,
         sfxTracks: nleSfxTracks,
         bgmTracks: nleBgmTracks,
-        cutPlan: planned.cutPlan ?? null
+        cutPlan: planned.cutPlan ?? null,
+        copyMedia: Boolean(input.copyMedia)
       });
       const savedPath = `04-交付/E${String(episode).padStart(3, '0')}/${pkg.filename}`;
       project.writeDerived(savedPath, pkg.bytes);

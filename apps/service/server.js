@@ -851,11 +851,13 @@ export async function startService({
       return res.end(file.bytes);
     }
     if (req.method === 'GET' && parts[0] === 'projects' && parts[2] === 'delivery' && parts[4] === 'nle' && parts.length === 5) {
+      const copyMediaParam = url.searchParams.get('copyMedia');
       const pkg = await useCases.exportNle({
         projectId: parts[1],
         episode: parts[3],
         format: url.searchParams.get('format') || 'fcpxml',
-        mode: url.searchParams.get('mode') || 'preview'
+        mode: url.searchParams.get('mode') || 'preview',
+        copyMedia: copyMediaParam === '1' || copyMediaParam === 'true'
       });
       res.writeHead(200, {
         'content-type': pkg.mime,

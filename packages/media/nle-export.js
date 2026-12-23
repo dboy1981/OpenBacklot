@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+import { buildJianyingDraft } from './jianying-draft.js';
 import { buildZip } from './zip.js';
 
 const escapeXml = s => String(s ?? '')
@@ -392,186 +393,147 @@ export function buildOtio({ projectTitle, episode, format, items, sfxTracks = []
 }
 
 /**
- * Build Jianying Pro / CapCut draft directory packed into a ZIP buffer.
+ * Build Jianying Pro / CapCut v5.9+ multi-track draft directory packed into a ZIP buffer.
+ * Delegates draft construction to the OB-Nano shared pure builder (./jianying-draft.js).
  */
-export function buildJianyingDraftZip({ projectTitle, episode, format, items, srtText = '', sfxTracks = [], bgmTracks = [], cutPlan = null }) {
+export function buildJianyingDraftZip({
+  projectTitle,
+  episode,
+  format,
+  items = [],
+  srtText = '',
+  sfxTracks = [],
+  bgmTracks = [],
+  texts = [],
+  cutPlan = null,
+  copyMedia = false
+}) {
   const width = Number(format?.width) || 720;
   const height = Number(format?.height) || 1280;
   const fps = Number(format?.fps) || 24;
-  const draftId = randomUUID().toUpperCase();
-  const materialsVideos = [];
-  const materialsAudios = [];
-  const materialsTexts = [];
-  const materialsTransitions = [];
-  const videoSegments = [];
-  const audioSegments = [];
-  const sfxSegments = [];
-  const bgmSegments = [];
-  const textSegments = [];
+  const draftName = `${projectTitle || 'OpenBacklot'}-E${String(episode).padStart(3, '0')}`;
 
-  let cursorUs = 0;
+  const clips = [];
+  const cues = [];
+  let cursorSec = 0;
+
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
     const dur = Math.max(0.1, Number(item.duration) || 3);
-    const durUs = toMicroseconds(dur);
-    const srcStartUs = toMicroseconds(Math.max(0, Number(item.sourceStart ?? item.start) || 0));
+    const srcStart = Math.max(0, Number(item.sourceStart ?? item.start) || 0);
     const speed = Number(item.speed) || 1;
-    const srcDurUs = Math.max(100_000, Math.round(durUs * speed));
-
-    const extraRefs = [];
-    if (i > 0 && item.transitionIn && item.transitionIn.type && item.transitionIn.type !== 'none') {
-      const trId = randomUUID().toUpperCase();
-      materialsTransitions.push({
-        id: trId,
-        type: 'transition',
-        name: item.transitionIn.type,
-        duration: toMicroseconds(Number(item.transitionIn.duration) || 0.35)
-      });
-      extraRefs.push(trId);
-    }
+    const srcSpan = Math.max(0.1, dur * speed);
+    const srcDur = Math.max(srcStart + srcSpan, Number(item.sourceDuration) || (srcStart + srcSpan));
 
     if (item.sourceFile && (item.sourceKind === 'video' || item.sourceKind === 'image')) {
-      const matId = randomUUID().toUpperCase();
-      materialsVideos.push({
-        id: matId,
-        type: item.sourceKind === 'image' ? 'photo' : 'video',
-        path: path.resolve(item.sourceFile),
-        material_name: path.basename(item.sourceFile),
-        width,
-        height,
-        duration: Math.max(srcStartUs + srcDurUs, toMicroseconds(Number(item.sourceDuration) || dur))
-      });
-      videoSegments.push({
-        id: randomUUID().toUpperCase(),
-        material_id: matId,
-        source_timerange: { start: srcStartUs, duration: srcDurUs },
-        target_timerange: { start: cursorUs, duration: durUs },
-        speed,
-        ...(extraRefs.length ? { extra_material_refs: extraRefs } : {}),
-        volume: item.voiceFile ? 0.22 : 1.0
-      });
-    }
+      const overlays = (Array.isArray(item.overlays) ? item.overlays : [])
+        .filter(ov => ov?.absSrc || ov?.file || ov?.src)
+        .map(ov => ({
+          absSrc: path.resolve(ov.absSrc || ov.file || ov.src),
+          still: Boolean(ov.still ?? ov.kind === 'image'),
+          width: Number(ov.width) || width,
+          height: Number(ov.height) || height,
+          duration: ov.duration != null ? Number(ov.duration) : null,
+          hasAudio: Boolean(ov.hasAudio),
+          start: Math.max(0, Number(ov.start ?? 0)),
+          end: ov.end != null ? Number(ov.end) : dur,
+          x: ov.x ?? '(W-w)/2',
+          y: ov.y ?? '(H-h)/2',
+          ...(ov.scale != null ? { scale: ov.scale } : {}),
+          ...(ov.alpha != null ? { alpha: ov.alpha } : {}),
+          ...(ov.rotation != null ? { rotation: ov.rotation } : {})
+        }));
 
-    if (item.voiceFile) {
-      const aMatId = randomUUID().toUpperCase();
-      const jLeadUs = toMicroseconds(Math.max(0, Number(item.audioLead ?? item.jCut) || 0));
-      const vOffUs = toMicroseconds(Math.max(0, Number(item.voiceOffset) || 0));
-      const vDurUs = Math.min(toMicroseconds(Math.max(0.1, Number(item.voiceDuration) || 3)), Math.max(100_000, durUs + jLeadUs - vOffUs));
-      materialsAudios.push({
-        id: aMatId,
-        type: 'extract_music',
-        path: path.resolve(item.voiceFile),
-        name: `第${item.seq}镜配音`,
-        duration: vDurUs
-      });
-      audioSegments.push({
-        id: randomUUID().toUpperCase(),
-        material_id: aMatId,
-        source_timerange: { start: 0, duration: vDurUs },
-        target_timerange: { start: Math.max(0, cursorUs + vOffUs - jLeadUs), duration: vDurUs },
-        volume: 1.0
+      clips.push({
+        id: item.id || `s${String(item.seq ?? i + 1).padStart(2, '0')}`,
+        absSrc: path.resolve(item.sourceFile),
+        still: item.sourceKind === 'image',
+        width: Number(item.width) || width,
+        height: Number(item.height) || height,
+        hasAudio: item.sourceKind !== 'image' && item.hasAudio !== false,
+        sourceDuration: srcDur,
+        trimStart: srcStart,
+        trimEnd: srcStart + srcSpan,
+        timelineStart: Number(cursorSec.toFixed(4)),
+        clipDuration: dur,
+        speed,
+        audioMode: item.voiceFile ? 'dub' : (item.hasAudio === false ? 'mute' : 'original'),
+        absDub: item.voiceFile ? path.resolve(item.voiceFile) : null,
+        dubDuration: item.voiceDuration != null ? Number(item.voiceDuration) : null,
+        jCutSec: Math.max(0, Number(item.audioLead ?? item.jCut) || 0),
+        lCutSec: Math.max(0, Number(item.audioTail ?? item.lCut) || 0),
+        transitionIn: i > 0 ? (item.transitionIn ?? null) : null,
+        fit: item.fit || 'contain',
+        overlays
       });
     }
 
     if (Array.isArray(item.alignedCues) && item.alignedCues.length) {
       for (const cue of item.alignedCues) {
-        const tMatId = randomUUID().toUpperCase();
-        materialsTexts.push({ id: tMatId, type: 'subtitle', content: cue.text });
-        textSegments.push({
-          id: randomUUID().toUpperCase(),
-          material_id: tMatId,
-          target_timerange: {
-            start: cursorUs + toMicroseconds(cue.start),
-            duration: Math.max(100_000, toMicroseconds(cue.end - cue.start))
-          }
+        cues.push({
+          start: cursorSec + Number(cue.start || 0),
+          end: cursorSec + Math.max(Number(cue.start || 0) + 0.1, Number(cue.end || dur)),
+          text: cue.text
+        });
+      }
+    } else if (Array.isArray(item.cues) && item.cues.length) {
+      for (const cue of item.cues) {
+        cues.push({
+          start: cursorSec + Number(cue.start || 0),
+          end: cursorSec + Math.max(Number(cue.start || 0) + 0.1, Number(cue.end || dur)),
+          text: cue.text
         });
       }
     } else if (item.line) {
-      const tMatId = randomUUID().toUpperCase();
-      materialsTexts.push({ id: tMatId, type: 'subtitle', content: item.line });
-      textSegments.push({
-        id: randomUUID().toUpperCase(),
-        material_id: tMatId,
-        target_timerange: { start: cursorUs, duration: durUs }
-      });
+      cues.push({ start: cursorSec, end: cursorSec + dur, text: item.line });
     }
-    cursorUs += durUs;
+    cursorSec += dur;
   }
 
-  for (const sfx of sfxTracks || []) {
-    if (!sfx?.file) continue;
-    const sMatId = randomUUID().toUpperCase();
-    const sDurUs = toMicroseconds(Math.max(0.2, Number(sfx.duration) || 1.5));
-    materialsAudios.push({ id: sMatId, type: 'sound', path: path.resolve(sfx.file), name: sfx.label || path.basename(sfx.file), duration: sDurUs });
-    sfxSegments.push({
-      id: randomUUID().toUpperCase(),
-      material_id: sMatId,
-      source_timerange: { start: 0, duration: sDurUs },
-      target_timerange: { start: toMicroseconds(Math.max(0, Number(sfx.at) || 0)), duration: sDurUs },
-      volume: Number(sfx.volume) || 0.65
-    });
-  }
-
-  for (const bgm of bgmTracks || []) {
-    if (!bgm?.file) continue;
-    const bMatId = randomUUID().toUpperCase();
-    const startUs = toMicroseconds(Math.max(0, Number(bgm.start) || 0));
-    const endUs = bgm.end != null ? toMicroseconds(Number(bgm.end)) : cursorUs;
-    const bDurUs = Math.max(100_000, endUs - startUs);
-    materialsAudios.push({ id: bMatId, type: 'music', path: path.resolve(bgm.file), name: bgm.name || path.basename(bgm.file), duration: bDurUs });
-    bgmSegments.push({
-      id: randomUUID().toUpperCase(),
-      material_id: bMatId,
-      source_timerange: { start: 0, duration: bDurUs },
-      target_timerange: { start: startUs, duration: bDurUs },
-      volume: Number(bgm.volume) || 0.16
-    });
-  }
-
-  const draftContent = {
-    id: draftId,
-    version: 360000,
+  const pkg = buildJianyingDraft({
+    name: draftName,
+    clips,
+    width,
+    height,
     fps,
-    duration: cursorUs,
-    canvas_config: { width, height, ratio: width === height ? '1:1' : width * 9 > height * 18 ? '21:9' : width > height ? '16:9' : '9:16' },
-    materials: {
-      videos: materialsVideos,
-      audios: materialsAudios,
-      texts: materialsTexts,
-      ...(materialsTransitions.length ? { transitions: materialsTransitions } : {})
-    },
-    tracks: [
-      { id: randomUUID().toUpperCase(), type: 'video', segments: videoSegments },
-      ...(audioSegments.length ? [{ id: randomUUID().toUpperCase(), type: 'audio', segments: audioSegments }] : []),
-      ...(sfxSegments.length ? [{ id: randomUUID().toUpperCase(), type: 'audio', segments: sfxSegments }] : []),
-      ...(bgmSegments.length ? [{ id: randomUUID().toUpperCase(), type: 'audio', segments: bgmSegments }] : []),
-      ...(textSegments.length ? [{ id: randomUUID().toUpperCase(), type: 'text', segments: textSegments }] : [])
-    ]
-  };
+    totalDuration: Number(cursorSec.toFixed(4)),
+    bgmTracks: (bgmTracks || []).filter(b => b?.file || b?.absSrc).map(b => ({
+      absSrc: path.resolve(b.file || b.absSrc),
+      name: b.name,
+      start: Number(b.start) || 0,
+      end: b.end != null ? Number(b.end) : cursorSec,
+      from: Number(b.from) || 0,
+      duration: b.duration != null ? Number(b.duration) : null,
+      volume: b.volume != null ? Number(b.volume) : 0.16,
+      fadeIn: Number(b.fadeIn) || 0,
+      fadeOut: Number(b.fadeOut) || 0
+    })),
+    sfx: (sfxTracks || []).filter(s => s?.file || s?.absSrc).map(s => ({
+      absSrc: path.resolve(s.file || s.absSrc),
+      at: Math.max(0, Number(s.at) || 0),
+      duration: Number(s.duration) || 1.5,
+      volume: s.volume != null ? Number(s.volume) : 0.65,
+      label: s.label
+    })),
+    texts,
+    cues,
+    srtText,
+    copyMedia: Boolean(copyMedia)
+  });
 
-  const nowUs = Date.now() * 1000;
-  const draftMeta = {
-    draft_id: draftId,
-    draft_name: `${projectTitle || 'OpenBacklot'}-E${String(episode).padStart(3, '0')}`,
-    tm_draft_create: nowUs,
-    tm_draft_modified: nowUs,
-    tm_duration: cursorUs
-  };
-
-  const entries = [
-    { name: 'draft_content.json', data: JSON.stringify(draftContent, null, 2) },
-    { name: 'draft_meta_info.json', data: JSON.stringify(draftMeta, null, 2) },
-    {
-      name: 'README.txt',
-      data: `OpenBacklot 剪映草稿工程（第 ${episode} 集）\n已同步剪辑方案（入出点裁切、倍速、J/L-Cut、转场、拟音/配乐轨与对齐字幕）。\n将解压后的整个文件夹复制到剪映草稿目录（JianyingPro Drafts）即可打开继续精剪。\n`
+  const entries = pkg.files.map(f => ({ name: f.relPath, data: f.content }));
+  if (cutPlan) entries.push({ name: 'cut_plan.json', data: JSON.stringify(cutPlan, null, 2) + '\n' });
+  if (copyMedia) {
+    for (const rc of pkg.resourceCopies) {
+      if (fs.existsSync(rc.src)) {
+        entries.push({ name: rc.relPath, data: fs.readFileSync(rc.src), store: true });
+      }
     }
-  ];
-  if (srtText && srtText.trim()) entries.push({ name: 'subtitles.srt', data: srtText });
-  if (cutPlan) entries.push({ name: 'cut_plan.json', data: JSON.stringify(cutPlan, null, 2) });
+  }
   return buildZip(entries);
 }
 
-export function exportNlePackage({ projectTitle, episode, mode = 'final', formatName = 'fcpxml', format, items, srtText = '', sfxTracks = [], bgmTracks = [], cutPlan = null }) {
+export function exportNlePackage({ projectTitle, episode, mode = 'final', formatName = 'fcpxml', format, items, srtText = '', sfxTracks = [], bgmTracks = [], texts = [], cutPlan = null, copyMedia = false }) {
   const base = `${safeFilename(projectTitle)}-E${String(episode).padStart(3, '0')}-${mode}`;
   if (formatName === 'fcpxml') {
     const xml = buildFcpxml({ projectTitle, episode, format, items, sfxTracks, bgmTracks, cutPlan });
@@ -596,7 +558,7 @@ export function exportNlePackage({ projectTitle, episode, mode = 'final', format
     };
   }
   if (formatName === 'jianying') {
-    const zipBytes = buildJianyingDraftZip({ projectTitle, episode, format, items, srtText, sfxTracks, bgmTracks, cutPlan });
+    const zipBytes = buildJianyingDraftZip({ projectTitle, episode, format, items, srtText, sfxTracks, bgmTracks, texts, cutPlan, copyMedia });
     return {
       format: 'jianying',
       ext: 'zip',
