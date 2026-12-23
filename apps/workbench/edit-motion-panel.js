@@ -126,6 +126,87 @@ function motionInventory({ plan, assets = [] }) {
   return { sources, clips, overlays: plan.motionOverlays ?? [] };
 }
 
+export async function openMotionDialog({ assets = [], send, perform, reload, presetPlacement = 'clip', existing = null }) {
+  const imgAssets = assets.filter(a => a.kind === 'image');
+  const isUpdate = Boolean(existing);
+  const spec = existing?.spec ?? {};
+  if (existing && spec.libraryPackId?.startsWith('builtin-')) {
+    return perform(async () => {
+      const { library } = await send('library', { action: 'list', query: spec.libraryPackId });
+      const pack = library.packs.find(p => p.id === spec.libraryPackId && p.scope === 'builtin' && p.format === 'web_motion');
+      if (!pack) throw new Error(msg('未找到资源包'));
+      const config = await builtinMotionDialog(pack, existing.placement === 'overlay' ? existing :
+        { ...existing, start: 0, end: spec.duration ?? pack.defaults.duration });
+      if (!config) return;
+      const target = existing.placement === 'overlay' ? { id: existing.id } : { clip: existing.clip };
+      await send('motion', { action: 'update', placement: existing.placement, ...target, ...config });
+      await reload();
+    });
+  }
+  const packData = await api('/library/packs').catch(() => ({ motionTemplates: [] }));
+  const packOptions = (packData.motionTemplates ?? []).map(t => [t.ref, msg`资源包：${t.name}（${t.ref}）`]);
+  const library = await send('library', { action: 'list', kind: 'sticker' }).catch(() => null);
+  const stickers = (library?.library?.packs ?? []).filter(p => p.format === 'lottie');
+  const templateOptions = [...MOTION_TEMPLATE_OPTIONS, ...packOptions];
+  for (const item of stickers) {
+    const ref = 'pack:' + item.id;
+    if (!packOptions.some(([id]) => id === ref)) templateOptions.push([ref, 'Lottie · ' + item.name]);
+  }
+  const currentTemplate = spec.packTemplate ?? spec.template ?? (presetPlacement === 'overlay' ? 'lower_third_callout' : 'kinetic_title');
+  if (spec.lottie && !templateOptions.some(([id]) => id === currentTemplate)) {
+    templateOptions.push([currentTemplate, 'Lottie · ' + currentTemplate]);
+  }
+  const fields = [
+    ...(!isUpdate ? [{
+      name: 'placement', label: msg('添加方式'), type: 'select', value: presetPlacement,
+      options: [['clip', msg('独立动效片段（插入时间线）')], ['overlay', msg('透明动效叠层（叠在当前视频上）')]]
+    }] : []),
+    { name: 'template', label: msg('动效模板'), type: 'select', value: currentTemplate, options: templateOptions },
+    { name: 'theme', label: msg('视觉主题'), type: 'select', value: spec.theme ?? 'midnight', options: THEME_OPTIONS },
+    { name: 'title', label: msg('主标题'), value: spec.title ?? msg('核心亮点'), placeholder: msg('标题文案 / 手机联系人') },
+    { name: 'subtitle', label: msg('副标题（可选）'), value: spec.subtitle ?? '', placeholder: msg('副标题或补充信息') },
+    ...(imgAssets.length ? [{
+      name: 'assetId', label: msg('引用本作品图片（产品界面/自定义 HTML 可用）'), type: 'select',
+      value: spec.assetId ?? spec.assets?.primary ?? '', options: [['', msg('不引用图片')], ...imgAssets.map(a => [a.id, a.name])]
+    },{
+      name:'second',label:msg('对比图（可选）'),type:'select',
+      value:spec.assets?.secondary??'',options:[['',msg('不引用图片')],...imgAssets.map(a=>[a.id,a.name])]
+    }] : []),
+    { name: 'duration', label: msg('时长（秒，1–30）'), type: 'number', value: String(spec.duration ?? 3) },
+    { name: 'start', label: msg('叠层开始秒数（仅透明叠层生效）'), type: 'number', value: String(existing?.start ?? 0) },
+    { name: 'beats', label: msg('节拍卡点秒数（可选，逗号分隔，如 0.2,1.0,1.8）'), value: Array.isArray(spec.beats) ? spec.beats.join(',') : '' },
+    { name: 'html', label: msg('自定义 HTML（仅 custom_html 填写；支持 __obRender(t) 或 CSS @keyframes）'), type: 'textarea', code: true, value: spec.html ?? '', placeholder: '<!doctype html><html>...</html>' }
+  ];
+  const form = await formDialog(isUpdate ? msg('修改并重渲代码动效') : msg('添加代码动效镜头 / 透明叠层'), fields, isUpdate ? msg('重渲替换') : msg('渲染并加入'));
+  if (!form) return;
+  const placement = isUpdate ? existing.placement : form.placement;
+  const duration = Math.max(1, Math.min(30, Number(form.duration) || 3));
+  const start = Math.max(0, Number(form.start) || 0);
+  const beats = (form.beats || '').split(/[,，\s]+/).map(Number).filter(Number.isFinite);
+  perform(async () => {
+    const res = await send('motion', {
+      action: isUpdate ? 'update' : 'add',
+      placement,
+      ...(isUpdate && placement === 'overlay' ? { id: existing.id } : {}),
+      ...(isUpdate && placement === 'clip' ? { clip: existing.clip } : {}),
+      template: form.template,
+      theme: form.theme,
+      title: form.title,
+      subtitle: form.subtitle,
+      duration,
+      ...(form.assetId ? { assetId: form.assetId } : {}),
+      ...(form.template==='brand_compare'&&form.assetId&&form.second?{assets:{primary:form.assetId,secondary:form.second}}:{}),
+      ...(beats.length ? { beats } : {}),
+      ...(placement === 'overlay' ? { start, end: start + duration } : {}),
+      ...(form.template === 'custom_html' ? { html: form.html } : {})
+    });
+    toast(res.motion?.checkSheet
+      ? msg('自定义 HTML 动效已渲染，已生成 3 帧自检图供核对')
+      : (placement === 'overlay' ? msg('透明动效叠层已渲染') : msg('代码动效片段已渲染')));
+    await reload();
+  });
+}
+
 export function motionStudioPanel({ state, send, patch, perform, button, choose, wrap, running, ui, reload,
   library, saved, locate, trackLocked, activeClip }) {
   const { plan, assets = [] } = state;
@@ -183,86 +264,8 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
     patch({ op: 'settings', callouts: next });
   };
 
-  const openMotionDialog = async (presetPlacement = 'clip', existing = null) => {
-    const imgAssets = assets.filter(a => a.kind === 'image');
-    const isUpdate = Boolean(existing);
-    const spec = existing?.spec ?? {};
-    if (existing && spec.libraryPackId?.startsWith('builtin-')) {
-      return perform(async () => {
-        const { library } = await send('library', { action: 'list', query: spec.libraryPackId });
-        const pack = library.packs.find(p => p.id === spec.libraryPackId && p.scope === 'builtin' && p.format === 'web_motion');
-        if (!pack) throw new Error(msg('未找到资源包'));
-        const config = await builtinMotionDialog(pack, existing.placement === 'overlay' ? existing :
-          { ...existing, start: 0, end: spec.duration ?? pack.defaults.duration });
-        if (!config) return;
-        const target = existing.placement === 'overlay' ? { id: existing.id } : { clip: existing.clip };
-        await send('motion', { action: 'update', placement: existing.placement, ...target, ...config });
-        await reload();
-      });
-    }
-    const packData = await api('/library/packs').catch(() => ({ motionTemplates: [] }));
-    const packOptions = (packData.motionTemplates ?? []).map(t => [t.ref, msg`资源包：${t.name}（${t.ref}）`]);
-    const library = await send('library', { action: 'list', kind: 'sticker' }).catch(() => null);
-    const stickers = (library?.library?.packs ?? []).filter(p => p.format === 'lottie');
-    const templateOptions = [...MOTION_TEMPLATE_OPTIONS, ...packOptions];
-    for (const item of stickers) {
-      const ref = 'pack:' + item.id;
-      if (!packOptions.some(([id]) => id === ref)) templateOptions.push([ref, 'Lottie · ' + item.name]);
-    }
-    const currentTemplate = spec.packTemplate ?? spec.template ?? (presetPlacement === 'overlay' ? 'lower_third_callout' : 'kinetic_title');
-    if (spec.lottie && !templateOptions.some(([id]) => id === currentTemplate)) {
-      templateOptions.push([currentTemplate, 'Lottie · ' + currentTemplate]);
-    }
-    const fields = [
-      ...(!isUpdate ? [{
-        name: 'placement', label: msg('添加方式'), type: 'select', value: presetPlacement,
-        options: [['clip', msg('独立动效片段（插入时间线）')], ['overlay', msg('透明动效叠层（叠在当前视频上）')]]
-      }] : []),
-      { name: 'template', label: msg('动效模板'), type: 'select', value: currentTemplate, options: templateOptions },
-      { name: 'theme', label: msg('视觉主题'), type: 'select', value: spec.theme ?? 'midnight', options: THEME_OPTIONS },
-      { name: 'title', label: msg('主标题'), value: spec.title ?? msg('核心亮点'), placeholder: msg('标题文案 / 手机联系人') },
-      { name: 'subtitle', label: msg('副标题（可选）'), value: spec.subtitle ?? '', placeholder: msg('副标题或补充信息') },
-      ...(imgAssets.length ? [{
-        name: 'assetId', label: msg('引用本作品图片（产品界面/自定义 HTML 可用）'), type: 'select',
-        value: spec.assetId ?? spec.assets?.primary ?? '', options: [['', msg('不引用图片')], ...imgAssets.map(a => [a.id, a.name])]
-      },{
-        name:'second',label:msg('对比图（可选）'),type:'select',
-        value:spec.assets?.secondary??'',options:[['',msg('不引用图片')],...imgAssets.map(a=>[a.id,a.name])]
-      }] : []),
-      { name: 'duration', label: msg('时长（秒，1–30）'), type: 'number', value: String(spec.duration ?? 3) },
-      { name: 'start', label: msg('叠层开始秒数（仅透明叠层生效）'), type: 'number', value: String(existing?.start ?? 0) },
-      { name: 'beats', label: msg('节拍卡点秒数（可选，逗号分隔，如 0.2,1.0,1.8）'), value: Array.isArray(spec.beats) ? spec.beats.join(',') : '' },
-      { name: 'html', label: msg('自定义 HTML（仅 custom_html 填写；支持 __obRender(t) 或 CSS @keyframes）'), type: 'textarea', code: true, value: spec.html ?? '', placeholder: '<!doctype html><html>...</html>' }
-    ];
-    const form = await formDialog(isUpdate ? msg('修改并重渲代码动效') : msg('添加代码动效镜头 / 透明叠层'), fields, isUpdate ? msg('重渲替换') : msg('渲染并加入'));
-    if (!form) return;
-    const placement = isUpdate ? existing.placement : form.placement;
-    const duration = Math.max(1, Math.min(30, Number(form.duration) || 3));
-    const start = Math.max(0, Number(form.start) || 0);
-    const beats = (form.beats || '').split(/[,，\s]+/).map(Number).filter(Number.isFinite);
-    perform(async () => {
-      const res = await send('motion', {
-        action: isUpdate ? 'update' : 'add',
-        placement,
-        ...(isUpdate && placement === 'overlay' ? { id: existing.id } : {}),
-        ...(isUpdate && placement === 'clip' ? { clip: existing.clip } : {}),
-        template: form.template,
-        theme: form.theme,
-        title: form.title,
-        subtitle: form.subtitle,
-        duration,
-        ...(form.assetId ? { assetId: form.assetId } : {}),
-        ...(form.template==='brand_compare'&&form.assetId&&form.second?{assets:{primary:form.assetId,secondary:form.second}}:{}),
-        ...(beats.length ? { beats } : {}),
-        ...(placement === 'overlay' ? { start, end: start + duration } : {}),
-        ...(form.template === 'custom_html' ? { html: form.html } : {})
-      });
-      toast(res.motion?.checkSheet
-        ? msg('自定义 HTML 动效已渲染，已生成 3 帧自检图供核对')
-        : (placement === 'overlay' ? msg('透明动效叠层已渲染') : msg('代码动效片段已渲染')));
-      await reload();
-    });
-  };
+  const openMotion = (presetPlacement = 'clip', existing = null) =>
+    openMotionDialog({ assets, send, perform, reload, presetPlacement, existing });
 
   const openBlueprintApplyDialog = async bpSummary => {
     let full;
@@ -503,8 +506,8 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
 
   function renderMotionTab() {
     const actions = h('div', { class: 'vs-pane-actions' },
-      button(msg('＋ 独立片段'), () => openMotionDialog('clip'), running || trackLocked, 'small'),
-      button(msg('＋ 叠加动效'), () => openMotionDialog('overlay'), running, 'small')
+      button(msg('＋ 独立片段'), () => openMotion('clip'), running || trackLocked, 'small'),
+      button(msg('＋ 叠加动效'), () => openMotion('overlay'), running, 'small')
     );
 
     const overlayBox = h('div', { class: 'em-subpanel' },
@@ -524,7 +527,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
           ),
           h('div', { class: 'em-item-actions' },
             button(msg('定位'), () => locate({ overlay: ov }), !plan.clips.length, 'small'),
-            button(msg('编辑'), () => openMotionDialog('overlay', { ...ov, placement: 'overlay' }), running, 'small'),
+            button(msg('编辑'), () => openMotion('overlay', { ...ov, placement: 'overlay' }), running, 'small'),
             button(msg('移除'), () => perform(async () => {
               await send('motion', { action: 'remove', placement: 'overlay', id: ov.id });
               toast(msg('已移除透明动效叠层'));
@@ -555,7 +558,7 @@ export function motionStudioPanel({ state, send, patch, perform, button, choose,
             ),
             h('div', { class: 'em-item-actions' },
               button(msg('定位'), () => locate({ clip }), false, 'small'),
-              asset.motionSpec ? button(msg('编辑'), () => openMotionDialog('clip', { clip, placement: 'clip', spec }), locked, 'small') : null,
+              asset.motionSpec ? button(msg('编辑'), () => openMotion('clip', { clip, placement: 'clip', spec }), locked, 'small') : null,
               button(msg('移出'), () => perform(async () => {
                 await send('motion', { action: 'remove', placement: 'clip', clip });
                 toast(msg('已移出代码动效片段'));

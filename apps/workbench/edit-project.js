@@ -5,7 +5,7 @@ import { msg } from './i18n.js';
 // Zero frameworks, strict CSP (no inline style attributes).
 import { picturePanel } from './edit-picture.js';
 import { lyricsPanel } from './edit-lyrics.js';
-import { motionStudioPanel } from './edit-motion-panel.js';
+import { motionStudioPanel, openMotionDialog } from './edit-motion-panel.js';
 import { mvAdStudioPanel, mvVideoRatio, mvVideoLabel, confirmMvRatio } from './edit-mv-ad.js';
 import { assetLibraryPanel } from './edit-asset-library.js';
 import { lyricStyles } from './lyric-motion.js';
@@ -340,6 +340,15 @@ export async function editProject(project) {
     if (opts?.preview) {
       pendingAutoPreview = { clipIndex: nextActive ?? active, ...opts.preview };
     }
+  });
+
+  const removeMotionOverlay = id => perform(async () => {
+    state = await send('motion', { action: 'remove', placement: 'overlay', id });
+    if (selectedLayerObj?.kind === 'motion' && selectedLayerObj.id === id) {
+      selectedLayerKey = null;
+      selectedLayerObj = null;
+    }
+    toast(msg('已移除透明动效叠层'));
   });
 
   const exportCut = mode => perform(async () => {
@@ -1147,6 +1156,7 @@ export async function editProject(project) {
               selectedLayerObj = l;
               currentStage?.setSelectedLayerKey(l.key);
               rightTab = 'clip';
+              panes.reveal('right');
               draw();
             }
           },
@@ -1162,6 +1172,18 @@ export async function editProject(project) {
                 if (hiddenLayerKinds.has(l.kind)) hiddenLayerKinds.delete(l.kind);
                 else hiddenLayerKinds.add(l.kind);
                 draw();
+              }
+            }) : null,
+            l.kind === 'motion' ? h('button', {
+              type: 'button',
+              class: 'vs-layer-remove',
+              title: msg('移除动效层'),
+              'aria-label': msg('移除动效层'),
+              text: '×',
+              disabled: running,
+              onclick: e => {
+                e.stopPropagation();
+                removeMotionOverlay(l.id);
               }
             }) : null
           );
@@ -1204,6 +1226,7 @@ export async function editProject(project) {
             if (layer.clipIndex != null && layer.clipIndex !== active) active = layer.clipIndex;
             if (changed && layer.level > 1) {
               rightTab = 'clip';
+              panes.reveal('right');
               draw();
             }
           },
@@ -2066,6 +2089,47 @@ export async function editProject(project) {
                 })),
                 h('div', { class: 'ed-bar' },
                   button(msg('删除叠层'), () => { selectedLayerKey = null; selectedLayerObj = null; patch({ op: 'layer_remove', id: ld.id }); }, running || Boolean(plan.lockedTrack), 'small danger')
+                )
+              );
+            }
+          } else if (selLayer.kind === 'motion') {
+            const mo = (plan.motionOverlays ?? []).find(x => x.id === selLayer.id);
+            if (mo) {
+              const updateMotionTiming = (startVal, endVal) => {
+                const start = Number(startVal), end = Number(endVal);
+                if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) {
+                  toast(msg('动效层起止秒数无效，结束须大于开始'));
+                  draw();
+                  return;
+                }
+                perform(async () => {
+                  state = await send('motion', { action: 'update', placement: 'overlay', id: mo.id, start, end });
+                  toast(msg('已更新动效层时间'));
+                });
+              };
+              selectedLayerCard = h('div', { class: 'vs-selected-layer-card' },
+                h('div', { class: 'vs-selected-layer-head' },
+                  h('strong', { text: selLayer.label }),
+                  h('button', { type: 'button', class: 'vs-pop-close', text: '×', onclick: closeSel })
+                ),
+                h('div', { class: 'vs-field-pair' },
+                  wrap(msg('开始 / 秒'), h('input', {
+                    type: 'number', min: 0, max: 86400, step: 0.1, value: mo.start, disabled: running,
+                    onchange: e => updateMotionTiming(e.target.valueAsNumber, mo.end)
+                  })),
+                  wrap(msg('结束 / 秒'), h('input', {
+                    type: 'number', min: 0.1, max: 86400, step: 0.1, value: mo.end, disabled: running,
+                    onchange: e => updateMotionTiming(mo.start, e.target.valueAsNumber)
+                  }))
+                ),
+                h('div', { class: 'ed-bar' },
+                  button(msg('编辑'), () => openMotionDialog({
+                    assets, send, perform,
+                    reload: async () => { state = await api(route); draw(); },
+                    presetPlacement: 'overlay',
+                    existing: { ...mo, placement: 'overlay' }
+                  }), running, 'small'),
+                  button(msg('移除动效层'), () => removeMotionOverlay(mo.id), running, 'small danger')
                 )
               );
             }

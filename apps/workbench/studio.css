@@ -962,10 +962,14 @@ dialog.vs-projects-drawer {
 }
 .vs-layer-chip.is-active { border-color: #0fa596; background: rgba(15, 165, 150, 0.16); color: #0fa596; font-weight: 600; }
 .vs-layer-chip.is-hidden { opacity: 0.48; text-decoration: line-through; }
-.vs-layer-eye {
+.vs-layer-eye,
+.vs-layer-remove {
   border: 0; background: transparent; color: inherit; cursor: pointer;
   padding: 0 2px; font-size: 11px; opacity: 0.78;
 }
+.vs-layer-remove { font-size: 13px; line-height: 1; }
+.vs-layer-remove:hover:not(:disabled) { opacity: 1; color: var(--danger, #ef4444); }
+.vs-layer-remove:disabled { opacity: 0.35; cursor: not-allowed; }
 .vs-selected-layer-card {
   padding: 9px 10px; margin-bottom: 10px; border-radius: 8px;
   border: 1px solid rgba(15, 165, 150, 0.45); background: rgba(15, 165, 150, 0.08);

@@ -5182,5 +5182,10 @@
   "2 镜并行": "2 shots in parallel",
   "3 镜并行（默认，不依赖上一镜尾帧的镜头同时出片）": "3 shots in parallel (default; shots independent of previous tail run concurrently)",
   "4 镜并行": "4 shots in parallel",
-  "6 镜并行（高吞吐）": "6 shots in parallel (high throughput)"
+  "6 镜并行（高吞吐）": "6 shots in parallel (high throughput)",
+  "动效层起止秒数无效，结束须大于开始": "Invalid motion overlay time range: end must be greater than start",
+  "开始 / 秒": "Start / s",
+  "已更新动效层时间": "Motion overlay timing updated",
+  "移除动效层": "Remove motion overlay",
+  "结束 / 秒": "End / s"
 }

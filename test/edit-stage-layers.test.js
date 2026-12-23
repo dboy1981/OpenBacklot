@@ -491,3 +491,80 @@ test('remove_assets：保护在用素材、按需清理历史快照并保持撤�
   assert.equal(undoRes.status, 200, JSON.stringify(undoRes.data));
   assert.equal(undoRes.data.plan.subtitle, null);
 });
+
+test('L3 动效层选中卡片与图层栏移除入口、时间更新及撤销恢复', async t => {
+  const editProjectSrc = fs.readFileSync(new URL('../apps/workbench/edit-project.js', import.meta.url), 'utf8');
+  const motionPanelSrc = fs.readFileSync(new URL('../apps/workbench/edit-motion-panel.js', import.meta.url), 'utf8');
+
+  assert.match(motionPanelSrc, /export async function openMotionDialog\(/);
+  assert.match(editProjectSrc, /import \{ motionStudioPanel, openMotionDialog \} from '\.\/edit-motion-panel\.js'/);
+  assert.match(editProjectSrc, /class: 'vs-layer-remove'/);
+  assert.match(editProjectSrc, /selLayer\.kind === 'motion'/);
+  assert.match(editProjectSrc, /button\(msg\('移除动效层'\)/);
+  assert.match(editProjectSrc, /action: 'remove', placement: 'overlay', id/);
+  assert.doesNotMatch(editProjectSrc, /setAttribute\(['"]style['"]/);
+
+  const { dir, agent, web } = await boot(t);
+  const created = await agent('manage_project', {
+    action: 'create', title: '动效层移除测试', mode: 'edit', path: path.join(dir, 'proj-motion')
+  });
+  const pid = created.projectId;
+  let st = (await web(`/projects/${pid}/edit`)).data;
+
+  // Seed a motion overlay file on disk and attach via settings patch
+  const ovId = '22222222-2222-4222-8222-222222222222';
+  const ovRel = `剪辑/动效层/${ovId}.webm`;
+  const ovAbs = path.join(dir, 'proj-motion', ovRel);
+  fs.mkdirSync(path.dirname(ovAbs), { recursive: true });
+  fs.writeFileSync(ovAbs, Buffer.from('fake-webm'));
+
+  const seeded = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: {
+      op: 'patch',
+      changes: [{
+        op: 'settings',
+        motionOverlays: [{
+          id: ovId,
+          start: 0.5,
+          end: 3.5,
+          file: ovRel,
+          spec: { template: 'pack:builtin-price-tag', libraryPackId: 'builtin-price-tag', title: '限时到手价' }
+        }]
+      }]
+    }
+  });
+  assert.equal(seeded.status, 200, JSON.stringify(seeded.data));
+  assert.equal(seeded.data.plan.motionOverlays.length, 1);
+  st = seeded.data;
+
+  // Timing-only update uses fast path and returns updated state
+  const timed = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'motion', action: 'update', placement: 'overlay', id: ovId, start: 1.0, end: 3.0 }
+  });
+  assert.equal(timed.status, 200, JSON.stringify(timed.data));
+  assert.equal(timed.data.motion?.reusedRender, true);
+  assert.equal(timed.data.plan.motionOverlays[0].start, 1.0);
+  assert.equal(timed.data.plan.motionOverlays[0].end, 3.0);
+  st = timed.data;
+
+  // Remove overlay via workbench action returns full state without the overlay
+  const removed = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'motion', action: 'remove', placement: 'overlay', id: ovId }
+  });
+  assert.equal(removed.status, 200, JSON.stringify(removed.data));
+  assert.equal(removed.data.motion?.removed, ovId);
+  assert.equal(removed.data.plan.motionOverlays, undefined);
+  st = removed.data;
+
+  // Undo restores the motion overlay
+  const undone = await web(`/projects/${pid}/edit`, {
+    revision: st.revision,
+    cutPlan: { op: 'undo' }
+  });
+  assert.equal(undone.status, 200, JSON.stringify(undone.data));
+  assert.equal(undone.data.plan.motionOverlays?.length, 1);
+  assert.equal(undone.data.plan.motionOverlays[0].id, ovId);
+});
