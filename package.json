@@ -17,6 +17,8 @@
     "start": "node bin/openbacklot.js",
     "serve": "node --no-warnings bin/openbacklot.js serve",
     "test": "node --test",
+    "sync:nano": "node distribution/sync-nano.mjs",
+    "check:nano": "node distribution/sync-nano.mjs --check",
     "build:cindy": "node --no-warnings distribution/build-cindy-plugin.mjs",
     "build:deepseek": "node distribution/build-deepseek-plugin.mjs",
     "build:extension": "node distribution/build-browser-extension.mjs",

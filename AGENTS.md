@@ -22,7 +22,7 @@ OpenBacklot（OB）与 OpenBacklot Nano（OB-Nano）采用**存量不动、增�
 
 - **存量不动**：OB 现有已跑通的底层代码保持独立维护，只修 Bug，不为了架构统一强行重写为调用 OB-Nano；仅在两边同时高频改动同一旧模块或该模块计划大改版时，才评估收口。
 - **增量纯媒体能力优先评估落 OB-Nano**：新增的无状态、无 UI、无数据库、零 npm 运行时依赖的纯音视频/纯导出/纯算法能力（如多轨 NLE/剪映草稿包、透明动效合成、独立质检或媒体分析），先判断是否应落在 OB-Nano，避免同一新能力写两份。
-- **按版本契约复用，不直接拷贝源码**：OB 复用 OB-Nano 的增量能力时，通过锁定 OB-Nano 的 release tag 引入其 `package.json` `exports` 子路径模块或调用其 CLI JSON 契约，不直接复制源码，也不跟随 OB-Nano `main` 每日漂移。
+- **锁版本自动同步复用，禁止手工改副本**：OB 保持零 `npm install`；复用 OB-Nano 的独立纯模块时，一律通过 `npm run sync:nano -- --ref <tag|sha>`（本地联调用 `--source <ob-nano-dir>`）同步到 `packages/media/nano/` 并记录在 `packages/media/nano/LOCK.json`（含 SHA256），日常校验跑 `npm run check:nano`。严禁直接在 OB 手工修改 `packages/media/nano/` 下的文件；需要改动时先改 OB-Nano 上游再同步。
 - **重业务与生态留在 OB**：工作台 UI、项目持久化与审批流、多集资产继承、模型路由与外发授权、数字人等重依赖工具链及多平台发行包继续直接留在 OB；沉淀出的方法论可提炼为纯 Markdown 同步至 OB-Nano 的 `skills/`。
 - **并行推进方式**：先花几分钟对齐输入/输出 JSON 与目录契约；双仓库独立分支/worktree 并行开发（OB 侧先用 mock 接好上层入口）；待 OB-Nano 合并发 Tag 后，OB 升级锁定版本完成联调。
 
