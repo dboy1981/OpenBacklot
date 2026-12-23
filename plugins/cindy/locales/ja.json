@@ -43,7 +43,7 @@
       "description": "submission で送信内容を記録。生成台帳：reserve -> submitted(jobId) -> attach_media | failed | unknown（照会のみ）| release。"
     },
     "attach_media": {
-      "description": "生成ファイル、webMotion、localRepair、プリビズを登録。同期結果は jobId と一緒に登録可能。",
+      "description": "生成ファイル、webMotion、localRepair、プリビズを登録。同期結果は jobId と一緒に登録可能。inspect=true でブラインド審査用の reviewTemplate を取得。",
       "parameters": {
         "/properties/localRepair": {
           "description": "無償ローカル FFmpeg 部分修復仕様：{headCut?, tailCut?, zoomStart?, zoomEnd?, focusX?, focusY?, colorAnchor?, sharpen?}"
@@ -57,7 +57,7 @@
       "description": "evidence=blind は評価基準と reviewTemplate、匿名試写は evidence=audience。record_review 前の FFmpeg 初検・抽出フレーム・5 項目評価基準を取得。"
     },
     "record_review": {
-      "description": "秒数根拠と審査結果を記録。tokenReceipt は同時提出、または reviewId で追記。"
+      "description": "秒数根拠と審査結果を記録。保留時は不足項目のみの reviewTemplate を返します。tokenReceipt は同時提出、または reviewId で追記。"
     },
     "compose_episode": {
       "description": "編集要望は instruction、編集設定は cutPlan.op=learning、編集は cutPlan.op=promo、narration（音声解説）、score（作曲）、motion（1080p・静止画）、effects_catalog、patch（transitionIn・cameraMotion・speedCurve・vfx・grade・layers）、beat_sync、direct に対応。匿名試写は action=viewer_cut。デジタル司会者は action=avatar。トーク動画は action=oral_cut（workflow 参照）。action=score でローカル作曲と選曲。FFmpeg でローカル合成（preview/trial/final）、音声ミックス・BGM・字幕・ラウドネス正規化に対応。"

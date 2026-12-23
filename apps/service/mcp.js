@@ -394,7 +394,7 @@ export const tools = [
   {
     name: 'attach_media', useCase: 'attachMedia',
     title: 'Attach, Generate Locally, or Detach Media Files',
-    description: 'Attach generated or user-supplied image, video, or audio files to a shot or asset slot, create zero-cost local FFmpeg repairs/2.5D motion/Web Motion overlays, or detach an unapproved file (detach=true). For full episode timeline editing and export, use compose_episode instead. Can fetch a remote url when supplied; omit operationId when reconciling an existing generationId.',
+    description: 'Attach generated or user-supplied image, video, or audio files to a shot or asset slot, create zero-cost local FFmpeg repairs/2.5D motion/Web Motion overlays, or detach an unapproved file (detach=true). inspect=true returns a blind inspection and reviewTemplate. For full episode timeline editing and export, use compose_episode instead. Can fetch a remote url when supplied; omit operationId when reconciling an existing generationId.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     inputSchema: {
       type: 'object',
@@ -482,7 +482,7 @@ export const tools = [
   {
     name: 'record_review', useCase: 'recordReview',
     title: 'Record Structured Media Review Verdict',
-    description: 'Save timed quality checks, usable clip highlights, aesthetic scores, and optional token receipts for a media version or render. Use inspect_review_media first to gather evidence, and approve_version for user-confirmed final approval. Pass reviewId with tokenReceipt alone to append late usage to an existing review.',
+    description: 'Save timed quality checks, usable clip highlights, aesthetic scores, and optional token receipts for a media version or render. Pending results return a reviewTemplate for missing evidence. Use inspect_review_media first to gather evidence, and approve_version for user-confirmed final approval. Pass reviewId with tokenReceipt alone to append late usage to an existing review.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: read({
       includeDetails: bool('Include full stored review record in the response.'),
@@ -650,7 +650,7 @@ export async function handleMcp(message, { useCases, caller, workbenchLink, publ
         protocolVersion: message.params?.protocolVersion === '2025-03-26' ? '2025-03-26' : protocolVersion,
         capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
         serverInfo: { name: 'openbacklot', version: APP_VERSION },
-        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Present choices, concise review summaries, and one-time workbench links in chat; direct interactive review and timeline editing to open_workbench. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. inspect_review_media(evidence="blind") provides a checklist and reviewTemplate. Read openbacklot://skills/* and openbacklot://project/{id}/snapshot via MCP resources for vertical SOPs and live project state.' +
+        instructions: 'OpenBacklot studio. get_plan(resume=true) returns orders and decisions. guidance and next are optional. get_writing_guide provides project context and schemas. Save drafts with expectedBase. complete_task submits candidates. Present choices, concise review summaries, and one-time workbench links in chat; direct interactive review and timeline editing to open_workbench. Approval and external sharing require authorization. Only a fresh reserved=true permits one submission. Reconcile pending orders by ID. attach_media(inspect=true) or inspect_review_media(evidence="blind") returns a checklist and reviewTemplate. Pending reviews return a template for missing evidence. Read openbacklot://skills/* and openbacklot://project/{id}/snapshot via MCP resources for vertical SOPs and live project state.' +
           (caller?.actor === 'agent:cindy'
             ? ' Grant handoffPreflight files via ghost_call(grant_only) before starting.'
             : ' Use runner="chat" for in-session work. Do not assume other hosts’ media tools are available.')

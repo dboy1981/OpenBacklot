@@ -112,6 +112,20 @@ test('离线成片：审片、配音、合成、导出；无模型、无音轨�
   assert.equal(pass.review.outcome, 'pass', JSON.stringify(pass.review?.reasons ?? pass.error));
   const blocked = await agent('record_review', { projectId, episode: 1, shot: 2, use: 'video', checks: Object.fromEntries(['visual', 'action', 'continuity', 'pacing', 'sound'].map(k => [k, { conclusion: 'pass', evidence: '0—3 秒正常' }])) });
   assert.equal(blocked.review.outcome, 'pending', '阻断项没写依据不能通过');
+  const delta = blocked.reviewTemplate;
+  assert.deepEqual(delta.checks, {});
+  assert.equal(delta.machineOverrides.M05, '');
+  const onlyBlock = await agent('inspect_review_media', blocked.guidance.args);
+  assert.deepEqual(onlyBlock.reviewTemplate, delta);
+  assert.deepEqual(onlyBlock.checklist, {});
+  assert.equal(onlyBlock.guidance.args.baseReviewId, blocked.review.id);
+  for (const machineOverrides of [{}, {M05:'太短'}, {fake:'该编号并不属于本版的机器阻断项'}]) {
+    assert.equal((await agent('record_review',{...delta,machineOverrides})).error.code,'INVALID');
+  }
+  const completed = await agent('record_review',{...delta,machineOverrides:{M05:'此处为有意静音的回忆画面，台词由字幕呈现'}});
+  assert.equal(completed.review.outcome,'pass',JSON.stringify(completed.review.reasons));
+  assert.deepEqual(completed.review.checks,blocked.review.checks);
+  assert.equal((await agent('inspect_review_media', blocked.guidance.args)).error.code,'CONFLICT');
 
   // Windows 会忽略不存在的环境变量并自动找回可用工具，其他平台可据此模拟缺一个程序。
   if (process.platform !== 'win32') {

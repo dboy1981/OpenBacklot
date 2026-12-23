@@ -1074,7 +1074,7 @@
     },
     {
       "name": "attach_media",
-      "description": "File + jobId. Authorized dispatchPerception.",
+      "description": "inspect=true. Authorized dispatchPerception.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -1204,7 +1204,7 @@
     },
     {
       "name": "inspect_review_media",
-      "description": "blind: reviewTemplate. A/B, qc/pair(sync)/seam.",
+      "description": "blind/followup: reviewTemplate. qc/pair/seam.",
       "parameters": {
         "type": "object",
         "properties": {

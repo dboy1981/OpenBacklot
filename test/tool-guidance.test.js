@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { enrichProductionNext } from '../apps/service/project-status.js';
 import { receiptGuidance, errorGuidance } from '../apps/service/tool-guidance.js';
 
 test('每个公开制作接口都给出负责人和下一步，本机诊断由 worker 直接返回', () => {
@@ -30,7 +31,9 @@ test('候选素材从审片、送审到用户选择都绑定同一版，返修�
   const candidate = {id:'v4',kind:'image',state:'candidate'};
   const slot = {versions:[candidate],generations:[]};
   const step = () => receiptGuidance('get_media',{...args,scope:'shot'},{id:'s4',seq:4,shotOptions:{firstFrame:true},uses:{first_frame:slot}});
-  assert.deepEqual(step().args,{projectId:'p',mediaId:'v4'});
+  assert.deepEqual(step().args,{projectId:'p',mediaId:'v4',evidence:'blind'});
+  candidate.reviews = [{outcome:'pending'}];
+  assert.deepEqual(step().args,{projectId:'p',mediaId:'v4',evidence:'followup'});
   candidate.reviews = [{outcome:'pass'}];
   assert.deepEqual(step().args,{projectId:'p',action:'submit_for_review',type:'media',versionId:'v4'});
   candidate.submitted = true;
@@ -161,4 +164,23 @@ test('纯剪辑回执主动暴露 effects_catalog、beats 与未配置转场/运
   assert.equal(unstyledPlan.owner, 'agent');
   assert.match(unstyledPlan.message, /effects_catalog/);
   assert.match(unstyledPlan.message, /ken_burns/);
+});
+
+test('续作只在没有可用初检文件时给出取证调用，补证与盲审分开', () => {
+  const plan = {state:'running', id:'plan', spec:{episode:1}};
+  const guide = next => receiptGuidance('production_plan',{projectId:'p'},{
+    plan, status:{kind:'waiting_claim'}, next:{action:'review', mediaId:'m', instruction:'核对本版', ...next}
+  });
+  const inspectionFile = '/local/inspection.json';
+  assert.equal(guide({inspectionFile}).tool, undefined);
+  const resumed = enrichProductionNext('p',{plan, status:{kind:'waiting_claim'},
+    next:{action:'review',mediaId:'m',instruction:'核对本版',inspectionFile,evidence:'blind',auditorIsolation:true}});
+  assert.equal(resumed.inspectionFile,inspectionFile);
+  assert.equal(resumed.mediaId,'m');
+  assert.equal(resumed.auditorIsolation,true);
+  assert.equal(resumed.guidance.tool,undefined);
+  for (const evidence of ['blind','followup']) {
+    assert.equal(guide({evidence}).tool,'inspect_review_media');
+    assert.deepEqual(guide({evidence}).args,{projectId:'p',mediaId:'m',evidence});
+  }
 });

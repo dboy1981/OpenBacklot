@@ -43,7 +43,7 @@
       "description": "Reserve and report jobs. submitted accepts submission={asPrepared:true or prompt,params?}. receipt adds a late report."
     },
     "attach_media": {
-      "description": "Attach file, webMotion, localRepair or previz. With generationId omit operationId. Synchronous file and jobId may include submission.",
+      "description": "Attach file, webMotion, localRepair or previz. inspect=true includes a blind reviewTemplate. With generationId omit operationId. Synchronous file and jobId may include submission.",
       "parameters": {
         "/properties/localRepair": {
           "description": "Zero-cost local FFmpeg micro-repair options: {headCut?, tailCut?, zoomStart?, zoomEnd?, focusX?, focusY?, colorAnchor?, sharpen?}"
@@ -54,10 +54,10 @@
       }
     },
     "inspect_review_media": {
-      "description": "evidence=blind returns checklist and reviewTemplate. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B)."
+      "description": "evidence=blind returns checklist and reviewTemplate. followup returns missing items. evidence=qc (mediaIds), pair (sync=true aligns shared audio), seam (window), audience (blind A/B)."
     },
     "record_review": {
-      "description": "Record timed checks, optional usable highlights and tokenReceipt; use reviewId with tokenReceipt for late usage."
+      "description": "Record timed checks, optional usable highlights and tokenReceipt. Pending reviews return a reviewTemplate for missing evidence. Use reviewId with tokenReceipt for late usage."
     },
     "compose_episode": {
       "description": "edit: pass user feedback via instruction. cutPlan.op=learning (read/feedback/collect/apply_style), promo (brand + text, plan/generate, transitions), narration (local voice from text, timed cues or SRT), score, motion (1080p, still frames, sequence), import (libraryOnly), relink (swap in the original file, cuts kept), auto + brief, read(jobId,waitMs), effects_catalog, patch (set transitionIn/cameraMotion/keyframes/speedCurve/vfx/fit/fadeIn/fadeOut/picture, settings grade/lut/layers), beats/beat_sync, direct, mv/ad, find(scope=similar), pair(sync), pauses, recut, lyrics, qc, trace, music (fit to length), key (green screen) and bundle. viewer_cut for blind reviews, avatar for presenters, oral_cut with oral.mode=analyze for local talking heads. Interactive edits use open_workbench. Delivery & audio: action=compose(default, FFmpeg preview/trial/final), status(renders & NLE export fcpxml/otio/jianying), voice(offline TTS), or score(local instrumental, score.mode=get/generate/select)."

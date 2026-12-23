@@ -501,8 +501,13 @@ test('Fix1+3+4+6：动态画幅 16:9、审片秒数/抽帧/听写能力约束、
     checks:baseChecks, aestheticScores:{composition_lighting:5} });
   assert.equal(partial.review.outcome,'pending',JSON.stringify(partial.review));
   assert.equal(partial.review.aesthetic.complete,false);
-  const supplement = await agent('record_review', {projectId:pid, mediaId:att1.media.id, baseReviewId:partial.review.id,
-    checks:{}, aestheticScores:{anti_ai_texture:4,micro_acting:4,dramatic_tension:4,editing_rhythm:4,audio_emotion:4}});
+  const follow = await agent('inspect_review_media',partial.guidance.args);
+  assert.deepEqual(follow.reviewTemplate, partial.reviewTemplate);
+  assert.deepEqual(follow.requiredAestheticScores, Object.keys(partial.reviewTemplate.aestheticScores));
+  assert.equal(follow.requiredAestheticScores.length,5);
+  assert.ok(!follow.requiredAestheticScores.includes('composition_lighting'));
+  assert.equal((await agent('record_review',{...partial.reviewTemplate,aestheticScores:{composition_lighting:4}})).error.code,'INVALID');
+  const supplement = await agent('record_review', {...partial.reviewTemplate, aestheticScores:{anti_ai_texture:4,micro_acting:4,dramatic_tension:4,editing_rhythm:4,audio_emotion:4}});
   assert.equal(supplement.review?.outcome,'pass',JSON.stringify(supplement.error??supplement.review?.reasons));
   assert.equal(supplement.review.aesthetic.complete,true);
 });
@@ -960,6 +965,9 @@ test('审片交接、分页实际帧、隔离盲审与并发补证', async t => 
   const next = { action: 'review', mediaId, instruction: '独立审片。' };
   assert.match(reviewHandoffInstruction(project, next).instruction, /初检交接文件/);
   const packetFile = path.join(workDir, '.openbacklot/cache/reviews', mediaId + '.json');
+  assert.equal(reviewHandoffInstruction(project, next).inspectionFile, packetFile);
+  const supplementStep = {...next, evidence:'followup'};
+  assert.equal(reviewHandoffInstruction(project, supplementStep), supplementStep);
   const packet = JSON.parse(fs.readFileSync(packetFile));
   assert.equal(packet.media.id, mediaId);
   assert.equal(packet.reviewTemplate.mediaId, mediaId);
@@ -984,6 +992,9 @@ test('审片交接、分页实际帧、隔离盲审与并发补证', async t => 
   assert.equal(reviewHandoffInstruction(project, next), next);
   const followup = await inspect({ evidence: 'followup' });
   assert.deepEqual(followup.frames, []);
+  assert.deepEqual(pending.reviewTemplate, followup.reviewTemplate);
+  assert.deepEqual(Object.keys(followup.checklist), ['sound']);
+  assert.equal(followup.guidance.args.baseReviewId, pending.review.id);
   const model = compactMcpBody('inspect_review_media', { evidence: 'followup' }, followup);
   assert.deepEqual(model.followup.missing, ['sound']);
   assert.equal(model.followup.baseReviewId, pending.review.id);

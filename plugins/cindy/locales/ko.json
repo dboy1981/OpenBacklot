@@ -43,7 +43,7 @@
       "description": "submission으로 전송 내용 기록. 생성 원장: reserve -> submitted(jobId) -> attach_media | failed | unknown(조회 전용) | release."
     },
     "attach_media": {
-      "description": "생성 파일, webMotion, localRepair, 프리비즈를 등록합니다. 동기 결과는 jobId와 함께 등록할 수 있습니다.",
+      "description": "생성 파일, webMotion, localRepair, 프리비즈를 등록합니다. 동기 결과는 jobId와 함께 등록할 수 있습니다. inspect=true로 블라인드 검수용 reviewTemplate을 받습니다.",
       "parameters": {
         "/properties/localRepair": {
           "description": "무료 로컬 FFmpeg 미세 보수 사양: {headCut?, tailCut?, zoomStart?, zoomEnd?, focusX?, focusY?, colorAnchor?, sharpen?}"
@@ -57,7 +57,7 @@
       "description": "evidence=blind는 검수 기준과 reviewTemplate을 반환합니다. 익명 시사는 evidence=audience. record_review 전 FFmpeg 사전 검사, 추출 프레임 및 5개 검수 기준을 반환합니다."
     },
     "record_review": {
-      "description": "초 단위 근거와 검수 결과를 기록합니다. tokenReceipt는 함께 제출하거나 reviewId로 추가합니다."
+      "description": "초 단위 근거와 검수 결과를 기록합니다. 보류 시 누락 항목만 담은 reviewTemplate을 반환합니다. tokenReceipt는 함께 제출하거나 reviewId로 추가합니다."
     },
     "compose_episode": {
       "description": "편집 요청은 instruction, 설정은 cutPlan.op=learning, 편집은 cutPlan.op=promo, narration(내레이션), score(작곡), motion(1080p 및 정지 화면), effects_catalog, patch(transitionIn/cameraMotion/speedCurve/vfx/grade/layers), beat_sync, direct를 지원합니다. 익명 시사는 action=viewer_cut. 디지털 진행자는 action=avatar. 말하기 영상 편집은 action=oral_cut (workflow 참고). action=score로 로컬 음악 생성 및 선택. FFmpeg 로컬 합성(preview/trial/final): 음성 믹싱, BGM, 자막, 라우드니스 정규화 지원."
