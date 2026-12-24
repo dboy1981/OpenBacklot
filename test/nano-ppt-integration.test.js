@@ -69,12 +69,32 @@ test('MCP manage_project(action="ppt")：通用商业汇报导出 .pptx/.html/.m
   assert.equal(resPptx.slideCount, 4);
   assert.ok(fs.existsSync(pptxPath));
 
-  // 2b. Visual QA contact sheet .jpg
+  // 2b. Visual QA contact sheet .jpg (including non-corporate diary scrapbook theme)
   const sheetPath = path.join(outDir, 'q4-preview.jpg');
   const resSheet = await uc.manageProject({ action: 'ppt', mode: 'preview', path: sheetPath, options: { deck } }, caller);
   assert.equal(resSheet.format, 'contact_sheet');
   assert.equal(resSheet.slideCount, 4);
   assert.ok(fs.existsSync(sheetPath) && fs.statSync(sheetPath).size > 1000);
+
+  const diaryPath = path.join(outDir, 'work-diary.pptx');
+  const resDiary = await uc.manageProject({
+    action: 'ppt',
+    path: diaryPath,
+    options: {
+      deck: {
+        title: '2026 工作手账',
+        eyebrow: '2026 / WORK DIARY',
+        theme: 'diary',
+        slides: [
+          { layout: 'cover', title: '2026 工作手账', subtitle: '非商务手账风' },
+          { layout: 'two_col', title: '面向 2027', columns: [{ tag: '流程提效', title: '收敛卡点', bullets: ['统一模板'] }, { tag: '经验复用', title: '沉淀清单', bullets: ['复盘标杆'] }] }
+        ]
+      }
+    }
+  }, caller);
+  assert.equal(resDiary.theme, 'diary');
+  assert.equal(resDiary.slideCount, 2);
+  assert.ok(fs.existsSync(diaryPath));
 
   // 3. Inspect existing .pptx via action="ppt", mode="inspect"
   const inspected = await uc.manageProject({ action: 'ppt', mode: 'inspect', path: pptxPath }, caller);
