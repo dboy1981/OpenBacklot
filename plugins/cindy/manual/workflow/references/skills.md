@@ -109,3 +109,15 @@
 可用工具 get_plan, get_content
 
 保留空镜，判断观众何时察觉异常。
+
+## ppt · draft-then-confirm
+
+生成通用商业或工作汇报 PPT（.pptx / .html / 配音讲解视频） / 把 OpenBacklot 作品的大纲、角色定妆照与分镜导出为提案或分镜汇报 PPT / 解析已有 .pptx 转为网页预览或配音讲解视频
+
+纯本机零依赖生成 .pptx / .html，导出配音 .mp4 使用本机 Chrome/FFmpeg/TTS，不调用付费外发模型
+
+跳过情形为仅剪辑成片时间线
+
+可用工具 manage_project
+
+根据这份内容生成可编辑 .pptx 汇报并附带演讲备注。
