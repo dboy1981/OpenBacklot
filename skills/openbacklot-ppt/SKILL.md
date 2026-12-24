@@ -24,6 +24,11 @@ Use `manage_project(action="ppt")` (backed by the locked zero-dependency OB-Nano
 - `cinema` (`dark` / `pitch`): Theater night black + cinema gold — film/short-drama pitches & storyboards.
 - `mint_modern` (`saas`): Crisp white + forest pine + fresh emerald — SaaS, growth, startup decks.
 - `terracotta` (`brand`): Soft warm cream + burnt sienna + deep espresso hero — consumer brand, marketing.
+- `diary` (`scrapbook` / `pastel` / `work_diary`): **Non-corporate handcraft** — pastel lavender canvas, ultra-rounded cream cards with solid offset shadows, tilted butter-yellow washi tape, mint/blush sticker tags, purple `01/02/03` hairline lists, light airy covers — personal reviews, work diaries, lifestyle, creative/design sharing.
+- `matcha_diary` (`cream` / `fresh` / `notebook`): **Non-corporate notebook** — warm oat-cream paper, matcha green + apricot stickers, soft sand offset shadows — education, craft, wellness, team notes.
+- `pop_zine` (`zine` / `neo_brutal` / `playful`): **Non-corporate risograph poster** — warm poster paper, crisp `2px` ink borders, hard ink offset shadows, canary/mint/coral stickers — indie zine, anime, gaming, youth campaigns, portfolios.
+
+> For `diary` / `matcha_diary` / `pop_zine`: set deck-level `"eyebrow": "2026 / WORK DIARY"` (quiet top-right label opposite the tilted washi tape) and add `"tag"` on `two_col` cards for tilted pastel stickers + `01 / 02 / 03` hairline lists. Covers & closings stay light and joyful (`lightHero: true`).
 
 ### Rule 2 — Choreograph Visual Pacing (Zero Back-to-Back Identical Layouts)
 - **Never repeat the same layout twice in a row** (especially never `bullets` → `bullets`).
