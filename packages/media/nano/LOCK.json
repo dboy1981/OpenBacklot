@@ -1,6 +1,6 @@
 {
   "upstream": "dboy1981/ob-nano",
-  "ref": "v0.2.6",
+  "ref": "v0.2.7",
   "syncedAt": "2026-12-24",
   "files": [
     {
@@ -21,7 +21,7 @@
     {
       "src": "src/pptx.js",
       "dest": "packages/media/nano/pptx.js",
-      "sha256": "e5027085db77d112bf4079e24186e1ce2e7efd1b6cfb7defcc6a07057a7b66ef"
+      "sha256": "0cead66fbe3af2c492e626e6074a6b642c25b1227ae7aa4f6ab4d3699991d2a8"
     }
   ]
 }

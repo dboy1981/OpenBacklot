@@ -53,7 +53,8 @@ test('MCP manage_project(action="ppt")：通用商业汇报导出 .pptx/.html/.m
     defaultDuration: 0.8,
     slides: [
       { layout: 'cover', title: 'Q4 商业复盘汇报', subtitle: '增长与交付双超预期', notes: '开场白' },
-      { layout: 'metrics', title: '关键指标', metrics: [{ label: '收入', value: '¥1280万', delta: '+42%' }, { label: '留存', value: '68%' }] },
+      { layout: 'bento', title: '四大核心支柱', bento: { hero: { tag: 'WIN', value: '¥1280万', title: '收入新高' }, items: [{ tag: 'RET', value: '68%', title: '次月留存' }, { tag: 'SPD', value: '-55%', title: '周期缩短' }] } },
+      { layout: 'hero_stat', title: '交付效率翻倍', stat: { value: '2.2×', label: '提速倍数', delta: '+120%' }, bullets: [{ title: '自动化', text: '一键多端交付' }] },
       { layout: 'table', title: '里程碑', headers: ['阶段', '状态'], rows: [['M1', '完成'], ['M2', '进行中']], notes: '里程碑说明' }
     ]
   };
@@ -65,15 +66,22 @@ test('MCP manage_project(action="ppt")：通用商业汇报导出 .pptx/.html/.m
   assert.notEqual(mcpPptx.result.isError, true, JSON.stringify(mcpPptx));
   const resPptx = mcpPptx.result.structuredContent;
   assert.equal(resPptx.format, 'pptx');
-  assert.equal(resPptx.slideCount, 3);
+  assert.equal(resPptx.slideCount, 4);
   assert.ok(fs.existsSync(pptxPath));
+
+  // 2b. Visual QA contact sheet .jpg
+  const sheetPath = path.join(outDir, 'q4-preview.jpg');
+  const resSheet = await uc.manageProject({ action: 'ppt', mode: 'preview', path: sheetPath, options: { deck } }, caller);
+  assert.equal(resSheet.format, 'contact_sheet');
+  assert.equal(resSheet.slideCount, 4);
+  assert.ok(fs.existsSync(sheetPath) && fs.statSync(sheetPath).size > 1000);
 
   // 3. Inspect existing .pptx via action="ppt", mode="inspect"
   const inspected = await uc.manageProject({ action: 'ppt', mode: 'inspect', path: pptxPath }, caller);
   assert.equal(inspected.mode, 'inspect');
-  assert.equal(inspected.slideCount, 3);
+  assert.equal(inspected.slideCount, 4);
   assert.equal(inspected.slides[0].notes, '开场白');
-  assert.equal(inspected.slides[2].layout, 'table');
+  assert.equal(inspected.slides[3].layout, 'table');
 
   // 4. Existing .pptx -> .html and .mp4
   const htmlPath = path.join(outDir, 'q4-review.html');
@@ -83,7 +91,7 @@ test('MCP manage_project(action="ppt")：通用商业汇报导出 .pptx/.html/.m
     options: { deckPath: pptxPath }
   }, caller);
   assert.equal(resHtml.format, 'html');
-  assert.equal(resHtml.slideCount, 3);
+  assert.equal(resHtml.slideCount, 4);
   assert.match(fs.readFileSync(htmlPath, 'utf8'), /Q4 商业复盘汇报/);
 
   const mp4Path = path.join(outDir, 'q4-review.mp4');
@@ -93,7 +101,7 @@ test('MCP manage_project(action="ppt")：通用商业汇报导出 .pptx/.html/.m
     options: { deck, resolution: '720p', fps: 12, narrate: false }
   }, caller);
   assert.equal(resMp4.format, 'mp4');
-  assert.equal(resMp4.slideCount, 3);
+  assert.equal(resMp4.slideCount, 4);
   const info = await probe(mp4Path);
   assert.equal(info.video.width, 1280);
   assert.equal(info.video.height, 720);

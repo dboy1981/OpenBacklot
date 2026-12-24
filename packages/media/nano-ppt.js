@@ -14,6 +14,7 @@ import {
   deckFromShots,
   normalizeDeck,
   parsePptxBuffer,
+  renderDeckContactSheetHtml,
   renderDeckHtml,
   renderSlideHtml,
   writePptxFile
@@ -27,6 +28,7 @@ export {
   deckFromShots,
   normalizeDeck,
   parsePptxBuffer,
+  renderDeckContactSheetHtml,
   renderDeckHtml,
   renderSlideHtml,
   writePptxFile
@@ -267,8 +269,8 @@ export async function renderPptOutput({
   }
   const resolvedOut = path.resolve(outPath);
   const ext = path.extname(resolvedOut).toLowerCase();
-  if (!['.pptx', '.html', '.htm', '.mp4'].includes(ext)) {
-    throw new MediaError('INVALID_INPUT', 'PPT 输出扩展名须为 .pptx、.html 或 .mp4', { step: 'ppt' });
+  if (!['.pptx', '.html', '.htm', '.mp4', '.jpg', '.jpeg', '.png'].includes(ext)) {
+    throw new MediaError('INVALID_INPUT', 'PPT 输出扩展名须为 .pptx、.html、.jpg、.png 或 .mp4', { step: 'ppt' });
   }
 
   let cleanupDir = null;
@@ -335,6 +337,42 @@ export async function renderPptOutput({
         aspect: normalized.aspect,
         theme: normalized.theme.name,
         bytes: Buffer.byteLength(html, 'utf8')
+      };
+    }
+
+    if (ext === '.jpg' || ext === '.jpeg' || ext === '.png') {
+      const chrome = findChrome();
+      const warnings = [];
+      const sheet = renderDeckContactSheetHtml(normalized, { baseDir: effectiveBaseDir });
+      const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-ppt-sheet-'));
+      try {
+        const pngPath = path.join(workDir, 'sheet.png');
+        if (chrome) {
+          const htmlPath = path.join(workDir, 'sheet.html');
+          fs.writeFileSync(htmlPath, sheet.html, 'utf8');
+          await runChromeScreenshot(chrome, htmlPath, pngPath, sheet.width, sheet.height, signal);
+        } else {
+          warnings.push('未检测到 Chrome，已回退 FFmpeg 占位联系表');
+          await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=0x111827:s=${sheet.width}x${sheet.height}:d=0.1`, '-frames:v', '1', pngPath], { step: 'ppt_sheet_fallback', signal });
+        }
+        if (ext === '.png') {
+          atomicWrite(resolvedOut, fs.readFileSync(pngPath));
+        } else {
+          const jpgPath = path.join(workDir, 'sheet.jpg');
+          await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-i', pngPath, '-q:v', '3', jpgPath], { step: 'ppt_sheet_jpg', signal });
+          atomicWrite(resolvedOut, fs.readFileSync(jpgPath));
+        }
+      } finally {
+        try { fs.rmSync(workDir, { recursive: true, force: true, maxRetries: 5 }); } catch {}
+      }
+      return {
+        format: 'contact_sheet',
+        path: resolvedOut,
+        slideCount: normalized.slides.length,
+        aspect: normalized.aspect,
+        theme: normalized.theme.name,
+        res: `${sheet.width}x${sheet.height}`,
+        ...(warnings.length ? { warnings } : {})
       };
     }
 

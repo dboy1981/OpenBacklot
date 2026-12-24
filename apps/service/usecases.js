@@ -1731,7 +1731,10 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         need(deck || deckPath, 'ppt 操作请提供 options.deck、options.deckPath（deck.json / shots.json / .pptx）或 projectId');
 
         const rawOut = typeof (input.path || opts.out) === 'string' ? (input.path || opts.out).trim() : '';
-        const wantedExt = op === 'html' ? '.html' : ((op === 'mp4' || op === 'video') ? '.mp4' : '.pptx');
+        const wantedExt = op === 'html' ? '.html'
+          : ((op === 'mp4' || op === 'video') ? '.mp4'
+            : ((op === 'preview' || op === 'sheet' || op === 'contact_sheet' || op === 'jpg') ? '.jpg'
+              : (op === 'png' ? '.png' : '.pptx')));
         let outPath;
         if (rawOut) {
           if (path.isAbsolute(rawOut)) outPath = rawOut;
