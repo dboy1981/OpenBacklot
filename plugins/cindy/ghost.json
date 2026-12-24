@@ -129,7 +129,8 @@
               "adapt_compile",
               "cost_summary",
               "asset_packs",
-              "project_pack"
+              "project_pack",
+              "ppt"
             ]
           },
           "projectId": {

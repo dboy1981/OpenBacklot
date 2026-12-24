@@ -42,6 +42,7 @@ import { createScoreService } from './local-score.js';
 import { createDirectorAdvisor } from './director-advisor.js';
 import { createStageService } from './stage-service.js';
 import { locate, inspectToolsRepair, repairTool } from '../../packages/media/tools.js';
+import { buildDeckFromOpenBacklotProject, parsePptxBuffer, renderPptOutput } from '../../packages/media/nano-ppt.js';
 import { kokoroVoiceCatalog } from '../../packages/media/kokoro.js';
 import { preferenceStage, preferenceContext } from '../../packages/project/preferences.js';
 import { agreement } from '../../packages/production/autonomy.js';
@@ -1698,7 +1699,69 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         }
         throw new ProjectError('INVALID', 'project_pack.mode 须为 list、export、import 或 remix');
       }
-      throw new ProjectError('INVALID', 'action 须为 move、delete、remember_preference、grant_routing、set_own_assets、set_autonomy、confirm_suggestions、kickoff_inspect、kickoff_apply、inherit_assets、set_checkpoint、asset_packs 或 project_pack');
+      if (input.action === 'ppt') {
+        const opts = input.options && typeof input.options === 'object' ? input.options : {};
+        const op = String(input.mode || opts.mode || '').trim().toLowerCase();
+        if (op === 'inspect') {
+          const srcPath = typeof (opts.deckPath || input.path) === 'string' ? (opts.deckPath || input.path).trim() : '';
+          need(srcPath, 'inspect 模式请提供 .pptx 文件路径（options.deckPath 或 path）');
+          const absSrc = path.resolve(srcPath);
+          need(fs.existsSync(absSrc), `找不到 .pptx 文件：${srcPath}`);
+          const parsed = parsePptxBuffer(fs.readFileSync(absSrc));
+          return { mode: 'inspect', path: absSrc, slideCount: parsed.slides.length, ...parsed };
+        }
+
+        let deck = opts.deck && typeof opts.deck === 'object' ? opts.deck : null;
+        const deckPath = !deck && typeof opts.deckPath === 'string' && opts.deckPath.trim()
+          ? path.resolve(opts.deckPath.trim())
+          : null;
+        let projectObj = null;
+        if (!deck && !deckPath && input.projectId) {
+          projectObj = handle(input.projectId);
+          deck = buildDeckFromOpenBacklotProject(projectObj, {
+            contentTarget,
+            parseSlot,
+            episode: input.episode ?? opts.episode ?? 1,
+            title: input.title ?? opts.title ?? null,
+            theme: opts.theme || 'cinema',
+            aspect: opts.aspect || '16:9',
+            perShot: Boolean(opts.perShot)
+          });
+        }
+        need(deck || deckPath, 'ppt 操作请提供 options.deck、options.deckPath（deck.json / shots.json / .pptx）或 projectId');
+
+        const rawOut = typeof (input.path || opts.out) === 'string' ? (input.path || opts.out).trim() : '';
+        const wantedExt = op === 'html' ? '.html' : ((op === 'mp4' || op === 'video') ? '.mp4' : '.pptx');
+        let outPath;
+        if (rawOut) {
+          if (path.isAbsolute(rawOut)) outPath = rawOut;
+          else if (projectObj) outPath = path.resolve(projectObj.root, rawOut);
+          else throw new ProjectError('INVALID', '导出 PPT 请提供绝对路径 path（或传 projectId 使用作品目录）');
+        } else {
+          const exportsDir = projectObj
+            ? path.join(projectObj.root, 'exports')
+            : path.join(store.getWorkspace().projectsRoot, 'exports');
+          fs.mkdirSync(exportsDir, { recursive: true });
+          const rawStem = String(input.title || opts.title || deck?.title || (deckPath ? path.basename(deckPath, path.extname(deckPath)) : 'presentation')).trim();
+          const safeStem = rawStem.replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_').slice(0, 64) || 'presentation';
+          outPath = path.join(exportsDir, `${safeStem}${wantedExt}`);
+        }
+        const baseDir = deckPath ? path.dirname(deckPath) : (projectObj ? projectObj.root : path.dirname(outPath));
+        return renderPptOutput({
+          deck,
+          deckPath,
+          outPath,
+          baseDir,
+          aspect: opts.aspect || null,
+          resolution: opts.resolution || '1080p',
+          fps: opts.fps || 24,
+          duration: opts.duration || null,
+          voice: opts.voice || null,
+          ttsEngine: opts.ttsEngine || 'auto',
+          narrate: opts.narrate
+        });
+      }
+      throw new ProjectError('INVALID', 'action 须为 move、delete、remember_preference、grant_routing、set_own_assets、set_autonomy、confirm_suggestions、kickoff_inspect、kickoff_apply、inherit_assets、set_checkpoint、asset_packs、project_pack 或 ppt');
     },
     getWorkspace: () => store.getWorkspace(),
     setProjectsRoot: (input, caller) => store.setProjectsRoot(input, caller),

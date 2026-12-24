@@ -48,10 +48,10 @@ async function makeColorVideo(file, { colorA = '0xd04040', colorB = null, durati
   await run('ffmpeg', args, { step: 'test_fixture' });
 }
 
-test('LOCK.json 包含 jianying-draft、identity-core、lipsync-core 且 SHA256 全量通过', () => {
+test('LOCK.json 包含 jianying-draft、identity-core、lipsync-core、pptx 且 SHA256 全量通过', () => {
   const res = verifyNanoVendor();
   assert.equal(res.ok, true, res.errors.join('\n'));
-  assert.equal(res.count, 3);
+  assert.equal(res.count, 4);
 });
 
 test('OB nano-qc: 角色一致性 L1 检测能区分稳定镜头与中途变色漂移及前镜衔接突变', async t => {
