@@ -61,10 +61,10 @@ export const tools = [
   {
     name: 'manage_project', useCase: 'manageProject',
     title: 'Manage Projects, PPT Decks, Routing, and Workspace Tools',
-    description: 'Create, open, list, configure, export, move, or delete OpenBacklot projects, model routing, external sharing grants, local asset/project packs, PPT decks & narrated slide videos (action="ppt"), adaptation pipelines, and local media tool paths. Use get_plan for episode execution progress and save_content for scripts or assets. action="delete" permanently removes or unregisters a project, and repair_tools(set_path|install) requires userConfirmation and operationId.',
+    description: 'Create, open, list, configure, export, move, or delete OpenBacklot projects, model routing, external sharing grants, local asset/project packs, local audio editing (action="audio_edit"), PPT decks & narrated slide videos (action="ppt"), adaptation pipelines, and local media tool paths. Use get_plan for episode execution progress and save_content for scripts or assets. action="delete" permanently removes or unregisters a project, and repair_tools(set_path|install) requires userConfirmation and operationId.',
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     inputSchema: { type: 'object', properties: {
-      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song', 'remix_template', 'export_bundle', 'import_bundle', 'presets', 'adapt_analyze', 'adapt_list', 'adapt_draft', 'adapt_compile', 'cost_summary', 'asset_packs', 'project_pack', 'ppt'], description: 'Project or workspace management operation to execute.' },
+      action: { type: 'string', enum: ['list', 'open', 'create', 'routing', 'set_routing', 'originals', 'kickoff_inspect', 'kickoff_apply', 'repair_tools', 'grant_routing', 'set_own_assets', 'set_autonomy', 'remember_preference', 'confirm_suggestions', 'inherit_assets', 'set_checkpoint', 'move', 'delete', 'analyze_song', 'remix_template', 'export_bundle', 'import_bundle', 'presets', 'adapt_analyze', 'adapt_list', 'adapt_draft', 'adapt_compile', 'cost_summary', 'asset_packs', 'project_pack', 'ppt', 'audio_edit'], description: 'Project or workspace management operation to execute.' },
       projectId,
       path: str('Absolute local folder or file path for open, create, move, originals, or bundle actions.'),
       title: str('Human-readable project title; required when creating a project without path.'),
@@ -81,7 +81,7 @@ export const tools = [
       policies: obj('Kickoff or autonomy policy settings object.'),
       grants: arr({ type: 'object' }, 'External transfer grant entries ({capability, provider, allowed?}) for grant_routing.'),
       preference: obj('Creative or model preference payload for remember_preference.'),
-      options: obj('Additional action-specific options (e.g. kickoff, adaptation, bundle, or autonomy settings).'),
+      options: obj('audio_edit: path is the absolute output. Supply options {src,trim?,cuts?,speed?} or {splice} or {clips}, plus audio:{volume,denoise,fadeIn,fadeOut,bgm}, sfx and dryRun. Use absolute source paths. Other actions take their own options.'),
       repairAction: { type: 'string', enum: ['inspect', 'rescan', 'set_path', 'install'], description: 'Sub-action for repair_tools: inspect, rescan, set_path, or install.' },
       tool: { type: 'string', enum: ['ffmpeg', 'ffprobe', 'blender', 'whisper', 'avatar'], description: 'Local media tool targeted by repair_tools.' },
       method: str('Install method for repair_tools (e.g. "auto").'),

@@ -7,7 +7,7 @@
       "description": "사용자가 명시적으로 승인·반려한 뒤에만 채택/반려/초기화(media 전용)를 반영합니다. expectedCurrent(없으면 null)와 userConfirmation 원문을 전달하며 자체 승인은 불가합니다."
     },
     "manage_project": {
-      "description": "작품 설정, 킥오프, repair_tools, 체크포인트, 선호, 권한, 스냅샷, 에셋 상속, 이동/삭제."
+      "description": "오디오 편집 audio_edit(path, options), 작품 설정, 킥오프, repair_tools, 체크포인트, 선호, 권한, 스냅샷, 에셋 상속, 이동/삭제."
     },
     "get_plan": {
       "description": "진행 요약. includeSteps=true로 전체 단계, resume=true로 권한과 주문, 현재 컷을 확인합니다."

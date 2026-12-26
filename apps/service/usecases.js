@@ -42,6 +42,7 @@ import { createScoreService } from './local-score.js';
 import { createDirectorAdvisor } from './director-advisor.js';
 import { createStageService } from './stage-service.js';
 import { locate, inspectToolsRepair, repairTool } from '../../packages/media/tools.js';
+import { editAudio } from '../../packages/media/nano-audio.js';
 import { buildDeckFromOpenBacklotProject, parsePptxBuffer, renderPptOutput } from '../../packages/media/nano-ppt.js';
 import { kokoroVoiceCatalog } from '../../packages/media/kokoro.js';
 import { preferenceStage, preferenceContext } from '../../packages/project/preferences.js';
@@ -1478,6 +1479,10 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         const subAction = input.subAction ?? (input.text != null || input.base64 != null ? 'import' : 'list');
         return this.originals({ ...input, action: subAction }, caller);
       }
+      if (input.action === 'audio_edit') {
+        if (caller?.kind !== 'host' || caller.reviewOnly) throw new ProjectError('FORBIDDEN', '音频剪辑仅供已登记的本地宿主使用');
+        return editAudio(rawInput.path, rawInput.options);
+      }
       if (input.action === 'analyze_song') {
         const songAction = input.songAction ?? input.mode ?? (input.path || input.file ? 'analyze' : 'get');
         if (songAction === 'analyze') return songs.analyze(input);
@@ -1764,7 +1769,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
           narrate: opts.narrate
         });
       }
-      throw new ProjectError('INVALID', 'action 须为 move、delete、remember_preference、grant_routing、set_own_assets、set_autonomy、confirm_suggestions、kickoff_inspect、kickoff_apply、inherit_assets、set_checkpoint、asset_packs、project_pack 或 ppt');
+      throw new ProjectError('INVALID', 'action 须为 move、delete、remember_preference、grant_routing、set_own_assets、set_autonomy、confirm_suggestions、kickoff_inspect、kickoff_apply、inherit_assets、set_checkpoint、asset_packs、project_pack、audio_edit 或 ppt');
     },
     getWorkspace: () => store.getWorkspace(),
     setProjectsRoot: (input, caller) => store.setProjectsRoot(input, caller),
