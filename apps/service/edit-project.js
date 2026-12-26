@@ -1901,8 +1901,10 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         }else if(op==='undo'||op==='redo'){
           commit(p,s,navigate(s,op,newPlan),true);
         }else if(op==='patch'){
-          const plan=patchPlan(s.plan,spec.changes,plan=>validate(plan,s.assets),s.assets);
+          const warnings=[];
+          const plan=patchPlan(s.plan,spec.changes,plan=>validate(plan,s.assets),s.assets,warnings);
           if(JSON.stringify(plan)!==JSON.stringify(s.plan))commit(p,s,plan);
+          if(warnings.length)return {...view(s),warnings};
         }else if(op==='rough'){
           need(!s.plan.lockedTrack&&!s.plan.clips.some(c=>c.locked),'存在已锁定片段或已锁主画面轨，请先解锁再按时长粗剪','CONFLICT');
           commit(p,s,await roughCut(p,s,spec.seconds,captions(p,s),id=>mediaFile(p,s,id).path));

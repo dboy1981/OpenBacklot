@@ -15,13 +15,16 @@ import {
   LIPSYNC_AUDIO_SR,
   LIPSYNC_ENV_RATE,
   LIPSYNC_ROI_SIDE,
+  MOUTH_MAX_SEC,
   buildLipSyncMotionFilter,
   computeAudioEnvelopeFromF32,
   computeDubFit,
   computeFaceMotionEnvelopeFromGray,
   correlateLag,
   evaluateLipSyncEnvelopes,
-  findActiveSpan
+  findActiveSpan,
+  findMouthMotion,
+  mouthGrid
 } from './nano/lipsync-core.js';
 import { probe, run } from './tools.js';
 
@@ -34,13 +37,16 @@ export {
   LIPSYNC_AUDIO_SR,
   LIPSYNC_ENV_RATE,
   LIPSYNC_ROI_SIDE,
+  MOUTH_MAX_SEC,
   buildLipSyncMotionFilter,
   computeAudioEnvelopeFromF32,
   computeDubFit,
   computeFaceMotionEnvelopeFromGray,
   correlateLag,
   evaluateLipSyncEnvelopes,
-  findActiveSpan
+  findActiveSpan,
+  findMouthMotion,
+  mouthGrid
 };
 
 export async function sampleRgbPatchFrame(file, seconds = 0, { side = PATCH_SIDE, signal, step = 'identity_patch' } = {}) {
@@ -144,14 +150,26 @@ export async function extractClipFaceMotionEnvelope(file, { rate = LIPSYNC_ENV_R
   return computeFaceMotionEnvelopeFromGray(stdout, { side: LIPSYNC_ROI_SIDE });
 }
 
-export async function analyzeClipLipSync(file, { hasAudio = true, fixHint = 'localRepair', signal, step = 'lipsync_qc' } = {}) {
+async function extractClipMouthMotion(file, size, audioEnv, { signal, step = 'lipsync_mouth' } = {}) {
+  const grid = mouthGrid(size);
+  if (!grid) return undefined;
+  const { stdout } = await run('ffmpeg', [
+    '-nostdin', '-v', 'error', '-threads', '1',
+    '-t', String(MOUTH_MAX_SEC), '-i', file, '-an', '-map', '0:v:0',
+    '-vf', grid.filter, '-f', 'rawvideo', 'pipe:1'
+  ], { step, signal, timeoutMs: 45_000 });
+  return findMouthMotion(stdout, grid, audioEnv);
+}
+
+export async function analyzeClipLipSync(file, { hasAudio = true, fixHint = 'localRepair', smallFace = false, size = null, signal, step = 'lipsync_qc' } = {}) {
   if (!hasAudio) return { lipSync: null, issues: [] };
   try {
     const [audioEnv, motionEnv] = await Promise.all([
       extractClipAudioEnvelope(file, { signal, step: `${step}_audio` }),
       extractClipFaceMotionEnvelope(file, { signal, step: `${step}_motion` })
     ]);
-    return evaluateLipSyncEnvelopes(audioEnv, motionEnv, { fixHint });
+    const mouth = size ? await extractClipMouthMotion(file, size, audioEnv, { signal, step: `${step}_mouth` }) : undefined;
+    return evaluateLipSyncEnvelopes(audioEnv, motionEnv, { fixHint, smallFace, mouth });
   } catch {
     return { lipSync: null, issues: [] };
   }

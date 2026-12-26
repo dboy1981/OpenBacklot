@@ -419,6 +419,7 @@ export function compactMcpBody(toolName, args = {}, body) {
       ...(body.mv && { mv: body.mv }),
       ...(body.ad && { ad: body.ad }),
       ...(body.directed && { directed: body.directed }),
+      ...(body.warnings?.length && { warnings: body.warnings }),
       ...((body.job && (body.job.state === 'running' || body.job.state === 'done' || body.job.state === 'failed' || args.cutPlan.op === 'repair')) && { job: body.job }),
       guidance
     };

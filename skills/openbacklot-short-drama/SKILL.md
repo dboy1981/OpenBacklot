@@ -23,3 +23,9 @@ Use this skill when producing serialized vertical short dramas (`9:16`) in OpenB
 ## 3. Cost & Quality Guardrails
 - Keep establishing/transition shots on local 2.5D motion (`static25d`) or economical video tiers; reserve flagship video models for multi-character acting, close-up dialogue, and complex physical action.
 - Never fabricate approval or bypass `approve_version` user confirmation.
+
+## 4. Picture-Synced Sound Effects (按画面配音效)
+- **When to use / skip**: Worth it on fights, chases, reveals, motion titles, and silent takes. Keep sparse on dialogue scenes so speech stays clear; when a take already carries synced foley, only fill missing hits to avoid double-taps.
+- **Spot before adding audio**: Read cut points and title/callout entries straight from the current timeline. For in-shot impacts or moves, inspect coarse frames first, then sample fine frames around the contact (~0.08 s steps) to pick the exact contact frame and convert to output seconds. Keep cues sparse — accent only key beats, not every cut.
+- **Align to the loudest transient**: Place `hit` / `boom` / `pop` / `ding` directly on the contact or entry frame. Lead swelling sounds (`whoosh`, `swish`, `riser`, `reverse`, `swell`) ahead of the cut or impact by their rise time (about 40%–50% of duration for `whoosh`, near full duration for `riser`/`reverse`). Use user-supplied realistic foley files for footsteps, glass, or blades rather than synthetic tones.
+- **Timeline sync**: Apply cues via `compose_episode(action="edit")` (`sfxCues` in `settings`). Subsequent clip edits (`cut`, `remove`, `insert`, `move`, `copy`, `set`, `set_all`, `retime`) keep `sfxCues`, `callouts`, and `motionOverlays` aligned to their clips and warn when a deleted or trimmed clip drops or shortens them; preview at full speed before final export.

@@ -1263,7 +1263,10 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         }
         if (report.audio && report.audio.lipSync === undefined) {
           try {
-            const lipRes = await analyzeClipLipSync(videoFile, { hasAudio: true, fixHint: 'localRepair' });
+            const size = report.video.width && report.video.height
+              ? { width: report.video.width, height: report.video.height }
+              : null;
+            const lipRes = await analyzeClipLipSync(videoFile, { hasAudio: true, fixHint: 'localRepair', size });
             report.audio = {
               ...report.audio,
               lipSync: lipRes.lipSync ? { ...lipRes.lipSync, ...(lipRes.issues?.length ? { issues: lipRes.issues } : {}) } : null

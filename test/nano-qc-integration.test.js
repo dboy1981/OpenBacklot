@@ -119,6 +119,20 @@ test('OB nano-qc + repairTakeLocal: 口型错拍 L1 检测、dubFit 规划与 au
   assert.ok(afterLip.lipSync.speechSpan[0] < beforeLip.lipSync.speechSpan[0] - 0.3,
     `expected audioShift=-0.6 to pull speech start earlier: before=${beforeLip.lipSync.speechSpan[0]}, after=${afterLip.lipSync.speechSpan[0]}`);
 
+  // 3b) Mouth-first check with explicit frame size: pulsing mouth spot synced with speech passes without LIP_STATIC
+  const mouthClip = path.join(dir, 'mouth_synced.mp4');
+  await run('ffmpeg', [
+    '-nostdin', '-v', 'error', '-y',
+    '-f', 'lavfi', '-i', 'color=c=0x505050:s=320x180:r=20:d=2.4',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=1.2',
+    '-filter_complex',
+    `[0:v]drawbox=x=140:y=80:w=36:h=20:color=white:t=fill:enable='between(t,0.4,1.6)*gt(sin(t*31.4),0)'[vout];[1:a]adelay=400:all=1,apad,atrim=0:2.4[aout]`,
+    '-map', '[vout]', '-map', '[aout]', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
+    mouthClip
+  ], { step: 'test_mouth_fixture' });
+  const mouthRes = await analyzeClipLipSync(mouthClip, { hasAudio: true, size: { width: 320, height: 180 } });
+  assert.ok(mouthRes.lipSync && !mouthRes.issues.some(i => i.code === 'LIP_STATIC'), JSON.stringify(mouthRes));
+
   const delayed = await repairTakeLocal({
     input: shiftedClip,
     output: delayedClip,
