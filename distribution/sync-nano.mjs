@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Sync and verify locked pure modules from upstream dboy1981/ob-nano (zero npm dependencies).
 // Usage:
+//   node distribution/sync-nano.mjs --module audio-edit --ref <sha>  # Pin one pure module independently
 //   node distribution/sync-nano.mjs --check                 # Offline SHA256 verification against LOCK.json
 //   node distribution/sync-nano.mjs --ref v0.2.4            # Fetch from GitHub tag/commit and update LOCK.json
 //   node distribution/sync-nano.mjs --source /path/ob-nano  # Sync from a local ob-nano checkout and update LOCK.json
@@ -63,14 +64,26 @@ export async function syncNanoVendor({
   lockPath = DEFAULT_LOCK_PATH,
   sourceDir = null,
   ref = null,
+  moduleName = null,
   fetchImpl = globalThis.fetch
 } = {}) {
   const lock = readLock(lockPath);
   const nextRef = ref || (sourceDir ? (readGitHead(sourceDir) || 'local') : lock.ref);
   if (!nextRef) throw new Error('Please specify --ref <tag|sha> or --source <local-ob-nano-dir>');
 
+  const entries = [...lock.files];
+  if (moduleName !== null) {
+    if (!/^[a-z][a-z0-9-]*$/.test(moduleName) || !(ref || sourceDir)) throw new Error('--module requires a module name and --source or --ref');
+    const src = path.posix.join('src', moduleName + '.js');
+    if (!entries.some(e => e.src === src)) entries.push({ src, dest: path.posix.join('packages', 'media', 'nano', moduleName + '.js') });
+  }
   const updatedFiles = [];
-  for (const entry of lock.files) {
+  for (const entry of entries) {
+    if (moduleName !== null && path.posix.basename(entry.src, '.js') !== moduleName) {
+      updatedFiles.push(entry);
+      continue;
+    }
+    const fileRef = ref || sourceDir ? nextRef : (entry.ref ?? nextRef);
     let raw;
     if (sourceDir) {
       const srcPath = path.resolve(sourceDir, entry.src);
@@ -79,7 +92,7 @@ export async function syncNanoVendor({
       }
       raw = fs.readFileSync(srcPath, 'utf8');
     } else {
-      const url = `https://raw.githubusercontent.com/${lock.upstream}/${encodeURIComponent(nextRef)}/${entry.src}`;
+      const url = `https://raw.githubusercontent.com/${lock.upstream}/${encodeURIComponent(fileRef)}/${entry.src}`;
       const resp = await fetchImpl(url);
       if (!resp.ok) {
         throw new Error(`Failed to fetch ${url} (HTTP ${resp.status})`);
@@ -87,16 +100,18 @@ export async function syncNanoVendor({
       raw = await resp.text();
     }
     const normalized = normalizeText(raw);
+    if (moduleName && /from\s+['"]\.\.?\//.test(normalized)) throw new Error('Expected a standalone module: ' + entry.src);
     const digest = sha256Text(normalized);
     const dest = path.resolve(rootDir, entry.dest);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, normalized, 'utf8');
-    updatedFiles.push({ src: entry.src, dest: entry.dest, sha256: digest });
+    updatedFiles.push({ src: entry.src, dest: entry.dest, sha256: digest,
+      ...(fileRef !== (moduleName ? lock.ref : nextRef) && { ref: fileRef }) });
   }
 
   const nextLock = {
     upstream: lock.upstream,
-    ref: nextRef,
+    ref: moduleName ? lock.ref : nextRef,
     syncedAt: new Date().toISOString().slice(0, 10),
     files: updatedFiles
   };
@@ -109,6 +124,7 @@ function parseCliArgs(argv) {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === '--check') opts.check = true;
+    else if (a === '--module') opts.moduleName = argv[++i] ?? '';
     else if (a === '--ref' && argv[i + 1]) opts.ref = argv[++i];
     else if (a === '--source' && argv[i + 1]) opts.sourceDir = path.resolve(argv[++i]);
     else if (!a.startsWith('-') && !opts.ref) opts.ref = a;
@@ -126,7 +142,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     }
     console.log(`check:nano ok (${res.count} file(s), ref ${res.ref})`);
   } else {
-    const next = await syncNanoVendor({ sourceDir: opts.sourceDir, ref: opts.ref });
-    console.log(`sync:nano ok -> ${next.upstream}@${next.ref} (${next.files.length} file(s))`);
+    const next = await syncNanoVendor({ sourceDir: opts.sourceDir, ref: opts.ref, moduleName: opts.moduleName });
+    const pin = next.files.find(e => path.posix.basename(e.src, '.js') === opts.moduleName);
+    console.log(`sync:nano ok -> ${next.upstream}@${pin?.ref ?? next.ref} (${next.files.length} file(s))`);
   }
 }

@@ -1,7 +1,7 @@
 {
   "upstream": "dboy1981/ob-nano",
   "ref": "v0.2.8",
-  "syncedAt": "2026-12-24",
+  "syncedAt": "2026-12-26",
   "files": [
     {
       "src": "src/jianying-draft.js",
@@ -22,6 +22,12 @@
       "src": "src/pptx.js",
       "dest": "packages/media/nano/pptx.js",
       "sha256": "aa36bcc41eb81a761303644c89550ae1015609d8ae7d76943744b9dfb58b377f"
+    },
+    {
+      "src": "src/audio-edit.js",
+      "dest": "packages/media/nano/audio-edit.js",
+      "sha256": "94d024fa2388a456b1c6c92c04004b060a15649ed143d82a58f73bff43e63d07",
+      "ref": "90c00c90ca33e18a3770f04269bedc0e182eec7d"
     }
   ]
 }

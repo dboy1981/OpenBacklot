@@ -44,3 +44,32 @@ test('sync:nano：从上游目录同步、生成 SHA256 并能拦截手工篡改
   assert.equal(tampered.ok, false);
   assert.match(tampered.errors[0], /SHA256 mismatch/);
 });
+
+test('sync:nano --module independently pins audio without replacing the other modules', async t => {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-pin-'));
+  t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
+  const lockPath = path.join(rootDir, 'LOCK.json');
+  const upstream = 'dboy1981/ob-nano';
+  const old = { src: 'src/old.js', dest: 'old.js', sha256: sha256Text('old') };
+  fs.writeFileSync(path.join(rootDir, 'old.js'), 'old');
+  fs.writeFileSync(lockPath, JSON.stringify({ upstream, ref: 'v1', files: [old] }));
+  const urls = [];
+  const fetchImpl = async url => {
+    urls.push(url);
+    return { ok: true, text: async () => url.endsWith('old.js') ? 'old' : 'export const gain = 1;\r\n' };
+  };
+  const opts = { rootDir, lockPath, fetchImpl };
+  const lock = await syncNanoVendor({ ...opts, ref: 'v2', moduleName: 'audio-edit' });
+  assert.equal(lock.ref, 'v1');
+  assert.deepEqual(lock.files[0], old);
+  assert.equal(lock.files[1].ref, 'v2');
+  assert.equal(urls.length, 1);
+  await syncNanoVendor(opts);
+  assert.ok(urls[1].endsWith('/v1/src/old.js'));
+  assert.ok(urls[2].endsWith('/v2/src/audio-edit.js'));
+  assert.ok(verifyNanoVendor(opts).ok);
+  await assert.rejects(syncNanoVendor({ ...opts, ref: 'v2', moduleName: '../bad' }), /--module/);
+  const unified = await syncNanoVendor({ ...opts, ref: 'v3' });
+  assert.equal(unified.ref, 'v3');
+  assert.ok(unified.files.every(entry => entry.ref === undefined));
+});

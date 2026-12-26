@@ -51,7 +51,11 @@ async function makeColorVideo(file, { colorA = '0xd04040', colorB = null, durati
 test('LOCK.json 包含 jianying-draft、identity-core、lipsync-core、pptx 且 SHA256 全量通过', () => {
   const res = verifyNanoVendor();
   assert.equal(res.ok, true, res.errors.join('\n'));
-  assert.equal(res.count, 4);
+  assert.ok(res.count >= 4);
+  const lock = JSON.parse(fs.readFileSync(path.resolve('packages', 'media', 'nano', 'LOCK.json'), 'utf8'));
+  for (const name of ['jianying-draft', 'identity-core', 'lipsync-core', 'pptx']) {
+    assert.ok(lock.files.some(entry => entry.src === path.posix.join('src', name + '.js')));
+  }
 });
 
 test('OB nano-qc: 角色一致性 L1 检测能区分稳定镜头与中途变色漂移及前镜衔接突变', async t => {
