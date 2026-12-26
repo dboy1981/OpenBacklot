@@ -1,7 +1,7 @@
 {
   "upstream": "dboy1981/ob-nano",
-  "ref": "v0.2.8",
-  "syncedAt": "2026-12-24",
+  "ref": "0630688cbba0db8086a29877ff6b071aac8252a7",
+  "syncedAt": "2026-12-26",
   "files": [
     {
       "src": "src/jianying-draft.js",
@@ -11,12 +11,12 @@
     {
       "src": "src/identity-core.js",
       "dest": "packages/media/nano/identity-core.js",
-      "sha256": "058c9d72412ae8c497f1898dae109b21e3009a3eb1311bc6bac43e13e0a20eaa"
+      "sha256": "ad24bbe5789b874a3adf746d99fdf4b27b724d3f86ec734d405583ba09b96e1a"
     },
     {
       "src": "src/lipsync-core.js",
       "dest": "packages/media/nano/lipsync-core.js",
-      "sha256": "dcc2de8c81afb3026992a74537160d0aec2a0ce53020c15c4e4276cbc2fd1270"
+      "sha256": "1fc6f98859b45cf785ec5745fff8714da31f150cde387299073e19622338eb87"
     },
     {
       "src": "src/pptx.js",

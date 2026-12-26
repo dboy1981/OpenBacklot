@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { findChrome } from './headless-page.js';
+import { findChrome, pagePool } from './headless-page.js';
 import {
   PPT_LAYOUTS,
   PPT_THEMES,
@@ -387,54 +387,107 @@ export async function renderPptOutput({
 
     const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-ppt-mp4-'));
     try {
-      const partPaths = [];
-      let ttsWarned = false;
-      for (let i = 0; i < normalized.slides.length; i++) {
-        const slide = normalized.slides[i];
-        const num = String(i + 1).padStart(2, '0');
-        const pngPath = path.join(workDir, `slide_${num}.png`);
+      const slideCount = normalized.slides.length;
+      const pngPaths = Array.from({ length: slideCount }, (_, i) => path.join(workDir, `slide_${String(i + 1).padStart(2, '0')}.png`));
 
-        if (chrome) {
-          const htmlPath = path.join(workDir, `slide_${num}.html`);
-          fs.writeFileSync(htmlPath, renderSlideHtml(normalized, i, { baseDir: effectiveBaseDir, width, height }), 'utf8');
-          await runChromeScreenshot(chrome, htmlPath, pngPath, width, height, signal);
-        } else {
-          const bgHex = '0x' + String(slide.bg || normalized.theme.bg).replace(/^#/, '');
-          await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${bgHex}:s=${width}x${height}:d=0.1`, '-frames:v', '1', pngPath], { step: 'ppt_fallback_bg', signal });
-        }
-
-        let voicePath = null;
-        let voiceDur = 0;
-        if (wantNarration && slide.notes) {
-          const rawVoice = path.join(workDir, `voice_${num}.wav`);
+      // Batch-render all slide PNGs in one Chrome CDP pool (up to 3 tabs) instead of cold-starting Chrome per slide.
+      if (chrome) {
+        let batchOk = false;
+        const poolDir = path.join(workDir, 'cdp');
+        fs.mkdirSync(poolDir, { recursive: true });
+        try {
+          const pool = await pagePool(poolDir, {
+            concurrency: Math.min(3, Math.max(1, slideCount)),
+            width,
+            height,
+            transparent: false,
+            signal,
+            chrome
+          });
           try {
-            await synthesizeLocalVoice({ text: slide.notes, voice, engine: ttsEngine, output: rawVoice, signal });
-            const info = await probe(rawVoice, { signal });
-            voiceDur = Number(info?.duration || 0);
-            if (voiceDur > 0) voicePath = rawVoice;
-          } catch (err) {
-            if (voice) throw err;
-            if (!ttsWarned) {
-              ttsWarned = true;
-              warnings.push('本机未检测到可用 TTS，已按默认时长静默输出');
-            }
+            let nextIdx = 0;
+            await Promise.all(pool.pages.map(async page => {
+              while (nextIdx < slideCount) {
+                signal?.throwIfAborted();
+                const idx = nextIdx++;
+                const html = renderSlideHtml(normalized, idx, { baseDir: effectiveBaseDir, width, height, embedImages: true });
+                await page.setHtml(html);
+                const buf = await page.screenshot({ format: 'png' });
+                fs.writeFileSync(pngPaths[idx], buf);
+              }
+            }));
+            batchOk = true;
+          } finally {
+            await pool.close();
+          }
+        } catch (err) {
+          if (signal?.aborted) throw err;
+        }
+        if (!batchOk) {
+          for (let i = 0; i < slideCount; i++) {
+            if (fs.existsSync(pngPaths[i])) continue;
+            const num = String(i + 1).padStart(2, '0');
+            const htmlPath = path.join(workDir, `slide_${num}.html`);
+            fs.writeFileSync(htmlPath, renderSlideHtml(normalized, i, { baseDir: effectiveBaseDir, width, height }), 'utf8');
+            await runChromeScreenshot(chrome, htmlPath, pngPaths[i], width, height, signal);
           }
         }
-
-        const dur = Number(Math.max(slide.duration || normalized.defaultDuration, voiceDur ? voiceDur + 0.6 : 0).toFixed(3));
-        const partPath = path.join(workDir, `part_${num}.mp4`);
-        const fadeOut = Math.max(0, dur - 0.2).toFixed(3);
-        const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black,fps=${clampedFps},fade=t=in:st=0:d=0.2,fade=t=out:st=${fadeOut}:d=0.2`;
-        const args = ['-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', dur.toFixed(3), '-i', pngPath];
-        if (voicePath) {
-          args.push('-i', voicePath, '-filter_complex', `[0:v]${vf}[v];[1:a]adelay=250|250,apad=whole_dur=${dur.toFixed(3)}[a]`, '-map', '[v]', '-map', '[a]');
-        } else {
-          args.push('-f', 'lavfi', '-t', dur.toFixed(3), '-i', `anoisesrc=color=brown:a=0.002:r=48000:d=${dur.toFixed(3)}`, '-vf', vf, '-map', '0:v:0', '-map', '1:a:0');
+      } else {
+        for (let i = 0; i < slideCount; i++) {
+          const slide = normalized.slides[i];
+          const bgHex = '0x' + String(slide.bg || normalized.theme.bg).replace(/^#/, '');
+          await run('ffmpeg', ['-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', `color=c=${bgHex}:s=${width}x${height}:d=0.1`, '-frames:v', '1', pngPaths[i]], { step: 'ppt_fallback_bg', signal });
         }
-        args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', dur.toFixed(3), partPath);
-        await run('ffmpeg', args, { step: 'ppt_slide_mp4', signal });
-        partPaths.push(partPath);
       }
+
+      const voiceMeta = new Array(slideCount).fill(null);
+      let ttsWarned = false;
+      for (let i = 0; i < slideCount; i++) {
+        const slide = normalized.slides[i];
+        if (!wantNarration || !slide.notes) continue;
+        const num = String(i + 1).padStart(2, '0');
+        const rawVoice = path.join(workDir, `voice_${num}.wav`);
+        try {
+          await synthesizeLocalVoice({ text: slide.notes, voice, engine: ttsEngine, output: rawVoice, signal });
+          const info = await probe(rawVoice, { signal });
+          const voiceDur = Number(info?.duration || 0);
+          if (voiceDur > 0) voiceMeta[i] = { path: rawVoice, dur: voiceDur };
+        } catch (err) {
+          if (voice) throw err;
+          if (!ttsWarned) {
+            ttsWarned = true;
+            warnings.push('本机未检测到可用 TTS，已按默认时长静默输出');
+          }
+        }
+      }
+
+      const partPaths = new Array(slideCount);
+      const encodeConcurrency = Math.min(3, Math.max(1, slideCount));
+      const x264Threads = encodeConcurrency > 1 ? ['-threads', '2'] : [];
+      let nextEncode = 0;
+      await Promise.all(Array.from({ length: encodeConcurrency }, async () => {
+        while (nextEncode < slideCount) {
+          signal?.throwIfAborted();
+          const i = nextEncode++;
+          const slide = normalized.slides[i];
+          const num = String(i + 1).padStart(2, '0');
+          const voicePath = voiceMeta[i]?.path ?? null;
+          const voiceDur = voiceMeta[i]?.dur ?? 0;
+          const dur = Number(Math.max(slide.duration || normalized.defaultDuration, voiceDur ? voiceDur + 0.6 : 0).toFixed(3));
+          const partPath = path.join(workDir, `part_${num}.mp4`);
+          const fadeOut = Math.max(0, dur - 0.2).toFixed(3);
+          const vf = `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:black,fps=${clampedFps},fade=t=in:st=0:d=0.2,fade=t=out:st=${fadeOut}:d=0.2`;
+          const args = ['-nostdin', '-v', 'error', '-y', '-loop', '1', '-t', dur.toFixed(3), '-i', pngPaths[i]];
+          if (voicePath) {
+            args.push('-i', voicePath, '-filter_complex', `[0:v]${vf}[v];[1:a]adelay=250|250,apad=whole_dur=${dur.toFixed(3)}[a]`, '-map', '[v]', '-map', '[a]');
+          } else {
+            args.push('-f', 'lavfi', '-t', dur.toFixed(3), '-i', `anoisesrc=color=brown:a=0.002:r=48000:d=${dur.toFixed(3)}`, '-vf', vf, '-map', '0:v:0', '-map', '1:a:0');
+          }
+          args.push('-c:v', 'libx264', ...x264Threads, '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-ar', '48000', '-ac', '2', '-t', dur.toFixed(3), partPath);
+          await run('ffmpeg', args, { step: 'ppt_slide_mp4', signal });
+          partPaths[i] = partPath;
+        }
+      }));
 
       const listPath = path.join(workDir, 'list.txt');
       fs.writeFileSync(listPath, partPaths.map(p => `file '${path.basename(p)}'`).join('\n') + '\n', 'utf8');

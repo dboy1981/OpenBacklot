@@ -313,7 +313,7 @@ export async function pagePool(dir, { concurrency = 1, width, height, transparen
           },
           async screenshot({ format = 'png', quality, scale = 1 } = {}) {
             const fmt = format === 'jpeg' ? 'jpeg' : 'png';
-            const params = { format: fmt, fromSurface: true };
+            const params = { format: fmt, fromSurface: true, ...(fmt === 'png' ? { optimizeForSpeed: true } : {}) };
             if (scale !== 1) params.clip = { x: 0, y: 0, width: metrics.width, height: metrics.height, scale };
             if (fmt === 'jpeg') params.quality = Math.max(1, Math.min(100, Math.round(Number(quality) || 95)));
             const { data } = await sendTab('Page.captureScreenshot', params, { timeoutMs: 30000 });
