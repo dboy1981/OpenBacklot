@@ -49,6 +49,7 @@
 - 只有 title 必填。省略 id 时取当前时间线最近一次正式导出，没有就先用 render 加 mode=final。试播和候选不能打包。
 - 文件夹在作品目录的 `剪辑/发布包/标题-V修订号/`：成片.mp4、字幕.srt（按该版自己的剪辑记录换算，没有字幕则不生成）、章节.txt、说明.txt（标题、说明、章节、标签，可直接粘贴）、封面.png（coverAt 处的画面，默认片长三分之一处）、发布信息.json。
 - chapters 的 at 是成片秒数，按时间排列。第一条不在 0 秒、少于 3 条、或有一章短于 10 秒时 notes 会提醒，不拦。章节内容由你看片后定，OB 不代写。
+- 有明确交付目标时，bundle 可加 `delivery:{width:1080,height:1920,fps:30,duration:30,maxMB:20}`，前四项必填，时长单位为秒。可选 maxSeconds、maxMB（百万字节）、lufs、maxTruePeakDb。单独核对 check.delivery 和 check.deliveryChecks，unmeasured 表示未测得。
 - profile 是核对用的规格，可选 preview-internal、cn-microdrama-vertical、global-vertical-ott、broadcast-ebu-r128。check.verdict 是结论，check.failed 逐项列出未过或没量出来的项、实测值和修法。核对不通过也会生成发布包，由用户决定是否返工。
 - 同名重做只替换上面这几个文件，文件夹里用户另放的文件不动。打包不改时间线和导出记录。长片要完整解码一遍，需等待。
 

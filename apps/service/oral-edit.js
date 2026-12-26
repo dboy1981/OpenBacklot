@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { episodeSlot, ProjectError } from '../../packages/project/index.js';
 import { detectMedia } from '../../packages/production/media-format.js';
+import { numberedScript, sentenceCuts } from '../../packages/media/nano/sentence-edit.js';
 import { planOralCut } from '../../packages/production/oral-cut.js';
 import { probe, run as ff, frameAt } from '../../packages/media/tools.js';
 import { detectSpeechIntervals } from '../../packages/media/asr-align.js';
@@ -21,7 +22,7 @@ const directions = ['options', 'remove', 'protect', 'overlays', 'captionStyle', 
 const modes = {
   analyze: ['sources', 'images', 'language', 'asr', ...directions],
   read: ['section', 'sourceId', 'offset', 'limit'], sample: ['sourceId', 'start', 'end', 'offset'],
-  revise: ['labels', 'transcripts', ...directions], render: [], status: [], cancel: ['jobId']
+  revise: ['labels', 'transcripts', 'keepSentences', ...directions], render: [], status: [], cancel: ['jobId']
 };
 function folder(root, parts, create) {
   let dir = fs.realpathSync(root);
@@ -168,7 +169,45 @@ async function analyze(project, dir, draft, spec, job) {
   Object.assign(draft, { sources, images, warnings, edits: {} });
   revise(draft, spec);
 }
+// Source-local IDs follow the timed transcript, independent of automatic cuts.
+function sentences(src) {
+  const segments = src.segments.map(({start, end, text}) => ({words: [{s: start, e: end, w: text}]}));
+  return numberedScript([{
+    piece: {index: 0, start: 0, a: 0, b: src.duration, map: {out: t => t}},
+    transcript: {segments}
+  }]);
+}
+
+function selectSentences(draft, spec) {
+  const {sourceId, ids} = spec.keepSentences ?? {};
+  const src = draft.sources.find(s => s.id === sourceId);
+  need(src && Array.isArray(ids) && ids.length && ids.length <= 4999, 'keepSentences 需要 sourceId 与非空句子编号数组 ids，最多 4999 句');
+  need(!['transcripts','remove','protect'].some(k => Object.hasOwn(spec, k)), '选句请与修改转写、删除或保护区间分开提交');
+  const rows = sentences(src);
+  need(rows.length === src.segments.length && rows.every((r,i) => !i || r.at >= rows[i-1].end),
+    '转写区间重叠或太短，请先核对原片时间');
+  const selected = new Set(ids);
+  need(selected.size === ids.length && ids.every(id => Number.isSafeInteger(id) && id >= 1 && id <= rows.length),
+    '句子编号重复或超出范围，请重新读取 sentences');
+  const cuts = sentenceCuts(rows, [{start: 0, end: src.duration}], ids);
+  const ranges = {
+    remove: cuts.reverse(),
+    protect: rows.filter(r => selected.has(r.id)).map(r => ({start: r.at, end: r.end}))
+  };
+  for (const key of ['remove', 'protect']) {
+    const existing = draft.edits[key] ?? [];
+    need(!existing.some(r => r.sourceId === sourceId && !r.bySentence),
+      '该原片已有手动删除或保护区间，请核对后再选句');
+    const other = existing.filter(r => r.sourceId !== sourceId);
+    need(other.length + ranges[key].length <= 5000, '选句后的区间过多，请分段处理');
+    draft.edits[key] = other.concat(ranges[key].map(({start,end}) => ({
+      sourceId, start, end, bySentence: true, reason: '按句选剪'
+    })));
+  }
+}
+
 function revise(draft, spec) {
+  if (Object.hasOwn(spec, 'keepSentences')) selectSentences(draft, spec);
   for (const key of directions) {
     if (!Object.hasOwn(spec, key)) continue;
     if (key === 'options') {
@@ -223,7 +262,10 @@ function page(draft, spec) {
   need(Number.isSafeInteger(offset) && offset >= 0 && Number.isSafeInteger(limit) && limit > 0 && limit <= 80, 'offset 须为非负整数，limit 为 1–80');
   const src = draft.sources.find(x => x.id === (sourceId ?? draft.sources[0].id));
   let items;
-  if (['segments','words','silences'].includes(section)) {
+  if (section === 'sentences') {
+    need(src, '没有该原片');
+    items = sentences(src).map(({clip, ...row}) => ({sourceId: src.id, ...row}));
+  } else if (['segments','words','silences'].includes(section)) {
     need(src, '没有该原片');
     items = src[section] ?? [];
   } else if (['cuts','flags','keeps','overlays','captions','captionWords','callouts'].includes(section)) items = draft.plan[section] ?? [];

@@ -211,6 +211,14 @@ OB 用纯文件、零代码执行的方式沉淀可复用创作资产，不用�
   node bin/openbacklot.js example import ./last-tram.obproj.zip
   ```
 
+### 按句选剪、稳定取景与交付核对
+
+通过 `compose_episode` 调用，以下选项均可省略。
+
+- 口播精剪用 `action="oral_cut"`，先传 `oral={mode:"read",section:"sentences",sourceId:"v1"}`，再带上同一 `sessionId` 和最新 `revision`，传 `oral={mode:"revise",keepSentences:{sourceId:"v1",ids:[1,3]}}`。编号按原片转写段排列，保留原顺序，剪掉该原片其他内容。已有手动删除或保护区间时先核对。修改转写后重新读取编号。
+- 纯剪辑用 `action="edit"`。10 秒内的视频片段设 `fit:"crop"`，在 `fx.follow` 的归一化框 `{x,y,w,h}` 里加 `steady:true`。目标在安全区内时取景不动，框放不下或跟踪中断时提示复核。
+- 正式导出后可传 `cutPlan={op:"bundle",title:"样片",delivery:{width:1080,height:1920,fps:30,duration:30,maxMB:20}}`，另可填 `maxSeconds`、`lufs`、`maxTruePeakDb`。在 `bundle.check.delivery` 与 `deliveryChecks` 查看结果和逐项实测值，渠道规格仍单独判定。MB 按百万字节计。
+
 ## 从源码运行
 
 需要 **Node.js 22.13 或更高版本**（零第三方 npm 依赖）。在项目根目录运行以下命令，在浏览器打开终端打印的一次性链接即可进入工作台：

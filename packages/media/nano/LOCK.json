@@ -1,6 +1,6 @@
 {
   "upstream": "dboy1981/ob-nano",
-  "ref": "0630688cbba0db8086a29877ff6b071aac8252a7",
+  "ref": "44b6cd6290980fa68efd57680ef4f2b1c159eab0",
   "syncedAt": "2026-12-26",
   "files": [
     {
@@ -22,6 +22,21 @@
       "src": "src/pptx.js",
       "dest": "packages/media/nano/pptx.js",
       "sha256": "aa36bcc41eb81a761303644c89550ae1015609d8ae7d76943744b9dfb58b377f"
+    },
+    {
+      "src": "src/delivery.js",
+      "dest": "packages/media/nano/delivery.js",
+      "sha256": "05351c3e27b1e7ca6355b4a8d498203f8a4ca7f23a86ce9acc5cc3964a3ac490"
+    },
+    {
+      "src": "src/framing.js",
+      "dest": "packages/media/nano/framing.js",
+      "sha256": "98d76264db10787664f98ad4a0ee7cfca216d4a8d54b26bd2494f5472ff2974a"
+    },
+    {
+      "src": "src/sentence-edit.js",
+      "dest": "packages/media/nano/sentence-edit.js",
+      "sha256": "0ebecab97d79f0a45e3abb5b64295cef48782b5e24879a79153b84b2266221fb"
     }
   ]
 }

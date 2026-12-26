@@ -391,7 +391,7 @@ async function videoInputs(c,baseFilter,width,height,asset,file,signal,key){
   for(const o of c.visualOverrides??[]){
     const first=Math.ceil((o.from-c.start)/c.speed*30-1e-6),last=Math.ceil((o.to-c.start)/c.speed*30-1e-6);
     if(last<=first)continue;
-    const fx=await effectGraph(o,asset,file,signal);
+    const fx=await effectGraph(o,asset,file,signal,width/height);
     const filter=frameGraph(o,width,height,fx).replace(/\[(\w+)\]/g,'[layer'+index+'_$1]');
     inputs.push('-ss',String(o.start),'-t',String(o.end-o.start),'-i',file(o.id));
     graph.push('['+index+':v]'+filter+',setpts=PTS-STARTPTS+'+first+'[insert'+index+']');
@@ -500,7 +500,7 @@ async function render(p,s,mode,job,variant=null,home=null){
       const audioClock=clock?.[i];
       const startAudio=audioClock&&(c.speed!==1||c.fx?.denoise||c.fx?.voice)?audioClock.clip.start:c.start;
       const sound=a.hasAudio?['-ss',String(startAudio),'-i',file(c.id)]:['-f','lavfi','-i','anullsrc=r=48000:cl=stereo'];
-      const fx=await effectGraph(clock?.[i].clip??c,asset,file,signal);
+      const fx=await effectGraph(clock?.[i].clip??c,asset,file,signal,width/height);
       if(c.speedCurve&&a.kind==='video'&&!c.visualOverrides&&!c.picture&&!fx.key&&!fx.crop){
         const slices=buildSpeedRampSlices(c.speedCurve,c.start,c.end);
         const ramp=buildSpeedRampFilterGraph({

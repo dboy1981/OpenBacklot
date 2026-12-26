@@ -434,6 +434,7 @@ function finalizeReceipt({ spec, videoFile, fileDigest, fileVersion, size, durat
     subtitleReport,
     probe: probeInfo ? {
       format: probeInfo.format,
+      duration: probeInfo.duration,
       bitRate: probeInfo.bitRate,
       video: probeInfo.video,
       audio: probeInfo.audio,

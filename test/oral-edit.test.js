@@ -120,3 +120,26 @@ test('改口切点向邻近实测气口对齐，不把长停顿或远处的空�
   assert.equal(result[2].start,8.12);
   assert.deepEqual(alignOralPauses(structuredClone(original), [[6,7.1],[8.52,8.75]]),original);
 });
+
+test('口播 MCP 按原片编号选句，复核分页、修订保护和自动去重', {skip: !available}, async t => {
+  const f = await fixture(t);
+  const ready = await f.call({mode:'analyze',sources:[{path:f.video,segments}]});
+  const {sessionId,revision} = ready;
+  const read = section => f.call({mode:'read',section,sourceId:'v1'},{sessionId});
+  const select = ids => f.call({mode:'revise',keepSentences:{sourceId:'v1',ids}},{sessionId,revision});
+  const page = await f.call({mode:'read',section:'sentences',offset:1,limit:2},{sessionId});
+  assert.deepEqual(page.items.map(r=>[r.id,r.sourceId,r.text]),[[2,'v1',segments[1].text],[3,'v1',segments[2].text]]);
+  for (const ids of [[],[1,1],[5],['1']]) assert.equal((await select(ids)).error.code,'INVALID');
+  const kept = await select([4,1]);
+  assert.equal(kept.revision,2,JSON.stringify(kept));
+  assert.equal((await select([2])).error.code,'CONFLICT');
+  assert.deepEqual((await read('captions')).items.map(r=>r.text),[segments[0].text,segments[3].text]);
+  assert.deepEqual((await read('remove')).items.map(r=>[r.start,r.end]),[[0,.02],[.78,4.52],[5.88,6]]);
+  assert.equal((await f.call({mode:'revise',keepSentences:{sourceId:'v1',ids:[3]}},{sessionId,revision:2})).revision,3);
+  assert.deepEqual((await read('captions')).items.map(r=>r.text),[segments[2].text]);
+  const manual = await f.call({mode:'revise',remove:[{sourceId:'v1',start:0,end:0.5}]},{sessionId,revision:3});
+  assert.equal(manual.revision,4);
+  const clash = await f.call({mode:'revise',keepSentences:{sourceId:'v1',ids:[4]}},{sessionId,revision:4});
+  assert.equal(clash.error.code,'INVALID');
+  assert.deepEqual((await read('remove')).items,[{sourceId:'v1',start:0,end:0.5}]);
+});

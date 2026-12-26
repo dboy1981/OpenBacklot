@@ -13,7 +13,7 @@
 6. **局部修复**。用 `{op:"repair",clip:1}` 生成修复前、后两版完整试片，默认降噪锐化并对有声片段降噪。用 read 查 job.results，取前后两版编号。相同请求可复用。只 adopt 选定版本，保留原片。直接修改用 patch 中的 `{op:"set",clip:1,fx:{enhance:true}}`，fx:null 清除本段处理。显式 fx 替换该段的整组处理。
     - `{op:"repair",clip:2,fx:{stabilize:true,enhance:true,match:参考素材编号,amount:0.5}}` 防抖、降噪锐化，按另一段视频或图片的采样颜色调整。amount 为 0–1，默认 0.65。
     - `fx:{voice:"dialogue",denoise:true}` 从双声道提取对白并降噪。center 取中置，side 取侧声，非双声道只能用 denoise。分离可能残留伴奏或丢失人声，试听后再决定。
-    - `fx:{follow:{x:0.2,y:0.3,w:0.2,h:0.25}}` 从片段起始画面跟随框内目标，repair 自动使用 crop。patch 需同时设 fit:"crop"。先设置目标画幅。
+    - `fx:{follow:{x:0.2,y:0.3,w:0.2,h:0.25}}` 从片段起始画面跟随框内目标，repair 自动使用 crop。patch 需同时设 fit:"crop"。先设置目标画幅。10 秒内的单主体视频可在 follow 框内加 `steady:true`，主体在安全区内时保持取景，避免追随小幅晃动。框放不下时调整画幅或重新框选。
     - `fx:{mask:{x:0.2,y:0.3,w:0.2,h:0.25,mode:"blur",track:true}}` 矩形选区处理。可改 brighten 提亮或 desaturate 去色。坐标相对原画面，左上为零，宽高至少 8 像素。track 默认关闭。跟踪要求 10 秒内的视频，不能叠加防抖。跟丢时缩短范围或重新框选。移动、裁剪或分割后复核新起始帧和边界。遮罩不保证全程覆盖。
 7. **参考片只学剪法**。纯剪辑和短剧均可用 `compose_episode(action="edit",projectId,episode,cutPlan={op:"reference",path:"本机绝对路径"})`。分享链接须先下载，超过 10 分钟先截段。
     - reference 里 cuts 为硬切，rhythm 为镜数、时长中位数与长短镜。sound.hits 为声音突起，sound.againstCuts 的 gap 为正表示声先画后。order 给出先后，notSeen 列出测量局限。

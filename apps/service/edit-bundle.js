@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {ProjectError} from '../../packages/project/index.js';
 import {frameAt} from '../../packages/media/tools.js';
+import {deliveryChecks} from '../../packages/media/nano/delivery.js';
 import {verifyMaster} from '../../packages/media/master-qc.js';
 import {DELIVERY_PROFILES} from '../../packages/production/delivery-profiles.js';
 import {outputPlan} from './edit-trace.js';
@@ -40,8 +41,19 @@ export function chapterText(chapters,duration){
 const folderName=(title,revision)=>(title.normalize('NFKC').replace(/[\\/:*?"<>|\u0000-\u001f]/g,' ').replace(/\s+/g,' ').replace(/^[.\s]+|[.\s]+$/g,'').slice(0,60)||'发布包')+'-V'+revision;
 
 export async function buildBundle(p,s,spec,{file,root,cues}){
-  const allowed=['op','id','title','description','tags','chapters','coverAt','profile','includeNarration'];
-  need(Object.keys(spec).every(k=>allowed.includes(k)),'发布包只接受 id、title、description、tags、chapters、coverAt、profile、includeNarration');
+  const allowed=['op','id','title','description','tags','chapters','coverAt','profile','includeNarration','delivery'];
+  need(Object.keys(spec).every(k=>allowed.includes(k)),'发布包只接受 id、title、description、tags、chapters、coverAt、profile、includeNarration、delivery');
+  const target=spec.delivery;
+  if(target!==undefined){
+    const positive=n=>Number.isFinite(n)&&n>0;
+    need(target&&typeof target==='object'&&!Array.isArray(target)&&
+      Object.keys(target).every(k=>['width','height','fps','duration','maxSeconds','maxMB','lufs','maxTruePeakDb'].includes(k))&&
+      [target.width,target.height].every(n=>Number.isSafeInteger(n)&&n>0)&&
+      [target.fps,target.duration].every(positive)&&
+      ['maxSeconds','maxMB'].every(k=>target[k]===undefined||positive(target[k]))&&
+      ['lufs','maxTruePeakDb'].every(k=>target[k]===undefined||Number.isFinite(target[k])),
+      'delivery 需要正整数 width、height 和正数 fps、duration，可选 maxSeconds、maxMB、lufs、maxTruePeakDb');
+  }
   need(spec.includeNarration==null||typeof spec.includeNarration==='boolean','includeNarration 须为布尔值');
   const {title,description='',tags=[],chapters=[],profile='preview-internal'}=spec;
   need(text(title,100)&&title.trim()&&!/[\r\n]/.test(title),'请填写 1–100 字的单行标题');
@@ -100,6 +112,10 @@ export async function buildBundle(p,s,spec,{file,root,cues}){
   const check={profile:{id:receipt.profile.id,label:receipt.profile.label},verdict:receipt.verdict,summary:receipt.summary,
     ...(receipt.loudness&&{loudness:receipt.loudness}),failed};
   const video=receipt.probe?.video;
+  // Custom targets are independent of the channel profile and its waivers.
+  if(target)Object.assign(check,deliveryChecks(target,{
+    video,duration:receipt.probe?.duration??receipt.file.duration,sizeBytes:receipt.file.size
+  },{lufs:receipt.loudness?.integratedLufs,truePeakDb:receipt.loudness?.truePeakDbtp}));
   write(NAMES.info,JSON.stringify({title:title.trim(),description:description.trim(),tags:tags.map(t=>t.trim()),chapters:rows,
     source:{outputId:output.id,revision:output.revision,duration,...(video&&{width:video.width,height:video.height,fps:video.fps})},
     cover:{at:coverAt},subtitles:captions.length,check,notes,created:new Date().toISOString()},null,2)+'\n');

@@ -2,6 +2,7 @@
 // The timeline stores parameters only. No filter text or path comes from clients.
 import {ProjectError} from '../../packages/project/index.js';
 import {run,probe} from '../../packages/media/tools.js';
+import {followFace} from '../../packages/media/nano/framing.js';
 import {trackVideoMask} from './mask-motion.js';
 import {keyColor,keyFilter,parseHex} from '../../packages/media/chroma-key.js';
 
@@ -24,7 +25,8 @@ export function effectsFor(c,item,assets){
   for(const k of ['follow','mask']){
     const b=f[k];
     if(b===undefined)continue;
-    need(only(b,k==='mask'?['x','y','w','h','mode','track']:['x','y','w','h'])&&
+    need(only(b,k==='mask'?['x','y','w','h','mode','track']:['x','y','w','h','steady'])&&
+      (b.steady===undefined||typeof b.steady==='boolean')&&
       [b.x,b.y,b.w,b.h].every(unit)&&b.w*item.width>=8&&b.h*item.height>=8&&
       b.x+b.w<=1.000001&&b.y+b.h<=1.000001,'框选范围应在原画面内，宽高至少 8 像素');
     if(k==='mask')need(['blur','brighten','desaturate'].includes(b.mode)&&(b.track===undefined||typeof b.track==='boolean'),'请选择模糊、提亮或去色');
@@ -77,13 +79,21 @@ function curve(points){
   };
   return segment(0,points.length-1);
 }
-async function positions(file,c,b,signal){
+async function positions(file,c,b,signal,aspectRatio,outputRatio){
   const result=await trackVideoMask(file,c.start,c.end,{left:b.x,top:b.y,right:b.x+b.w,bottom:b.y+b.h},signal);
   need(result.lostAt==null,'原片 '+result.lostAt+' 秒跟踪中断。'+result.reason);
+  if(b.steady){
+    const {frames}=result;
+    const boxes=frames.map(({dx,dy})=>[b.x+dx,b.y+dy,b.w,b.h]);
+    const {points,missed}=followFace(boxes,aspectRatio,outputRatio,
+      fraction=>frames[Math.floor(fraction*frames.length)].at);
+    need(!missed.length,'原片 '+missed[0]+' 秒的主体框无法完整放入目标画幅，请缩小选框或调整画幅');
+    return axis=>curve(points.map(p=>[round(p.at-c.start),round(p[axis])]));
+  }
   return axis=>curve(result.frames.map(r=>[round(r.at-c.start),round(b[axis]+r['d'+axis])]));
 }
 
-export async function effectGraph(c,asset,file,signal){
+export async function effectGraph(c,asset,file,signal,outputRatio){
   const f=c.fx??{},a=asset(c.id),filters=[],audio=[];
   if(f.stabilize)filters.push('deshake=rx=16:ry=16:edge=mirror');
   if(f.enhance)filters.push('hqdn3d=2:1.5:3:2','unsharp=5:5:0.65:5:5:0');
@@ -105,10 +115,10 @@ export async function effectGraph(c,asset,file,signal){
   let crop;
   if(f.follow){
     const b=f.follow;
-    const pos=await positions(file(c.id),c,b,signal);
+    const pos=await positions(file(c.id),c,b,signal,a.width/a.height,outputRatio);
     crop=['x','y'].map((k,i)=>{
       const dim=i?'h':'w';
-      return "'clip(i"+dim+"*("+pos(k)+"+"+(i?b.h:b.w)/2+")-o"+dim+"/2,0,i"+dim+"-o"+dim+")'";
+      return "'clip(i"+dim+"*("+pos(k)+"+"+(b.steady?0:(i?b.h:b.w)/2)+")-o"+dim+"/2,0,i"+dim+"-o"+dim+")'";
     }).join(':');
   }
   if(f.voice){

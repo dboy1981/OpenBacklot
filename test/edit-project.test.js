@@ -2235,3 +2235,24 @@ test('精简剪辑进度按任务隔离，等待完成只返回本次结果并�
   assert.ok(size(brief)<size(full)/10);
   t.diagnostic('200 段工程的完整 / 精简回执 JSON 字节数 '+size(full)+' / '+size(brief));
 });
+
+test('稳定跟随通过 MCP 进入竖屏试播，主体小幅移动时不追着抖动',async t=>{
+  if(!locate().ffmpeg||!locate().ffprobe)return t.skip('需要 FFmpeg');
+  const {dir,p,edit}=await setup(t);
+  const movie=path.join(dir,'跟随 主体.mp4');
+  await run('ffmpeg',['-v','error','-f','lavfi','-i','color=black:s=320x180:r=25:d=1.2',
+    '-f','lavfi','-i','color=white:s=20x20:r=25:d=1.2',
+    '-filter_complex',"[0:v][1:v]overlay=x='100+t*25':y=80",movie]);
+  await edit('import',0,{sources:[movie]});
+  const box={x:100/320,y:80/180,w:20/320,h:20/180};
+  const patch=steady=>edit('patch',1,{changes:[{op:'settings',ratio:'9:16'},
+    {op:'set',clip:1,fit:'crop',fx:{follow:{...box,steady}}}]});
+  assert.equal((await patch('yes')).error.code,'INVALID');
+  assert.equal((await patch(true)).revision,2);
+  await edit('render',2);
+  const state=await waitForEdit(edit);
+  assert.equal(state.job.state,'done',JSON.stringify(state.job));
+  const {stdout}=await run('ffmpeg',['-v','error','-ss','0.9','-i',path.join(p.path,state.outputs[0].file),
+    '-frames:v','1','-vf','scale=90:160','-pix_fmt','gray','-f','rawvideo','-']);
+  assert.ok(stdout[80*90+45]<50 && stdout[80*90+64]>180,'安全区内的移动应保持原取景');
+});

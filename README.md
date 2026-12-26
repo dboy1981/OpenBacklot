@@ -195,6 +195,14 @@ Every pack is written to its own folder under `04-交付/发布包/` without mod
 
 </details>
 
+### Select sentences, steady a crop and check delivery targets
+
+These options are available through `compose_episode`.
+
+- With `action="oral_cut"`, read `oral={mode:"read",section:"sentences",sourceId:"v1"}`. Reuse the session ID and current revision with `oral={mode:"revise",keepSentences:{sourceId:"v1",ids:[1,3]}}`. IDs follow timed transcript segments within one source. The edit keeps those segments in source order and trims the rest of that source. Review any manual cuts or protected ranges first. Read IDs again after transcript changes.
+- With `action="edit"`, set `fit:"crop"` and add `steady:true` to the normalized `fx.follow` box `{x,y,w,h}` for video clips up to 10 seconds. The crop holds while the subject stays in the safe area. Tracking loss or a box too large for the crop stops the render for review.
+- After a final render, use `cutPlan={op:"bundle",title:"Demo",delivery:{width:1080,height:1920,fps:30,duration:30,maxMB:20}}`. Optional limits include `maxSeconds`, `lufs` and `maxTruePeakDb`. Read `bundle.check.delivery` and `deliveryChecks` separately from the channel verdict. One MB is one million bytes.
+
 ## Run from source
 
 With **Node.js 22.13 or later** (zero third-party npm dependencies), start the workbench from the repository root and open the one-time URL printed in the terminal:

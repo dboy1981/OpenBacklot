@@ -327,7 +327,8 @@ test('发布包：只收正式导出，带字幕、章节、说明和封面，�
   assert.ok((await edit('bundle',1,{title:'末班车',tags:['有 空格']})).error);
   assert.ok((await edit('bundle',1,{title:'末班车',upload:true})).error,'不接受未知字段');
 
-  const made=await edit('bundle',1,{title:'末班车: 预告/一',description:'雨夜的终点站。',tags:['短剧','悬疑'],
+  assert.equal((await edit('bundle',1,{title:'无效',delivery:{fps:0}})).error.code,'INVALID');
+  const made=await edit('bundle',1,{title:'末班车: 预告/一',delivery:{width:1920,height:1080,fps:30,duration:4,maxSeconds:3,maxMB:10},description:'雨夜的终点站。',tags:['短剧','悬疑'],
     chapters:[{at:0,title:'到站'},{at:2,title:'车票'}],coverAt:1});
   const b=made.bundle;
   assert.ok(b,JSON.stringify(made).slice(0,400));
@@ -345,6 +346,9 @@ test('发布包：只收正式导出，带字幕、章节、说明和封面，�
   assert.ok(['pass','fail','unknown'].includes(b.check.verdict));
   assert.equal(b.check.failed.length,b.check.summary.failed+b.check.summary.unknown);
   const info=JSON.parse(fs.readFileSync(path.join(dir,'发布信息.json'),'utf8'));
+  assert.deepEqual(b.check.delivery,{result:'fail',failed:['maxSeconds'],unmeasured:[]});
+  assert.equal(b.check.deliveryChecks.find(c=>c.name==='maxBytes').actual,fs.statSync(path.join(dir,'成片.mp4')).size);
+  assert.deepEqual(info.check.delivery,b.check.delivery);
   assert.equal(info.source.outputId,final.id);
   assert.equal(info.subtitles,2);
   assert.equal(info.source.width,1920);

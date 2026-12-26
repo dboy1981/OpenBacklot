@@ -31,11 +31,19 @@ test('sync:nano：从上游目录同步、生成 SHA256 并能拦截手工篡改
     files: [{ src: 'src/demo.js', dest: 'packages/media/nano/demo.js', sha256: '' }]
   }, null, 2));
 
-  const synced = await syncNanoVendor({ rootDir: obRoot, lockPath, sourceDir: upstream, ref: 'v0.2.4' });
+  fs.writeFileSync(path.join(upstream, 'src', 'new-core.js'), 'export const ok = true;');
+  const opts = { rootDir: obRoot, lockPath, sourceDir: upstream, ref: 'v0.2.4' };
+  await assert.rejects(syncNanoVendor({...opts, add: ['../outside']}), /Invalid Nano module/);
+  const synced = await syncNanoVendor({...opts, add: ['new-core','new-core']});
+  assert.deepEqual(synced.files.map(f=>f.src), ['src/demo.js', 'src/new-core.js']);
   assert.equal(synced.ref, 'v0.2.4');
   assert.equal(synced.files[0].sha256, sha256Text(sampleCode));
 
   // Verify passes immediately after sync
+  assert.equal(verifyNanoVendor({ rootDir: obRoot, lockPath }).ok, true);
+
+  fs.writeFileSync(path.join(upstream, 'src', 'demo.js'), 'export const next = true;');
+  await assert.rejects(syncNanoVendor({...opts, add: ['missing']}), /not found/);
   assert.equal(verifyNanoVendor({ rootDir: obRoot, lockPath }).ok, true);
 
   // Hand-editing the vendored file must be caught
