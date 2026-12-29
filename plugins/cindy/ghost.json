@@ -1167,7 +1167,7 @@
           },
           "localRepair": {
             "type": "object",
-            "description": "{autoTrim?,headCut?,tailCut?,cutRanges?,speed?,zoomEnd?,colorAnchor?,audioShift?,spliceTakes?,spliceProposal?,static25d?,sliceGrid?}"
+            "description": "{autoTrim?,cropBars?,headCut?,tailCut?,cutRanges?,speed?,zoomEnd?,colorAnchor?,audioShift?,spliceTakes?,spliceProposal?,static25d?,sliceGrid?}"
           },
           "static25d": {
             "type": "object"

@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { readLock, verifyNanoVendor } from '../distribution/sync-nano.mjs';
 import {
+  analyzeClipBlackBars,
   analyzeClipIdentity,
   analyzeClipLipSync,
   computeDubFit,
@@ -52,7 +53,7 @@ test('LOCK.json 包含全部 OB 引用的 Nano 模块且 SHA256 全量通过', (
   const res = verifyNanoVendor();
   assert.equal(res.ok, true, res.errors.join('\n'));
   const names = readLock().files.map(f => path.basename(f.dest, '.js')).sort();
-  assert.deepEqual(names, ['delivery', 'framing', 'identity-core', 'jianying-draft', 'lipsync-core', 'pptx', 'sentence-edit']);
+  assert.deepEqual(names, ['black-bars', 'delivery', 'framing', 'identity-core', 'jianying-draft', 'lipsync-core', 'pptx', 'sentence-edit']);
 });
 
 test('OB nano-qc: 角色一致性 L1 检测能区分稳定镜头与中途变色漂移及前镜衔接突变', async t => {
@@ -151,4 +152,56 @@ test('OB nano-qc + repairTakeLocal: 口型错拍 L1 检测、dubFit 规划与 au
   const pureFit = computeDubFit({ videoDuration: 3, videoSpeechSpan: [0.5, 1.5], dubDuration: 1.3, dubSpeechSpan: [0.05, 1.25] });
   assert.equal(pureFit.offsetSec, 0.5);
   assert.ok(pureFit.tempo > 1.0 && pureFit.tempo <= 1.15);
+});
+
+test('OB nano-qc + repairTakeLocal: 隐形黑边（上下/左右）检测与 localRepair.cropBars 满屏修复', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-qc-bars-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const lbClip = path.join(dir, 'letterbox.mp4');
+  const lbFixed = path.join(dir, 'letterbox_fixed.mp4');
+  const pbClip = path.join(dir, 'pillarbox.mp4');
+  const pbFixed = path.join(dir, 'pillarbox_fixed.mp4');
+  const cleanClip = path.join(dir, 'clean.mp4');
+
+  await Promise.all([
+    run('ffmpeg', [
+      '-nostdin', '-v', 'error', '-y', '-f', 'lavfi',
+      '-i', 'testsrc2=size=320x180:rate=24:duration=1.2,drawbox=x=0:y=0:w=iw:h=24:color=black:t=fill,drawbox=x=0:y=ih-36:w=iw:h=36:color=black:t=fill',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', lbClip
+    ], { step: 'test_lb_fixture' }),
+    run('ffmpeg', [
+      '-nostdin', '-v', 'error', '-y', '-f', 'lavfi',
+      '-i', 'testsrc2=size=320x180:rate=24:duration=1.2,drawbox=x=0:y=0:w=48:h=ih:color=black:t=fill,drawbox=x=iw-48:y=0:w=48:h=ih:color=black:t=fill',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', pbClip
+    ], { step: 'test_pb_fixture' }),
+    run('ffmpeg', [
+      '-nostdin', '-v', 'error', '-y', '-f', 'lavfi',
+      '-i', 'testsrc2=size=320x180:rate=24:duration=1.2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', cleanClip
+    ], { step: 'test_clean_fixture' })
+  ]);
+
+  const lbCheck = await analyzeClipBlackBars(lbClip);
+  assert.equal(lbCheck.blackBars?.kind, 'letterbox');
+  assert.equal(lbCheck.blackBars.top, 24);
+  assert.equal(lbCheck.blackBars.bottom, 36);
+  assert.equal(lbCheck.issue?.code, 'BLACK_BARS');
+  assert.match(lbCheck.issue.msg, /localRepair\.cropBars/);
+
+  const pbCheck = await analyzeClipBlackBars(pbClip);
+  assert.equal(pbCheck.blackBars?.kind, 'pillarbox');
+
+  const cleanCheck = await analyzeClipBlackBars(cleanClip);
+  assert.equal(cleanCheck.blackBars, null);
+
+  const repairedLb = await repairTakeLocal({ input: lbClip, output: lbFixed, operations: { cropBars: true } });
+  assert.ok(repairedLb.applied.some(op => op.op === 'crop_bars' && op.kind === 'letterbox'));
+  const afterLb = await analyzeClipBlackBars(lbFixed);
+  assert.equal(afterLb.blackBars, null, JSON.stringify(afterLb));
+
+  const repairedPb = await repairTakeLocal({ input: pbClip, output: pbFixed, operations: { cropBars: true } });
+  assert.ok(repairedPb.applied.some(op => op.op === 'crop_bars' && op.kind === 'pillarbox'));
+  const afterPb = await analyzeClipBlackBars(pbFixed);
+  assert.equal(afterPb.blackBars, null, JSON.stringify(afterPb));
 });

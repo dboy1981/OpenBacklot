@@ -2524,6 +2524,7 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
         ...(rawOps.focusX != null && { focusX: Number(rawOps.focusX) }),
         ...(rawOps.focusY != null && { focusY: Number(rawOps.focusY) }),
         ...(rawOps.colorAnchor != null && { colorAnchor: rawOps.colorAnchor }),
+        ...(rawOps.cropBars != null && { cropBars: Boolean(rawOps.cropBars) }),
         ...(rawOps.sharpen != null && { sharpen: rawOps.sharpen }),
         ...(rawOps.audioShift != null && { audioShift: Number(rawOps.audioShift) }),
         ...(spliceSpec && { spliceTakes: spliceSpec })

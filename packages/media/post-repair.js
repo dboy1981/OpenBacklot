@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { run, probe, measureImage, MediaError } from './tools.js';
 import { parseSrtCues, stamp } from './compose.js';
+import { analyzeClipBlackBars, buildCropBarsFilter } from './nano-qc.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const num = (v, fallback = 0) => {
@@ -164,13 +165,23 @@ export async function repairTakeLocal({ input, output, operations = {}, signal, 
     }
   }
 
-  const trimActive = edgeTrimmed || cutRanges.length > 0;
-  if (!allowIdentity && !trimActive && !hasSpeed && !hasZoom && !colorFilter && sharpenAmount <= 0 && !hasAudioShift) {
-    throw new MediaError('INPUT_INVALID', '未指定有效的修补参数，或原片尾端色差在正常范围内无需修正', { step, colorDrift });
-  }
-
   const width = Math.max(2, Math.floor((info.video.width || 720) / 2) * 2);
   const height = Math.max(2, Math.floor((info.video.height || 1280) / 2) * 2);
+
+  let cropBarsFilter = null;
+  if (operations.cropBars === true) {
+    const { blackBars } = await analyzeClipBlackBars(input, { width: info.video.width, height: info.video.height, signal, step });
+    if (blackBars) {
+      cropBarsFilter = buildCropBarsFilter(blackBars, width, height);
+      if (cropBarsFilter) applied.push({ op: 'crop_bars', kind: blackBars.kind, crop: blackBars.crop, share: blackBars.share });
+    }
+  }
+
+  const trimActive = edgeTrimmed || cutRanges.length > 0;
+  if (!allowIdentity && !trimActive && !hasSpeed && !hasZoom && !colorFilter && !cropBarsFilter && sharpenAmount <= 0 && !hasAudioShift) {
+    throw new MediaError('INPUT_INVALID', '未指定有效的修补参数，或原片尾端色差/黑边在正常范围内无需修正', { step, colorDrift });
+  }
+
   const fps = Math.max(12, Math.min(60, Math.round(info.video.fps || 24)));
   const totalFrames = Math.max(2, Math.round(outDuration * fps));
 
@@ -190,6 +201,9 @@ export async function repairTakeLocal({ input, output, operations = {}, signal, 
   if (keepSegments.length === 1 && trimActive) {
     const seg = keepSegments[0];
     vChain.push(`trim=start=${seg.start.toFixed(3)}:end=${seg.end.toFixed(3)}`, 'setpts=PTS-STARTPTS');
+  }
+  if (cropBarsFilter) {
+    vChain.push(cropBarsFilter);
   }
   if (hasSpeed) {
     vChain.push(`setpts=(PTS-STARTPTS)/${speed.toFixed(6)}`, `fps=${fps}`);

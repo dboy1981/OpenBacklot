@@ -1,12 +1,12 @@
 {
   "upstream": "dboy1981/ob-nano",
-  "ref": "07b728b43a6d41c249f3fe4be78da675dc1a5a74",
-  "syncedAt": "2026-12-27",
+  "ref": "6c8ad1ac475b009a11a0ee000a2efdc071b0b91a",
+  "syncedAt": "2026-12-29",
   "files": [
     {
       "src": "src/jianying-draft.js",
       "dest": "packages/media/nano/jianying-draft.js",
-      "sha256": "c2384ef4adf3a462643daa823b0dba5deede4a78ac76004536e676e1711e49de"
+      "sha256": "6bf76ba9cb8ebf17c53f7a3130808f0dadf6a22d6d2cd7324bde9498e71b2891"
     },
     {
       "src": "src/identity-core.js",
@@ -37,6 +37,11 @@
       "src": "src/sentence-edit.js",
       "dest": "packages/media/nano/sentence-edit.js",
       "sha256": "0ebecab97d79f0a45e3abb5b64295cef48782b5e24879a79153b84b2266221fb"
+    },
+    {
+      "src": "src/black-bars.js",
+      "dest": "packages/media/nano/black-bars.js",
+      "sha256": "68b3bd00fbb5c55b9d2293ac47aa145511de7d00a23c0997f20d6e14782ab54c"
     }
   ]
 }

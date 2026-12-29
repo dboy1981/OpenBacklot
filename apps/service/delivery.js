@@ -28,7 +28,7 @@ import { recognizer as localAsrRecognizer, transcribeOral } from '../../packages
 import { validateCutPlan, generateAutoCutPlan, recommendRoomTonePreset, resolveTimelineClips } from '../../packages/production/cut-plan.js';
 import { resolveStageForShot } from '../../packages/production/visual-structure.js';
 import { exportNlePackage } from '../../packages/media/nle-export.js';
-import { analyzeClipIdentity, analyzeClipLipSync } from '../../packages/media/nano-qc.js';
+import { analyzeClipBlackBars, analyzeClipIdentity, analyzeClipLipSync, describeBlackBars } from '../../packages/media/nano-qc.js';
 import { verifyMaster, MASTER_QC_RULE_VERSION } from '../../packages/media/master-qc.js';
 import { kokoroVoiceCatalog, auditionNarrationVoice } from '../../packages/media/narration.js';
 import { listDeliveryProfiles, resolveDeliveryProfile } from '../../packages/production/delivery-profiles.js';
@@ -1234,7 +1234,7 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
   async function measured(project, m) {
     const hit = project.media.measurement(m.digest, MEASURE_KIT);
     if (hit && (m.kind !== 'image' || hit.video?.fgBgLumaDelta !== undefined)
-      && (m.kind !== 'video' || (hit.video?.temporal !== undefined && hit.video?.identity !== undefined))) return hit;
+      && (m.kind !== 'video' || (hit.video?.temporal !== undefined && hit.video?.identity !== undefined && hit.video?.blackBars !== undefined))) return hit;
     try {
       const report = hit ?? await measure(abs(project, m), { step: 'measure' });
       if (m.kind === 'image') {
@@ -1259,6 +1259,14 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
             };
           } catch {
             report.video = { ...report.video, identity: null };
+          }
+        }
+        if (report.video.blackBars === undefined) {
+          try {
+            const barRes = await analyzeClipBlackBars(videoFile, { width: report.video.width, height: report.video.height });
+            report.video = { ...report.video, blackBars: barRes.blackBars ?? null };
+          } catch {
+            report.video = { ...report.video, blackBars: null };
           }
         }
         if (report.audio && report.audio.lipSync === undefined) {
@@ -1810,6 +1818,18 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
         if (headCutFlash) repairOps.headCut = Number((headCutFlash + 0.04).toFixed(2));
         else if (headFreeze) repairOps.headCut = Number(headFreeze[1].toFixed(2));
         if (tailFreeze) repairOps.tailCut = Number((duration - tailFreeze[0]).toFixed(2));
+        if (report.video?.blackBars) {
+          repairOps.cropBars = true;
+          if (!findings.some(f => f.id === 'M26')) {
+            findings.push({
+              id: 'M26',
+              level: 'warn',
+              item: 'visual',
+              title: '画面存在隐形黑边',
+              detail: describeBlackBars(report.video.blackBars, { fixHint: 'localRepair.cropBars' })
+            });
+          }
+        }
         if (frames[0]?.time === 0 && frames.at(-1)?.time >= duration - 0.1 && frames.length >= 2 && frames[0].path && frames.at(-1).path && fs.existsSync(frames[0].path) && fs.existsSync(frames.at(-1).path)) {
           try {
             const drift = await compareFramePair(frames[0].path, frames.at(-1).path);

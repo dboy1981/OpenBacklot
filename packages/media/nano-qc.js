@@ -1,9 +1,16 @@
 // Thin OpenBacklot adapter over locked OB-Nano pure modules:
 // - packages/media/nano/identity-core.js (L1 character drift & seam consistency QC)
 // - packages/media/nano/lipsync-core.js  (L1 lip-sync / AV-offset QC & pitch-safe dub-fit)
+// - packages/media/nano/black-bars.js    (L1 letterbox/pillarbox detection & refill filter)
 // Do not edit files under packages/media/nano/ directly; update upstream ob-nano and run `npm run sync:nano`.
 import fs from 'node:fs';
 import path from 'node:path';
+import {
+  CROPDETECT_FILTER,
+  buildCropBarsFilter,
+  describeBlackBars,
+  parseBlackBars
+} from './nano/black-bars.js';
 import {
   PATCH_SIDE,
   computeVisualPatch,
@@ -29,6 +36,10 @@ import {
 import { probe, run } from './tools.js';
 
 export {
+  CROPDETECT_FILTER,
+  buildCropBarsFilter,
+  describeBlackBars,
+  parseBlackBars,
   PATCH_SIDE,
   computeVisualPatch,
   evaluateIdentityPatches,
@@ -218,4 +229,38 @@ export async function planDubFitForClip({
     minTempo,
     maxTempo
   });
+}
+
+export async function analyzeClipBlackBars(file, {
+  width = null,
+  height = null,
+  fixHint = 'localRepair.cropBars',
+  signal,
+  step = 'black_bars_qc'
+} = {}) {
+  try {
+    let w = Number(width);
+    let h = Number(height);
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 64 || h < 64) {
+      const info = await probe(file, { step, signal });
+      w = Number(info.video?.width);
+      h = Number(info.video?.height);
+    }
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w < 64 || h < 64) {
+      return { blackBars: null, issue: null };
+    }
+    const { stderr } = await run('ffmpeg', [
+      '-nostdin', '-hide_banner', '-v', 'info', '-threads', '1',
+      '-i', file, '-an', '-map', '0:v:0',
+      '-vf', CROPDETECT_FILTER, '-f', 'null', '-'
+    ], { step, signal, timeoutMs: 45_000 });
+    const blackBars = parseBlackBars(stderr.toString('utf8'), w, h);
+    if (!blackBars) return { blackBars: null, issue: null };
+    return {
+      blackBars,
+      issue: { code: 'BLACK_BARS', bars: blackBars, msg: describeBlackBars(blackBars, { fixHint }) }
+    };
+  } catch {
+    return { blackBars: null, issue: null };
+  }
 }
