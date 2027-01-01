@@ -16,8 +16,8 @@
     "ja": "locales/ja.json",
     "ko": "locales/ko.json"
   },
-  "version": "0.40.88",
-  "releaseNotes": "Further cuts token use and speeds up editing. Reviews now use reduced still copies, one contact sheet per take, single 720px detail frames, and keep the tail frame. Long edits and shot runs hand off to a separate Cindy task instead of growing the main chat. Video Studio adds local declarative edit pipelines (up to 12 deterministic steps in one call), compact edit receipts by default, and up to 120s inline waitMs on async jobs. Also fixes an FFmpeg 9.1 16kHz AAC audio-excerpt hang and adds SIGKILL timeout escalation.",
+  "version": "0.40.89",
+  "releaseNotes": "Video Studio upgrades: fast-cut Q/W/S/Cmd+B/razor editing, double-click & drag-to-timeline asset insertion, full-height context-aware inspector with visual caption presets, Before/After original preview compare, and timeline AI edit highlights with one-click per-clip revert. Also includes note-return review loop, manual shot locks, stale alerts, prunable plans, and speed-pad via OB-Nano.",
   "entry": "main.js",
   "command": "openbacklot",
   "agent": {

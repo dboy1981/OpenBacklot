@@ -70,7 +70,7 @@
 
 跳过情形为只查导出规格
 
-可用工具 get_plan, save_content, edit_storyboard, inspect_stage, production_plan, inspect_review_media, record_review, compose_episode, approve_version
+可用工具 get_plan, save_content, edit_storyboard, inspect_stage, production_plan, attach_media, inspect_review_media, record_review, compose_episode, approve_version
 
 保留慢热开场，检查上下镜动作能否接上。
 
