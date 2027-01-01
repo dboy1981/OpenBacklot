@@ -105,6 +105,7 @@ flowchart LR
 - **手机复查交付版**　`compose_episode(action="verify", projectId, episode, mediaId)` 附带 360 像素安全区联看图。新烧录字幕按渠道留边，过快的句子只提示、不改时码。实际字形是否被遮挡仍需看成片。
 - **漫剧原画与台词预演**　对 Agent 说「用漫剧方式做第 1 集，先看整集原画和对白节奏，空镜尽量用本机运镜」，或传 `production_plan(action="propose", template="delivery", episode=1, motionComic=true)`：先用原画联看图与配音试听核对台词时长，适合的空镜与反应镜走本机运镜，不消耗视频生成额度。
 - **等待出片与核对用量**　使用支持 `wait_result` 的 Mivo 通道时，OB 登记订单后会在 `waitCall` 里给出原任务号和下载参数，Agent 一次调用即可等待并下载，超时沿用原单续查，下载完成后把回执作为 `waitResult` 交给 `attach_media` 即可入库并初检（旧通道仍可分步查询和下载）。按集查用量时可看到整部作品历次对话中单轮缓存读取量的最高值；作品合计已包含分集数据，供应商未回报的用量保留为未知。
+- **人机协作防覆盖与精细裁剪**　在 Studio「指着说」派给 Agent 的批注支持将修改摘要与预览成片挂回原批注，就地对比、一键采纳或撤回至批注前版本（`cutPlan={op:"note", action:"resolve"|"accept"|"revert"}`）；分镜里手动修改的台词/提示词可开启锁定（`locked_fields`），防止 Agent 批量润色覆盖，拆合镜头可用 `lineage_shot_ids` 保留旧镜素材历史；替换角色定妆照或音色样本后，受影响镜头自动标脏提醒；启动或调整制作计划时支持逐镜/逐项取消勾选跳过（`excludedShots` / `excludedSteps`）；短镜头可用 `cutPlan={op:"speed_pad", action:"plan"|"pad"|"restore"}` 慢放凑足视频模型最小时长，生成后精确回速并恢复原音轨。
 
 ![工作台制作单显示待审剧本和后续步骤](plugins/cindy/assets/readme/production.webp)
 

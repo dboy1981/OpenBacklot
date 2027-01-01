@@ -75,6 +75,8 @@ export const SHOT_FIELDS = {
   source_beat_ids: arr(str(), '可选：本镜承接的剧情节拍稳定编号'),
   reveals_fact_id: str('可选：本镜向观众首次揭示的剧情事实稳定编号'),
   depends_on_fact_ids: arr(str(), '可选：本镜反应或台词依赖的前置揭示事实编号'),
+  locked_fields: arr(str(), '可选：用户人工锁定的字段列表（如 ["line","video_prompt"]），防止 Agent 批量修改时覆盖'),
+  lineage_shot_ids: arr(str(), '可选：拆镜或合镜来源的旧镜头编号，用于保留历史生成素材关联'),
 };
 const SHOT_REQUIRED = ['duration', 'scene', 'characters', 'framing', 'camera', 'action', 'image_prompt'];
 // 没给时补的默认值，与原先保存分镜时一致。

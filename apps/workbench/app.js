@@ -1780,15 +1780,35 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
       extra.length ? h('details', { class: 'versions-drawer' },
         h('summary', {}, h('span', { text: msg`更多技术字段（${extra.length} 项）` }), h('span', { class: 'small muted', text: msg('接戏状态 / 光线 / 机位备注') })),
         h('div', { class: 'detail-meta-grid' }, extra)) : null,
-      h('div', { class: 'detail-form-actions' },
-        editable
-          ? [
-            h('span', { class: 'muted small', text: msg('修改后保存将提交为分镜新候选') }),
-            h('div', { class: 'row' },
-              h('button', { type: 'button', class: 'small', text: msg('重置改动'), onclick: () => { for (const { input, orig } of Object.values(inputs)) input.value = String(orig); } }),
-              h('button', { class: 'primary', text: msg('保存此镜为新候选') }))
-          ]
-          : h('span', { class: 'muted small', text: msg('当前展示候选预览，采纳此版本后可在线修改字段') })));
+      (() => {
+        const lockedList = Array.isArray(shot.locked_fields) ? shot.locked_fields : [];
+        const lockCheck = h('input', { type: 'checkbox', checked: true });
+        formCard._autoLockInput = lockCheck;
+        return h('div', { class: 'detail-form-actions' },
+          editable
+            ? [
+              h('div', { class: 'stack' },
+                h('label', { class: 'row small' }, lockCheck, h('span', { text: msg('锁定本次修改的字段（防止 Agent 批量润色覆盖）') })),
+                lockedList.length ? h('div', { class: 'row small muted' },
+                  h('span', { class: 'badge warn', text: msg`已锁定：${lockedList.join('、')}` }),
+                  h('button', {
+                    type: 'button', class: 'small', text: msg('解除本镜锁定'),
+                    onclick: e => act(e.currentTarget, async () => {
+                      await api(`/projects/${S.project.projectId}/episodes/${episode}/shots/${seq}`, {
+                        method: 'POST', body: { patch: { locked_fields: [] }, expectedBase: content.accepted?.id ?? null, operationId: opId() }
+                      });
+                      toast(msg('已解除本镜人工锁定（已存为分镜候选）'));
+                      render({ quiet: true });
+                    })
+                  })
+                ) : h('span', { class: 'muted small', text: msg('修改后保存将提交为分镜新候选') })
+              ),
+              h('div', { class: 'row' },
+                h('button', { type: 'button', class: 'small', text: msg('重置改动'), onclick: () => { for (const { input, orig } of Object.values(inputs)) input.value = String(orig); } }),
+                h('button', { class: 'primary', text: msg('保存此镜为新候选') }))
+            ]
+            : h('span', { class: 'muted small', text: msg('当前展示候选预览，采纳此版本后可在线修改字段') }));
+      })());
 
     formCard.addEventListener('submit', e => {
       e.preventDefault();
@@ -1798,11 +1818,12 @@ function storyboardView(rev, content, { editable, media, episode = 1 } = {}) {
         if (input.value !== String(orig)) patch[k] = typeof orig === 'number' ? Number(input.value) : input.value;
       }
       if (!Object.keys(patch).length) return toast(msg('没有改动'));
+      const autoLock = Boolean(formCard._autoLockInput?.checked);
       act(e.submitter, async () => {
         await api(`/projects/${S.project.projectId}/episodes/${episode}/shots/${seq}`, {
-          method: 'POST', body: { patch, expectedBase: content.accepted?.id ?? null, operationId: opId() }
+          method: 'POST', body: { patch, ...(autoLock && { autoLock: true }), expectedBase: content.accepted?.id ?? null, operationId: opId() }
         });
-        toast(msg('已保存为分镜候选'));
+        toast(autoLock ? msg('已保存并锁定本次修改字段') : msg('已保存为分镜候选'));
         render({ quiet: true });
       });
     });

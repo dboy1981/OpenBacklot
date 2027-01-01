@@ -590,6 +590,8 @@ export const tools = [
       sampleSeq: int('1-based shot number selected as the pilot sample take.', { minimum: 1 }),
       fromSeq: int('Starting shot sequence number for a partial-episode plan.'),
       throughSeq: int('Ending shot sequence number for a partial-episode plan.'),
+      excludedShots: arr(str('Shot ID or 1-based sequence number'), 'Optional shots unchecked/excluded by the user so the plan skips generating them.'),
+      excludedSteps: arr(str('Content step key such as outline or episode:2'), 'Optional content steps unchecked/excluded by the user.'),
       maxInitial: int('Maximum initial generation calls per shot.'),
       maxRetakes: int('Maximum automated retake attempts per shot.'),
       directorPilot: bool('Run a single pilot shot for user style approval before batch filming.'),

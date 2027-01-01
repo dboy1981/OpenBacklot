@@ -43,7 +43,8 @@ export function shotState(shot) {
   const fresh = use => activeSlotCandidates(use ?? { versions: [] });
   const failedOnly = list => list.length > 0 && list.every(v => v.reviews?.[0]?.outcome === 'fail');
   if (have) {
-    if (have.current === false) return say('stale', 'trouble', '分镜改了，采纳的是旧版', 'warn', { use: 'video' });
+    if (have.current === false) return say('stale', 'trouble', '分镜改了，采纳的是旧版', 'warn', { use: 'video', ...(video?.staleImpact?.reasons?.length && { detail: video.staleImpact.reasons.join('、') }) });
+    if (video?.staleImpact?.reasons?.length) return say('stale', 'trouble', '设定或参考已更新，建议核对重拍', 'warn', { use: 'video', detail: video.staleImpact.reasons.join('、') });
     const newer = fresh(video);
     if (newer.length && !failedOnly(newer)) return say('to_decide', 'you', `有 ${newer.length} 版新视频待你决定`, 'warn', { use: 'video', mediaId: newer.at(-1).id });
     const voice = fresh(uses.voice);

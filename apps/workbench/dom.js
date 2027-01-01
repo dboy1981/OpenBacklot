@@ -334,7 +334,7 @@ export const MEDIA_STATE = { accepted: [msg('已采用'), 'ok'], candidate: [msg
 export const GEN_STATE = { reserved: [msg('排单中'), 'info'], submitted: [msg('生成中'), 'info'], succeeded: [msg('已生成'), 'ok'], failed: [msg('生成失败'), 'bad'], unknown: [msg('待核对结果'), 'warn'], released: [msg('已取消'), ''] };
 export const WAIT_TONE = { provider_unknown: 'warn', stale_reserved: 'bad', in_progress: 'info', waiting_author: 'warn', waiting_config: 'bad', waiting_grant: 'warn', waiting_portrait: '' };
 export const PLAN_STATE = { draft: [msg('待确认'), ''], running: [msg('拍摄中'), 'info'], paused: [msg('已暂停'), 'warn'], completed: [msg('已完成'), 'ok'], cancelled: [msg('已取消'), ''] };
-export const STEP_STATE = { pending: [msg('未开始'), ''], queued: [msg('排队中'), 'info'], working: [msg('制作中'), 'info'], review: [msg('待拍板'), 'warn'], rejected: [msg('已退回'), 'bad'], cancelled: [msg('已取消'), ''], done: [msg('完成'), 'ok'], current: [msg('当前镜'), 'info'] };
+export const STEP_STATE = { pending: [msg('未开始'), ''], queued: [msg('排队中'), 'info'], working: [msg('制作中'), 'info'], review: [msg('待拍板'), 'warn'], rejected: [msg('已退回'), 'bad'], cancelled: [msg('已取消'), ''], skipped: [msg('已跳过'), ''], done: [msg('完成'), 'ok'], current: [msg('当前镜'), 'info'] };
 export const STATUS_TONE = { blocked: 'waiting_config', waiting_host: 'waiting_host', waiting_author: 'waiting_author', in_progress: 'in_progress', waiting_claim: 'waiting_claim' };
 export const CONCLUSION = { pass: msg('通过'), fail: msg('不通过'), unverified: msg('未核验'), not_applicable: msg('不适用') };
 export const OUTCOME = { pass: [msg('审片通过'), 'ok'], fail: [msg('审片不通过'), 'bad'], pending: [msg('证据不足，待审'), 'warn'] };
@@ -460,6 +460,7 @@ export function formDialog(title, fields, submitLabel = msg('确定'), { closeOn
         else if (f.type === 'select') input = h('select', {}, f.options.map(([v, l]) => h('option', { value: v, text: l })));
         else if (f.type === 'file') input = h('input', { type: 'file', accept: f.accept ?? '' });
         else if (f.type === 'frameSheet') return f.canvas;
+        else if (f.type === 'custom') return f.node;
         else if (f.type === 'quote') return h('div', { class: 'feedback-quote' }, h('small', { text: f.label }), h('p', { text: f.text }));
         else if (f.type === 'static') return h('p', { class: 'muted small', text: f.text });
         else input = h('input', { type: f.type ?? 'text', placeholder: f.placeholder ?? '' });

@@ -1732,6 +1732,18 @@
           "throughSeq": {
             "type": "integer"
           },
+          "excludedShots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "excludedSteps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "maxInitial": {
             "type": "integer"
           },

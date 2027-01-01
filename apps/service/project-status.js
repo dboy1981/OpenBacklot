@@ -435,7 +435,7 @@ export function collectProjectStatus({ project, basePlan, openPlanViews = [], me
         if (candidate) {
           if (use === 'video') videoActive = true;
           add(candidateBlocker({ ...base, mediaId: candidate.id }, candidate, label, project));
-        } else if (use === 'video' && slot.accepted && shotDef) {
+        } else if (['video', 'first_frame', 'voice'].includes(use) && slot.accepted && shotDef) {
           const acc = slot.versions?.find(v => v.id === slot.accepted);
           if (acc) {
             const impact = shotMediaImpact(project, episode, shotDef, acc, { boardShots });

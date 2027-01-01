@@ -515,11 +515,69 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
       ...(issues.length && { errors: issues }), ...(warnings.length && { warnings }), ...(advice.length && { advice }) };
   }
 
+  const LOCK_FIELD_LABELS = {
+    line: '台词', speaker: '说话人', action: '动作', framing: '景别', camera: '运镜',
+    duration: '时长', scene: '场景', image_prompt: '首帧提示词', last_frame_prompt: '尾帧提示词',
+    video_prompt: '视频提示词', emotion: '情绪', business: '微动作', light: '光线'
+  };
+  function enforceManualLocks(project, episode, nextValue, expectedBase, caller) {
+    if (caller?.kind === 'user') return nextValue;
+    const baseId = expectedBase ?? project.view(contentTarget('storyboard', episode)).accepted;
+    if (!baseId) return nextValue;
+    let baseShots;
+    try { baseShots = JSON.parse(text(project.read(baseId).bytes))?.shots ?? []; } catch { return nextValue; }
+    const nextShots = Array.isArray(nextValue?.shots) ? nextValue.shots : [];
+    const nextById = new Map(nextShots.map((s, i) => [shotIdOf(s, i), s]));
+    const lockedBase = baseShots
+      .map((s, i) => ({ shot: s, id: shotIdOf(s, i), seq: s.seq ?? i + 1, locks: [...new Set((s.locked_fields ?? []).filter(Boolean))] }))
+      .filter(entry => entry.locks.length > 0);
+    if (!lockedBase.length) return nextValue;
+    const violations = [];
+    const preserved = nextShots.map(s => ({ ...s }));
+    const preservedById = new Map(preserved.map((s, i) => [shotIdOf(s, i), s]));
+    for (const entry of lockedBase) {
+      const target = preservedById.get(entry.id)
+        ?? preserved.find(s => Array.isArray(s.lineage_shot_ids) && s.lineage_shot_ids.includes(entry.id));
+      if (!target) {
+        violations.push(`第 ${entry.seq} 镜（已锁定：${entry.locks.map(f => LOCK_FIELD_LABELS[f] ?? f).join('、')}）被删除`);
+        continue;
+      }
+      const changed = [];
+      for (const field of entry.locks) {
+        const beforeVal = entry.shot[field] ?? '';
+        const afterVal = target[field] ?? '';
+        if (JSON.stringify(beforeVal) !== JSON.stringify(afterVal)) changed.push(LOCK_FIELD_LABELS[field] ?? field);
+      }
+      if (changed.length) {
+        violations.push(`第 ${target.seq ?? entry.seq} 镜的「${changed.join('、')}」已由用户手动锁定`);
+        continue;
+      }
+      if (Array.isArray(target.locked_fields)) {
+        const missing = entry.locks.filter(f => !target.locked_fields.includes(f));
+        if (missing.length) {
+          violations.push(`第 ${target.seq ?? entry.seq} 镜不可由 Agent 解除用户锁定的「${missing.map(f => LOCK_FIELD_LABELS[f] ?? f).join('、')}」`);
+          continue;
+        }
+      } else {
+        target.locked_fields = entry.locks;
+      }
+    }
+    if (violations.length) {
+      throw new ProjectError('CONFLICT', `人工锁定保护已阻止覆盖：${violations.join('；')}。请保留原值或向用户说明修改建议由用户在工作台解锁。`, { lockedViolations: violations });
+    }
+    return { ...nextValue, shots: preserved };
+  }
+
   function submitContent(input, caller) {
     const project = handle(input.projectId);
     const { kind, episode } = kindOf(input);
     const target = contentTarget(kind, episode);
-    const { bytes, warnings, narrative } = encode(project, kind, episode, input);
+    let { bytes, warnings, narrative } = encode(project, kind, episode, input);
+    if (kind === 'storyboard' && caller?.kind !== 'user') {
+      const parsed = JSON.parse(text(bytes));
+      const guarded = enforceManualLocks(project, episode, parsed, input.expectedBase ?? null, caller);
+      if (guarded !== parsed) bytes = Buffer.from(JSON.stringify(guarded, null, 2) + '\n', 'utf8');
+    }
     const row = project.submit(target, bytes, input.expectedBase ?? null, { operationId: input.operationId ?? undefined, actor: caller?.actor ?? null, draft: caller?.kind === 'host' });
     const extra = [];
     const auto = autoApprove(project, row.id, caller);
@@ -784,7 +842,16 @@ export function createContent({ handle, warningReviewEnabled = () => true, video
 
   const shotOps = {
     updateShot: (input, caller) => editStoryboard(input, caller, shots => {
-      const i = findShot(shots, input.seq); shots[i] = { ...shots[i], ...cleanPatch(input.patch) }; return shots;
+      const i = findShot(shots, input.seq);
+      const cleaned = cleanPatch(input.patch);
+      const next = { ...shots[i], ...cleaned };
+      if (caller?.kind === 'user' && input.autoLock === true && !('locked_fields' in cleaned)) {
+        const prevLocks = Array.isArray(shots[i].locked_fields) ? shots[i].locked_fields : [];
+        const editedKeys = Object.keys(cleaned).filter(k => k !== 'locked_fields' && k !== 'lineage_shot_ids' && JSON.stringify(shots[i][k] ?? '') !== JSON.stringify(cleaned[k] ?? ''));
+        if (editedKeys.length) next.locked_fields = [...new Set([...prevLocks, ...editedKeys])];
+      }
+      shots[i] = next;
+      return shots;
     }),
     batchPatchShots: (input, caller) => editStoryboard(input, caller, shots => applyStoryboardPatches(shots, input.patches)),
     batchStoryboardOps: (input, caller) => editStoryboard(input, caller, shots => {

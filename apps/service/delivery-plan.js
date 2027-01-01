@@ -144,11 +144,13 @@ export function deliveryState(project, plan, rows, { board, selected, used, gate
     const needsVoice = plan.spec.voiceMode === 'local' && shot.line?.trim() && !voice.selected;
     const isMotionShot = shot.code_template === 'motion';
     const step = { seq: row.seq, key: 'shot:' + row.id, kind: 'shot', label: '第 ' + row.seq + ' 镜', orders: row.planOrders,
-      budget: row.budget, state: video.selected && !needsVoice ? 'done' : 'pending', video: video.selected?.id, videoBasis: video.basis,
+      budget: row.budget, state: row.excluded ? 'skipped' : (video.selected && !needsVoice ? 'done' : 'pending'),
+      ...(row.excluded && { skipped: true, skipReason: 'user_excluded' }),
+      video: video.selected?.id, videoBasis: video.basis,
       voice: voice.selected?.id, voiceBasis: voice.basis, ...(isMotionShot && { route: 'web_motion' }) };
-    if (comic) step.pendingImages = Number(!firstFrame.selected) + Number(!lastFrame.selected);
+    if (comic) step.pendingImages = row.excluded ? 0 : Number(!firstFrame.selected) + Number(!lastFrame.selected);
     view.steps.push(step);
-    if (step.state === 'done' || (awaitingSample && (sampleTake || shot.id !== sample.id))) continue;
+    if (row.excluded || step.state === 'done' || (awaitingSample && (sampleTake || shot.id !== sample.id))) continue;
     let work;
     const pendingLast = needsLastFrame && frameOrder !== 'first_only' && !lastFrame.selected;
     const pendingFirst = needsFirstFrame && !firstFrame.selected;

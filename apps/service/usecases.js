@@ -2114,7 +2114,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
         ].filter(Boolean);
         const targetLabel = locParts.join(' · ') || '当前时间线';
         const title = `${project.manifest.title} · ${clip != null ? `片段 #${clip}` : '画面批注'} 指着说`;
-        const text = `使用 OpenBacklot 开放片场插件（projectId="${pid}"，纯剪辑作品《${project.manifest.title}》）。\n定位：${targetLabel}${noteId ? `\n批注编号：${noteId}` : ''}\n用户修改要求：${note}\n执行要求：先调用 compose_episode(projectId="${pid}", episode=1, action="edit", cutPlan={op:"read", brief:true}) 核对最新修订与未处理批注，再按定位执行精准剪辑/图层/字幕/修复修改（尊重已锁定片段与轨道）；完成后${noteId ? `将批注 ${noteId} 标为 resolved（cutPlan={op:"note", action:"resolve", id:"${noteId}"}）并` : ''}回报结果。`;
+        const text = `使用 OpenBacklot 开放片场插件（projectId="${pid}"，纯剪辑作品《${project.manifest.title}》）。\n定位：${targetLabel}${noteId ? `\n批注编号：${noteId}` : ''}\n用户修改要求：${note}\n执行要求：先调用 compose_episode(projectId="${pid}", episode=1, action="edit", cutPlan={op:"read", brief:true}) 核对最新修订与未处理批注，再按定位执行精准剪辑/图层/字幕/修复修改（尊重已锁定片段与轨道）；完成后${noteId ? `调用 cutPlan={op:"note", action:"resolve", id:"${noteId}", summary:"简述改了什么"[, outputId:"若生成了试播或成片可附编号"]} 将修改结果挂回该批注供用户对比采纳或撤回，并` : ''}回报结果。`;
         try {
           return {
             projectId: pid,
@@ -2897,7 +2897,7 @@ export function createUseCases(workspace, { presenceMs = 120_000, now = () => Da
             // A retry must never start a paused plan again, waive a newer draft, or restore a revoked grant.
             const project = handle(input.projectId);
             const digest = createHash('sha256').update(JSON.stringify([input.planId, controlAction, input.runner, input.maxCalls,
-              input.maxInitial, input.maxRetakes, input.waiveChecks === true, input.revisionId, input.userConfirmation])).digest('hex');
+              input.maxInitial, input.maxRetakes, input.excludedShots ?? null, input.excludedSteps ?? null, input.waiveChecks === true, input.revisionId, input.userConfirmation])).digest('hex');
             const prior = project.media.measurement(input.operationId, 'plan-confirm-v1');
             if (prior) {
               if (prior.digest !== digest) throw new ProjectError('OPERATION_REUSED', '同一操作编号已用于不同的制作单确认');

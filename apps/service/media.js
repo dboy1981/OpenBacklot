@@ -55,6 +55,7 @@ import { stagingAnchor, stagingFrame } from './staging-frame.js';
 import { previzTrigger, actingFailTrigger, recommendFailureStrategy } from './take-failures.js';
 import { modelOutcomes, matrixStats, repairCases, precedentFor } from './experience.js';
 import { buildCharacterRefs, createPortraitAssetCache, enrichGateShots, extractTailState, versionMatchesShot, shotBindingMark, pickGoldenAnchors } from './shot-refs.js';
+import { shotMediaImpact } from './change-impact.js';
 
 const need = (ok, message, details) => { if (!ok) throw new ProjectError('INVALID', message, details); };
 const userOnly = (caller, what) => { if (!caller?.canApprove) throw new ProjectError('FORBIDDEN', `只有本机用户可以在工作台${what}`); };
@@ -997,6 +998,16 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
     for (const use of ['first_frame', 'last_frame', 'video', 'voice', 'motion_overlay']) {
       const st = slotStatus(project, shotSlot(episode, shot.id, use), USE_CAPABILITY[use] ? routes[USE_CAPABILITY[use]] : null);
       for (const v of st.versions) v.current = v.inputs?.fingerprint ? versionMatchesShot(project, shot, v, getAssets) : null;
+      if (['video', 'first_frame', 'voice'].includes(use) && st.accepted) {
+        const acc = st.versions.find(v => v.id === st.accepted);
+        if (acc) {
+          const impact = shotMediaImpact(project, episode, shot, acc, { boardShots: board?.shots ?? null });
+          if (impact.reasons.length) {
+            st.staleImpact = { mediaId: acc.id, reasons: impact.reasons };
+            acc.staleReasons = impact.reasons;
+          }
+        }
+      }
       if (use === 'first_frame' && !firstFrameRequired && !['provider_unknown', 'in_progress', 'stale_reserved'].includes(st.waiting?.reason)) st.waiting = null;
       if (use === 'last_frame') {
         if (!tailFrameRequired && !st.versions.length && !st.generations.length) continue;
@@ -1005,8 +1016,24 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
       if (use === 'motion_overlay' && !st.versions.length && !st.generations.length) continue;
       uses[use] = st;
     }
+    let lineageHistory = null;
+    const lineageIds = Array.isArray(shot.lineage_shot_ids) ? [...new Set(shot.lineage_shot_ids.filter(id => typeof id === 'string' && id && id !== shot.id))] : [];
+    if (lineageIds.length) {
+      const items = [];
+      for (const oldId of lineageIds) {
+        for (const use of ['video', 'first_frame', 'voice']) {
+          const oldSlot = project.media.listSlot(shotSlot(episode, oldId, use));
+          for (const v of oldSlot.versions) {
+            items.push({ sourceShotId: oldId, use, mediaId: v.id, number: v.number, state: v.state, accepted: v.id === oldSlot.accepted, created: v.created ?? null });
+          }
+        }
+      }
+      if (items.length) lineageHistory = items;
+    }
     return { id: shot.id, seq: shot.seq, folder: shotFolder(episode, shot.id), shotOptions: options,
       complexShot: isComplexShot(shot),
+      ...(Array.isArray(shot.locked_fields) && shot.locked_fields.length ? { lockedFields: shot.locked_fields } : {}),
+      ...(lineageHistory ? { lineageHistory } : {}),
       firstFramePolicy: project.policy?.('firstFramePolicy'), previzPolicy: project.policy?.('previzPolicy'),
       hasCurrentPrevizVideo: Boolean(previzRef(project, episode, shot, 'previz_video', previzPrint(shot))?.current), uses };
   }
@@ -2085,7 +2112,22 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
         target = { slot: g.slot, use: parseSlot(g.slot).use, inputs: g.inputs };
       } else {
         const t = slotOf(project, input);
-        target = { slot: t.slot, use: t.use, inputs: t.shot ? { use: t.use, storyboardRevision: t.board.revision, shotId: t.shot.id, seq: t.shot.seq, fingerprint: shotPrint(t.shot), shotInputs: shotInputs(t.shot) } : { use: t.use, asset: t.asset.name } };
+        let snapRefs = null;
+        if (t.shot && ['video', 'first_frame', 'last_frame', 'voice'].includes(t.use)) {
+          const refs = [];
+          if (t.use !== 'voice') {
+            for (const name of new Set(t.shot.characters ?? [])) {
+              const pAcc = acceptedVersion(project, assetSlot(name, 'portrait'));
+              if (pAcc) refs.push(pAcc.id);
+            }
+          }
+          if (t.shot.speaker && t.shot.line?.trim() && ['video', 'voice'].includes(t.use)) {
+            const vAcc = acceptedVersion(project, assetSlot(t.shot.speaker, 'voice_sample'));
+            if (vAcc) refs.push(vAcc.id);
+          }
+          snapRefs = refs;
+        }
+        target = { slot: t.slot, use: t.use, inputs: t.shot ? { use: t.use, storyboardRevision: t.board.revision, shotId: t.shot.id, seq: t.shot.seq, fingerprint: shotPrint(t.shot), shotInputs: shotInputs(t.shot), ...(snapRefs && { references: snapRefs }) } : { use: t.use, asset: t.asset.name } };
         if (t.assetsRevisionId) target.inputs.assetsRevisionId = t.assetsRevisionId;
         if (t.use === 'sheet') { const p = acceptedVersion(project, assetSlot(t.asset.name, 'portrait')); if (p) target.inputs.portrait = p.id; }
       }

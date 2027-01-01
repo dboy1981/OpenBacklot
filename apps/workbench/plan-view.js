@@ -44,6 +44,49 @@ async function planLimitsDialog(p, action) {
        { type: 'static', text: msg('每镜另有 3 次自主出片上限，用完要你为那一镜单独追加。结果未知的订单会让计划停在那一镜，先核对再继续。') }]
     : [{ name: 'maxCalls', label: msg('任务上限（计划最多派出几个任务，退回重写也算一次）'), type: 'number', value: String(p.plan.maxCalls ?? p.plan.spec.suggestedCalls ?? 4) },
        { type: 'static', text: msg`共 ${p.steps.length} 步，已派出 ${p.used ?? 0} 个任务。` }];
+  const excludedSet = new Set(shots ? (p.plan.spec?.excludedShots ?? []) : (p.plan.spec?.excludedSteps ?? []));
+  const scopeEntries = (p.steps ?? []).map(s => {
+    const id = shots ? (s.key?.startsWith('shot:') ? s.key.slice(5) : String(s.seq ?? s.key)) : s.key;
+    const lockedDone = s.state === 'done';
+    const checked = !excludedSet.has(id) && s.state !== 'skipped';
+    return { step: s, id, lockedDone, checked };
+  });
+  if (scopeEntries.length) {
+    const summaryLine = h('div', { class: 'small muted' });
+    const updateSummary = () => {
+      const activeCnt = scopeEntries.filter(e => e.checked && !e.lockedDone).length;
+      const reuseCnt = scopeEntries.filter(e => e.lockedDone).length;
+      const skipCnt = scopeEntries.filter(e => !e.checked && !e.lockedDone).length;
+      summaryLine.textContent = shots
+        ? msg`本次执行 ${activeCnt} 镜 · 复用已有 ${reuseCnt} 镜 · 跳过 ${skipCnt} 镜`
+        : msg`本次执行 ${activeCnt} 步 · 已完成 ${reuseCnt} 步 · 跳过 ${skipCnt} 步`;
+    };
+    const rows = scopeEntries.map(entry => {
+      const cb = h('input', {
+        type: 'checkbox',
+        checked: entry.checked,
+        disabled: entry.lockedDone,
+        onchange: () => { entry.checked = cb.checked; updateSummary(); }
+      });
+      const tag = entry.lockedDone
+        ? msg('复用已有')
+        : entry.step.route === 'web_motion'
+          ? msg('本机零费动效')
+          : entry.step.orders > 0
+            ? msg`已出 ${entry.step.orders} 次`
+            : msg('将执行');
+      return h('label', { class: 'row between small', style: { padding: '4px 6px', borderBottom: '1px solid var(--line)' } },
+        h('span', { class: 'row' }, cb, h('span', { text: planStepLabel(entry.step.label) })),
+        h('span', { class: 'muted', text: tag }));
+    });
+    updateSummary();
+    const box = h('div', { class: 'stack' },
+      h('div', { class: 'row between' },
+        h('b', { class: 'small', text: shots ? msg('勾选本次要执行的镜头（取消勾选即可跳过）') : msg('勾选本次要执行的步骤（取消勾选即可跳过）') }),
+        summaryLine),
+      h('div', { style: { maxHeight: '180px', overflowY: 'auto', border: '1px solid var(--line)', borderRadius: '8px', padding: '2px 4px' } }, rows));
+    fields.push({ type: 'custom', node: box });
+  }
   if (action !== 'limits') {
     fields.push({
       name: 'runner', label: msg('执行方式'), type: 'select',
@@ -59,10 +102,14 @@ async function planLimitsDialog(p, action) {
         : msg('「在对话里连续制作」不另开任务；「后台挂机」会在 Cindy 创建一个可见任务。退回后带意见续写，候选交回后等你审核。')
     });
   }
-  const form = await formDialog(action === 'limits' ? msg('调整上限') : msg`开始：${planTitle(p.plan.title)}`, fields, action === 'limits' ? msg('保存') : msg('确认并开始'));
+  const form = await formDialog(action === 'limits' ? msg('调整上限与范围') : msg`开始：${planTitle(p.plan.title)}`, fields, action === 'limits' ? msg('保存') : msg('确认并开始'));
   if (!form) return;
   const body = form.runner ? { action, runner: form.runner } : { action };
   for (const k of ['maxCalls', 'maxInitial', 'maxRetakes']) if (form[k] != null && form[k] !== '') body[k] = Number(form[k]);
+  if (scopeEntries.length) {
+    const nextExcluded = scopeEntries.filter(e => !e.checked && !e.lockedDone).map(e => e.id);
+    body[shots ? 'excludedShots' : 'excludedSteps'] = nextExcluded;
+  }
   try { await api(`/projects/${S.project.projectId}/plans/${p.plan.id}/control`, { method: 'POST', body }); toast(action === 'limits' ? msg('已调整') : msg('已开始')); S.render?.({ quiet: true }); }
   catch (error) { showError(error); }
 }

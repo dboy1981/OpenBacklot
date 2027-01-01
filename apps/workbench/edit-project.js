@@ -2406,12 +2406,26 @@ export async function editProject(project) {
             formatClock(note.time),
             note.layer?.label ? note.layer.label : (note.box ? msg`框选 ${Math.round(note.box.w * 100)}%×${Math.round(note.box.h * 100)}%` : null)
           ].filter(Boolean).join(' · ');
+          const resInfo = note.resolution ?? null;
+          const resOutput = resInfo?.outputId ? (state.outputs ?? []).find(o => o.id === resInfo.outputId) : null;
+          const beforeRev = resInfo?.beforeRevision ?? note.beforeRevision ?? note.revision;
+          const afterRev = resInfo?.afterRevision ?? null;
+          const canRevert = Boolean(
+            note.resolved && !resInfo?.accepted && Number.isInteger(beforeRev) && beforeRev !== revision
+            && (beforeRev === 0 || (state.history ?? []).includes(beforeRev))
+          );
+          const badgeText = !note.resolved ? msg('待改') : resInfo?.accepted ? msg('已采纳') : msg('已改待核对');
+          const badgeClass = 'badge' + (!note.resolved ? '' : resInfo?.accepted ? ' ok' : ' info');
           list.append(h('div', { class: 'vs-version-card vs-note-card' + (note.id === focusedNoteId ? ' is-active' : '') + (note.resolved ? ' is-resolved' : '') },
             h('div', { class: 'vs-version-head' },
               h('strong', { class: 'mono small', text: loc }),
-              h('span', { class: 'badge' + (note.resolved ? ' ok' : ''), text: note.resolved ? msg('已处理') : msg('待改') })
+              h('span', { class: badgeClass, text: badgeText })
             ),
             h('p', { class: 'vs-note-text', text: note.text }),
+            resInfo && (resInfo.summary || (afterRev != null && afterRev !== beforeRev)) ? h('div', { class: 'muted small' },
+              afterRev != null && afterRev !== beforeRev ? h('span', { class: 'mono', text: `V${beforeRev} → V${afterRev}` + (resInfo.summary ? ' · ' : '') }) : null,
+              resInfo.summary ? h('span', { text: resInfo.summary }) : null
+            ) : null,
             h('div', { class: 'vs-version-actions' },
               button(msg('定位'), () => {
                 previewMode = 'timeline';
@@ -2421,6 +2435,25 @@ export async function editProject(project) {
                 pauseMonitor();
                 draw();
               }, false, 'small'),
+              resOutput ? button(msg('对比成片'), () => {
+                selected = resOutput.id;
+                previewMode = 'item';
+                focusedNoteId = note.id;
+                pauseMonitor();
+                draw();
+                const v = root.querySelector('.vs-preview-frame video');
+                if (v) v.addEventListener('loadedmetadata', () => {
+                  v.currentTime = Math.max(0, note.time - 0.5);
+                }, { once: true });
+              }, false, 'small primary') : null,
+              note.resolved && !resInfo?.accepted ? button(msg('采纳此改'), () => perform(async () => {
+                state = await send('note', { action: 'accept', id: note.id });
+                toast(msg('已采纳本次修改'));
+              }), running, 'small primary') : null,
+              canRevert ? button(msg('保留原版'), () => perform(async () => {
+                state = await send('note', { action: 'revert', id: note.id });
+                toast(msg`已撤回到批注前版本 V${beforeRev}`);
+              }), running, 'small') : null,
               !note.resolved ? button(msg('发给 Agent'), () => dispatchNoteToAgent(note), false, 'small primary') : null,
               button(msg('复制'), async () => {
                 const ok = await copyToClipboard(formatNoteReference(note, project.title));

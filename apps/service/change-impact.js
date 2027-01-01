@@ -1,6 +1,6 @@
 // OpenBacklot change-impact analysis: checks which existing shot media are impacted by a
 // candidate storyboard/assets edit or by replaced reference media, reusing shotInputs & fields.
-import { contentTarget, parseSlot, shotSlot } from '../../packages/project/index.js';
+import { assetSlot, contentTarget, parseSlot, shotSlot } from '../../packages/project/index.js';
 import { fields, shotInputs } from '../../packages/production/shot-inputs.js';
 import { fingerprint } from '../../packages/production/frame-verdict.js';
 
@@ -66,6 +66,7 @@ export function shotMediaImpact(project, episode, shot, version, { boardShots = 
     }
   }
 
+  const checkedSlots = new Set();
   for (const refId of inputs.references ?? []) {
     let media;
     try { media = project.media.getMedia(refId); } catch { media = null; }
@@ -75,10 +76,35 @@ export function shotMediaImpact(project, episode, shot, version, { boardShots = 
     }
     const parsed = parseSlot(media.slot);
     if (!parsed) continue;
+    checkedSlots.add(media.slot);
     const accepted = project.media.listSlot(media.slot).accepted;
     if (accepted !== refId) {
       const label = REF_LABEL[parsed.use] ?? '参考图';
       reasons.push(`「${parsed.name ?? '设定'}」的${label}${accepted ? '已替换' : '已移除'}`);
+    }
+  }
+
+  if (shot && Array.isArray(inputs.references)) {
+    const refSet = new Set(inputs.references);
+    if (inputs.use !== 'voice') {
+      for (const name of new Set(shot.characters ?? [])) {
+        if (!name) continue;
+        const pSlot = assetSlot(name, 'portrait');
+        if (checkedSlots.has(pSlot)) continue;
+        const accPortrait = project.media.listSlot(pSlot).accepted;
+        if (accPortrait && !refSet.has(accPortrait)) {
+          reasons.push(`「${name}」的定妆照已更新`);
+        }
+      }
+    }
+    if (shot.speaker && shot.line?.trim() && (!inputs.use || ['voice', 'video'].includes(inputs.use))) {
+      const vSlot = assetSlot(shot.speaker, 'voice_sample');
+      if (!checkedSlots.has(vSlot)) {
+        const accVoice = project.media.listSlot(vSlot).accepted;
+        if (accVoice && !refSet.has(accVoice)) {
+          reasons.push(`「${shot.speaker}」的音色样本已更新`);
+        }
+      }
     }
   }
 

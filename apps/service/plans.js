@@ -95,15 +95,43 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     }
     return steps;
   }
+  function normalizeExcludedShots(raw, shots = []) {
+    if (raw == null) return [];
+    need(Array.isArray(raw) && raw.length <= 500, 'excludedShots 须为不超过 500 项的数组');
+    const bySeq = new Map(shots.map(s => [String(s.seq), s.id]));
+    const byId = new Set(shots.map(s => s.id));
+    const out = [];
+    for (const item of raw) {
+      const key = String(item ?? '').trim();
+      if (!key) continue;
+      const resolved = byId.has(key) ? key : (bySeq.get(key) ?? (key.startsWith('shot:') && byId.has(key.slice(5)) ? key.slice(5) : key));
+      if (!out.includes(resolved)) out.push(resolved);
+    }
+    return out;
+  }
+  function normalizeExcludedSteps(raw) {
+    if (raw == null) return [];
+    need(Array.isArray(raw) && raw.length <= 200, 'excludedSteps 须为不超过 200 项的数组');
+    const out = [];
+    for (const item of raw) {
+      const key = String(item ?? '').trim();
+      if (key && !out.includes(key)) out.push(key);
+    }
+    return out;
+  }
+
   function cleanSpec(template, input, project) {
     need(input.motionComic == null || (typeof input.motionComic === 'boolean' && (!input.motionComic || template === 'delivery')), '漫剧策略仅支持整集制作单');
     need(Object.hasOwn(TEMPLATES, template), 'template 须为 prepare（补齐文字素材）/ episode（重写一集）/ shots（逐镜出片）');
     const autoAdvance = input.autoAdvance != null ? Boolean(input.autoAdvance) : Boolean(project.automationOptions().autoAdvance);
-    if (template === 'prepare') return autoAdvance ? { autoAdvance: true } : {};
+    const excludedSteps = !['shots', 'delivery'].includes(template) ? normalizeExcludedSteps(input.excludedSteps) : [];
+    if (template === 'prepare') return { ...(autoAdvance && { autoAdvance: true }), ...(excludedSteps.length && { excludedSteps }) };
     const episode = int(input.episode, 1, 999, 'episode ');
-    if (template === 'episode') return { episode, ...(autoAdvance && { autoAdvance: true }) };
+    if (template === 'episode') return { episode, ...(autoAdvance && { autoAdvance: true }), ...(excludedSteps.length && { excludedSteps }) };
     const planDefaults = project.policy?.('planDefaults') ?? {};
     const shots = storyboard(project, episode) ?? [];
+    const excludedShots = normalizeExcludedShots(input.excludedShots, shots);
+    const excludedSet = new Set(excludedShots);
     const voiceMode = input.voiceMode ?? planDefaults.voiceMode ?? 'original';
     if (template === 'delivery') {
       need(input.fromSeq == null && input.throughSeq == null, '整集制作使用全部镜头');
@@ -139,7 +167,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       ? (template === 'delivery' && planDefaults.maxInitialMode === 'custom' ? int(planDefaults.maxInitialCustom ?? paidShots, 1, 1000, '首拍额度 ') : paidShots)
       : int(input.maxInitial, 0, 1000, '首拍额度 ');
     const maxRetakes = input.maxRetakes == null ? computeDefaultMaxRetakes(planDefaults, paidShots, template) : int(input.maxRetakes, 0, 1000, '重拍额度 ');
-    return { episode, fromSeq, throughSeq, maxInitial, maxRetakes, ...(autoMatchInitial && { autoMatchInitial: true }), ...(autoAdvance && { autoAdvance: true }), ...(template === 'delivery' ? { voiceMode, ...(input.motionComic && { motionComic: true }), ...(input.directorPilot === true && { directorPilot: true }), ...(scriptRevision ? { scriptRevision } : {}), ...(requestedSampleMode === 'smart' ? { sampleMode: 'smart' } : {}), ...(sampleSeq ? { sampleSeq, sampleShot: smartSample?.shotId ?? shots[sampleSeq - 1]?.id ?? null, ...(sampleReason ? { sampleReason } : {}) } : {}) } : {}) };
+    return { episode, fromSeq, throughSeq, maxInitial, maxRetakes, ...(excludedShots.length && { excludedShots }), ...(autoMatchInitial && { autoMatchInitial: true }), ...(autoAdvance && { autoAdvance: true }), ...(template === 'delivery' ? { voiceMode, ...(input.motionComic && { motionComic: true }), ...(input.directorPilot === true && { directorPilot: true }), ...(scriptRevision ? { scriptRevision } : {}), ...(requestedSampleMode === 'smart' ? { sampleMode: 'smart' } : {}), ...(sampleSeq ? { sampleSeq, sampleShot: smartSample?.shotId ?? shots[sampleSeq - 1]?.id ?? null, ...(sampleReason ? { sampleReason } : {}) } : {}) } : {}) };
   }
 
   // ── Content plans: which step is where ──
@@ -161,7 +189,14 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
   function tickContent(project, plan, caller, readOnly = false) {
     const steps = project.plans.steps(plan.id);
     let dispatches = project.plans.dispatches(plan.id);
-    const states = new Map(steps.map(s => [s.key, stepState(project, plan, s, dispatches)]));
+    const excludedSteps = new Set(plan.spec?.excludedSteps ?? []);
+    const states = new Map(steps.map(s => [
+      s.key,
+      excludedSteps.has(s.key)
+        ? { state: 'skipped', skipped: true, skipReason: 'user_excluded', tasks: 0 }
+        : stepState(project, plan, s, dispatches)
+    ]));
+    const isStepSatisfied = key => ['done', 'skipped'].includes(states.get(key)?.state);
     let budget = null;
     let ready = null;
     const wasRunning = plan.state === 'running';
@@ -170,6 +205,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       const oneClick = isOneClick(project);
       if (!readOnly && (autoAdvance || oneClick)) {
         for (const step of steps) {
+          if (excludedSteps.has(step.key)) continue;
           if (!content.shouldAutoApproveContent(project, step.kind, { planAutoAdvance: autoAdvance })) continue;
           const st = states.get(step.key);
           if (st.state !== 'review' || !st.task?.result) continue;
@@ -185,9 +221,10 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
         }
       }
       for (const step of steps) {
+        if (excludedSteps.has(step.key)) continue;
         const st = states.get(step.key);
         if (!['pending', 'rejected'].includes(st.state)) continue;
-        if (!step.depends.every(k => states.get(k)?.state === 'done')) continue;
+        if (!step.depends.every(isStepSatisfied)) continue;
         if (dispatches.length >= plan.maxCalls) { budget = step; break; }
         if (readOnly) { ready ??= step; continue; }
         const note = st.state === 'rejected' ? `上一稿被退回${st.note ? '，意见：' + st.note : ''}。请按意见重写。` : '';
@@ -200,14 +237,14 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       const pd = project.policy?.('planDefaults') ?? {};
       const calMode = plan.spec.calibrationMode ?? pd.calibrationMode ?? 'none';
       const calibrationPending = plan.template === 'prepare' && ['bible_only', 'bible_and_sample'].includes(calMode) && !pd.calibratedAt;
-      if (steps.every(s => states.get(s.key).state === 'done') && !calibrationPending) {
+      if (steps.every(s => isStepSatisfied(s.key)) && !calibrationPending) {
         plan = readOnly ? { ...plan, state: 'completed', reason: null }
           : project.plans.setPlan(plan.id, { state: 'completed', reason: null }, { actor: caller?.actor });
       }
     }
     const pd = project.policy?.('planDefaults') ?? {};
     const calMode = plan.spec.calibrationMode ?? pd.calibrationMode ?? 'none';
-    const awaitingCalibration = Boolean(plan.state === 'running' && plan.template === 'prepare' && steps.every(s => states.get(s.key).state === 'done') && ['bible_only', 'bible_and_sample'].includes(calMode) && !pd.calibratedAt);
+    const awaitingCalibration = Boolean(plan.state === 'running' && plan.template === 'prepare' && steps.every(s => isStepSatisfied(s.key)) && ['bible_only', 'bible_and_sample'].includes(calMode) && !pd.calibratedAt);
     let chainedPlan = (!readOnly && plan.state === 'completed' && plan.template === 'prepare' && !plan.spec?.chainedPlanId)
       ? chainNextPlan(project, plan, caller)
       : null;
@@ -256,10 +293,12 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
   function shotRows(project, plan, board = storyboard(project, plan.spec.episode) ?? []) {
     const { episode, fromSeq, throughSeq } = plan.spec;
     const shots = board.filter(s => s.seq >= fromSeq && s.seq <= throughSeq);
+    const excludedSet = new Set(plan.spec?.excludedShots ?? []);
     const gens = project.media.listGenerations(`shot/E${String(episode).padStart(3, '0')}/`)
       .filter(g => g.inputs?.planId === plan.id && g.inputs?.planAttached !== 'user' && g.state !== 'released' && g.slot.endsWith('/video'));
     const getAssets = createPortraitAssetCache(project);
     return shots.map(shot => {
+      const excluded = excludedSet.has(shot.id) || excludedSet.has(String(shot.seq));
       const slot = shotSlot(episode, shot.id, 'video');
       const list = project.media.listSlot(slot);
       const take = list.versions.find(v => v.id === list.accepted);
@@ -306,7 +345,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       const lf = needsLastFrame ? frameSlotStatus('last_frame') : { done: true, candidates: 0, latest: null, review: null, orders: 0, order: null, stale: null, running: false };
       const previzSlot = project.media.listSlot(shotSlot(episode, shot.id, 'previz_video'));
       const complexShot = (shot.characters?.length ?? 0) >= 2 || /推|拉|摇|移|跟|环绕|升降|穿梭/.test(shot.camera ?? '');
-      return { seq: shot.seq, id: shot.id, codeTemplate: shot.code_template || '', duration: Number(shot.duration) || 3, slot, done, take: take ? { id: take.id, number: take.number } : passedTake ? { id: passedTake.id, number: passedTake.number } : null, planOrders: mine.length,
+      return { seq: shot.seq, id: shot.id, excluded, codeTemplate: shot.code_template || '', duration: Number(shot.duration) || 3, slot, done, take: take ? { id: take.id, number: take.number } : passedTake ? { id: passedTake.id, number: passedTake.number } : null, planOrders: mine.length,
         order: all.find(g => ['unknown', 'reserved', 'submitted'].includes(g.state)),
         unknown: all.find(g => g.state === 'unknown') ?? null,
         staleReserved,
@@ -438,7 +477,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
   const PARK = new Set(['needs_grant', 'quota_retake']);
   function tickShots(project, plan, caller, readOnly = false, skip = new Set()) {
     const rows = shotRows(project, plan);
-    const cur = rows.find(r => !r.done && !skip.has(r.id)) ?? null;
+    const cur = rows.find(r => !r.done && !r.excluded && !skip.has(r.id)) ?? null;
     if (!cur && plan.state === 'running' && rows.length) {
       plan = readOnly ? { ...plan, state: 'completed', reason: null }
         : project.plans.setPlan(plan.id, { state: 'completed', reason: null }, { actor: caller?.actor });
@@ -592,7 +631,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
             '按 route.call 生成 → record_generation(submitted, jobId) → attach_media(generationId)', 'show_review 请用户审核；采纳后再次 production_plan(action="status") 取下一镜'] };
       }
     }
-    if (cur && plan.state === 'running' && status.kind === 'blocked' && PARK.has(status.reason) && rows.some(r => !r.done && !skip.has(r.id) && r.id !== cur.id)) {
+    if (cur && plan.state === 'running' && status.kind === 'blocked' && PARK.has(status.reason) && rows.some(r => !r.done && !r.excluded && !skip.has(r.id) && r.id !== cur.id)) {
       const rest = tickShots(project, plan, caller, readOnly, new Set([...skip, cur.id]));
       const mergedBlockers = [{ ...status, shot: cur.id, seq: cur.seq, parked: true }, ...(rest.blockers ?? [])];
       const exceptionBatchSummary = !rest.next && mergedBlockers.length
@@ -619,9 +658,10 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
           recommendedAction: 'grant_or_adopt_best'
         })))
       : undefined;
-    return { plan, steps: rows.map(r => ({ key: 'shot:' + r.id, kind: 'shot', seq: r.seq, label: `第 ${r.seq} 镜`, state: r.done ? 'done' : r === cur ? 'current' : 'pending',
+    return { plan, steps: rows.map(r => ({ key: 'shot:' + r.id, kind: 'shot', seq: r.seq, label: `第 ${r.seq} 镜`, state: r.excluded ? 'skipped' : r.done ? 'done' : r === cur ? 'current' : 'pending',
+      ...(r.excluded && { skipped: true, skipReason: 'user_excluded' }),
       ...(r.codeTemplate === 'motion' && { route: 'web_motion' }),
-      ...(skip.has(r.id) && !r.done && { parked: true }),
+      ...(skip.has(r.id) && !r.done && !r.excluded && { parked: true }),
       take: r.take, orders: r.planOrders, budget: r.budget, unknown: Boolean(r.unknown), candidates: r.candidates })),
       cursor: cur ? { seq: cur.seq, id: cur.id } : null, used: { ...used, maxInitial: plan.spec.maxInitial, maxRetakes: plan.spec.maxRetakes }, status, next, blockers: singleParked,
       ...(exceptionBatchSummary ? { exceptionBatchSummary } : {}) };
@@ -885,20 +925,23 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
   }
 
   function estimatePlan(project, plan, steps = [], comic = null) {
+    const excludedCount = Array.isArray(steps) ? steps.filter(s => s.state === 'skipped' || s.skipped).length : 0;
     if (!['shots', 'delivery'].includes(plan.template)) {
-      const pending = steps.filter(s => s.state !== 'done').length;
+      const pending = steps.filter(s => s.state !== 'done' && s.state !== 'skipped').length;
       const calls = plan.spec?.suggestedCalls ?? Math.max(1, pending * 2);
-      return { pendingSteps: pending, minCalls: pending, maxCalls: calls, estimatedMinutes: Math.max(1, Math.ceil(pending * 0.5)), note: '文字/筹备计划仅消耗对话推理' };
+      return { pendingSteps: pending, ...(excludedCount > 0 ? { excludedCount } : {}), minCalls: pending, maxCalls: calls, estimatedMinutes: Math.max(1, Math.ceil(pending * 0.5)), note: '文字/筹备计划仅消耗对话推理' };
     }
     const totalShots = Math.max(1, (plan.spec?.throughSeq ?? 0) - (plan.spec?.fromSeq ?? 1) + 1);
     const hasSteps = Array.isArray(steps) && steps.length > 0;
-    const pendingList = hasSteps ? steps.filter(s => s.state !== 'done' && !s.done) : null;
-    const localMotionShots = hasSteps ? steps.filter(s => s.route === 'web_motion').length : 0;
+    const reusedShots = hasSteps ? steps.filter(s => s.state === 'done').length : 0;
+    const pendingList = hasSteps ? steps.filter(s => s.state !== 'done' && s.state !== 'skipped' && !s.done && !s.skipped) : null;
+    const localMotionShots = hasSteps ? steps.filter(s => s.route === 'web_motion' && s.state !== 'skipped').length : 0;
     const pendingMotionShots = pendingList ? pendingList.filter(s => s.route === 'web_motion').length : 0;
-    const pendingShots = comic ? comic.routes.filter(r => r.route !== 'reuse').length : pendingList ? pendingList.length : totalShots;
+    const skippedSeqs = new Set(hasSteps ? steps.filter(s => s.state === 'skipped').map(s => s.seq) : []);
+    const pendingShots = comic ? comic.routes.filter(r => r.route !== 'reuse' && !skippedSeqs.has(r.seq)).length : pendingList ? pendingList.length : Math.max(0, totalShots - excludedCount);
     const pendingPaidShots = Math.max(0, pendingShots - pendingMotionShots);
     const firstFrame = Boolean(project.shotOptions?.().firstFrame);
-    const imageCalls = comic ? steps.reduce((n, step) => n + (step.pendingImages ?? 0), 0) : firstFrame ? pendingPaidShots : 0;
+    const imageCalls = comic ? steps.filter(s => s.state !== 'skipped').reduce((n, step) => n + (step.pendingImages ?? 0), 0) : firstFrame ? pendingPaidShots : 0;
     const videos = comic ? Math.max(0, (comic.estimatedVideoCalls ?? pendingPaidShots) - pendingMotionShots) : pendingPaidShots;
     const retakes = Number(plan.spec?.maxRetakes ?? 0);
     const minCalls = imageCalls + videos;
@@ -906,6 +949,8 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
     const estimatedMinutes = Math.max(1, Math.round(imageCalls * 0.4 + videos * 1.3 + pendingMotionShots * 0.25 + retakes * 0.4));
     return {
       pendingShots,
+      ...(reusedShots > 0 ? { reusedShots } : {}),
+      ...(excludedCount > 0 ? { excludedCount } : {}),
       ...(localMotionShots > 0 ? { localMotionShots } : {}),
       imageCalls,
       videoCallsMin: videos,
@@ -914,7 +959,7 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       maxCalls,
       estimatedMinutes,
       voiceLocalFree: plan.spec?.voiceMode === 'local',
-      note: `预计 ${minCalls}–${maxCalls} 次媒体调用，约 ${estimatedMinutes} 分钟（FFmpeg 合成、本机代码动效${localMotionShots > 0 ? ` ${localMotionShots} 镜` : ''}与本机配音免费）`
+      note: `预计 ${minCalls}–${maxCalls} 次媒体调用，约 ${estimatedMinutes} 分钟（FFmpeg 合成、本机代码动效${localMotionShots > 0 ? ` ${localMotionShots} 镜` : ''}与本机配音免费${reusedShots > 0 ? `；复用 ${reusedShots} 镜` : ''}${excludedCount > 0 ? `；已跳过 ${excludedCount} 镜` : ''}）`
     };
   }
 
@@ -1040,6 +1085,12 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
       if (action === 'start' || action === 'resume' || action === 'limits') {
         if (['shots','delivery'].includes(plan.template)) {
           const spec = { ...plan.spec };
+          if (input.excludedShots !== undefined) {
+            const boardShots = storyboard(project, plan.spec.episode) ?? [];
+            const nextExcluded = normalizeExcludedShots(input.excludedShots, boardShots);
+            if (nextExcluded.length) spec.excludedShots = nextExcluded;
+            else delete spec.excludedShots;
+          }
           if (input.maxInitial != null) { spec.maxInitial = int(input.maxInitial, 0, 1000, '首拍额度 '); delete spec.autoMatchInitial; }
           if (input.maxRetakes != null) spec.maxRetakes = int(input.maxRetakes, 0, 1000, '重拍额度 ');
           if (input.runner === 'manual') {
@@ -1054,6 +1105,13 @@ export function createPlans({ handle, content, explainTask, onlineHosts, assigne
           const limit = input.maxCalls ?? plan.maxCalls ?? plan.spec.suggestedCalls;
           patch.maxCalls = int(limit, 1, 200, '任务上限 ');
           need(patch.maxCalls >= project.plans.dispatches(plan.id).length, `本计划已派出 ${project.plans.dispatches(plan.id).length} 个任务，上限不能更低`);
+          if (input.excludedSteps !== undefined) {
+            const spec = { ...plan.spec };
+            const nextExcluded = normalizeExcludedSteps(input.excludedSteps);
+            if (nextExcluded.length) spec.excludedSteps = nextExcluded;
+            else delete spec.excludedSteps;
+            patch.spec = spec;
+          }
         }
         if (action !== 'limits') {
           const other = project.plans.plans().find(p => p.id !== plan.id && p.state === 'running' && (p.template === plan.template || (['delivery','shots'].includes(p.template) && ['delivery','shots'].includes(plan.template))));

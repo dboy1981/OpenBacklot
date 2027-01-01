@@ -19,6 +19,7 @@ import {normalizeKeyframes,normalizeCameraMotion,compileClipKeyframeGraph,CAMERA
 import {TRANSITION_CATALOG,VFX_CATALOG,EXTENDED_COLOR_GRADES,GRADE_NAMES,normalizeTransitionIn,normalizeClipVfx,compileClipVfxChain,buildTransitionJoinGraph} from '../../packages/media/effects-library.js';
 import {BLEND_MODES,MASK_SHAPES,normalizeLayers,applyCompositeLayersToVideo} from '../../packages/media/compositor.js';
 import {SPEED_MIN,SPEED_MAX,SPEED_CURVE_PRESETS,normalizeSpeedCurve,clipOutputDuration,buildSpeedRampSlices,buildSpeedRampFilterGraph} from '../../packages/media/speed-ramp.js';
+import {planSpeedPad,padShortClipForGeneration,restorePaddedClip} from '../../packages/media/speed-pad.js';
 import {analyzeBeatGrid,shiftBeatGridToTimeline,evaluateCutBeatAlignment,planBeatSync} from '../../packages/media/beat-edit.js';
 import {DIRECTOR_STYLES,analyzeAssetHighlights,buildDirectedVariants} from './edit-director.js';
 import {MV_PRESETS,mvOutputRatio} from '../../packages/media/mv-engine.js';
@@ -1530,7 +1531,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           return {projectId,mode:'edit',revision:s.revision,bundle};
         }else if(op==='note'){
           const action=spec.action??'add';
-          need(['add','resolve','reopen','remove'].includes(action),'批注操作须为 add、resolve、reopen 或 remove');
+          need(['add','resolve','accept','revert','reopen','remove'].includes(action),'批注操作须为 add、resolve、accept、revert、reopen 或 remove');
           s.notes??=[];
           if(action==='add'){
             need(s.notes.length<100,'待处理批注已达 100 条上限，请先清理已处理批注');
@@ -1562,7 +1563,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             }
             const text=String(spec.text??'').trim().slice(0,500);
             need(text.length>0,'请填写批注内容');
-            const note={id:randomUUID().slice(0,12),revision:s.revision,time:round(time),
+            const note={id:randomUUID().slice(0,12),revision:s.revision,beforeRevision:s.revision,time:round(time),
               ...(endTime!=null&&{endTime:round(endTime)}),...(clip!=null&&{clip}),
               ...(sourceTime!=null&&{sourceTime:round(sourceTime)}),...(box&&{box}),
               ...(layer&&{layer}),
@@ -1574,10 +1575,59 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           }
           const idx=s.notes.findIndex(n=>n.id===spec.id);
           need(idx>=0,'找不到指定的批注','NOT_FOUND');
-          if(action==='remove')s.notes.splice(idx,1);
-          else s.notes[idx].resolved=action==='resolve';
+          const note=s.notes[idx];
+          if(action==='remove'){
+            s.notes.splice(idx,1);
+            persist(p,s);
+            return view(s);
+          }
+          if(action==='resolve'){
+            const beforeRev=spec.beforeRevision!=null?Number(spec.beforeRevision):(note.beforeRevision??note.revision??s.revision);
+            need(Number.isInteger(beforeRev)&&beforeRev>=0,'beforeRevision 须为非负整数');
+            const afterRev=spec.afterRevision!=null?Number(spec.afterRevision):s.revision;
+            need(Number.isInteger(afterRev)&&afterRev>=0,'afterRevision 须为非负整数');
+            let outputId=null;
+            if(spec.outputId!=null&&spec.outputId!==''){
+              const found=s.outputs.find(o=>o.id===spec.outputId);
+              need(found,'找不到批注关联的输出版本','NOT_FOUND');
+              outputId=found.id;
+            }
+            const summary=spec.summary!=null?String(spec.summary).trim().slice(0,240):'';
+            note.resolved=true;
+            note.resolution={
+              beforeRevision:beforeRev,
+              afterRevision:afterRev,
+              ...(outputId&&{outputId}),
+              ...(summary&&{summary}),
+              accepted:false,
+              resolvedAt:new Date().toISOString()
+            };
+            persist(p,s);
+            return {...view(s),note};
+          }
+          if(action==='accept'){
+            note.resolved=true;
+            const prev=note.resolution??{beforeRevision:note.beforeRevision??note.revision??s.revision,afterRevision:s.revision};
+            note.resolution={...prev,accepted:true,acceptedAt:new Date().toISOString()};
+            persist(p,s);
+            return {...view(s),note};
+          }
+          if(action==='revert'){
+            const beforeRev=note.resolution?.beforeRevision??note.beforeRevision??note.revision;
+            need(Number.isInteger(beforeRev)&&beforeRev>=0,'该批注缺少可撤回的基准版本','CONFLICT');
+            need(beforeRev!==s.revision,'当前已是批注前的版本，无需撤回','CONFLICT');
+            const targetPlan=beforeRev===0?newPlan():s.history.find(h=>h.revision===beforeRev)?.plan;
+            need(targetPlan,'未找到批注前的历史快照，无法撤回','NOT_FOUND');
+            note.resolved=false;
+            delete note.resolution;
+            note.revertedAt=new Date().toISOString();
+            commit(p,s,targetPlan);
+            return {...view(s),note,revertedToRevision:beforeRev};
+          }
+          note.resolved=false;
+          if(note.resolution)note.resolution={...note.resolution,accepted:false};
           persist(p,s);
-          return view(s);
+          return {...view(s),note};
         }else if(op==='loudness'){
           if(spec.apply)need(!s.plan.lockedTrack,'主画面轨已锁定，请先解锁再校准响度','CONFLICT');
           const report=await loudnessReport(p,s,spec,id=>mediaFile(p,s,id).path);
@@ -1963,6 +2013,54 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             return {...view(s),beatSync:report};
           }
           return {mode:'edit',projectId,revision,beatSync:{...report,plan:nextPlan}};
+        }else if(op==='speed_pad'){
+          const action=spec.action??'plan';
+          need(['plan','pad','restore'].includes(action),'speed_pad.action 须为 plan、pad 或 restore');
+          if(action==='plan'||action==='pad'){
+            const asset=s.assets.find(a=>a.id===spec.assetId&&a.kind==='video');
+            need(asset,'请指定项目中的视频素材 assetId');
+            const minTargetDuration=spec.minTargetDuration!=null?Number(spec.minTargetDuration):4;
+            const maxSlowFactor=spec.maxSlowFactor!=null?Number(spec.maxSlowFactor):8;
+            const fps=spec.fps!=null?Number(spec.fps):24;
+            if(action==='plan'){
+              const planInfo=planSpeedPad({sourceDuration:asset.duration,minTargetDuration,maxSlowFactor,fps});
+              return {mode:'edit',projectId,revision:s.revision,speedPad:{assetId:asset.id,...planInfo}};
+            }
+            const srcPath=mediaFile(p,s,asset.id).path;
+            const tmpDir=fs.mkdtempSync(path.join(folder(p),'speed-pad-'));
+            const tmpOut=path.join(tmpDir,'padded.mp4');
+            try{
+              const res=await padShortClipForGeneration(srcPath,tmpOut,{
+                minTargetDuration,maxSlowFactor,fps,muteAudio:spec.muteAudio!==false
+              });
+              const displayName=String(spec.name||`${asset.name.replace(/\.[^.]+$/,'')}-慢放参考-${res.actualDuration}s.mp4`).slice(0,120);
+              const added=await ingest(p,s,displayName,fs.createReadStream(tmpOut),'keep');
+              persist(p,s);
+              return {...view(s),speedPad:{...res,assetId:added.id,sourceAssetId:asset.id}};
+            }finally{fs.rmSync(tmpDir,{recursive:true,force:true})}
+          }
+          const genAsset=s.assets.find(a=>a.id===spec.generatedAssetId&&a.kind==='video');
+          need(genAsset,'请指定待回速的生成视频素材 generatedAssetId');
+          const origAsset=spec.originalAssetId?s.assets.find(a=>a.id===spec.originalAssetId&&a.kind==='video'):null;
+          if(spec.originalAssetId)need(origAsset,'找不到用于恢复原声的原片素材 originalAssetId','NOT_FOUND');
+          const tmpDir=fs.mkdtempSync(path.join(folder(p),'speed-pad-restore-'));
+          const tmpOut=path.join(tmpDir,'restored.mp4');
+          try{
+            const res=await restorePaddedClip({
+              generatedVideo:mediaFile(p,s,genAsset.id).path,
+              originalClip:origAsset?mediaFile(p,s,origAsset.id).path:null,
+              output:tmpOut,
+              targetDuration:spec.targetDuration!=null?Number(spec.targetDuration):null,
+              factor:spec.factor!=null?Number(spec.factor):null,
+              restoreOriginalAudio:spec.restoreOriginalAudio!==false,
+              fps:spec.fps!=null?Number(spec.fps):24
+            });
+            const baseName=(origAsset?.name||genAsset.name).replace(/\.[^.]+$/,'');
+            const displayName=String(spec.name||`${baseName}-回速还原.mp4`).slice(0,120);
+            const added=await ingest(p,s,displayName,fs.createReadStream(tmpOut),'keep');
+            persist(p,s);
+            return {...view(s),speedPad:{...res,assetId:added.id,generatedAssetId:genAsset.id,...(origAsset&&{originalAssetId:origAsset.id})}};
+          }finally{fs.rmSync(tmpDir,{recursive:true,force:true})}
         }else if(op==='restore'){
           const old=s.history.find(h=>h.revision===spec.revision);
           need(old,'未找到历史版本');commit(p,s,old.plan);
