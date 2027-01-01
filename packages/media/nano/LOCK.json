@@ -58,6 +58,12 @@
       "dest": "packages/media/nano/audio-edit.js",
       "sha256": "94d024fa2388a456b1c6c92c04004b060a15649ed143d82a58f73bff43e63d07",
       "ref": "90c00c90ca33e18a3770f04269bedc0e182eec7d"
+    },
+    {
+      "src": "src/speed-pad.js",
+      "dest": "packages/media/nano/speed-pad.js",
+      "sha256": "ebc8a7a4dd64f8989a7c11365f3cb4d7123998cdbce80198568c2967c3f5b62a",
+      "ref": "d6c72aba972b7001f8ba3d70fd76ac087774a7d7"
     }
   ]
 }
