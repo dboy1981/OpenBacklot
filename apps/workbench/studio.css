@@ -95,6 +95,8 @@ dialog.vs-projects-drawer {
 .vs-icon-btn.is-danger:hover:not(:disabled) { color: var(--bad); }
 .vs-icon-btn:disabled { opacity: .44; }
 .vs-mini-count { background: var(--soft); border-radius: 5px; color: var(--muted); font: 500 11px/1.6 ui-monospace,monospace; padding: 0 5px; }
+.vs-body { display: flex; flex: 1; min-height: 0; overflow: hidden; }
+.vs-primary-col { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .vs-workspace { display: flex; flex: 1; min-height: 0; overflow: hidden; }
 .vs-left-pane, .vs-right-pane {
   --inset: clamp(12px, 1.1vw, 20px);
@@ -661,6 +663,8 @@ dialog.vs-projects-drawer {
   .vs-show-projects { padding-inline: 8px; }
   .vs-main, .vs-editor { min-height: 0; overflow-y: auto; }
   .vs-editor { flex: 1 0 auto; min-height: 100%; }
+  .vs-body { flex: 1 0 auto; flex-direction: column; overflow: visible; }
+  .vs-primary-col { flex: 1 0 auto; overflow: visible; }
   .vs-workspace { flex: 1 0 auto; flex-direction: column; overflow: visible; }
   .vs-center-stage { flex: 1 0 auto; min-height: 300px; order: -1; }
   .vs-preview-frame { min-height: 195px; flex-basis: 0; }
@@ -976,3 +980,55 @@ dialog.vs-projects-drawer {
   display: flex; flex-direction: column; gap: 7px;
 }
 .vs-selected-layer-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12.5px; }
+.vs-tl-canvas[data-cursor="crosshair"] { cursor: crosshair; }
+.vs-tl-canvas[data-cursor="not-allowed"] { cursor: not-allowed; }
+.vs-asset-card[draggable="true"] { cursor: grab; }
+.vs-asset-card.is-dragging { opacity: 0.45; }
+.vs-stage-compare-pill {
+  position: absolute; top: 10px; left: 10px; z-index: 8; pointer-events: none;
+  padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: rgba(15, 23, 42, 0.82); color: #f8fafc; border: 1px solid rgba(255, 255, 255, 0.24);
+}
+.vs-ai-diff-banner {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  padding: 6px 10px; border-radius: 8px; font-size: 12px;
+  background: color-mix(in srgb, #06b6d4 12%, var(--card));
+  border: 1px solid color-mix(in srgb, #06b6d4 38%, var(--line));
+}
+.vs-ai-diff-summary { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.vs-ai-diff-dot { width: 7px; height: 7px; border-radius: 50%; background: #06b6d4; flex: none; }
+.vs-ai-diff-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vs-ai-clip-card {
+  display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 8px;
+  background: color-mix(in srgb, #06b6d4 10%, var(--soft));
+  border: 1px solid color-mix(in srgb, #06b6d4 36%, var(--line));
+  font-size: 12px;
+}
+.vs-ai-clip-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.vs-insp-context {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap;
+  padding: 5px 8px; border-radius: 7px; background: var(--soft); color: var(--muted); font-size: 11.5px;
+}
+.vs-insp-context strong { color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.vs-caption-presets {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px;
+}
+.vs-caption-preset {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding: 7px 8px; border-radius: 7px; border: 1px solid var(--line);
+  background: var(--soft); color: var(--text); text-align: left; font-size: 11.5px;
+  min-width: 0; box-shadow: none;
+}
+.vs-caption-preset:hover:not(:disabled) { border-color: var(--line-strong); }
+.vs-caption-preset.is-active {
+  border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600;
+}
+.vs-caption-swatch {
+  display: inline-flex; align-items: center; padding: 1px 5px; border-radius: 4px;
+  font-size: 10.5px; line-height: 1.4; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.vs-caption-swatch.is-none { background: rgba(15, 23, 42, 0.72); color: #f8fafc; }
+.vs-caption-swatch.is-neon_highlight { background: #111827; color: #fde047; font-weight: 700; }
+.vs-caption-swatch.is-box_pop { background: #2563eb; color: #ffffff; border-radius: 999px; font-weight: 700; }
+.vs-caption-swatch.is-clean_karaoke { background: #0f172a; color: #38bdf8; font-weight: 600; }
+.vs-caption-swatch.is-minimal_bar { background: rgba(15, 23, 42, 0.85); color: #e2e8f0; border-bottom: 2px solid #f8c557; }

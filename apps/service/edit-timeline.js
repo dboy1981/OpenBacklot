@@ -662,3 +662,121 @@ export function navigate(s,op,initial){
   s.navigation=nav;
   return plan;
 }
+
+const DIFF_CLIP_KEYS=['id','start','end','speed','speedCurve','volume','fadeIn','fadeOut','fit','focusX','focusY','picture','pictureRect','fx','transitionIn','cameraMotion','keyframes','vfx'];
+const clipPayload=c=>{
+  const out={};
+  for(const k of DIFF_CLIP_KEYS){
+    if(c?.[k]!==undefined)out[k]=c[k];
+  }
+  return out;
+};
+const clipSig=c=>JSON.stringify(clipPayload(c));
+const sameJson=(a,b)=>JSON.stringify(a??null)===JSON.stringify(b??null);
+
+function summarizeClipDiff(before,after){
+  const tags=[];
+  if(!sameJson(before.start,after.start)||!sameJson(before.end,after.end))tags.push('起止时间');
+  if(!sameJson(before.speed,after.speed)||!sameJson(before.speedCurve,after.speedCurve))tags.push('变速');
+  if(!sameJson(before.volume,after.volume)||!sameJson(before.fadeIn,after.fadeIn)||!sameJson(before.fadeOut,after.fadeOut))tags.push('音量');
+  if(!sameJson(before.fit,after.fit)||!sameJson(before.focusX,after.focusX)||!sameJson(before.focusY,after.focusY)||!sameJson(before.picture,after.picture)||!sameJson(before.pictureRect,after.pictureRect))tags.push('构图/画中画');
+  if(!sameJson(before.fx,after.fx)||!sameJson(before.vfx,after.vfx))tags.push('特效/抠像');
+  if(!sameJson(before.transitionIn,after.transitionIn))tags.push('转场');
+  if(!sameJson(before.cameraMotion,after.cameraMotion)||!sameJson(before.keyframes,after.keyframes))tags.push('运镜');
+  return tags.length?tags.join('、'):'参数调整';
+}
+
+const SETTING_DIFF_LABELS=[
+  ['ratio','画幅'],
+  ['grade','调色'],
+  ['music','配乐'],
+  ['subtitle','字幕'],
+  ['captionStyle','字幕样式'],
+  ['narration','旁白'],
+  ['layers','叠层'],
+  ['motionOverlays','动效层'],
+  ['callouts','弹卡']
+];
+
+export function diffAgentChanges(basePlan,agentPlan,currentPlan=agentPlan){
+  if(!basePlan||!agentPlan||!currentPlan)return null;
+  const baseClips=Array.isArray(basePlan.clips)?basePlan.clips:[];
+  const agentClips=Array.isArray(agentPlan.clips)?agentPlan.clips:[];
+  const curClips=Array.isArray(currentPlan.clips)?currentPlan.clips:[];
+
+  // Pair identical clips 1-to-1 first so untouched clips are never flagged.
+  const usedBase=new Set();
+  const agentMatchedBase=new Array(agentClips.length).fill(-1);
+  for(let i=0;i<agentClips.length;i++){
+    const sig=clipSig(agentClips[i]);
+    let match=-1;
+    for(let j=0;j<baseClips.length;j++){
+      if(!usedBase.has(j)&&clipSig(baseClips[j])===sig){match=j;break;}
+    }
+    if(match>=0){usedBase.add(match);agentMatchedBase[i]=match;}
+  }
+
+  // Pair remaining same-asset clips by closest source interval overlap/distance.
+  const agentEntries=[];
+  for(let i=0;i<agentClips.length;i++){
+    if(agentMatchedBase[i]>=0)continue;
+    const ac=agentClips[i];
+    let best=-1,bestScore=-Infinity;
+    for(let j=0;j<baseClips.length;j++){
+      if(usedBase.has(j)||baseClips[j].id!==ac.id)continue;
+      const bc=baseClips[j];
+      const overlap=Math.max(0,Math.min(ac.end,bc.end)-Math.max(ac.start,bc.start));
+      const dist=Math.abs((ac.start??0)-(bc.start??0))+Math.abs((ac.end??0)-(bc.end??0));
+      const score=overlap*10-dist-Math.abs(i-j)*0.05;
+      if(score>bestScore){bestScore=score;best=j;}
+    }
+    if(best>=0){
+      usedBase.add(best);
+      agentEntries.push({
+        agentIndex:i,
+        sig:clipSig(ac),
+        kind:'modified',
+        summary:summarizeClipDiff(baseClips[best],ac),
+        beforeClip:clipPayload(baseClips[best])
+      });
+    }else{
+      agentEntries.push({
+        agentIndex:i,
+        sig:clipSig(ac),
+        kind:'added',
+        summary:'新增片段'
+      });
+    }
+  }
+
+  const removedCount=Math.max(0,baseClips.length-usedBase.size);
+
+  // Project onto currentPlan: if the user already modified or reverted a clip,
+  // it drops out of the unreviewed AI diff automatically.
+  const remaining=[...agentEntries];
+  const clips=[];
+  for(let idx=0;idx<curClips.length;idx++){
+    const sig=clipSig(curClips[idx]);
+    const hit=remaining.findIndex(item=>item.sig===sig);
+    if(hit>=0){
+      const [entry]=remaining.splice(hit,1);
+      clips.push({
+        index:idx,
+        kind:entry.kind,
+        summary:entry.summary,
+        ...(entry.beforeClip?{beforeClip:entry.beforeClip}:{})
+      });
+    }
+  }
+
+  const settingsChanged=[];
+  for(const [key,label] of SETTING_DIFF_LABELS){
+    if(!sameJson(basePlan[key],agentPlan[key])&&sameJson(currentPlan[key],agentPlan[key])){
+      settingsChanged.push({key,label});
+    }
+  }
+
+  const stillRemoved=removedCount>0&&curClips.length<baseClips.length?removedCount:0;
+  if(!clips.length&&!stillRemoved&&!settingsChanged.length)return null;
+  return {clips,removedCount:stillRemoved,settingsChanged};
+}

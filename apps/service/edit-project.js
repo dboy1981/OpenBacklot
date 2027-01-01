@@ -51,7 +51,7 @@ import {planSpeechEdit,motionSpans} from './edit-speech.js';
 import {scriptLines,scriptPage,selectLines,replaceLineText,recognizeTimeline} from './edit-script.js';
 import {Readable} from 'node:stream';
 import {syncClips,mappedCues,toSrt,fadeFields,audioChain,pauseReport,protectPauses,loudnessReport,mixAuditReport} from './edit-sound.js';
-import {clipTimes,navigation,navigate,patchPlan} from './edit-timeline.js';
+import {clipTimes,navigation,navigate,patchPlan,diffAgentChanges} from './edit-timeline.js';
 import {referenceOperation} from './reference-film.js';
 import {blueprintOperation} from './blueprint-studio.js';
 import {MUSIC_FITS,planMusicFit,renderMusicBed} from '../../packages/media/music-fit.js';
@@ -269,19 +269,31 @@ function historyAssetIds(s){
   for(const plan of Object.values(s.drafts??{}))planAssetIds(plan,out);
   return out;
 }
-function commit(p,s,plan,travel=false){
+function commitPlan(p,s,plan,travel=false,actor=null){
+  const prevRev=s.revision;
   const next=validate(plan,s.assets);
   if(!travel){
     const nav=navigation(s);
     s.navigation={undo:[...nav.undo,s.revision],redo:[]};
   }
   s.plan=next;
-  s.history.push({revision:++s.revision,plan:s.plan});
+  s.history.push({revision:++s.revision,plan:s.plan,...(actor?{actor}:{})});
+  if(!travel&&actor==='agent'){
+    if(s.agentMark&&s.agentMark.agentRevision===prevRev){
+      s.agentMark={baseRevision:s.agentMark.baseRevision,agentRevision:s.revision};
+    }else{
+      s.agentMark={baseRevision:prevRev,agentRevision:s.revision};
+    }
+  }else if(travel&&s.agentMark){
+    const basePlan=s.agentMark.baseRevision===0?newPlan(p):s.history.find(h=>h.revision===s.agentMark.baseRevision)?.plan;
+    if(basePlan&&JSON.stringify(basePlan)===JSON.stringify(s.plan))delete s.agentMark;
+  }
   const stale=s.picturePreview;
   delete s.picturePreview;
   persist(p,s);
   if(stale)removePictureFiles(folder(p,'试剪'),stale.files);
 }
+const commit=(p,s,plan,travel=false)=>commitPlan(p,s,plan,travel,null);
 async function ingest(p,s,name,stream,onDuplicate='skip'){
   const id=randomUUID(), dir=folder(p,'素材'), tmp=path.join(dir,id+'.part');
   const hash=createHash('sha256');
@@ -793,15 +805,25 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
   const view=(s)=>{
     const latest=jobs.get(s.projectId);
     const job=latest?.revision===s.revision?latest:null;
-    const {navigation:internal,drafts,qcBatch,lyricTracks,picturePreview,pictureAdoption,outputOrder,...state}=s;
+    const {navigation:internal,drafts,qcBatch,lyricTracks,picturePreview,pictureAdoption,outputOrder,agentMark,...state}=s;
     if(picturePreview?.revision===s.revision)state.picturePreview=pictureInfo(picturePreview);
     if(lyricTracks)state.lyrics=trackList(s);
     if(qcBatch)state.qcBatch=batchPage(qcBatch,job?.kind==='batch_qc'&&job.state==='running');
     const nav=navigation(s);
     const activeIds=activeAssetIds(s),histIds=historyAssetIds(s);
     const historyOnlyAssetIds=s.assets.filter(a=>!activeIds.has(a.id)&&histIds.has(a.id)).map(a=>a.id);
+    let agentDiff=null;
+    if(agentMark){
+      const basePlan=agentMark.baseRevision===0?newPlan(null):s.history.find(h=>h.revision===agentMark.baseRevision)?.plan;
+      const agentPlan=s.history.find(h=>h.revision===agentMark.agentRevision)?.plan;
+      if(basePlan&&agentPlan){
+        const diff=diffAgentChanges(basePlan,agentPlan,s.plan);
+        if(diff)agentDiff={baseRevision:agentMark.baseRevision,agentRevision:agentMark.agentRevision,...diff};
+      }
+    }
     return {...state,canUndo:!!nav.undo.length,canRedo:!!nav.redo.length,assets:s.assets.map(({digest,...a})=>a),duration:seconds(s.plan),
       ...(historyOnlyAssetIds.length&&{historyOnlyAssetIds}),
+      ...(agentDiff&&{agentDiff}),
       history:s.history.map(h=>h.revision),...(job&&{job:{id:job.id,kind:job.kind,...(job.multiStory&&{multiStory:true}),results:job.results,recommended:job.recommended,reason:job.reason,state:job.state,step:job.step,error:job.error,errorCode:job.errorCode}})};
   };
   const filmstripTasks=new Map();
@@ -918,6 +940,8 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
       const s=load(p);
       const op=spec.op??'read';
       const host=caller?.kind==='host';
+      const actor=caller?.kind==='user'?'user':'agent';
+      const commit=(proj,stateObj,plan,travel=false)=>commitPlan(proj,stateObj,plan,travel,actor);
       if(op==='learning'){
         need(!caller?.reviewOnly&&!upload,'审片会话不能查看剪辑偏好','FORBIDDEN');
         const result={projectId,mode:'edit',revision:s.revision};
@@ -1287,6 +1311,10 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         return {mode:'edit',projectId,revision:s.revision,notes};
       }
       need(!caller?.reviewOnly,'审片会话不能修改剪辑','FORBIDDEN');
+      if(op==='dismiss_agent_diff'){
+        if(s.agentMark){delete s.agentMark;persist(p,s);}
+        return context(p,caller,view(s));
+      }
       if(op==='cancel'){
         const job=jobs.get(projectId);
         need(job?.state==='running'&&job.id===spec.id,'剪辑任务已变化','CONFLICT');
@@ -2062,8 +2090,9 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             return {...view(s),speedPad:{...res,assetId:added.id,generatedAssetId:genAsset.id,...(origAsset&&{originalAssetId:origAsset.id})}};
           }finally{fs.rmSync(tmpDir,{recursive:true,force:true})}
         }else if(op==='restore'){
-          const old=s.history.find(h=>h.revision===spec.revision);
+          const old=spec.revision===0?{plan:newPlan(p)}:s.history.find(h=>h.revision===spec.revision);
           need(old,'未找到历史版本');commit(p,s,old.plan);
+          if(s.agentMark&&spec.revision===s.agentMark.baseRevision){delete s.agentMark;persist(p,s);}
         }else if(op==='mv'||op==='ad'||op==='direct'||op==='repair'||op==='render'||op==='transcribe'||op==='variants'||op==='highlight'||op==='assemble'||op==='polish'||op==='intent'||op==='story'||op==='recut'){
           let variants;
           if(op==='mv'){

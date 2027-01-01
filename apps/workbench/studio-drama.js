@@ -1572,9 +1572,10 @@ export async function studioDramaEditor(project, { episode = 1, seq = null, tool
       drawnSelected = selected;
       const rightPane = studioPane('right', msg('检查器'), rightTabBar, rightBody);
       activeTimeline = buildDramaTimeline();
-      const workspace = h('div', { class: 'vs-workspace' }, leftPane, centerStage, rightPane);
+      const workspace = h('div', { class: 'vs-workspace' }, leftPane, centerStage);
       const dock = h('div', { class: 'vs-timeline-dock' }, activeTimeline.el);
-      setChildren(root, header, workspace, dock);
+      const body = h('div', { class: 'vs-body' }, h('div', { class: 'vs-primary-col' }, workspace, dock), rightPane);
+      setChildren(root, header, body);
       if (keepLeftScroll && prevLeftScroll > 0) leftBody.scrollTop = prevLeftScroll;
       if (keepRightScroll && prevRightScroll > 0) rightBody.scrollTop = prevRightScroll;
     } else {

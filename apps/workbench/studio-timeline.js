@@ -18,7 +18,11 @@ const studioPaths = {
   focus: 'M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5',
   restore: 'M8 4v5H3m18 0h-5V4m0 16v-5h5M3 15h5v5',
   loop: 'M4 11V9a3 3 0 0 1 3-3h12m-3-3 3 3-3 3m4 4v2a3 3 0 0 1-3 3H5m3 3-3-3 3-3',
-  snap: 'M4 4v9a8 8 0 0 0 16 0V4h-5v9a3 3 0 0 1-6 0V4zM4 9h5m6 0h5'
+  snap: 'M4 4v9a8 8 0 0 0 16 0V4h-5v9a3 3 0 0 1-6 0V4zM4 9h5m6 0h5',
+  trimLeft: 'M5 4v16M19 12H9m4-4-4 4 4 4',
+  trimRight: 'M19 4v16M5 12h10m-4-4 4 4-4 4',
+  razor: 'M4 20 19 5M14 5h5v5M7 13l4 4',
+  compare: 'M12 3v18M4 6h5v12H4zM15 6h5v12h-5z'
 };
 
 export function studioIcon(name) {
@@ -395,6 +399,28 @@ export function findClipForAsset(plan, layout, assetId, currentActive = -1, { cy
   return { ...picked, matchCount: matches.length };
 }
 
+export function computeFastTrim(row, playhead, side) {
+  if (!row || !row.clip || !row.asset) return null;
+  if (side !== 'left' && side !== 'right') return null;
+  const t = Number(playhead);
+  if (!Number.isFinite(t) || !(t > row.from + 0.05 && t < row.to - 0.05)) return null;
+  const speed = row.asset.kind === 'video' ? (Number(row.clip.speed) || 1) : 1;
+  const offsetOut = t - row.from;
+  if (side === 'left') {
+    if (row.asset.kind === 'video') {
+      const nextStart = round3(row.clip.start + offsetOut * speed);
+      if (!(nextStart <= row.clip.end - 0.08 && nextStart > row.clip.start + 0.01)) return null;
+      return { index: row.index, patch: { start: nextStart }, nextPlayhead: row.from };
+    }
+    const nextEnd = round3(row.clip.end - offsetOut);
+    if (!(nextEnd >= row.clip.start + 0.08 && nextEnd < row.clip.end - 0.01)) return null;
+    return { index: row.index, patch: { end: nextEnd }, nextPlayhead: row.from };
+  }
+  const nextEnd = round3(row.clip.start + offsetOut * speed);
+  if (!(nextEnd >= row.clip.start + 0.08 && nextEnd < row.clip.end - 0.01)) return null;
+  return { index: row.index, patch: { end: nextEnd }, nextPlayhead: round3(row.from + offsetOut) };
+}
+
 export function createStudioTimeline({
   state,
   url,
@@ -403,9 +429,11 @@ export function createStudioTimeline({
   running,
   dimSelection = false,
   onSelectClip,
+  onSelectTrack,
   onSeek,
   onSeekEnd,
   onSplit,
+  onFastTrim,
   onMove,
   onTrim,
   onDuplicate,
@@ -419,9 +447,11 @@ export function createStudioTimeline({
   onNarration,
   onEditNarrationCue,
   onDropFiles,
+  onDropAsset,
+  getDraggedAsset,
   trackPrefs
 }) {
-  const prefs = trackPrefs || { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0 };
+  const prefs = trackPrefs || { lockedV: false, mutedA: false, snap: true, zoom: 1, scroll: 0, tool: 'select' };
   const { plan, assets } = state;
   const lockedV = Boolean(plan.lockedTrack);
   prefs.lockedV = lockedV;
@@ -432,7 +462,11 @@ export function createStudioTimeline({
   let zoom = clamp(prefs.zoom ?? 1, 0.4, 8);
   let scrollSec = Math.max(0, prefs.scroll ?? 0);
   let snap = prefs.snap !== false;
+  let tool = prefs.tool === 'razor' ? 'razor' : 'select';
   let drag = null;
+  let hoverBlade = null;
+  let assetDrop = null;
+  const agentDiffMap = new Map((state.agentDiff?.clips ?? []).map(item => [item.index, item]));
 
   const musicAsset = plan.music ? assets.find(a => a.id === plan.music) : null;
   const subAsset = plan.subtitle ? assets.find(a => a.id === plan.subtitle) : null;
@@ -494,15 +528,62 @@ export function createStudioTimeline({
   const curRow = layout.rows[activeIndex] ?? null;
   const curLocked = Boolean(lockedV || curRow?.clip?.locked);
   const canSplit = Boolean(curRow && !curLocked && curRow.asset?.kind === 'video' && curTime > curRow.from + 0.05 && curTime < curRow.to - 0.05);
+  const canTrimLeft = Boolean(curRow && !curLocked && computeFastTrim(curRow, curTime, 'left'));
+  const canTrimRight = Boolean(curRow && !curLocked && computeFastTrim(curRow, curTime, 'right'));
   const canSlip = Boolean(curRow && !curLocked && curRow.asset?.kind === 'video' && (curRow.asset.duration - (curRow.clip.end - curRow.clip.start)) > 0.05);
+
+  const setTool = next => {
+    tool = next === 'razor' ? 'razor' : 'select';
+    prefs.tool = tool;
+    if (tool !== 'razor') hoverBlade = null;
+    razorBtn.classList.toggle('is-active', tool === 'razor');
+    razorBtn.setAttribute('aria-pressed', String(tool === 'razor'));
+    canvas.dataset.cursor = tool === 'razor' ? 'crosshair' : '';
+    paint();
+  };
+
+  const razorBtn = h('button', {
+    type: 'button',
+    class: 'vs-icon-btn' + (tool === 'razor' ? ' is-active' : ''),
+    disabled: running || !hasClips || lockedV,
+    title: msg('剃刀工具：点击视频片段任意帧直接切开 (B 切换 / V 退出)'),
+    'aria-pressed': String(tool === 'razor'),
+    onclick: () => setTool(tool === 'razor' ? 'select' : 'razor')
+  }, studioIcon('razor'), h('span', { text: msg('剃刀') }));
 
   const splitBtn = h('button', {
     type: 'button',
     class: 'vs-icon-btn',
     disabled: running || !canSplit,
-    title: msg('在播放头处分割当前视频片段 (S)'),
+    title: msg('在播放头处分割当前视频片段 (S / ⌘B)'),
     onclick: () => onSplit?.(curTime)
   }, icon('scissors'), h('span', { text: msg('分割') }));
+
+  const triggerFastTrim = side => {
+    const row = layout.rows.find(r => curTime > r.from + 0.05 && curTime < r.to - 0.05) ?? layout.rows[activeIndex];
+    if (!row || running || lockedV || row.clip?.locked) return false;
+    const planTrim = computeFastTrim(row, curTime, side);
+    if (!planTrim) return false;
+    if (onFastTrim) onFastTrim(planTrim, side);
+    else onTrim?.(planTrim.index, planTrim.patch);
+    return true;
+  };
+
+  const trimLeftBtn = h('button', {
+    type: 'button',
+    class: 'vs-icon-btn',
+    disabled: running || !canTrimLeft,
+    title: msg('裁掉播放头左侧并自动前移 (Q)'),
+    onclick: () => triggerFastTrim('left')
+  }, studioIcon('trimLeft'), h('span', { text: msg('裁左') }));
+
+  const trimRightBtn = h('button', {
+    type: 'button',
+    class: 'vs-icon-btn',
+    disabled: running || !canTrimRight,
+    title: msg('裁掉播放头右侧并自动前移 (W)'),
+    onclick: () => triggerFastTrim('right')
+  }, studioIcon('trimRight'), h('span', { text: msg('裁右') }));
 
   const slipBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !canSlip, title: msg('滑窗重选：不改时长，在原片内平移取景区间'), onclick: () => onSlip?.(activeIndex) }, h('span', { text: msg('滑窗') }));
   const retimeBtn = h('button', { type: 'button', class: 'vs-icon-btn', disabled: running || !hasClips || lockedV, title: msg('全片等比变速'), onclick: () => onRetime?.() }, h('span', { text: msg('变速') }));
@@ -516,7 +597,10 @@ export function createStudioTimeline({
   const toolbar = h('div', { class: 'vs-tl-toolbar' },
     h('div', { class: 'vs-tl-tools-left' },
       timecodeEl,
+      razorBtn,
       splitBtn,
+      trimLeftBtn,
+      trimRightBtn,
       slipBtn,
       retimeBtn,
       moveLeftBtn,
@@ -620,9 +704,11 @@ export function createStudioTimeline({
   const xToTime = (x, pxPerSec) => clamp(scrollSec + (x - 12) / pxPerSec, 0, Math.max(layout.total, 0));
 
   function updateSplitButton() {
-    const row = layout.rows[activeIndex];
+    const row = layout.rows.find(r => curTime > r.from + 0.05 && curTime < r.to - 0.05) ?? layout.rows[activeIndex];
     const rowLocked = Boolean(lockedV || row?.clip?.locked);
     splitBtn.disabled = running || !row || rowLocked || row.asset?.kind !== 'video' || !(curTime > row.from + 0.05 && curTime < row.to - 0.05);
+    trimLeftBtn.disabled = running || !row || rowLocked || !computeFastTrim(row, curTime, 'left');
+    trimRightBtn.disabled = running || !row || rowLocked || !computeFastTrim(row, curTime, 'right');
   }
 
   function syncActiveControls() {
@@ -740,11 +826,29 @@ export function createStudioTimeline({
         }
 
         // Labels
+        const aiChange = agentDiffMap.get(row.index) ?? null;
+        if (aiChange) {
+          ctx.fillStyle = dark ? '#22d3ee' : '#0891b2';
+          ctx.fillRect(x, V_Y + 2, w, 3);
+        }
         ctx.fillStyle = hasThumb ? '#f8fafc' : textCol;
         ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
         ctx.textBaseline = 'top';
         const title = `${row.index + 1}. ${row.asset?.name || msg('片段')}`;
-        ctx.fillText(title, x + 8, V_Y + 6, Math.max(10, w - 16));
+        const aiBadgeW = aiChange && w > 54 ? 34 : 0;
+        ctx.fillText(title, x + 8, V_Y + 6, Math.max(10, w - 16 - aiBadgeW));
+
+        if (aiBadgeW) {
+          const bx = x + w - aiBadgeW - 4;
+          const by = V_Y + 6;
+          ctx.fillStyle = dark ? 'rgba(8, 145, 178, 0.92)' : 'rgba(14, 116, 144, 0.92)';
+          roundRect(ctx, bx, by, aiBadgeW, 14, 4);
+          ctx.fill();
+          ctx.fillStyle = '#f0fdfa';
+          ctx.font = '600 9.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(aiChange.kind === 'added' ? '+AI' : '✦AI', bx + 5, by + 7.5);
+        }
 
         ctx.fillStyle = hasThumb ? 'rgba(241,245,249,0.85)' : mutedCol;
         ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
@@ -761,11 +865,13 @@ export function createStudioTimeline({
         ctx.fillText(tags, x + 8, V_Y + V_H - 5, Math.max(10, w - 16));
         ctx.restore();
 
-        // Clip border (amber dashed indicator if clip is locked)
+        // Clip border (amber dashed if locked, cyan accent if changed by Agent)
         const isLockedClip = Boolean(lockedV || row.clip.locked);
         ctx.save();
-        ctx.strokeStyle = isSel ? activeCol : (row.clip.locked ? '#f59e0b' : (dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.18)'));
-        ctx.lineWidth = isSel ? 2 : (row.clip.locked ? 1.5 : 1);
+        ctx.strokeStyle = isSel
+          ? activeCol
+          : (row.clip.locked ? '#f59e0b' : (aiChange ? (dark ? '#22d3ee' : '#0891b2') : (dark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.18)')));
+        ctx.lineWidth = isSel ? 2 : ((row.clip.locked || aiChange) ? 1.5 : 1);
         if (row.clip.locked && !isSel) ctx.setLineDash([4, 3]);
         roundRect(ctx, x + 0.5, V_Y + 2.5, w - 1, V_H - 5, 6);
         ctx.stroke();
@@ -895,6 +1001,77 @@ export function createStudioTimeline({
       ctx.fill();
     }
 
+    // Razor hover guide line
+    if (tool === 'razor' && hoverBlade && !drag) {
+      const bx = clamp(hoverBlade.x, 6, cssW - 6);
+      ctx.save();
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(bx + 0.5, V_Y);
+      ctx.lineTo(bx + 0.5, V_Y + V_H);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Library asset drag-and-drop preview indicator
+    if (assetDrop && assetDrop.asset) {
+      ctx.save();
+      if (assetDrop.lane === 'audio') {
+        ctx.strokeStyle = activeCol;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 3]);
+        roundRect(ctx, 7, A_Y + 1, cssW - 14, A_H - 2, 7);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        const tip = msg`松开设为背景音乐 · ${assetDrop.asset.name}`;
+        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        const pillW = Math.min(cssW - 24, Math.max(120, ctx.measureText(tip).width + 18));
+        ctx.fillStyle = dark ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.96)';
+        roundRect(ctx, 14, A_Y + 7, pillW, 24, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = textCol;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tip, 23, A_Y + 19, pillW - 18);
+      } else if (assetDrop.lane === 'subtitle') {
+        const sy = subAsset ? T_Y : A_Y;
+        const sh = subAsset ? T_H : A_H;
+        ctx.strokeStyle = activeCol;
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 3]);
+        roundRect(ctx, 7, sy + 1, cssW - 14, sh - 2, 6);
+        ctx.stroke();
+      } else {
+        const slot = clamp(assetDrop.slot ?? layout.rows.length, 0, layout.rows.length);
+        const dropTime = slot < layout.rows.length ? layout.rows[slot].from : layout.total;
+        const dropX = clamp(timeToX(dropTime, pxPerSec), 8, cssW - 8);
+        ctx.fillStyle = activeCol;
+        ctx.fillRect(dropX - 1.5, V_Y - 3, 3, V_H + 6);
+        ctx.beginPath();
+        ctx.moveTo(dropX - 6, V_Y - 5);
+        ctx.lineTo(dropX + 6, V_Y - 5);
+        ctx.lineTo(dropX, V_Y + 2);
+        ctx.closePath();
+        ctx.fill();
+        const tip = `+ ${assetDrop.asset.name || msg('插入素材')}`;
+        ctx.font = '600 11px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif';
+        const pillW = Math.min(200, Math.max(76, ctx.measureText(tip).width + 18));
+        const pillX = clamp(dropX - pillW / 2, 6, Math.max(6, cssW - pillW - 6));
+        ctx.fillStyle = dark ? 'rgba(15,23,42,0.92)' : 'rgba(255,255,255,0.96)';
+        ctx.strokeStyle = activeCol;
+        ctx.lineWidth = 1.5;
+        roundRect(ctx, pillX, V_Y + 13, pillW, 24, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = textCol;
+        ctx.textBaseline = 'middle';
+        ctx.fillText(tip, pillX + 9, V_Y + 25, pillW - 18);
+      }
+      ctx.restore();
+    }
+
     // Playhead (OpenMotion green vertical line + triangle cap)
     const px = timeToX(curTime, pxPerSec);
     if (px >= 0 && px <= cssW) {
@@ -927,14 +1104,16 @@ export function createStudioTimeline({
         const rw = Math.max(18, row.duration * pxPerSec - 2);
         if (x >= rx && x <= rx + rw) {
           const edge = 9;
-          if (!lockedV && !row.clip.locked && !running && !dimSelection && row.index === activeIndex) {
+          if (tool !== 'razor' && !lockedV && !row.clip.locked && !running && !dimSelection && row.index === activeIndex) {
             if (row.asset?.kind === 'video' && x - rx <= edge) return { zone: 'trim-left', row, x, y, t };
             if (rx + rw - x <= edge) return { zone: 'trim-right', row, x, y, t };
           }
           return { zone: 'clip', row, x, y, t };
         }
       }
+      return { zone: 'empty-v', x, y, t };
     }
+    if (y >= A_Y && y <= A_Y + A_H) return { zone: 'music-lane', x, y, t };
     if (narration && layout.total > 0 && y >= N_Y && y <= N_Y + N_H) {
       for (const [index, cue] of (narration.cues ?? []).entries()) {
         const rx = timeToX(cue.start, pxPerSec);
@@ -944,13 +1123,24 @@ export function createStudioTimeline({
         if (x >= rx && x <= rx + rw) return { zone: 'narration-cue', index, cue, x, y, t };
       }
     }
+    if (subAsset && layout.total > 0 && y >= T_Y && y <= T_Y + T_H) return { zone: 'subtitle-lane', x, y, t };
     return { zone: 'empty', x, y, t };
   }
 
   canvas.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
-    canvas.setPointerCapture(e.pointerId);
+    try { canvas.setPointerCapture(e.pointerId); } catch {}
     const hit = hitTest(e.clientX, e.clientY);
+    if (hit.zone === 'music-lane' || hit.zone === 'subtitle-lane' || hit.zone === 'empty-v') {
+      drag = { kind: 'scrub' };
+      curTime = hit.t;
+      timecodeEl.textContent = `${formatTimecode(curTime)} / ${formatTimecode(layout.total)}`;
+      updateSplitButton();
+      onSeek?.(curTime);
+      onSelectTrack?.(hit.zone === 'music-lane' ? 'music' : hit.zone === 'subtitle-lane' ? 'subtitle' : 'empty', curTime);
+      paint();
+      return;
+    }
     if (hit.zone === 'ruler' || hit.zone === 'empty' || hit.zone === 'narration-cue') {
       drag = { kind: 'scrub' };
       curTime = hit.t;
@@ -972,6 +1162,13 @@ export function createStudioTimeline({
       return;
     }
     if (hit.zone === 'clip') {
+      if (tool === 'razor' && !running && !lockedV && !hit.row.clip.locked && hit.row.asset?.kind === 'video') {
+        if (hit.t > hit.row.from + 0.05 && hit.t < hit.row.to - 0.05) {
+          hoverBlade = null;
+          onSplit?.(hit.t);
+          return;
+        }
+      }
       const needsSelect = hit.row.index !== activeIndex || dimSelection;
       if (!lockedV && !hit.row.clip.locked && !running) {
         activeIndex = hit.row.index;
@@ -1007,9 +1204,20 @@ export function createStudioTimeline({
     const x = e.clientX - rect.left;
     if (!drag) {
       const hit = hitTest(e.clientX, e.clientY);
+      if (tool === 'razor') {
+        const validBlade = hit.zone === 'clip' && !lockedV && !hit.row.clip.locked && hit.row.asset?.kind === 'video'
+          && hit.t > hit.row.from + 0.05 && hit.t < hit.row.to - 0.05;
+        const nextBlade = validBlade ? { x: hit.x, t: hit.t, row: hit.row } : null;
+        if (Boolean(hoverBlade) !== Boolean(nextBlade) || (hoverBlade && nextBlade && Math.abs(hoverBlade.x - nextBlade.x) >= 1)) {
+          hoverBlade = nextBlade;
+          paint();
+        }
+        canvas.dataset.cursor = validBlade ? 'crosshair' : 'not-allowed';
+        return;
+      }
       canvas.dataset.cursor = (hit.zone === 'trim-left' || hit.zone === 'trim-right') ? 'ew-resize'
         : hit.zone === 'clip' ? 'grab'
-        : (hit.zone === 'ruler' || hit.zone === 'narration-cue') ? 'pointer' : '';
+        : (hit.zone === 'ruler' || hit.zone === 'narration-cue' || hit.zone === 'music-lane' || hit.zone === 'subtitle-lane') ? 'pointer' : '';
       return;
     }
     if (drag.kind === 'scrub') {
@@ -1112,9 +1320,25 @@ export function createStudioTimeline({
     }
   }, { passive: false });
 
+  canvas.addEventListener('pointerleave', () => {
+    if (hoverBlade) {
+      hoverBlade = null;
+      paint();
+    }
+  });
+
   canvas.addEventListener('keydown', e => {
-    if (e.key.toLowerCase() === 's' && !e.metaKey && !e.ctrlKey) {
+    const k = e.key.toLowerCase();
+    if ((k === 's' && !e.metaKey && !e.ctrlKey) || ((e.metaKey || e.ctrlKey) && k === 'b')) {
       if (!splitBtn.disabled) { e.preventDefault(); onSplit?.(curTime); }
+    } else if (k === 'q' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!trimLeftBtn.disabled) { e.preventDefault(); triggerFastTrim('left'); }
+    } else if (k === 'w' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!trimRightBtn.disabled) { e.preventDefault(); triggerFastTrim('right'); }
+    } else if (k === 'b' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (!razorBtn.disabled) { e.preventDefault(); setTool(tool === 'razor' ? 'select' : 'razor'); }
+    } else if ((k === 'v' && !e.metaKey && !e.ctrlKey && !e.altKey) || (e.key === 'Escape' && tool === 'razor')) {
+      if (tool === 'razor') { e.preventDefault(); setTool('select'); }
     } else if (e.key === 'Delete' || e.key === 'Backspace') {
       if (hasClips && !running) { e.preventDefault(); onRemove?.(activeIndex); }
     }
@@ -1124,12 +1348,65 @@ export function createStudioTimeline({
   const body = h('div', { class: 'vs-tl-body' }, headers, trackWrap);
   const el = h('section', { class: 'vs-timeline' }, toolbar, body);
 
-  el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('is-drop'); });
-  el.addEventListener('dragleave', () => el.classList.remove('is-drop'));
+  const computeAssetDrop = (e, dragged) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const { pxPerSec } = metrics();
+    const t = xToTime(x, pxPerSec);
+    const lane = dragged.kind === 'audio' ? 'audio' : dragged.kind === 'subtitle' ? 'subtitle' : 'video';
+    let slot = layout.rows.length;
+    if (lane === 'video' && layout.rows.length) {
+      const hitIdx = layout.rows.findIndex(r => t <= (r.from + r.to) / 2);
+      slot = hitIdx === -1 ? layout.rows.length : hitIdx;
+    }
+    return { asset: dragged, lane, slot, time: t };
+  };
+
+  el.addEventListener('dragover', e => {
+    e.preventDefault();
+    el.classList.add('is-drop');
+    if (running) return;
+    const dragged = getDraggedAsset?.();
+    if (dragged) {
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      const next = computeAssetDrop(e, dragged);
+      const changed = !assetDrop || assetDrop.slot !== next.slot || assetDrop.lane !== next.lane || assetDrop.asset?.id !== next.asset?.id;
+      assetDrop = next;
+      if (changed) paint();
+    }
+  });
+  el.addEventListener('dragleave', e => {
+    if (e.relatedTarget && el.contains(e.relatedTarget)) return;
+    el.classList.remove('is-drop');
+    if (assetDrop) { assetDrop = null; paint(); }
+  });
   el.addEventListener('drop', e => {
     e.preventDefault();
     el.classList.remove('is-drop');
-    if (!running && e.dataTransfer?.files?.length) onDropFiles?.(e.dataTransfer.files);
+    const prevDrop = assetDrop;
+    assetDrop = null;
+    if (prevDrop) paint();
+    if (running) return;
+    let dragged = getDraggedAsset?.() ?? null;
+    if (!dragged) {
+      const raw = e.dataTransfer?.getData('application/x-ob-asset');
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          dragged = assets.find(a => a.id === parsed?.id) ?? parsed;
+        } catch {}
+      }
+    }
+    if (dragged && onDropAsset) {
+      e.stopPropagation();
+      const target = prevDrop ?? computeAssetDrop(e, dragged);
+      onDropAsset(dragged, target);
+      return;
+    }
+    if (e.dataTransfer?.files?.length) {
+      e.stopPropagation();
+      onDropFiles?.(e.dataTransfer.files);
+    }
   });
 
   canvas.addEventListener('studio-theme', paint);
@@ -1142,6 +1419,11 @@ export function createStudioTimeline({
     el,
     layout,
     getActive() { return activeIndex; },
+    getTool() { return tool; },
+    setTool,
+    triggerFastTrim,
+    canSplit: () => !splitBtn.disabled,
+    splitAtPlayhead: () => { if (!splitBtn.disabled) { onSplit?.(curTime); return true; } return false; },
     setActive(idx) {
       const next = hasClips ? clamp(Number(idx) || 0, 0, layout.rows.length - 1) : 0;
       if (next === activeIndex) return;

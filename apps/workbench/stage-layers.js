@@ -80,13 +80,16 @@ export function createLayeredStage({
   selectedLayerKey = null,
   hiddenKinds = new Set(),
   pointMode = false,
+  compareOriginal = false,
   running = false,
   getPlayhead,
   getRow,
   callbacks = {}
 }) {
+  let bypassFx = Boolean(compareOriginal);
   const stageAr = stageAspectRatio(plan, assets);
   const stageBox = h('div', { class: 'vs-stage-box' });
+  const comparePill = h('span', { class: 'vs-stage-compare-pill', text: msg('原片对比'), hidden: !bypassFx });
   const transOutVideo = h('video', { class: 'vs-stage-trans-media', muted: true, playsInline: true, preload: 'auto', hidden: true });
   const transOutImg = h('img', { class: 'vs-stage-trans-media', alt: '', hidden: true });
   const transOutLayer = h('div', { class: 'vs-stage-trans-out', hidden: true }, transOutVideo, transOutImg);
@@ -108,7 +111,7 @@ export function createLayeredStage({
   const interactCanvas = h('canvas', { class: 'vs-stage-interact-canvas' + (pointMode ? ' is-pointing' : '') });
   const popoverHost = h('div', { class: 'vs-stage-popover-host' });
 
-  stageBox.append(mediaWrap, overlayHost, captionCanvas, interactCanvas);
+  stageBox.append(mediaWrap, overlayHost, captionCanvas, interactCanvas, comparePill);
   frame.append(stageBox, popoverHost);
 
   let currentCues = Array.isArray(cues) ? cues : [];
@@ -1005,6 +1008,32 @@ export function createLayeredStage({
   });
 
   const applyStagePreviewFx = (time, row, { prevRow = null, playing = false } = {}) => {
+    comparePill.hidden = !bypassFx;
+    stageBox.dataset.compareOriginal = bypassFx ? '1' : '0';
+    if (bypassFx) {
+      primaryLayer.style.transform = '';
+      primaryLayer.style.opacity = '1';
+      primaryLayer.style.filter = '';
+      primaryLayer.style.clipPath = '';
+      transOutLayer.hidden = true;
+      if (!transOutVideo.paused) transOutVideo.pause();
+      fxGradeTint.hidden = true;
+      fxVignette.hidden = true;
+      fxScanlines.hidden = true;
+      fxFlash.hidden = true;
+      fxLetterboxTop.hidden = true;
+      fxLetterboxBot.hidden = true;
+      overlayHost.hidden = true;
+      captionCanvas.hidden = true;
+      stageBox.dataset.fxGrade = 'bypass';
+      stageBox.dataset.fxCamera = 'bypass';
+      stageBox.dataset.fxTransition = 'none';
+      stageBox.dataset.fxVfx = 'bypass';
+      stageBox.dataset.fxSpeedCurve = 'none';
+      return;
+    }
+    overlayHost.hidden = false;
+    captionCanvas.hidden = false;
     const fx = evaluateStageEffects({ plan, row, prevRow, playhead: time, playing });
     primaryLayer.style.transform = fx.primaryTransform;
     primaryLayer.style.opacity = String(fx.primaryOpacity);
@@ -1153,6 +1182,10 @@ export function createLayeredStage({
   return {
     sync,
     setCues,
+    setCompareOriginal: enabled => {
+      bypassFx = Boolean(enabled);
+      applyStagePreviewFx(currentTime, currentRow);
+    },
     pause: () => {
       if (!transOutVideo.paused) transOutVideo.pause();
       if (!keyBgVideo.paused) keyBgVideo.pause();

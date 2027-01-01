@@ -74,8 +74,9 @@ export function studioPane(side, label, tabs, body) {
   });
   new ResizeObserver(() => {
     if (!pane.offsetWidth || !grip.offsetWidth) return;
+    const host = pane.closest('.vs-body') || pane.parentElement;
     grip.setAttribute('aria-valuenow', String(pane.offsetWidth));
-    grip.setAttribute('aria-valuemax', String(Math.min(440, Math.round(pane.parentElement.clientWidth * 0.31))));
+    grip.setAttribute('aria-valuemax', String(Math.min(440, Math.round((host?.clientWidth || pane.offsetWidth) * 0.31))));
   }).observe(pane);
   pane.append(grip);
   return pane;
