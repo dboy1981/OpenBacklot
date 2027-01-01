@@ -1,7 +1,9 @@
 // Thin OpenBacklot adapter over locked OB-Nano pure modules:
-// - packages/media/nano/identity-core.js (L1 character drift & seam consistency QC)
-// - packages/media/nano/lipsync-core.js  (L1 lip-sync / AV-offset QC & pitch-safe dub-fit)
-// - packages/media/nano/black-bars.js    (L1 letterbox/pillarbox detection & refill filter)
+// - packages/media/nano/identity-core.js    (L1 character drift & seam consistency QC)
+// - packages/media/nano/lipsync-core.js     (L1 lip-sync / AV-offset QC & pitch-safe dub-fit)
+// - packages/media/nano/black-bars.js       (L1 letterbox/pillarbox detection & refill filter)
+// - packages/media/nano/lookdev-diff.js     (quantitative A/B frame & edit/protect region diff)
+// - packages/media/nano/timeline-anchors.js (declarative clip/anchor relative timing resolver)
 // Do not edit files under packages/media/nano/ directly; update upstream ob-nano and run `npm run sync:nano`.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -11,6 +13,15 @@ import {
   describeBlackBars,
   parseBlackBars
 } from './nano/black-bars.js';
+import {
+  compareRgbFrames,
+  regionDiffWarnings
+} from './nano/lookdev-diff.js';
+import {
+  isTimeRef,
+  remapTimeRef,
+  resolveTimelineAnchors
+} from './nano/timeline-anchors.js';
 import {
   PATCH_SIDE,
   computeVisualPatch,
@@ -40,6 +51,11 @@ export {
   buildCropBarsFilter,
   describeBlackBars,
   parseBlackBars,
+  compareRgbFrames,
+  regionDiffWarnings,
+  isTimeRef,
+  remapTimeRef,
+  resolveTimelineAnchors,
   PATCH_SIDE,
   computeVisualPatch,
   evaluateIdentityPatches,

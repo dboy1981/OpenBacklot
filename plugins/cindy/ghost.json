@@ -1269,6 +1269,9 @@
               "type": "integer"
             }
           },
+          "regions": {
+            "type": "object"
+          },
           "window": {
             "type": "array",
             "items": {

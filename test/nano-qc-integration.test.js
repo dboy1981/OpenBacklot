@@ -10,8 +10,11 @@ import {
   analyzeClipLipSync,
   computeDubFit,
   evaluateLipSyncEnvelopes,
-  planDubFitForClip
+  planDubFitForClip,
+  remapTimeRef,
+  resolveTimelineAnchors
 } from '../packages/media/nano-qc.js';
+import { pairedFrames } from '../packages/media/paired-frames.js';
 import { repairTakeLocal } from '../packages/media/post-repair.js';
 import { run } from '../packages/media/tools.js';
 
@@ -53,7 +56,7 @@ test('LOCK.json 包含全部 OB 引用的 Nano 模块且 SHA256 全量通过', (
   const res = verifyNanoVendor();
   assert.equal(res.ok, true, res.errors.join('\n'));
   const names = readLock().files.map(f => path.basename(f.dest, '.js')).sort();
-  assert.deepEqual(names, ['black-bars', 'delivery', 'framing', 'identity-core', 'jianying-draft', 'lipsync-core', 'pptx', 'sentence-edit']);
+  assert.deepEqual(names, ['black-bars', 'delivery', 'framing', 'identity-core', 'jianying-draft', 'lipsync-core', 'lookdev-diff', 'pptx', 'sentence-edit', 'timeline-anchors']);
 });
 
 test('OB nano-qc: 角色一致性 L1 检测能区分稳定镜头与中途变色漂移及前镜衔接突变', async t => {
@@ -204,4 +207,57 @@ test('OB nano-qc + repairTakeLocal: 隐形黑边（上下/左右）检测与 loc
   assert.ok(repairedPb.applied.some(op => op.op === 'crop_bars' && op.kind === 'pillarbox'));
   const afterPb = await analyzeClipBlackBars(pbFixed);
   assert.equal(afterPb.blackBars, null, JSON.stringify(afterPb));
+});
+
+test('OB pairedFrames + nano lookdev-diff 与 timeline-anchors 集成：改区/保护区核对与锚点解析', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ob-nano-pair-anchors-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const before = path.join(dir, 'before.mp4');
+  const cleanAfter = path.join(dir, 'after-clean.mp4');
+  const leakyAfter = path.join(dir, 'after-leaky.mp4');
+
+  await Promise.all([
+    run('ffmpeg', [
+      '-nostdin', '-v', 'error', '-y', '-f', 'lavfi',
+      '-i', 'color=c=#304050:s=320x180:r=24:d=1.2',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', before
+    ], { step: 'pair_before' }),
+    run('ffmpeg', [
+      '-nostdin', '-v', 'error', '-y', '-f', 'lavfi',
+      '-i', 'color=c=#304050:s=320x180:r=24:d=1.2,drawbox=x=0:y=0:w=160:h=90:color=#e03030:t=fill',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', cleanAfter
+    ], { step: 'pair_clean' }),
+    run('ffmpeg', [
+      '-nostdin', '-v', 'error', '-y', '-f', 'lavfi',
+      '-i', 'color=c=#304050:s=320x180:r=24:d=1.2,drawbox=x=0:y=0:w=160:h=90:color=#e03030:t=fill,drawbox=x=160:y=90:w=160:h=90:color=#30d050:t=fill',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', leakyAfter
+    ], { step: 'pair_leaky' })
+  ]);
+
+  const clean = await pairedFrames(before, cleanAfter, { times: [0.5], regions: { edit: [0, 0, 160, 90] } });
+  assert.equal(clean.rows.length, 1);
+  assert.ok(clean.rows[0].diff.edit.changedRatio > 0.85);
+  assert.equal(clean.rows[0].diff.protectMode, 'outside_edit');
+  assert.ok(clean.rows[0].diff.protect.changedRatio < 0.05);
+  assert.deepEqual(clean.rows[0].diff.changedBounds, [0, 0, 0.5, 0.5]);
+  assert.equal(clean.warnings, undefined);
+
+  const leaky = await pairedFrames(before, leakyAfter, { times: [0.5], regions: { edit: [0, 0, 160, 90], protect: [160, 90, 160, 90] } });
+  assert.equal(leaky.rows[0].diff.protectMode, 'explicit');
+  assert.ok(leaky.rows[0].diff.protect.changedRatio > 0.85);
+  assert.ok(leaky.warnings?.some(w => w.includes('保护区出现明显变化')));
+
+  // timeline-anchors pure helper synced from ob-nano
+  const clips = [
+    { id: 'intro', timelineStart: 0, clipDuration: 2 },
+    { id: 'hero', timelineStart: 2, clipDuration: 3 }
+  ];
+  const anchored = resolveTimelineAnchors({
+    anchors: { hero_in: { clip: 'hero', edge: 'start', offset: 0.3 } },
+    sfx: [{ src: 'hit.wav', at: { anchor: 'hero_in' } }]
+  }, clips, 5);
+  assert.equal(anchored.anchors.hero_in, 2.3);
+  assert.equal(anchored.timeline.sfx[0].at, 2.3);
+  assert.deepEqual(remapTimeRef({ clip: 2, edge: 'start' }, [1, 0]), { ref: { clip: 1, edge: 'start' }, dropped: false });
 });

@@ -461,6 +461,7 @@ export const tools = [
       compactFrames: bool('Return compact contact-sheet layout to minimize image count.'),
       denseStart: int('Start offset in milliseconds or frame index for dense sampling.', { minimum: 0 }),
       crop: arr({ type: 'integer' }, 'Crop rectangle [x, y, width, height] in pixels for detail zoom.'),
+      regions: obj('pair: {edit?, protect?} boxes [x, y, width, height] in source pixels to verify targeted edits vs untouched areas.'),
       window: arr({ type: 'number' }, 'Time window [startSeconds, endSeconds] to inspect around a cut seam or clip segment.'),
       forceFrames: bool('Force fresh frame extraction even if cached previews exist.'),
       dispatchPerception: bool('Prepare payload for host multimodal perception.'),

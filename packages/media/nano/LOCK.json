@@ -1,12 +1,12 @@
 {
   "upstream": "dboy1981/ob-nano",
-  "ref": "6c8ad1ac475b009a11a0ee000a2efdc071b0b91a",
-  "syncedAt": "2026-12-29",
+  "ref": "2edb54ebec18ef6dfb6aea982a446b937efc71b8",
+  "syncedAt": "2027-01-01",
   "files": [
     {
       "src": "src/jianying-draft.js",
       "dest": "packages/media/nano/jianying-draft.js",
-      "sha256": "6bf76ba9cb8ebf17c53f7a3130808f0dadf6a22d6d2cd7324bde9498e71b2891"
+      "sha256": "b87f9996cce95331756c88b561448c8ac30fbee837c752ce4b1d648f412efac8"
     },
     {
       "src": "src/identity-core.js",
@@ -26,7 +26,7 @@
     {
       "src": "src/delivery.js",
       "dest": "packages/media/nano/delivery.js",
-      "sha256": "05351c3e27b1e7ca6355b4a8d498203f8a4ca7f23a86ce9acc5cc3964a3ac490"
+      "sha256": "ef2b086bac47e89eef53c328a05e12e92b2efbee0120affd047e54a17aeb6645"
     },
     {
       "src": "src/framing.js",
@@ -42,6 +42,16 @@
       "src": "src/black-bars.js",
       "dest": "packages/media/nano/black-bars.js",
       "sha256": "68b3bd00fbb5c55b9d2293ac47aa145511de7d00a23c0997f20d6e14782ab54c"
+    },
+    {
+      "src": "src/lookdev-diff.js",
+      "dest": "packages/media/nano/lookdev-diff.js",
+      "sha256": "392f8c7fbf3be373626296fa84d207bf11539593856d1c63193f74f5b3e34bf8"
+    },
+    {
+      "src": "src/timeline-anchors.js",
+      "dest": "packages/media/nano/timeline-anchors.js",
+      "sha256": "ecaf1c99970e973323edb477d46c59bd19bb6f49c0611e573cbb5c94ac6757f6"
     }
   ]
 }

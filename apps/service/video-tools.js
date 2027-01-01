@@ -10,7 +10,7 @@ import {pairedFrames} from '../../packages/media/paired-frames.js';
 
 const need=(ok,message)=>{if(!ok)throw new ProjectError('INVALID',message)};
 const ms=t=>Math.round(t*1000)/1000;
-const qcKit='local-qc-1',pairKit='paired-frames-1';
+const qcKit='local-qc-1',pairKit='paired-frames-2';
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
 export function sourceStamp(file){
@@ -162,7 +162,7 @@ export async function syncClocks(project,left,right,at){
   return syncSources(project,a,b,at);
 }
 
-export async function localPair(project,left,right,resolve,{times,offsetSeconds,sync=false}={},inline=false){
+export async function localPair(project,left,right,resolve,{times,offsetSeconds,sync=false,regions}={},inline=false){
   need(typeof sync==='boolean'&&!(sync&&offsetSeconds!==undefined),'按声音对齐时请省略手动偏移');
   if(offsetSeconds===undefined)offsetSeconds=0;
   need(typeof left==='string'&&typeof right==='string'&&left!==right,'请选择两份不同的视频');
@@ -184,7 +184,7 @@ export async function localPair(project,left,right,resolve,{times,offsetSeconds,
       times=[.1,.5,.9].map(k=>ms(from+k*(to-from)));
     }
   }
-  const key=hash(JSON.stringify([pairKit,a.key,b.key,offsetSeconds,times]));
+  const key=hash(JSON.stringify([pairKit,a.key,b.key,offsetSeconds,times,regions??null]));
   const relative='.openbacklot/cache/paired/'+key+'.png';
   const preview=path.join(project.root,relative);
   let pixels;
@@ -196,7 +196,7 @@ export async function localPair(project,left,right,resolve,{times,offsetSeconds,
   }
   const cached=!!data;
   if(!data){
-    const {png,...meta}=await pairedFrames(a.file,b.file,{times,offset:offsetSeconds});
+    const {png,...meta}=await pairedFrames(a.file,b.file,{times,offset:offsetSeconds,regions});
     a.verify();b.verify();
     project.writeDerived(relative,png);
     pixels=png;
