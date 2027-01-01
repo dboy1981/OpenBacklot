@@ -7,7 +7,7 @@
       "description": "Apply user-confirmed approve, reject (+note), or clear (media only); pass expectedCurrent (null if none) and verbatim userConfirmation. Never self-approve."
     },
     "manage_project": {
-      "description": "Projects & config: list, open, create(title,mode=edit,prompt=user editing request for local preference suggestions), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete."
+      "description": "audio_edit: absolute path + options (src, trim, cuts, speed or splice/clips, audio, sfx, dryRun). Projects & config: list, open, create(title,mode=edit,prompt=user editing request for local preference suggestions), create(prompt,mode=trial for one shot), routing, set_routing (userConfirmation + operationId), originals(list|import), kickoff_inspect/apply, repair_tools (set_path: exe or bin dir, install: auto, both need userConfirmation + operationId), grants, set_own_assets, set_autonomy, remember_preference, snapshot/diff/restore, inherit_assets, set_checkpoint, move/delete."
     },
     "get_plan": {
       "description": "Brief progress. includeSteps=true expands. resume=true adds permissions, orders and shot context."

@@ -19,7 +19,7 @@
 
 - `attach_media(inspect=true)` 交片即返初检与盲审 `reviewTemplate`（视频看 `contactSheet.path`，图看 `reviewImage.path`；细查用 `frames=[秒数]` 或 `crop`）。续作见 `next.inspectionFile`；单版盲审 `evidence="blind"`，整片匿名看片 `audience`，委派审片勿再读帧图。路径属 OB 本机，隔离观察须具能力与授权。
 - `record_review` 记实见实听证据（听音填 `checks.sound.method="listening"`），未核验标 `unverified`。待补证填 `reviewTemplate`（沿用 `baseReviewId`）或 `evidence=followup` 取缺项；仅补评分/阻断留 `checks={}`（评分 1–5，`machineOverrides` 写足十字依据）。通过且制作单允许时按 `guidance` 推进，遇确认先停。视频可记镜尾与 `highlights`。
-- 预览/成片用 `compose_episode`，状态见 `action="status"`；质检/联看用 `qc`/`pair`/`seam`；交互剪辑用 `open_workbench`；纯剪辑见 `workflow/references/edit.md`。
+- 预览/成片用 `compose_episode`，状态见 `action="status"`；质检/联看用 `qc`/`pair`/`seam`；交互剪辑用 `open_workbench`；纯剪辑见 `workflow/references/edit.md`，单剪音频见同目录 `edit-audio.md`。
 
 `tokenReceipt` 仅记实测用量（`source`、`receiptId`、`totalTokens`），迟到审片回执用 `reviewId` 补录。
 

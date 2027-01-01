@@ -52,6 +52,12 @@
       "src": "src/timeline-anchors.js",
       "dest": "packages/media/nano/timeline-anchors.js",
       "sha256": "ecaf1c99970e973323edb477d46c59bd19bb6f49c0611e573cbb5c94ac6757f6"
+    },
+    {
+      "src": "src/audio-edit.js",
+      "dest": "packages/media/nano/audio-edit.js",
+      "sha256": "94d024fa2388a456b1c6c92c04004b060a15649ed143d82a58f73bff43e63d07",
+      "ref": "90c00c90ca33e18a3770f04269bedc0e182eec7d"
     }
   ]
 }

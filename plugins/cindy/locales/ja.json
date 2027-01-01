@@ -7,7 +7,7 @@
       "description": "ユーザーが明示的に承認・却下した後にのみ採用/差し戻し/クリア（media のみ）を反映。expectedCurrent（未採用は null）と userConfirmation 原文を渡し、自己承認は不可。"
     },
     "manage_project": {
-      "description": "作品設定・開局・repair_tools・チェックポイント・環境設定・認可・スナップショット・素材継承・移動/削除。"
+      "description": "音声編集 audio_edit（path, options）・作品設定・開局・repair_tools・チェックポイント・環境設定・認可・スナップショット・素材継承・移動/削除。"
     },
     "get_plan": {
       "description": "進捗の要約。includeSteps=true で全工程、resume=true で権限・注文・カットを確認。"

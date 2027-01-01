@@ -56,7 +56,7 @@ test('LOCK.json 包含全部 OB 引用的 Nano 模块且 SHA256 全量通过', (
   const res = verifyNanoVendor();
   assert.equal(res.ok, true, res.errors.join('\n'));
   const names = readLock().files.map(f => path.basename(f.dest, '.js')).sort();
-  assert.deepEqual(names, ['black-bars', 'delivery', 'framing', 'identity-core', 'jianying-draft', 'lipsync-core', 'lookdev-diff', 'pptx', 'sentence-edit', 'timeline-anchors']);
+  assert.deepEqual(names, ['audio-edit', 'black-bars', 'delivery', 'framing', 'identity-core', 'jianying-draft', 'lipsync-core', 'lookdev-diff', 'pptx', 'sentence-edit', 'timeline-anchors']);
 });
 
 test('OB nano-qc: 角色一致性 L1 检测能区分稳定镜头与中途变色漂移及前镜衔接突变', async t => {

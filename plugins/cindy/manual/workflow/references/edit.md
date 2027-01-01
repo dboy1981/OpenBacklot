@@ -2,6 +2,8 @@
 
 本机剪辑、代码动效和宣传片无需剧本或分镜。不自动外发或生成缺失镜头。
 
+单剪音频无需项目，见 `edit-audio.md`。
+
 ## 最短操作路径
 
 1. `manage_project(action="create",mode="edit",title="项目名称",prompt="用户剪辑要求")` 创建。续作先用 `get_plan(projectId,includeSteps=false)` 查修订、片长和当前任务。

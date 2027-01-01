@@ -94,7 +94,7 @@
     },
     {
       "name": "manage_project",
-      "description": "mode=edit: pass edit request in prompt for local learning. repair_tools set_path/install need userConfirmation + operationId.",
+      "description": "audio_edit: path + options(src/trim/cuts/speed or splice/clips, audio, sfx). mode=edit: pass edit request in prompt for local learning. repair_tools set_path/install need userConfirmation + operationId.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -130,7 +130,8 @@
               "cost_summary",
               "asset_packs",
               "project_pack",
-              "ppt"
+              "ppt",
+              "audio_edit"
             ]
           },
           "projectId": {

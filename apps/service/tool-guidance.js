@@ -619,6 +619,7 @@ function nextFor(name, args, r, cindyHost) {
       ? projectStep()
       : agent('根据本次写作范围读取写作说明，有原稿时逐字核对引用。','get_writing_guide');
     case 'manage_project': {
+      if (args.action === 'audio_edit') return r.dryRun ? agent('音频预检完成，核对时长后去掉 dryRun 导出。') : finished('已验证并导出音频，交付 path 指向的文件。');
       if (args.action === 'list') return nextFor('list_projects', args, r);
       if (args.action === 'open') return nextFor('open_project', args, r);
       if (args.action === 'create') return nextFor('create_project', args, r);
