@@ -72,7 +72,7 @@
       "src": "src/backdrop-core.js",
       "dest": "packages/media/nano/backdrop-core.js",
       "sha256": "63f6588d37a53e7670dc12c989f82202c77d104a3b640616fb3ad5b5cbb3ccc5",
-      "ref": "abfebae77e3dc1d5a341bdf2582e54e01942e067"
+      "ref": "b4fdace4e40d0b0a40b6da671c088c611274d6e9"
     }
   ]
 }
