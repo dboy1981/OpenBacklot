@@ -67,6 +67,12 @@
       "src": "src/take-seam.js",
       "dest": "packages/media/nano/take-seam.js",
       "sha256": "4c767872c5a344a7c606072d4c0a0bbab20f3c6b6d30c242b4348097dda0f323"
+    },
+    {
+      "src": "src/backdrop-core.js",
+      "dest": "packages/media/nano/backdrop-core.js",
+      "sha256": "fe34dbc4e785ea9fa7a826681304eb927233de50d5d70f4f378b12a8a6de8528",
+      "ref": "07cd5e44563230dca51d5027d95f7b0fadf0755e"
     }
   ]
 }
