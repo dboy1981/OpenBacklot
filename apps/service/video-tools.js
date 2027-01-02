@@ -12,7 +12,7 @@ import {previewBackdrop} from '../../packages/media/backdrop.js';
 
 const need=(ok,message)=>{if(!ok)throw new ProjectError('INVALID',message)};
 const ms=t=>Math.round(t*1000)/1000;
-const qcKit='local-qc-1',pairKit='paired-frames-2',joinKit='take-join-1',backdropKit='backdrop-1';
+const qcKit='local-qc-1',pairKit='paired-frames-2',joinKit='take-join-1',backdropKit='backdrop-2';
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
 export function sourceStamp(file){
