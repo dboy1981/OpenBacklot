@@ -1,7 +1,7 @@
 {
   "upstream": "dboy1981/ob-nano",
-  "ref": "2edb54ebec18ef6dfb6aea982a446b937efc71b8",
-  "syncedAt": "2027-01-01",
+  "ref": "99607870071cb96730a8a3d7b35e93b578593251",
+  "syncedAt": "2027-01-02",
   "files": [
     {
       "src": "src/jianying-draft.js",
@@ -56,14 +56,17 @@
     {
       "src": "src/audio-edit.js",
       "dest": "packages/media/nano/audio-edit.js",
-      "sha256": "94d024fa2388a456b1c6c92c04004b060a15649ed143d82a58f73bff43e63d07",
-      "ref": "90c00c90ca33e18a3770f04269bedc0e182eec7d"
+      "sha256": "94d024fa2388a456b1c6c92c04004b060a15649ed143d82a58f73bff43e63d07"
     },
     {
       "src": "src/speed-pad.js",
       "dest": "packages/media/nano/speed-pad.js",
-      "sha256": "ebc8a7a4dd64f8989a7c11365f3cb4d7123998cdbce80198568c2967c3f5b62a",
-      "ref": "d6c72aba972b7001f8ba3d70fd76ac087774a7d7"
+      "sha256": "ebc8a7a4dd64f8989a7c11365f3cb4d7123998cdbce80198568c2967c3f5b62a"
+    },
+    {
+      "src": "src/take-seam.js",
+      "dest": "packages/media/nano/take-seam.js",
+      "sha256": "4c767872c5a344a7c606072d4c0a0bbab20f3c6b6d30c242b4348097dda0f323"
     }
   ]
 }
