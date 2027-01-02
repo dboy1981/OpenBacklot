@@ -445,7 +445,7 @@ function nextFor(name, args, r, cindyHost) {
   if(r?.sync?.state==='uncertain')return finished(r.sync.reason+'。未调整时间或生成试片。');
   if(r?.pair&&r.sync)return finished('已按原声对齐。右侧时间为左侧加 offsetSeconds，请核对画面。');
   if(r?.join?.created)return finished('已接成新素材，原片未动。用 seam 连续播放切点前后核对，不满意可换一个 pick 重做。');
-  if(r?.join)return finished(r.join.reliable?'joins 由好到差。先看对照图，确认左右手和朝向一致，再选一处接。未改动素材。':'看不准，未给对齐数值。按 warnings 核对，或用 pair 逐帧看图决定。');
+  if(Array.isArray(r?.join?.joins))return finished(r.join.reliable?'joins 由好到差。先看对照图，确认左右手和朝向一致，再选一处接。未改动素材。':'看不准，未给对齐数值。按 warnings 核对，或用 pair 逐帧看图决定。');
   if(r?.pair)return finished('对照图每行左、右对应两版。rows 给出实际取帧秒数，未评判优劣。');
   if(r?.trace)return finished('已按剪辑时间线换算原片区间，切点处可能有编码帧间偏差。');
   if(r?.mode==='edit'){

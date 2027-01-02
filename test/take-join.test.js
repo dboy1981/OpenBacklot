@@ -95,10 +95,11 @@ async function connect(t) {
   t.after(async () => { await svc.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   const token = svc.workspace.addHost('codex');
   // The plain MCP route that every client uses.
-  const agent = async (name, args) => {
+  const agent = async (name, args, raw = false) => {
     const res = await fetch(svc.url + '/mcp', { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }) });
-    return JSON.parse((await res.json()).result.content[0].text);
+    const { content } = (await res.json()).result;
+    return raw ? content : JSON.parse(content[0].text);
   };
   const cookie = (await fetch(svc.mintTicket().url, { redirect: 'manual' })).headers.get('set-cookie').split(';')[0];
   const web = (url, body) => fetch(svc.url + '/api' + url, { method: 'POST', headers: { cookie, origin: svc.url, 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -114,6 +115,10 @@ test('纯剪辑：先看接缝不改时间线，选定后接成新素材，可�
   const edit = (op, revision, params = {}) => agent('compose_episode', { action: 'edit', episode: 1, projectId: p.projectId, mode: 'preview', revision, cutPlan: { op, ...params } });
   const { assets: [a, b], revision } = await edit('import', 0, { sources: files, libraryOnly: true });
   const ask = { id: a.id, compareId: b.id, offsetSeconds: -1 };
+
+  // Lists are arrays and have a method called join: they must not be read as a seam report.
+  const list = await agent('manage_project', { action: 'list' }, true);
+  assert.doesNotMatch(list.map(c => c.text).join(), /对齐数值|接成新素材/);
 
   const look = await edit('join', revision, ask);
   assert.equal(look.join?.reliable, true, JSON.stringify(look).slice(0, 500));
