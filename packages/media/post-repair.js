@@ -13,7 +13,7 @@ const num = (v, fallback = 0) => {
 };
 
 let encoder = null;
-async function videoEncoder(signal) {
+export async function videoEncoder(signal) {
   if (!encoder) {
     const list = (await run('ffmpeg', ['-hide_banner', '-encoders'], { step: 'check_tools', signal, timeoutMs: 20_000 })).stdout.toString();
     encoder = list.includes(' libx264 ') ? 'libx264' : list.includes(' h264_videotoolbox ') ? 'h264_videotoolbox' : 'mpeg4';

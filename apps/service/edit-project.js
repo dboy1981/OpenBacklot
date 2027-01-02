@@ -13,8 +13,9 @@ import {extractFilmstrip} from '../../packages/media/post-repair.js';
 import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
 import {allowedRoots} from './media.js';
 import {startBatch,batchPage,runBatch} from './edit-batch.js';
-import {localQC,localPair,localSeam,localSeamRanges,localJoin,measureSource} from './video-tools.js';
+import {localQC,localPair,localSeam,localSeamRanges,localJoin,localBackdrop,measureSource} from './video-tools.js';
 import {spliceTakesLocal} from '../../packages/media/post-repair.js';
+import {replaceBackdrop,BACKDROP_MAX_SECONDS} from '../../packages/media/backdrop.js';
 import {effectsFor,effectGraph} from './edit-effects.js';
 import {normalizeKeyframes,normalizeCameraMotion,compileClipKeyframeGraph,CAMERA_MOTION_PRESETS,KEYFRAME_EASINGS} from '../../packages/media/keyframes.js';
 import {TRANSITION_CATALOG,VFX_CATALOG,EXTENDED_COLOR_GRADES,GRADE_NAMES,normalizeTransitionIn,normalizeClipVfx,compileClipVfxChain,buildTransitionJoinGraph} from '../../packages/media/effects-library.js';
@@ -135,6 +136,25 @@ function moveOutputs(p,s,spec){
 }
 const joinSpec=spec=>need(Object.keys(spec).every(k=>['op','id','compareId','offsetSeconds','window','pick','insert'].includes(k)),
   '找接缝仅支持 id、compareId、offsetSeconds、window、pick 和 insert 参数');
+// The clip to change and its new backdrop, both from this project's library.
+function backdropSpec(p,s,spec){
+  need(Object.keys(spec).every(k=>['op','id','clip','background','at','shadow','match','apply','insert','waitMs'].includes(k)),
+    '换背景仅支持 id 或 clip、background、at、shadow、match、apply、insert 和 waitMs 参数');
+  need((spec.clip===undefined)!==(spec.id===undefined),'请用 clip 指定时间线片段，或用 id 指定素材');
+  need(spec.clip===undefined||Number.isInteger(spec.clip)&&spec.clip>=1&&spec.clip<=s.plan.clips.length,'片段序号无效');
+  const clip=spec.clip===undefined?null:s.plan.clips[spec.clip-1];
+  const from=s.assets.find(a=>a.id===(clip?.id??spec.id)&&a.kind==='video');
+  need(from,'请选择素材库中的视频','NOT_FOUND');
+  need(from.duration<=BACKDROP_MAX_SECONDS,'换背景一次最多处理 '+BACKDROP_MAX_SECONDS+' 秒，请先导出需要的一段再导入');
+  const scene=s.assets.find(b=>b.id===spec.background&&['video','image'].includes(b.kind)&&b.id!==from.id);
+  need(scene,'请用 background 指定本作品里的另一份图片或视频作新背景','NOT_FOUND');
+  need([spec.shadow,spec.match].every(v=>v===undefined||number(v,0,1)),'shadow 与 match 取 0–1');
+  need(spec.at===undefined||number(spec.at,0,from.duration),'at 须为原片范围内的秒数');
+  need([spec.apply,spec.insert].every(v=>v===undefined||typeof v==='boolean'),'apply 与 insert 须为布尔值');
+  const at=spec.at??(clip?round(((clip.start??0)+(clip.end??from.duration))/2):undefined);
+  const open=a=>({...a,file:mediaFile(p,s,a.id).path});
+  return {from:open(from),scene:open(scene),look:{shadow:spec.shadow,match:spec.match},at};
+}
 function mediaFile(p,state,id){
   const a=[...state.assets,...state.outputs,...(state.picturePreview?.files??[])].find(a=>a.id===id);
   need(a && /^[a-f0-9-]{36}$/.test(id),'找不到剪辑素材','NOT_FOUND');
@@ -1149,6 +1169,11 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           ...await keyReport(p,a,mediaFile(p,s,a.id).path,{...spec,start:spec.start??c?.start,end:spec.end??c?.end,
             background:back&&{file:mediaFile(p,s,back.id).path,id:back.id}},caller?.kind==='user')}};
       }
+      if(op==='backdrop'&&spec.apply!==true){
+        const {from,scene,look,at}=backdropSpec(p,s,spec);
+        return {projectId,mode:'edit',revision:s.revision,backdrop:{id:from.id,background:scene.id,
+          ...await localBackdrop(p,from,scene,{...look,at},caller?.kind==='user')}};
+      }
       if(op==='effects_catalog'){
         return {projectId,mode:'edit',revision:s.revision,catalog:{
           transitions:TRANSITION_CATALOG,
@@ -1485,6 +1510,46 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
               }).finally(()=>{busy.delete(projectId);try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:5,retryDelay:80})}catch{const retry=setTimeout(()=>{try{fs.rmSync(tmp,{recursive:true,force:true,maxRetries:4,retryDelay:120})}catch{}},300);retry.unref?.();}});
               return finishAsyncJob(p,s,job,startWaitMs);
             }});
+        }
+        if(op==='backdrop'){
+          const {from,scene,look}=backdropSpec(p,s,spec);
+          const startWaitMs=parseWaitMs(spec.waitMs);
+          // Every place that shows this clip changes together, so the cuts of one dance never mix two backdrops.
+          const used=spec.insert!==false&&Object.values(relinkPlan(s.plan,from,from).rebound).some(Boolean);
+          need(spec.insert===false||used||!s.plan.lockedTrack,'主画面轨已锁定，请先解锁，或用 insert:false 只放进素材库','CONFLICT');
+          const job={id:randomUUID(),kind:op,revision,state:'running',step:'准备换背景',controller:new AbortController()};
+          const {signal}=job.controller,before=s.assets.length;
+          const tmpOut=path.join(folder(p,'素材'),job.id+'.backdrop.mp4');
+          const work=async()=>{
+            const made=await replaceBackdrop(from.file,{file:scene.file,still:scene.kind==='image'},tmpOut,
+              {...look,signal,onProgress:x=>{job.step='换背景 '+Math.floor(x*100)+'%'}});
+            const entry=await ingest(p,s,'换背景-'+path.parse(from.name).name.slice(0,60)+'.mp4',fs.createReadStream(tmpOut),'reuse');
+            signal.throwIfAborted();
+            need(load(p).revision===revision,'剪辑版本已变动，请重新读取后再试','CONFLICT');
+            entry.backdropFrom={id:from.id,background:scene.id,...look};
+            let note='只放进了素材库';
+            if(spec.insert===false)persist(p,s);
+            else if(used){
+              const next=relinkPlan(s.plan,from,entry);
+              commit(p,s,next.plan);
+              note='时间线 '+Object.values(next.rebound).reduce((a,b)=>a+b,0)+' 处已换成新素材';
+            }else{
+              const plan=structuredClone(s.plan);
+              plan.clips.push({id:entry.id});
+              commit(p,s,plan);
+              note='已放到时间线末尾';
+            }
+            job.results=[entry.id];
+            return [note,...(made.warnings??[])].join('。');
+          };
+          jobs.set(projectId,job);pending=true;
+          job.completion=work().then(note=>{
+            job.revision=s.revision;job.state='done';job.step='背景已换好，'+note;
+          },error=>{
+            job.state=signal.aborted?'cancelled':'failed';job.error=signal.aborted?'已取消':error.message;job.errorCode=error.code;
+            if(load(p).revision===revision)for(const a of s.assets.splice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
+          }).finally(()=>{busy.delete(projectId);fs.rmSync(tmpOut,{force:true})});
+          return await finishAsyncJob(p,s,job,startWaitMs);
         }
         if(op==='batch_qc'){
           const startWaitMs=parseWaitMs(spec.waitMs);

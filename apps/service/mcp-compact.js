@@ -377,7 +377,7 @@ function slimEditView(body, args = {}) {
 const LEAN_EDIT_OPS = new Set([
   'rough', 'repair', 'patch', 'undo', 'redo', 'pauses', 'cutLines', 'editLine',
   'transcribe', 'variants', 'adopt', 'highlight', 'assemble', 'polish', 'intent',
-  'story', 'recut', 'relink', 'join', 'cancel', 'beat_sync', 'loudness', 'lyrics', 'note',
+  'story', 'recut', 'relink', 'join', 'backdrop', 'cancel', 'beat_sync', 'loudness', 'lyrics', 'note',
   'promo', 'narration', 'score'
 ]);
 

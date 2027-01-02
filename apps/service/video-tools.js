@@ -8,10 +8,11 @@ import {measure,measureLoudness,probe,run} from '../../packages/media/tools.js';
 import {audioOffset} from '../../packages/media/audio-sync.js';
 import {pairedFrames} from '../../packages/media/paired-frames.js';
 import {findTakeJoin} from '../../packages/media/take-join.js';
+import {previewBackdrop} from '../../packages/media/backdrop.js';
 
 const need=(ok,message)=>{if(!ok)throw new ProjectError('INVALID',message)};
 const ms=t=>Math.round(t*1000)/1000;
-const qcKit='local-qc-1',pairKit='paired-frames-2',joinKit='take-join-1';
+const qcKit='local-qc-1',pairKit='paired-frames-2',joinKit='take-join-1',backdropKit='backdrop-1';
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
 export function sourceStamp(file){
@@ -200,6 +201,20 @@ export async function localJoin(project,left,right,resolve,{offsetSeconds=0,wind
   const key=hash(JSON.stringify([joinKit,a.key,b.key,offsetSeconds,window??null]));
   const {cached,image,meta}=await cachedSheet(project,[a,b],key,joinKit,'joins',()=>findTakeJoin(a.file,b.file,{offset:offsetSeconds,window}),inline);
   return {left,right,cached,...image,...meta};
+}
+
+// One moment with the new backdrop beside the original. Read-only: the clip itself is not processed here.
+export async function localBackdrop(project,subject,scene,{at,shadow,match}={},inline=false){
+  const [a,b]=await Promise.all([verifiedSource(subject),verifiedSource(scene)]);
+  const key=hash(JSON.stringify([backdropKit,a.key,b.key,at??null,shadow??null,match??null]));
+  try{
+    const {cached,image,meta}=await cachedSheet(project,[a,b],key,backdropKit,'backdrops',
+      ()=>previewBackdrop(a.file,{file:b.file,still:scene.kind==='image'},{at,shadow,match}),inline);
+    return {usable:true,...meta,cached,...image};
+  }catch(error){
+    if(error.details?.reason)return {usable:false,reason:error.message};
+    throw error;
+  }
 }
 
 // One comparison picture plus its readings, kept per exact pair of files and settings.

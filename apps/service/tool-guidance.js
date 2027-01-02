@@ -446,6 +446,9 @@ function nextFor(name, args, r, cindyHost) {
   if(r?.pair&&r.sync)return finished('已按原声对齐。右侧时间为左侧加 offsetSeconds，请核对画面。');
   if(r?.join?.created)return finished('已接成新素材，原片未动。用 seam 连续播放切点前后核对，不满意可换一个 pick 重做。');
   if(Array.isArray(r?.join?.joins))return finished(r.join.reliable?'joins 由好到差。先看对照图，确认左右手和朝向一致，再选一处接。未改动素材。':'看不准，未给对齐数值。按 warnings 核对，或用 pair 逐帧看图决定。');
+  if(r?.backdrop)return finished(r.backdrop.usable?'先看对照图，左边原画、右边新背景，放大核对头发、手和鞋底。可用就保持参数加 apply:true 处理整段。未改动作品。':'这段不能这样换背景，原因见 reason。绿幕、蓝幕请用 key。');
+  if(r?.job?.kind==='backdrop'&&r.job.state==='done'&&['backdrop','read'].includes(args.cutPlan?.op)&&args.cutPlan.at===undefined)
+    return finished(r.job.step+'。新素材编号见 job.results，原片仍在素材库，可 undo。请用 seam 播放动作最快的几秒核对边缘。');
   if(r?.pair)return finished('对照图每行左、右对应两版。rows 给出实际取帧秒数，未评判优劣。');
   if(r?.trace)return finished('已按剪辑时间线换算原片区间，切点处可能有编码帧间偏差。');
   if(r?.mode==='edit'){
@@ -514,7 +517,7 @@ function nextFor(name, args, r, cindyHost) {
     if(r.reused&&r.output?.variant?.story)return agent('已复用同一版粗剪试片，直接查看 output，不重复导出。');
     if(r.job?.state==='running'&&(r.job.kind==='recut'||r.job.multiStory||r.batch&&r.job.kind==='story'))return call('用原批次直接查回比较结果，不用读取整条时间线。','compose_episode',{...scope,cutPlan:{op:'compare',batch:r.job.id}});
     if(r.batch&&['story','recut'].includes(r.job?.kind)&&r.job.state!=='done')return agent('这批试剪已停止，核对 job.error，不自动重提。');
-    if(['promo','narration','score','motion'].includes(r.job?.kind)&&['failed','cancelled'].includes(r.job.state))return agent('本次任务未提交，原时间线已保留。请核对 job.error 后再处理。');
+    if(['promo','narration','score','motion','backdrop'].includes(r.job?.kind)&&['failed','cancelled'].includes(r.job.state))return agent('本次任务未提交，原时间线已保留。请核对 job.error 后再处理。');
     if(r.job?.state==='running')return call('查询本次任务。','compose_episode',{...scope,cutPlan:{op:'read',jobId:r.job.id,waitMs:5000}});
     if(r.intent)return agent(r.intent.changed?'检查具体变化和未执行项。按同一 brief 和 token 试剪，保留原时间线。':'本次没有可执行的改动，请核对 notes，不要重复渲染。');
     if(r.comparison?.ranks?.length>1&&r.comparison.ranks[0].version)return agent(r.comparison.reason+'。版本号按 version，不按分数。同区间声画一起换用 recut、batch 和 brief。保留原声用 recut、batch 和 change.kind=picture。');
