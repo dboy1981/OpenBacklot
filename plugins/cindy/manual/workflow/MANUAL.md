@@ -25,7 +25,7 @@
 
 ## 专题
 
-- 内置技能索引见 `workflow/references/skills.md`。
+- 内置技能索引见 `workflow/references/skills.md`（舞蹈见 `dance`）。
 
 - 旁白、配乐、长动效与封面见 `workflow/references/edit-promo.md`。
 - 漫剧整集制作单用 `production_plan(action="propose", template="delivery", motionComic=true)`。原画联看、配音测时与本机运镜见 `ghost_manual({ghost_id:"openbacklot",path:"workflow/references/motion-comic.md"})`。

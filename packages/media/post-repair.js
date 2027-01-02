@@ -4,6 +4,7 @@ import path from 'node:path';
 import { run, probe, measureImage, MediaError } from './tools.js';
 import { parseSrtCues, stamp } from './compose.js';
 import { analyzeClipBlackBars, buildCropBarsFilter } from './nano-qc.js';
+import { alignFilters, normalizeAlign } from './take-join.js';
 
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const num = (v, fallback = 0) => {
@@ -775,6 +776,7 @@ export function computeColorMatch(anchorProfile, shotProfile, { strength = 0.72 
 /**
  * 跨版本拼镜（splice_takes）：将开场版前半段与结尾版后半段零模型费用拼接成一条新候选。
  * 支持可选 returnSeconds（中段借用结尾版后切回开场版）与 audioMode（follow_video / opening / ending）。
+ * align 让结尾版在切点处与开场版的人物大小、位置和颜色对齐，再缓缓恢复自身构图（数值来自 take-join.js）。
  */
 export async function spliceTakesLocal({
   openingFile,
@@ -782,6 +784,7 @@ export async function spliceTakesLocal({
   cutSeconds,
   endingStart = null,
   returnSeconds = null,
+  align = null,
   audioMode = 'follow_video',
   crossfadeAudioSec = 0.025,
   operations = {},
@@ -814,6 +817,10 @@ export async function spliceTakesLocal({
   const height = Math.max(2, Math.floor((openInfo.video.height || 1280) / 2) * 2);
   const fps = clamp(Math.round(openInfo.video.fps || 24), 12, 60);
   const mode = ['follow_video', 'opening', 'ending'].includes(audioMode) ? audioMode : 'follow_video';
+  const lineUp = normalizeAlign(align);
+  if (lineUp && returnSeconds != null) {
+    throw new MediaError('INPUT_INVALID', 'align 会让结尾版恢复自身构图，不能和切回点 returnSeconds 同时使用', { step });
+  }
 
   const pieces = [];
   if (returnSeconds != null) {
@@ -844,7 +851,7 @@ export async function spliceTakesLocal({
   const scaleNorm = `scale=${width}:${height}:force_original_aspect_ratio=decrease:flags=lanczos,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,fps=${fps},setsar=1,format=yuv420p`;
 
   pieces.forEach((p, idx) => {
-    graph.push(`[${p.inputIdx}:v]trim=start=${p.start.toFixed(3)}:end=${p.end.toFixed(3)},setpts=PTS-STARTPTS,${scaleNorm}[sv${idx}]`);
+    graph.push(`[${p.inputIdx}:v]trim=start=${p.start.toFixed(3)}:end=${p.end.toFixed(3)},setpts=PTS-STARTPTS,${scaleNorm}${p.inputIdx === 1 && lineUp ? ',' + [...alignFilters(lineUp, { fps }), 'format=yuv420p'].join(',') : ''}[sv${idx}]`);
     vLabels.push(`[sv${idx}]`);
   });
   graph.push(`${vLabels.join('')}concat=n=${pieces.length}:v=1:a=0[vout]`);
@@ -904,7 +911,7 @@ export async function spliceTakesLocal({
       audioMode: mode,
       ...(edited ? { colorDrift: edited.colorDrift, keepSegments: edited.keepSegments, speed: edited.speed } : {}),
       segments: pieces.map(p => ({ source: p.inputIdx === 0 ? 'opening' : 'ending', start: Number(p.start.toFixed(3)), end: Number(p.end.toFixed(3)), label: p.label })),
-      applied: [{ op: 'splice_takes', cutSeconds: Number(cut.toFixed(3)), endingStart: Number(eStart.toFixed(3)), ...(returnSeconds != null ? { returnSeconds: Number(Number(returnSeconds).toFixed(3)) } : {}), audioMode: mode }, ...(edited?.applied || [])]
+      applied: [{ op: 'splice_takes', cutSeconds: Number(cut.toFixed(3)), endingStart: Number(eStart.toFixed(3)), ...(returnSeconds != null ? { returnSeconds: Number(Number(returnSeconds).toFixed(3)) } : {}), ...(lineUp && { align: lineUp }), audioMode: mode }, ...(edited?.applied || [])]
     };
   } finally {
     fs.rmSync(part, { force: true });

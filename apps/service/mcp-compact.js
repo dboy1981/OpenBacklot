@@ -377,7 +377,7 @@ function slimEditView(body, args = {}) {
 const LEAN_EDIT_OPS = new Set([
   'rough', 'repair', 'patch', 'undo', 'redo', 'pauses', 'cutLines', 'editLine',
   'transcribe', 'variants', 'adopt', 'highlight', 'assemble', 'polish', 'intent',
-  'story', 'recut', 'relink', 'cancel', 'beat_sync', 'loudness', 'lyrics', 'note',
+  'story', 'recut', 'relink', 'join', 'cancel', 'beat_sync', 'loudness', 'lyrics', 'note',
   'promo', 'narration', 'score'
 ]);
 
@@ -411,6 +411,7 @@ export function compactMcpBody(toolName, args = {}, body) {
       ...(body.comparison && { batch: body.batch, comparison: body.comparison }),
       ...(body.pauses && { pauses: body.pauses }),
       ...(body.relink && { relink: body.relink }),
+      ...(body.join && { join: body.join }),
       ...(body.lineEdit && { lineEdit: body.lineEdit }),
       ...(body.beatSync && { beatSync: body.beatSync }),
       ...(body.loudness && { loudness: body.loudness }),

@@ -74,6 +74,18 @@
 
 保留慢热开场，检查上下镜动作能否接上。
 
+## dance · full-with-authorization
+
+让虚拟角色照着参考视频跳同一支舞 / 把有重叠的几段舞蹈接成一条，不露接缝
+
+拆动作、找接缝、拼接和配乐都在本机完成，生成舞蹈画面需先说明模型、次数和费用并取得同意
+
+跳过情形为按歌曲策划新的 MV
+
+可用工具 manage_project, compose_episode, inspect_review_media, attach_media
+
+先看这段舞蹈适不适合复刻，给出动作表和分段，不提交生成。
+
 ## commercial-ad · full-with-authorization
 
 品牌片、产品演示与广告

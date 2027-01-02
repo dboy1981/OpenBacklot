@@ -2590,6 +2590,7 @@ export function createMedia({ handle, resolveFor, content, homeDir = null, now =
             cutSeconds: Number(spliceSpec.cutSeconds),
             ...(spliceSpec.endingStart != null ? { endingStart: Number(spliceSpec.endingStart) } : {}),
             ...(spliceSpec.returnSeconds != null ? { returnSeconds: Number(spliceSpec.returnSeconds) } : {}),
+            ...(spliceSpec.align != null ? { align: spliceSpec.align } : {}),
             audioMode: spliceSpec.audioMode ?? 'follow_video',
             operations,
             output: outFile

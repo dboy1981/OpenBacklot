@@ -468,10 +468,10 @@ export const tools = [
       compareFindingId: str('Prior finding ID to verify whether a retake fixed the issue.'),
       compareMediaId: str('Second media ID to compare side by side.'),
       mediaIds: arr(id, 'Up to 12 media IDs for batch QC or A/B comparison.', { maxItems: 12 }),
-      offsetSeconds: num('Audio/video alignment offset in seconds for pair inspection.'),
+      offsetSeconds: num('pair / seam with compareMediaId: second media time minus first media time, in seconds.'),
       sync: bool('Check audio-visual sync alignment when evidence="pair".'),
       intervalOffset: int('Frame sampling interval offset index.', { minimum: 0 }),
-      evidence: { type: 'string', enum: ['blind', 'followup', 'sound', 'tail', 'audience', 'reuse', 'qc', 'pair', 'seam'], description: 'Inspection mode: blind (checklist + reviewTemplate), followup, sound, tail, audience (blind A/B), reuse, qc, pair, or seam.' },
+      evidence: { type: 'string', enum: ['blind', 'followup', 'sound', 'tail', 'audience', 'reuse', 'qc', 'pair', 'seam'], description: 'Inspection mode: blind (checklist + reviewTemplate), followup, sound, tail, audience (blind A/B), reuse, qc, pair, or seam (with compareMediaId: best cuts between two overlapping takes of one dancer, ready for localRepair.spliceTakes).' },
       includeDetails: bool('Include extended technical FFprobe and loudness metrics.'),
       transcribe: bool('Transcribe clip speech locally using Whisper when available.'),
       transcriptText: str('Caller-supplied transcript text to compare against expected dialogue.'),
@@ -564,7 +564,7 @@ export const tools = [
       subtitleMode: { type: 'string', enum: ['soft_srt', 'burn_in', 'srt_only', 'none'], description: 'Subtitle output mode: soft_srt, burn_in, srt_only, or none.' },
       animatic: bool('Render a storyboard animatic using stills and timing before video takes exist.'),
       autoMix: bool('Automatically balance dialogue, SFX, and background music levels.'),
-      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (pipeline (run 1-12 deterministic steps locally in one call), learning: read/feedback/collect/apply_style, promo, narration, score, motion (action=preflight checks layout and timing without changing the timeline, autoFix=safe|off), contact_sheet (mode=mobile_readability), import, relink (swap a source for its original file, cuts kept), auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle; async edit ops accept waitMs 0-120000).'),
+      cutPlan: obj('Structured Video Studio edit operation or timeline patch payload (pipeline (run 1-12 deterministic steps locally in one call), learning: read/feedback/collect/apply_style, promo, narration, score, motion (action=preflight checks layout and timing without changing the timeline, autoFix=safe|off), contact_sheet (mode=mobile_readability), import, relink (swap a source for its original file, cuts kept), auto, read, effects_catalog, patch, beats, beat_sync, direct, mv, ad, loudness, note, find, pair, join (best cut between two overlapping takes, pick=1 makes the joined clip), listen (WAV excerpts, silences, source alignment), speech_edit (cuts and line corrections), pauses, recut, lyrics, qc, trace, music, key, bundle; async edit ops accept waitMs 0-120000).'),
       wait: num('Optional wait timeout in seconds (0–600) for episode compose renders. For action="edit", use cutPlan.waitMs (0–120000 ms).'),
       force: bool('Force re-render even when cached outputs are up to date.')
     }, ['episode'])

@@ -3,7 +3,7 @@ import { reviewAdvice, retakeAdvice, captionEvidence } from './craft-evidence.js
 import { comicSheets } from '../../packages/media/comic-preview.js';
 import { comicSources } from './motion-comic.js';
 import { speechTiming, comicChecks } from '../../packages/production/motion-comic.js';
-import {localQC,localPair,localSeam} from './video-tools.js';
+import {localQC,localPair,localSeam,localJoin} from './video-tools.js';
 import { actionGap, gapMessage } from './action-gap.js';
 // 离线成片 (phase 3): machine review, review records, local voice, and composing an episode from adopted versions.
 // Everything here runs on this computer with FFmpeg / ffprobe / macOS say; nothing is sent anywhere and nothing costs money.
@@ -1520,6 +1520,17 @@ export function createDelivery({ handle, content, routing = null, resolveReviewR
       const project = handle(input.projectId);
       need(input.sync===undefined||input.evidence==='pair','声音对齐仅用于两版画面对照');
       need(input.regions===undefined||input.evidence==='pair','regions 改区/保护区核对仅用于两版画面对照');
+      if(input.evidence==='seam'&&input.compareMediaId!=null){
+        need(!input.dispatchPerception&&!input.transcribe&&input.frames==null&&input.mediaIds==null&&input.crop==null&&!input.denseFrames,
+          '找接缝只需两个版本、offsetSeconds 和可选的 window');
+        const left=resolveMedia(project,input);
+        const found=await localJoin(project,left.id,input.compareMediaId,id=>{
+          const item=project.media.getMedia(id);
+          return {kind:item.kind,digest:item.digest,file:project.media.mediaPath(id)};
+        },{offsetSeconds:input.offsetSeconds,window:input.window});
+        return {projectId:input.projectId,evidence:'seam',join:{...found,
+          joins:found.joins.map(({score,...cut})=>({score,spliceTakes:{endingMediaId:input.compareMediaId,...cut}}))}};
+      }
       if(input.evidence==='seam'){
         need(!input.dispatchPerception&&!input.transcribe&&input.frames==null&&input.mediaIds==null&&input.compareMediaId==null&&
           Array.isArray(input.window)&&input.window.length===2,'切点联看需要一个视频和 window=[起秒,止秒]');

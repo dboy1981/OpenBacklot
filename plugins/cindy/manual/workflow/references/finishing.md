@@ -38,3 +38,5 @@
 ## 连续核对切点
 
 制作项目用 `inspect_review_media({projectId,mediaId,evidence:"seam",window:[3,6]})`，从已有视频中导出 0.04–12 秒的本机 MP4。seam.preview 指向短片，hasAudio 表示是否有音轨。按实际播放结果核对接点、声音和动作。此操作不启动模型，也不登记审核。纯剪辑用 edit.md 第 23 项按段号联看。
+
+同一镜头的两版动作相同时，传 `{projectId,evidence:"seam",mediaId:前段,compareMediaId:后段,offsetSeconds:0}` 找接点，可选 window 限定前段秒数。核对 join.preview 后，把选中的 joins[].spliceTakes 原样放进 `attach_media(repairFromMediaId=前段,localRepair={spliceTakes})`。align 会对齐人物大小、位置和颜色，再缓缓恢复，不能与 returnSeconds 同用。只支持单人和干净背景。

@@ -13,7 +13,8 @@ import {extractFilmstrip} from '../../packages/media/post-repair.js';
 import {parseSrtCues,postProcessEpisode} from '../../packages/media/compose.js';
 import {allowedRoots} from './media.js';
 import {startBatch,batchPage,runBatch} from './edit-batch.js';
-import {localQC,localPair,localSeam,localSeamRanges,measureSource} from './video-tools.js';
+import {localQC,localPair,localSeam,localSeamRanges,localJoin,measureSource} from './video-tools.js';
+import {spliceTakesLocal} from '../../packages/media/post-repair.js';
 import {effectsFor,effectGraph} from './edit-effects.js';
 import {normalizeKeyframes,normalizeCameraMotion,compileClipKeyframeGraph,CAMERA_MOTION_PRESETS,KEYFRAME_EASINGS} from '../../packages/media/keyframes.js';
 import {TRANSITION_CATALOG,VFX_CATALOG,EXTENDED_COLOR_GRADES,GRADE_NAMES,normalizeTransitionIn,normalizeClipVfx,compileClipVfxChain,buildTransitionJoinGraph} from '../../packages/media/effects-library.js';
@@ -132,6 +133,8 @@ function moveOutputs(p,s,spec){
   if(restoring)for(const id of ids)mediaFile(p,s,id);
   persist(p,s);
 }
+const joinSpec=spec=>need(Object.keys(spec).every(k=>['op','id','compareId','offsetSeconds','window','pick','insert'].includes(k)),
+  '找接缝仅支持 id、compareId、offsetSeconds、window、pick 和 insert 参数');
 function mediaFile(p,state,id){
   const a=[...state.assets,...state.outputs,...(state.picturePreview?.files??[])].find(a=>a.id===id);
   need(a && /^[a-f0-9-]{36}$/.test(id),'找不到剪辑素材','NOT_FOUND');
@@ -1200,7 +1203,7 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
         return {projectId,mode:'edit',revision:s.revision,music:await musicReport(p,track,mediaFile(p,s,id).path,
           {target:seconds(s.plan),current:id===s.plan.music?s.plan:null,start:spec.start,fit:spec.fit})};
       }
-      if(['trace','qc','pair'].includes(op)){
+      if(['trace','qc','pair'].includes(op)||op==='join'&&spec.pick===undefined){
         const base={projectId,mode:'edit',revision:s.revision};
         if(op==='trace'){
           if(spec.id==null&&revision!=null)need(revision===s.revision,'时间线已变化，请重新读取','CONFLICT');
@@ -1211,6 +1214,10 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
           const item=[...s.assets,...s.outputs].find(a=>a.id===id);
           return {...item,file:info.path};
         };
+        if(op==='join'){
+          joinSpec(spec);
+          return {...base,join:await localJoin(p,spec.id,spec.compareId,resolve,spec,caller?.kind==='user')};
+        }
         if(op==='pair')return {...base,...await localPair(p,spec.id,spec.compareId,resolve,spec,caller?.kind==='user')};
         need(!(spec.ids!=null&&spec.id!=null),'请选择单个编号或一组编号');
         const ids=spec.ids??[spec.id];
@@ -1772,6 +1779,32 @@ export function createEditStudio(handle,{home,routing,resolveReview,resolveVoice
             for(const a of s.assets.slice(before))fs.rmSync(path.join(folder(p,'素材'),a.id+a.ext),{force:true});
             throw error;
           }
+        }else if(op==='join'){
+          joinSpec(spec);
+          need(Number.isInteger(spec.pick)&&spec.pick>=1&&spec.pick<=3,'pick 须为 joins 中的序号，从 1 开始');
+          need(spec.insert===undefined||typeof spec.insert==='boolean','insert 须为布尔值');
+          need(spec.insert===false||!s.plan.lockedTrack,'主画面轨已锁定，请先解锁，或用 insert:false 只放进素材库','CONFLICT');
+          const source=id=>{
+            const item=[...s.assets,...s.outputs].find(a=>a.id===id);
+            return {...item,file:mediaFile(p,s,id).path};
+          };
+          const {reliable,joins,warnings}=await localJoin(p,spec.id,spec.compareId,source,spec);
+          const cut=joins[spec.pick-1];
+          need(cut,'没有第 '+spec.pick+' 处接缝，本次共 '+joins.length+' 处','NOT_FOUND');
+          const tmpOut=path.join(folder(p,'素材'),randomUUID()+'.join.mp4');
+          try{
+            const {score,...splice}=cut;
+            const made=await spliceTakesLocal({openingFile:source(spec.id).file,endingFile:source(spec.compareId).file,...splice,output:tmpOut});
+            const entry=await ingest(p,s,'拼接-'+path.parse(source(spec.id).name??'成片').name.slice(0,60)+'.mp4',fs.createReadStream(tmpOut),'reuse');
+            entry.joinedFrom={id:spec.id,compareId:spec.compareId,...splice};
+            if(spec.insert===false)persist(p,s);
+            else{
+              const plan=structuredClone(s.plan);
+              plan.clips.push({id:entry.id});
+              commit(p,s,plan);
+            }
+            return {...view(s),join:{reliable,...cut,segments:made.segments,...(warnings&&{warnings}),created:(({digest,...rest})=>rest)(entry)}};
+          }finally{fs.rmSync(tmpOut,{force:true})}
         }else if(op==='relink'){
           need(Object.keys(spec).every(k=>['op','id','source','withId','offsetSeconds'].includes(k)),'替换原片仅支持 id、source、withId 和 offsetSeconds 参数');
           const from=s.assets.find(a=>a.id===spec.id);

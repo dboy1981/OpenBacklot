@@ -13,6 +13,10 @@
 
 原速连续的一段可直接用 `{op:"recut",change:{kind:"picture",base:{timeline:true},range:[2,4],source:{assetId:另一机位编号,sync:true}},preview:"window"}`。不同时传 at。OB 计算原片裁切偏移，保留底版音轨。跨不连续区间请拆开处理。
 
+## 两段重叠的表演找接缝
+
+`{op:"join",id:前段,compareId:后段,offsetSeconds:-9.1}`，后段从前段第 9.1 秒开始就填 -9.1。看 preview 核对左右手和朝向，可用 `window` 限定前段秒数。加 `pick:1` 接成新素材放到时间线末尾，`insert:false` 只入库，原片不动。只支持单人和干净背景，看不准见 warnings。完整流程见 `openbacklot://skills/dance`。
+
 ## 只换画面与局部试播
 
 用户指定原声、对白或音乐不动时，通过 compose_episode(action="edit", episode=1, projectId, revision) 传以下 cutPlan。只替换主画面，保留底版原声、配乐、画中画、字幕与总时长。已烧进来源的视频文字会一同出现。旧 recut.brief 用于声画一起换，不混用 brief、token、seam。

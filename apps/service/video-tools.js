@@ -7,10 +7,11 @@ import {ProjectError} from '../../packages/project/index.js';
 import {measure,measureLoudness,probe,run} from '../../packages/media/tools.js';
 import {audioOffset} from '../../packages/media/audio-sync.js';
 import {pairedFrames} from '../../packages/media/paired-frames.js';
+import {findTakeJoin} from '../../packages/media/take-join.js';
 
 const need=(ok,message)=>{if(!ok)throw new ProjectError('INVALID',message)};
 const ms=t=>Math.round(t*1000)/1000;
-const qcKit='local-qc-1',pairKit='paired-frames-2';
+const qcKit='local-qc-1',pairKit='paired-frames-2',joinKit='take-join-1';
 const hash=data=>createHash('sha256').update(data).digest('hex');
 
 export function sourceStamp(file){
@@ -185,10 +186,29 @@ export async function localPair(project,left,right,resolve,{times,offsetSeconds,
     }
   }
   const key=hash(JSON.stringify([pairKit,a.key,b.key,offsetSeconds,times,regions??null]));
-  const relative='.openbacklot/cache/paired/'+key+'.png';
+  const {cached,image,meta}=await cachedSheet(project,[a,b],key,pairKit,'paired',()=>pairedFrames(a.file,b.file,{times,offset:offsetSeconds,regions}),inline);
+  return {...(alignment&&{sync:alignment}),pair:{left,right,cached,...image,...meta}};
+}
+
+// Best cuts between two overlapping takes. Read-only: nothing is joined here.
+export async function localJoin(project,left,right,resolve,{offsetSeconds=0,window}={},inline=false){
+  need(typeof left==='string'&&typeof right==='string'&&left!==right,'请选择两段不同的视频');
+  need(Number.isFinite(offsetSeconds)&&Math.abs(offsetSeconds)<=86400,'偏移量须为秒数');
+  const sources=[resolve(left),resolve(right)];
+  need(sources.every(s=>['video','output'].includes(s.kind)),'找接缝仅支持视频和导出版本');
+  const [a,b]=await Promise.all(sources.map(item=>verifiedSource(item)));
+  const key=hash(JSON.stringify([joinKit,a.key,b.key,offsetSeconds,window??null]));
+  const {cached,image,meta}=await cachedSheet(project,[a,b],key,joinKit,'joins',()=>findTakeJoin(a.file,b.file,{offset:offsetSeconds,window}),inline);
+  return {left,right,cached,...image,...meta};
+}
+
+// One comparison picture plus its readings, kept per exact pair of files and settings.
+async function cachedSheet(project,sources,key,kit,dir,compute,inline){
+  const verify=()=>sources.forEach(s=>s.verify());
+  const relative='.openbacklot/cache/'+dir+'/'+key+'.png';
   const preview=path.join(project.root,relative);
   let pixels;
-  let data=project.media.measurement(key,pairKit);
+  let data=project.media.measurement(key,kit);
   if(data){
     const stat=fs.lstatSync(preview,{throwIfNoEntry:false});
     if(stat?.isFile()&&stat.size===data.size&&stat.size<=4*1024*1024)pixels=fs.readFileSync(preview);
@@ -196,15 +216,15 @@ export async function localPair(project,left,right,resolve,{times,offsetSeconds,
   }
   const cached=!!data;
   if(!data){
-    const {png,...meta}=await pairedFrames(a.file,b.file,{times,offset:offsetSeconds,regions});
-    a.verify();b.verify();
+    const {png,...meta}=await compute();
+    verify();
     project.writeDerived(relative,png);
     pixels=png;
     data={meta,digest:hash(png),size:png.length};
-    project.media.saveMeasurement(key,pairKit,data);
+    project.media.saveMeasurement(key,kit,data);
   }
-  a.verify();b.verify();
-  return {...(alignment&&{sync:alignment}),pair:{left,right,cached,...(inline?{image:'data:image/png;base64,'+pixels.toString('base64')}:{preview}),...data.meta}};
+  verify();
+  return {cached,image:inline?{image:'data:image/png;base64,'+pixels.toString('base64')}:{preview},meta:data.meta};
 }
 
 // Decode across the cut in one pass. Preserve gaps and the actual edited mix.
